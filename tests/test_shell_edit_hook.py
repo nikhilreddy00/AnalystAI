@@ -54,3 +54,15 @@ def test_a_piped_test_run_never_commits(want, cmd):
     out = subprocess.run(["bash", str(PIPED)], input=json.dumps({"tool_input": {"command": cmd}}),
                          capture_output=True, text=True, check=True).stdout
     assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
+@pytest.mark.parametrize("starts,warned", [("1", True), ("9999999999", False), ("", False),
+                                           ("9999999999 1", True)])
+def test_a_pyright_server_older_than_its_config_is_said_at_session_start(starts, warned):
+    """P58-37 recurred (5.8c Part 5): the server outlived the config fix (it lives across /clear)."""
+    import os
+    root = HOOK.parents[2]
+    out = subprocess.run(["bash", str(HOOK.parent / "stale_pyright.sh")], capture_output=True,
+                         text=True, check=True,
+                         env={**os.environ, "CLAUDE_PROJECT_DIR": str(root), "PYRIGHT_STARTS": starts})
+    assert ("restart Claude Code" in out.stdout) == warned

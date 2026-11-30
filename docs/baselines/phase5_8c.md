@@ -160,6 +160,9 @@ first draft committed red (P58-32). Not done: semgrep, zizmor, actionlint (not i
 - The gate kept its own copy of which functions mutmut mutates and stopped a 2 h record on one it doesn't → P58-57 (new)
 - Gate runs lost hours to idle sleep, to `caffeinate` as a wrapper (it strips `DYLD_LIBRARY_PATH`) and to the oracle in a narrow run that never finished → P58-58 (new)
 - The suite ran without the test databases, so two failures showed first in CI → P58-21 (recurrence: `test_dbs.sh` starts them only when asked; `suite.py` now names each unset URL)
+- Part 5: red nightlies already fixed on the branch hid a new one behind their job name → P58-21 (recurrence: the warning named jobs, not tests or commits; `scripts/nightly.py` says each run's commit, lag, tests and frames)
+- Part 5: P58-18's open-shape predicate held its first example, not its class → D1-38 (recurrence: must-pass cases covered fixes, not a pin's predicate; a D failure on an open row names the row)
+- Part 5: false "could not be resolved" on every edit again → P58-37 (recurrence: the editor's Pyright outlives /clear and predated the fix; a SessionStart hook says when to restart Claude Code)
 
 ## Post-merge quick audit (2026-11-30, Part 5)
 

@@ -164,7 +164,11 @@ def _in_a_child(body: str) -> list[str]:
     out = subprocess.run([sys.executable, "-X", "faulthandler", "-c", PEAK_MB + body],
                          capture_output=True, text=True,
                          timeout=300, cwd=str(ROOT))
-    # stdout too: a crash after the read printed is an exit fault, not the reader's
+    # stdout too: a crash after the read printed is an exit fault, not the reader's. The whole
+    # stderr is printed (pytest shows it for a failure): faulthandler's thread stacks come before
+    # its module list, and a tail slice kept only the list (CI 46479874022)
+    if out.returncode:
+        print(out.stdout, out.stderr, sep="\n")
     assert out.returncode == 0, (out.returncode, out.stdout[-500:], out.stderr[-2000:])
     print(out.stdout)
     return out.stdout.split()

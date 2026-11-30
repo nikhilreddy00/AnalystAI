@@ -6,7 +6,11 @@ the production reader, with drawn transforms.
 
 A known failure of a recurring class (docs/retro-ledger.md, C1–C9) is its own xfail-strict test
 on its minimal case; the generative tests leave that case out, so a new failure is never hidden
-behind an expected one, and fixing the class flips its xfail (XPASS fails the suite)."""
+behind an expected one, and fixing the class flips its xfail (XPASS fails the suite).
+
+Cost when sizing a scan (measured 2026-11-30, M-series Mac): a subscription_list draw with the
+product and the reference ~0.4 s, so the nightly's `deep` 500 take ~10 min; 300 draws answer a
+"how often" question in ~2 min."""
 import io
 
 import pandas as pd
@@ -810,6 +814,20 @@ def _same_as_the_reference(pack, roles, df: pd.DataFrame, ref: dict) -> None:
                 assert v == pytest.approx(ref[k], rel=1e-9, abs=1e-9), k
 
 
+def _same_as_the_reference_or_name_the_open_row(spec, pack, roles, df, ref) -> None:
+    """Retro 5.8c Part 5 (D1-38): P58-18's predicate held its first example only, and two red
+    nights read as news. A failure on a spec with an open row names the row and the question."""
+    try:
+        _same_as_the_reference(pack, roles, df, ref)
+    except AssertionError as e:
+        if spec not in OPEN_SHAPES:
+            raise
+        row = OPEN_SHAPES[spec][0]
+        raise AssertionError(f"{e}\n{spec} has open row {row}; its OPEN_SHAPES predicate didn't hold "
+                             f"this frame: {row}'s class (widen the predicate, pin the frame) or a "
+                             "new row?") from e
+
+
 @pytest.mark.parametrize("book,pack,roles,spec", [   # broken runs too: the cadence is declared (C7)
     (*BOOKS[0], "book_mrr_export"), (*BOOKS[1], "book_subscription_list"),
     (*BOOKS[2], "book_roster"), (*BOOKS[3], "book_hr_snapshots"),
@@ -823,7 +841,7 @@ def test_d_the_product_equals_the_reference(book, pack, roles, spec, data):
     if spec in OPEN_SHAPES:
         assume(not OPEN_SHAPES[spec][1](df))
     ref = reference(spec, df)
-    _same_as_the_reference(pack, roles, df, ref)
+    _same_as_the_reference_or_name_the_open_row(spec, pack, roles, df, ref)
     for k in (k for k in ("mrr", *FLOWS, "nrr") if f"{k}_by_segment" in ref and ref["new_mrr"] is not None
               and dp.computable(pack, k, roles)):
         got = dp.compute_kpi(df, roles, pack, k, by="segment")   # C3: each segment's own lines
@@ -914,6 +932,15 @@ def test_each_p58_18_example_is_left_out_of_property_d(df):
     """The open row's predicate holds its class, not its first example (5.8c Part 5: it held
     only the short subscription, and the nightly went red on the other two)."""
     assert OPEN_SHAPES["book_subscription_list"][1](df)
+
+
+def test_a_d_failure_on_a_spec_with_an_open_row_names_the_row():
+    from evals.reference_kpis import reference
+    df = list(P58_18_NIGHTLIES.values())[1]
+    ref = reference("book_subscription_list", df)
+    with pytest.raises(AssertionError, match="open row P58-18.*class.*or a new row"):
+        _same_as_the_reference_or_name_the_open_row("book_subscription_list", SAAS, LIST_ROLES,
+                                                     df, ref)
 
 
 def test_d_a_log_of_cancelled_orders_counts_no_assets():
