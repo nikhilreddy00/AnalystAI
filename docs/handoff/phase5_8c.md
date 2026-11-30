@@ -115,7 +115,9 @@ and a commit subject saying "retro" without a ledger row (reworded, force-pushed
 **For Part 6c:** the `parquet long strings` child aborted again on Linux after printing "refused" (1 of 3
 CI runs since `e6313b8`; 0 of 160 local Linux runs in colima, arm64 and amd64 under load, pure pyarrow and
 the real child). Part 3's BufferReader fix didn't hold. The child now runs with `-X faulthandler`: read
-its stacks on the next abort before any fix. Colima is installed here (`colima start`; mount under $HOME).
+its stacks on the next abort before any fix. It aborted again on PR #35's CI (46479874022, 2 of 4 runs), but
+the `stderr[-2000:]` slice kept only faulthandler's module list, not the stacks: the test now prints the
+child's whole stderr on a failure (PR #35), so the next abort's stacks are in "Captured stdout call". Colima is installed here (`colima start`; mount under $HOME).
 - `docs/baselines/phase5_8c.md`: the mutation gate line (mutants, survivors, named), the full-suite line, CI,
   wall clock, a Retro line for the gate lessons above (sleep and caffeinate, the oracle in narrow runs) as
   a ledger row (new or recurrence: check `uv run python scripts/ledger.py --min-recurrences 1`).
