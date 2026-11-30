@@ -339,6 +339,23 @@ def test_the_hooks_nightly_warning_names_the_failed_jobs_and_is_said_last():
     assert hook.rindex("WARNING: the last nightly") > hook.index('echo "pre-push: all checks passed"')
 
 
+def test_the_hooks_nightly_warning_names_the_failed_tests():
+    """5.8c Part 5 (P58-21 recurred): "backend (2)" read as the flake fixed on the branch, and a new
+    property-D failure in that job sat two nights unread. The hook's own filter, on a real log."""
+    import subprocess
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    assign = hook.split("night_tests=$(", 1)[1].split("|| true)", 1)[0]
+    filt = assign.split("--log-failed 2>/dev/null", 1)[1].replace("\\\n", "")
+    log = ("backend (2)\tUNKNOWN STEP\t2026-11-29T17:45:28Z FAILED tests/test_properties.py::"
+           "test_d_x[subscription_list] - AssertionError: churned_mrr\n"
+           "backend (2)\tUNKNOWN STEP\t2026-11-29T17:45:29Z FAILED tests/test_a.py::test_b - E\n"
+           "backend (2)\tUNKNOWN STEP\t2026-11-29T17:45:29Z FAILED tests/test_a.py::test_b - E\n")
+    out = subprocess.run(["bash", "-c", "cat " + filt], input=log, capture_output=True, text=True)
+    assert out.stdout.strip() == ("tests/test_a.py::test_b "
+                                  "tests/test_properties.py::test_d_x[subscription_list]")
+    assert "Tests: ${night_tests" in hook.split("WARNING: the last nightly", 1)[1]
+
+
 def test_the_hook_and_ci_both_run_the_gate():
     """The hook is opt-in (core.hooksPath) and skippable (--no-verify), so CI runs the same
     check; CI's checkout needs the history for the merge-base."""

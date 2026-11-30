@@ -122,7 +122,11 @@ its stacks on the next abort before any fix. Colima is installed here (`colima s
 - Open the PR with `mattpocock-skills:pr`. The user approves the merge.
 - Done when: PR open, CI green on it.
 
-### [ ] Part 5: after the merge
+### [x] Part 5: after the merge
+Done 2026-11-30: PR #33 merged (af8ada8), main CI green. Quick audit in the note's "Post-merge quick audit":
+the five red nightlies before the merge were two things PR #33 fixed and one new: property D drew P58-18's
+class past its predicate (now the class; both nightly examples pinned for 6a). P58-21 recurred (2 → 3); the
+pre-push warning names failed tests. Status rows set.
 - Quick audit on main (report + recurrences), per the user's rule. Set the 5.8 rows in CLAUDE.md and ROADMAP
   to "5.8c ✅ <date>, PR #<n>". Say "Phase 5.8c done"; remind the user to type `/retro` and to delete the
   analystai-seed Stripe test key.
