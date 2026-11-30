@@ -106,7 +106,16 @@ The first suite and CI found five things, each fixed at its cause:
   `gh run list --branch 5.8c-imports` until green; read a red by job (`gh run view <id> --json jobs`).
 - Done when: the suite passes on the final commit and CI is green.
 
-### [ ] Part 4: the baseline note and the PR
+### [x] Part 4: the baseline note and the PR
+Done 2026-11-30: PR #33 open, CI green on da81bba (run 46442035529). The note has the gate, suite, CI and
+wall-clock lines; its lessons are checks: `live()` holds the Mac awake beside a long run (P58-58, new) and
+`suite.py` names each unset test database URL (P58-21, recurrence). Two CI reds on the PR, both fixed:
+the note's wall-clock and retro-line shapes (`tests/test_plan_steps.py`: run it locally after a note edit),
+and a commit subject saying "retro" without a ledger row (reworded, force-pushed with the user's approval).
+**For Part 6c:** the `parquet long strings` child aborted again on Linux after printing "refused" (1 of 3
+CI runs since `e6313b8`; 0 of 160 local Linux runs in colima, arm64 and amd64 under load, pure pyarrow and
+the real child). Part 3's BufferReader fix didn't hold. The child now runs with `-X faulthandler`: read
+its stacks on the next abort before any fix. Colima is installed here (`colima start`; mount under $HOME).
 - `docs/baselines/phase5_8c.md`: the mutation gate line (mutants, survivors, named), the full-suite line, CI,
   wall clock, a Retro line for the gate lessons above (sleep and caffeinate, the oracle in narrow runs) as
   a ledger row (new or recurrence: check `uv run python scripts/ledger.py --min-recurrences 1`).
