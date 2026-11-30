@@ -33,8 +33,7 @@ if [ -n "$night" ]; then
     -q '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || true)
   # and its failed tests: a job name reads as the red already known (5.8c Part 5: a new property-D
   # failure sat two nights unread behind "backend (2)", the job a flake fixed on the branch had failed)
-  night_tests=$(gh run view "${night%% *}" --log-failed 2>/dev/null | grep -oE "FAILED tests/[^ ]+" \
-    | sed 's/^FAILED //' | sort -u | paste -sd' ' - || true)
+  night_tests=$(uv run python scripts/nightly.py --tests "${night%% *}" 2>/dev/null || true)
 fi
 
 uv run ruff check .
@@ -84,5 +83,5 @@ fi
 echo "pre-push: all checks passed"
 if [ -n "$night" ]; then
   echo "pre-push: WARNING: the last nightly on main (${night#* }) failed: ${night_failed:-its jobs unread}." \
-    "Tests: ${night_tests:-none named}. Read each: gh run view ${night%% *} --log-failed"
+    "Tests: ${night_tests:-none named}. Read them: uv run python scripts/nightly.py"
 fi

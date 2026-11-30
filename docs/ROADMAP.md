@@ -824,6 +824,10 @@ dataset should land in a workspace users can come back to. Expected size: 2 sess
   branch diff: `code-review` (high), `pr-review-toolkit:silent-failure-hunter`,
   `pr-review-toolkit:pr-test-analyzer`, `security-review`. In 5.8a, Standards + Spec alone passed and
   these four then found 12 bugs. Every finding: a red test, then the fix at its cause, then a ledger row.
+- **Post-merge quick audit (each sub-phase, after the merge):** report + recurrences only (no paid run, no
+  full gate without asking): `scripts/nightly.py` (the nightlies since the branch), `ledger.py --unenforced`
+  and `--min-recurrences 2` (counts), the recurrences the PR raised, main CI. Written under the note's
+  `## Post-merge quick audit` (shape: `docs/baselines/phase5_8c.md`).
 - **Lessons out (the retro, each sub-phase):** the session note's `## Retro` section has one line per
   retro item: its ledger row and `new` or `recurrence of <row>`. A recurrence names why the earlier
   fix didn't hold and fixes the class (`tests/test_plan_steps.py` checks the section).
