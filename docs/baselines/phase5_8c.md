@@ -1,6 +1,6 @@
 # Phase 5.8c — Stripe and Shopify imports, 100 MB uploads (2026-11-23)
 
-Wall clock: 30 h (first commit 2026-11-22 14:41 → merge pending, PR #33), about three times the 10 h budget:
+Wall clock: 30 h (first commit 2026-11-22 14:41 → merge 2026-11-30 15:47, PR #33), about three times the 10 h budget:
 past 20 h in one session by 2026-11-24 14:55, when the user split the rest into parts; Parts 1–3 to 23:55 that
 day, 9 h with a 1 h 53 min gate record; Part 4 on 2026-11-25. The breaker (5 h before the paid step) was not
 tripped: the paid E2E ran at about 5.9 h, after the user cut HubSpot for time. The overrun came after it: audit
@@ -160,3 +160,22 @@ first draft committed red (P58-32). Not done: semgrep, zizmor, actionlint (not i
 - The gate kept its own copy of which functions mutmut mutates and stopped a 2 h record on one it doesn't → P58-57 (new)
 - Gate runs lost hours to idle sleep, to `caffeinate` as a wrapper (it strips `DYLD_LIBRARY_PATH`) and to the oracle in a narrow run that never finished → P58-58 (new)
 - The suite ran without the test databases, so two failures showed first in CI → P58-21 (recurrence: `test_dbs.sh` starts them only when asked; `suite.py` now names each unset URL)
+
+## Post-merge quick audit (2026-11-30, Part 5)
+
+Main CI after the merge: green (run 46454433821). The five nightlies before it (2026-11-25..29) were red,
+all on the pre-merge main (4ca1bad), read by job and test:
+- security, every night: gitleaks on the tests' fake `rk_test_` canaries. Fixed in PR #33 (`33f7b15`).
+- backend, 11-26/27: `test_a_connection_test_bug_is_logged_not_shown_as_a_connection_problem` lost its
+  record's `exc_info` in the shuffled order: P58-42's scrubber leak, fixed in PR #33 (`85ebeee`).
+- backend, 11-28/29: property D, `subscription_list` (new_mrr, then churned_mrr). Not the flake: P58-18's
+  class past its predicate. The reference reads each customer once a month, the product each day's move, so
+  any two moves of one customer under a month apart differ (an end and a return 12 days later, two starts 16
+  days apart); `OPEN_SHAPES` left out only the first example's shape (a short subscription). Now it holds the
+  class (36% of draws left out, was 19%), both examples are pinned xfail-strict beside the first, and a test
+  checks each pinned example is left out. P58-18 stays Open for Part 6a.
+
+Report: UNENFORCED 76 (≤ 76); 32 rows with ≥ 2 recurrences (31 before 5.8c). Recurrences raised by PR #33:
+D1-38, P58-21, P58-32, P58-42, P58-49, P58-54 (above); by this audit: P58-21 (2 → 3: the red above sat two
+nights unread behind a job name a fixed flake had used; the pre-push warning now names the failed tests,
+checked on a sample log). New rows in PR #33: P58-39..58.

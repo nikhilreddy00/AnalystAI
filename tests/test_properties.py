@@ -779,10 +779,17 @@ def test_tier_b_money_in_another_scale_scales_money_kpis_only(name, k):
 
 # ── D: the product against the independent reference (evals/reference_kpis.py) ──────────────
 
-def _a_short_subscription_beside_another(df: pd.DataFrame) -> bool:
-    """P58-18's shape: a customer with a subscription shorter than a month and another one."""
-    short = df["ended_at"] - df["created"] < pd.Timedelta(days=31)
-    return bool((short & df["customer_id"].duplicated(keep=False)).any())
+def _two_moves_of_a_customer_within_a_month(df: pd.DataFrame) -> bool:
+    """P58-18's class: a customer with two subscriptions and two of their starts and ends less
+    than a month apart. The product reads each day's move, the reference each customer once a
+    month, so a short one, an end and a quick return, or two close starts count differently.
+    The first predicate held only the first example (a short subscription): nightlies 2026-11-28/29
+    drew the other two shapes (5.8c Part 5)."""
+    for _, g in df.groupby("customer_id"):
+        moves = pd.concat([g["created"], g["ended_at"]]).dropna().sort_values()
+        if len(g) > 1 and (moves.diff() < pd.Timedelta(days=31)).any():
+            return True
+    return False
 
 
 # The open rows' shapes, left out of the generative check (the module's contract above): each is
@@ -791,8 +798,16 @@ def _a_short_subscription_beside_another(df: pd.DataFrame) -> bool:
 # red (the security job, three nights) looked like the old one (P58-21's warning held no news).
 OPEN_SHAPES = {
     "book_order_lines": ("D1-40", lambda df: bool(df["delivered_date"].isna().all())),
-    "book_subscription_list": ("P58-18", _a_short_subscription_beside_another),
+    "book_subscription_list": ("P58-18", _two_moves_of_a_customer_within_a_month),
 }
+
+
+def _same_as_the_reference(pack, roles, df: pd.DataFrame, ref: dict) -> None:
+    for k, v in _kpis(pack, roles, df).items():
+        if k in ref:
+            assert (v is None) == (ref[k] is None), (k, v, ref[k])
+            if v is not None:
+                assert v == pytest.approx(ref[k], rel=1e-9, abs=1e-9), k
 
 
 @pytest.mark.parametrize("book,pack,roles,spec", [   # broken runs too: the cadence is declared (C7)
@@ -808,11 +823,7 @@ def test_d_the_product_equals_the_reference(book, pack, roles, spec, data):
     if spec in OPEN_SHAPES:
         assume(not OPEN_SHAPES[spec][1](df))
     ref = reference(spec, df)
-    for k, v in _kpis(pack, roles, df).items():
-        if k in ref:
-            assert (v is None) == (ref[k] is None), (k, v, ref[k])
-            if v is not None:
-                assert v == pytest.approx(ref[k], rel=1e-9, abs=1e-9), k
+    _same_as_the_reference(pack, roles, df, ref)
     for k in (k for k in ("mrr", *FLOWS, "nrr") if f"{k}_by_segment" in ref and ref["new_mrr"] is not None
               and dp.computable(pack, k, roles)):
         got = dp.compute_kpi(df, roles, pack, k, by="segment")   # C3: each segment's own lines
@@ -865,6 +876,44 @@ def test_d_a_one_day_subscription_then_a_return_counts_as_the_reference_does():
     got = {k: dp.compute_kpi(df, LIST_ROLES, SAAS, k) for k in
            ("churned_mrr", "reactivation_mrr", "churned_customers", "reactivated_customers")}
     assert got == {k: pytest.approx(ref[k]) for k in got}
+
+
+def _subs(rows: list[tuple]) -> pd.DataFrame:
+    df = pd.DataFrame(rows, columns=["customer_id", "created", "ended_at", "status", "mrr"])
+    return df.assign(created=pd.to_datetime(df["created"]), ended_at=pd.to_datetime(df["ended_at"]),
+                     segment="SMB")
+
+
+P58_18_NIGHTLIES = {   # the nightlies' falsifying examples
+    "one-day subscription, then a return (CI 44770917010)": _subs([
+        ("c0", "2025-06-06", "2025-06-07", "canceled", 50.0),
+        ("c0", "2025-07-09", "2025-10-31", "canceled", 50.0),
+        ("c1", "2025-05-03", "2026-06-06", "canceled", 50.0)]),
+    "a return 12 days after a churn (CI 46283274963)": _subs([
+        ("c0", "2025-04-23", None, "active", 50.0), ("c0", "2023-10-24", None, "active", 20.0),
+        ("c1", "2023-06-24", "2024-04-24", "canceled", 50.0),
+        ("c1", "2024-05-06", None, "active", 50.0)]),
+    "two starts 16 days apart (CI 46163964209)": _subs([
+        ("c0", "2024-02-16", "2025-03-27", "canceled", 50.0),
+        ("c1", "2023-08-03", "2023-10-14", "canceled", 50.0),
+        ("c2", "2024-12-10", None, "active", 50.0),
+        ("c2", "2024-11-24", "2025-11-09", "canceled", 50.0)])}
+
+
+@pytest.mark.xfail(strict=True, reason="P58-18 (Open; nightlies 2026-11-28/29, the row's class past "
+                   "its first example): a customer's two moves less than a month apart: the product "
+                   "and the reference count different churn, reactivation and new")
+@pytest.mark.parametrize("df", list(P58_18_NIGHTLIES.values())[1:], ids=list(P58_18_NIGHTLIES)[1:])
+def test_d_a_customer_with_a_second_subscription_counts_as_the_reference_does(df):
+    from evals.reference_kpis import reference
+    _same_as_the_reference(SAAS, LIST_ROLES, df, reference("book_subscription_list", df))
+
+
+@pytest.mark.parametrize("df", P58_18_NIGHTLIES.values(), ids=P58_18_NIGHTLIES)
+def test_each_p58_18_example_is_left_out_of_property_d(df):
+    """The open row's predicate holds its class, not its first example (5.8c Part 5: it held
+    only the short subscription, and the nightly went red on the other two)."""
+    assert OPEN_SHAPES["book_subscription_list"][1](df)
 
 
 def test_d_a_log_of_cancelled_orders_counts_no_assets():
