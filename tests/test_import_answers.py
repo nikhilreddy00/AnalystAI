@@ -197,6 +197,27 @@ def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines()
     assert len(by_product) == len(df) == 10
 
 
+def test_a_count_with_every_row_left_out_says_why(tmp_path):
+    """Paid e2e-105 (5.8c Part 6a): a test-mode account whose customers are all test accounts
+    (@example.com) counted nothing and said 'no rows have both Status and Status'. Every row
+    left out is said as what it is, as the tiles count."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask, ConnectorType
+    from tests.test_oracle import _prepared
+    df, _ = _contract("export_subscriptions.csv")
+    df = df.assign(**{"Customer Email": [f"seed{i}@example.com" for i in range(len(df))]})
+    contract = _contract("export_subscriptions.csv")[1]
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.task_plan = AnalysisTask(raw_query="How many subscriptions have the status active?",
+                               question_intent="top_n", analysis_types=["eda"],
+                               target_metrics=["Status"], targeted_params={
+                                   "metric_column": "Status", "group_by": "Status",
+                                   "aggregation": "count"})
+    got = run_targeted_analysis(s)
+    said = got.unanswerable_reason or got.answer_text
+    assert "test" in said.lower() and "both Status and Status" not in said, said
+
+
 def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
     """P58-46 (paid e2e-105): a subscription with two prices is two rows of Stripe's export."""
     answer = _session("export_subscriptions.csv", {

@@ -524,8 +524,9 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
             f"Aggregation failed ({_why_failed(exc)})",
             ["Try a different aggregation (sum/mean/count)", "Pick a different grouping column"],
         )
-    if grouped.empty:
-        return _unanswerable(QuestionIntent.TOP_N, f"no rows have both {group} and {metric}",
+    if grouped.empty:   # every row left out: said as what they are (paid e2e-105)
+        return _unanswerable(QuestionIntent.TOP_N, f"no rows to count. {kept}" if kept and df.empty
+                             else f"no rows have both {group} and {metric}",
                              [f"Distribution of {metric}", "Pick a different grouping column"])
 
     chart_data = [{group: str(k), metric: float(v)} for k, v in grouped.items()]
@@ -874,9 +875,10 @@ def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: D
             f"Aggregation failed ({_why_failed(exc)})",
             ["Try a different aggregation", "Pick a different segment"],
         )
-    if grouped.empty:
-        return _unanswerable(QuestionIntent.SEGMENT_COMPARE, f"no rows have both {segment} and "
-                             f"{metric}", [f"Distribution of {metric}", "Pick a different segment"])
+    if grouped.empty:   # every row left out: said as what they are (paid e2e-105)
+        return _unanswerable(QuestionIntent.SEGMENT_COMPARE, f"no rows to count. {kept}"
+                             if kept and df.empty else f"no rows have both {segment} and {metric}",
+                             [f"Distribution of {metric}", "Pick a different segment"])
 
     order = ranked(full)
     per = average_entity(contract, metric) if agg == "mean" else None   # an average per claim
