@@ -7,7 +7,7 @@ import pandas as pd
 from .pack import Pack, ROW_KIND_COLUMN, _day, _snapshot_column, defaults_pack, pack_for
 from .detect import main_currency, row_kinds, superseded
 from .spell import _ended, _ended_undated, _spell_events, has_spell, window
-from .kpi import counted, stock_rows
+from .kpi import counted, money_rows, stock_kpi, stock_rows, used_terms
 
 
 def version_roles(pack: Pack | None) -> set[str]:
@@ -87,7 +87,13 @@ def with_spell_events(df: pd.DataFrame, pack: Pack, roles: dict[str, str]) -> pd
         out[col] = out[col].dt.strftime("%Y-%m-%d")
     out[unknown_col] = _ended_undated(df, roles, pack).map({True: "yes", False: ""})
     out[now_col] = ""
-    out.loc[in_force_counted(df, roles, pack, as_of), now_col] = "yes"
+    # the model sums the stock's money over this marker (smoke saas-6): the MRR tile's rows, in its
+    # currency (money_rows); who is paying, in any currency, it is given as a computed fact
+    stock = stock_kpi(pack, roles)
+    term = next((t for t in used_terms(pack, stock, roles) if t.spell), None) if stock else None
+    now = money_rows(df.loc[in_force_counted(df, roles, pack, as_of)], roles, pack,
+                     term.sum if term is not None and isinstance(term.sum, str) else None)
+    out.loc[now.index, now_col] = "yes"
     return out
 
 
@@ -111,6 +117,8 @@ def rows_for(df: pd.DataFrame, contract, column: str,
         return df, ""
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     keep, currency, _ = main_currency(df, roles)
+    if pack.roles[role].kind != "money":   # a currency is money's unit: units, counts and weights
+        keep, currency = pd.Series(True, index=df.index), None   # keep every currency (money_kpi)
     # `full`: the whole data when `df` is a filtered part of it (a row's kind can depend on rows
     # outside the part: a claim line replaced later)
     kinds = row_kinds(full, roles, pack).reindex(df.index) if full is not None \
@@ -136,8 +144,8 @@ def kind_labels(pack: Pack) -> set[str]:
 def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -> tuple[pd.DataFrame, str]:
     """(rows, what was left out): THE rows a count of rows by `by` reads, from the model's code or a
     generic chart (D7-19; GLOSSARY Counted record): the rows a count tile reads (`KPI.rows`
-    default, sale, in the main currency), except the kinds `by` itself names: a Status breakdown
-    keeps its cancelled rows, a Currency breakdown every currency (Kind-deciding column). The
+    default, sale), in every currency (a count has no currency: money_kpi), except the kinds `by`
+    itself names: a Status breakdown keeps its cancelled rows (Kind-deciding column). The
     kinds are judged as if `by` were not there; on `full`, the whole data, when `df` is a part of
     it (None on purpose: `df` is the whole). No pack: every row, no note."""
     pack = defaults_pack(contract)
@@ -145,20 +153,16 @@ def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -
         return df, ""
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     own = next((r for r, c in roles.items() if c == by), None)
-    keep, _, _ = main_currency(df, roles)
-    if own == "currency":
-        keep = pd.Series(True, index=df.index)
     # only a column whose values NAME a kind puts it back (a status, a void code, a non-product
     # code); an id, a test marker or a version order never does (a claim id keeps its chain)
     judged = {r: c for r, c in roles.items() if r != own or r not in kind_labels(pack)}
     whole = full if full is not None and df.index.isin(full.index).all() else df
     kinds = row_kinds(whole, judged, pack).reindex(df.index)
-    kept = keep & kinds.eq("sale")
+    kept = kinds.eq("sale")
     if kept.all():
         return df, ""
-    left = kinds.where(keep, "other_currency")[~kept].value_counts()
-    words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" if k != "other_currency"
-             else f"{n:,} rows in other currencies" for k, n in left.items()]
+    left = kinds[~kept].value_counts()
+    words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" for k, n in left.items()]
     return df[kept], f"Left out, as the tiles count: {', '.join(words)}."
 
 

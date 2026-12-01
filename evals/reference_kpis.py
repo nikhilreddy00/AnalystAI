@@ -155,17 +155,18 @@ def prepare(df: pd.DataFrame, spec: Spec) -> list[dict]:
         status = _word(r[spec.status]) if spec.status else ""
         value = spec.value(r)
         contingent = spec.worker_type is not None and _word(r[spec.worker_type]) in CONTINGENT
-        pop = (status not in spec.out_statuses and not contingent
-               and not any(TEST_MARKER.search(str(r[c])) for c in spec.test_cols
-                           if not _blank(r[c]))
-               and (spec.currency is None or r[spec.currency[0]] == spec.currency[1])
-               and (not spec.money or value > 0))
+        # pop_any: the population in any currency (a count has none); pop: money's, one currency
+        pop_any = (status not in spec.out_statuses and not contingent
+                   and not any(TEST_MARKER.search(str(r[c])) for c in spec.test_cols
+                               if not _blank(r[c]))
+                   and (not spec.money or value > 0))
+        pop = pop_any and (spec.currency is None or r[spec.currency[0]] == spec.currency[1])
         rows.append({
             "id": r[spec.entity], "start": start, "end": end, "snap": snap, "value": value,
             "undated_end": status in spec.ended and end is None,
             # the start column, the (paid) start and the end: each a start or end date
             "dates": [d for d in (_date(r[spec.start]) if spec.start else None, start, end) if d],
-            "pop": pop, "contingent": contingent, "row": r,
+            "pop": pop, "pop_any": pop_any, "contingent": contingent, "row": r,
             "segment": r[spec.segment] if spec.segment else None,
             "category": _word(r[spec.category]) if spec.category else ""})
     return rows
@@ -351,37 +352,42 @@ def cohort(opening: dict, closing: dict) -> dict:
     return {**one(list(opening)), "by_segment": {s: one(ids) for s, ids in segs.items()}}
 
 
-def ledger_at(rows: list[dict], spec: Spec, lo, month_ends) -> tuple:
+def ledger_at(rows: list[dict], spec: Spec, lo, month_ends, keep=lambda r: r["pop"]) -> tuple:
     """(lo, points, ledger): the in-force map at every ledger point. A move or a cohort needs a
     known state: on snapshots, from the first snapshot on."""
     if spec.snapshot:
         lo = max(lo, min(r["snap"] for r in rows if r["snap"] is not None))
     points = history(rows, spec, lo, month_ends)
-    return lo, points, {t: in_force(rows, spec, t) for t in points}
+    return lo, points, {t: in_force(rows, spec, t, keep) for t in points}
 
 
 def ledger_kpis(rows: list[dict], spec: Spec, lo, at, month_ends) -> dict:
     lo, points, ledger = ledger_at(rows, spec, lo, month_ends)
     mv = moves(ledger, points, lo)
+    # counts have no currency (GLOSSARY Counted record): customers, their moves and the cohort's
+    # count rates read the population in any currency; money (and ARPA's two sides) one currency
+    _, _, every = ledger_at(rows, spec, lo, month_ends, keep=lambda r: r["pop_any"])
+    mv_n = moves(every, points, lo)
     # a cohort needs a span: one month of data opens and ends on the same date (no rate there:
     # GLOSSARY Unavailable, never a 0% churn)
     co = cohort(ledger[lo], ledger[at]) if lo < at else None
+    co_n = cohort(every[lo], every[at]) if lo < at else None
     now = ledger[at]
     mrr = level(now)
-    out = {"mrr": mrr, "arr": 12 * mrr, "paying_customers": len(now),
+    out = {"mrr": mrr, "arr": 12 * mrr, "paying_customers": len(every[at]),
            "arpa": mrr / len(now) if now else None,
-           **{k: co[k] if co else None for k in ("opening_customers", "opening_mrr",
-                                                 "retained_customers", "nrr", "grr",
-                                                 "logo_churn_rate")},
+           **{k: co[k] if co else None for k in ("opening_mrr", "nrr", "grr")},
+           **{k: co_n[k] if co_n else None for k in ("opening_customers", "retained_customers",
+                                                     "logo_churn_rate")},
            "nrr_by_segment": {s: v["nrr"] for s, v in co["by_segment"].items()} if co else {},
            "logo_churn_rate_by_segment": {s: v["logo_churn_rate"]
-                                          for s, v in co["by_segment"].items()} if co else {}}
+                                          for s, v in co_n["by_segment"].items()} if co_n else {}}
     for kind, (money, n) in MOVE_NAMES.items():
         out[money] = mv["amount"][kind] if mv else None
-        out[n] = mv["count"][kind] if mv else None
+        out[n] = mv_n["count"][kind] if mv_n else None
         out[f"{money}_by_segment"] = mv["by_segment"][kind] if mv else {}
         out[f"{money}_by_month"] = mv["by_month"][kind] if mv else {}
-        out[f"{n}_by_month"] = mv["count_by_month"][kind] if mv else {}
+        out[f"{n}_by_month"] = mv_n["count_by_month"][kind] if mv_n else {}
         out[f"{money}_mean_by_month"] = {m: v / mv["count_by_month"][kind][m]
                                          for m, v in mv["by_month"][kind].items()
                                          if mv["count_by_month"][kind][m]} if mv else {}

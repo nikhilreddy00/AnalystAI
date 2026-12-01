@@ -1000,7 +1000,7 @@
    }
   },
   "bank-6": {
-   "context": "3c1082c00fda959d",
+   "context": "d029c0cfd5d051fa",
    "roles": {
     "Account ID": {
      "date": false,
@@ -4519,7 +4519,7 @@
    }
   },
   "logi-4": {
-   "context": "ae33c95b572185e1",
+   "context": "7ee21a64a22b28dc",
    "roles": {
     "Accessorials": {
      "date": false,
@@ -4804,7 +4804,7 @@
    }
   },
   "logi-7": {
-   "context": "7348191586c4627b",
+   "context": "f4a95ded070a7f06",
    "roles": {
     "Accessorials": {
      "date": false,
@@ -5000,7 +5000,7 @@
    }
   },
   "logi-9": {
-   "context": "3ac17e1b6082de08",
+   "context": "e51139df7d577bb9",
    "roles": {
     "Accessorials": {
      "date": false,
@@ -5474,7 +5474,7 @@
    }
   },
   "retail-1": {
-   "context": "e810a15b712ab316",
+   "context": "b2e70033234d602a",
    "roles": {
     "Billing Name": {
      "date": false,
@@ -5557,7 +5557,7 @@
    }
   },
   "retail-2": {
-   "context": "6343f109b2eac96a",
+   "context": "9508a03e1029c588",
    "roles": {
     "Billing Name": {
      "date": false,
@@ -6295,7 +6295,7 @@
    }
   },
   "saas-10": {
-   "context": "4d581c88831abdba",
+   "context": "ca96c3f7f7bf3100",
    "roles": {
     "cancel_at": {
      "date": true,
@@ -6637,7 +6637,7 @@
    }
   },
   "saas-6": {
-   "context": "eeaf2729fce95e9b",
+   "context": "3f3618a74e591ebc",
    "roles": {
     "cancel_at": {
      "date": true,
@@ -6756,7 +6756,7 @@
    }
   },
   "saas-7": {
-   "context": "97adcdf9b2795b8d",
+   "context": "731a6abb531d1258",
    "roles": {
     "cancel_at": {
      "date": true,
@@ -8247,13 +8247,13 @@
    "audit": "cb740705338eb3ba",
    "chart": "f78b738feb13ae9c",
    "contract": "9aaae73a5c045b42",
-   "count_answer": "adf7c9062939be86",
-   "dashboard": "41a7c610b357e302",
+   "count_answer": "e4641784e8ad72c6",
+   "dashboard": "6567fa149077d75c",
    "extras": "ef60df9984339cdb",
    "frame": "b9dbeed61752e789",
-   "kpis": "ef7d6d4a861f8d5a",
-   "model_segments": "bc95a2bd616284c1",
-   "standard_code": "6454699428a63a39"
+   "kpis": "4bd2f02d80bb58cf",
+   "model_segments": "b5f92bf55df7862d",
+   "standard_code": "4e9d6d94ab9372cd"
   },
   "claims-1": {
    "answers": "c6daa656e00a1a8a",
@@ -8577,18 +8577,18 @@
    "standard_code": "fbbd38f179f70ce7"
   },
   "retail_lines-1": {
-   "answers": "6d55c91ef76c0fb9",
-   "answers_by_group": "80533d7c4ebee561",
+   "answers": "4a574568beee5823",
+   "answers_by_group": "27d145595df2a46f",
    "audit": "9bd0704ad6051ac4",
-   "chart": "7183dd4a2b2e4f40",
+   "chart": "f7bb19f9cd3f15fb",
    "contract": "71b4490e5c9e5822",
-   "count_answer": "edd2c80c980e1da0",
-   "dashboard": "2fb1e4f7d1acbefb",
+   "count_answer": "2ce77cf63a4d328f",
+   "dashboard": "c248325c1ff7dd39",
    "extras": "25c43c24b00f4f0f",
    "frame": "155ca7e0d68d1e4d",
-   "kpis": "649ee3dbb39af880",
-   "model_segments": "b3d761bd144de531",
-   "standard_code": "ffe1838906928144"
+   "kpis": "a0de84c3b9fb7273",
+   "model_segments": "9e3a333fd96854c0",
+   "standard_code": "80bb2b7601c4777f"
   },
   "saas_accounts-1": {
    "answers": "b0b31de20c9d9b5a",
@@ -8666,12 +8666,12 @@
    "audit": "50cff910045230b8",
    "chart": "32dda0321a6c25cf",
    "contract": "5b6865ad105077e6",
-   "count_answer": "2787a34145adbfba",
+   "count_answer": "aab9d72d6e330efc",
    "dashboard": "4f53cda18c2baa0c",
    "extras": "a6967fce2c9bf888",
    "frame": "1c37e7b146a98121",
    "kpis": "d3792037b62e86d7",
-   "model_segments": "a85ccc0d5b41ea63",
+   "model_segments": "c6a8450cc9c1b1de",
    "standard_code": "033527e0b0285610"
   },
   "sales-1": {
@@ -8950,46 +8950,46 @@
    "standard_code": "82a900b8187a87cb"
   },
   "tms_shipments-1": {
-   "answers": "27ceea1c9ed5c1f3",
-   "answers_by_group": "873d90b69057b6d7",
+   "answers": "5bbb6422153c02c1",
+   "answers_by_group": "78989bf0b258cc40",
    "audit": "37ff3e8b1022bfa3",
-   "chart": "46bb37ae46be631c",
+   "chart": "84a2a6ff3810c211",
    "contract": "28eafaaa170e6e59",
-   "count_answer": "a53d292117e93f5a",
-   "dashboard": "fbbbb325f67e88ad",
+   "count_answer": "4a9c6da40f2fa080",
+   "dashboard": "613bceb575aebb75",
    "extras": "30dcac62cc7b48c8",
    "frame": "a7279399cd71eedc",
-   "kpis": "db4c7d3f21cb41a0",
-   "model_segments": "4ab29de511515156",
-   "standard_code": "35910d8b97efbd5d"
+   "kpis": "562920aa050f343c",
+   "model_segments": "ff3f4d8d47ecf39b",
+   "standard_code": "41822ef5f5061a8b"
   },
   "tms_shipments-2": {
-   "answers": "a484ecc6b62fbffa",
-   "answers_by_group": "35603eaaa99f22e0",
+   "answers": "b9f40384f407f21b",
+   "answers_by_group": "5fdab6144d5b2a92",
    "audit": "37ed0ea7ce61720e",
-   "chart": "fd46f28509c066b7",
+   "chart": "1198da76d73e927b",
    "contract": "ca0c95feea05a2df",
-   "count_answer": "6637a2cabe1e2749",
-   "dashboard": "f2d7cbf98024d9e7",
+   "count_answer": "e521a85c08116e47",
+   "dashboard": "1fa3c604f4fba4b9",
    "extras": "c413fff1fdb289a6",
    "frame": "0887be4a2d8252cf",
-   "kpis": "6722eebd9350b949",
-   "model_segments": "1fc0ca7d4183da32",
-   "standard_code": "cd9390c37b18d46f"
+   "kpis": "b682bead42bba20f",
+   "model_segments": "aad41682265a6459",
+   "standard_code": "51cc0dc5a31ab561"
   },
   "tms_shipments-3": {
-   "answers": "6e8118553b730c98",
-   "answers_by_group": "b33f75c360e61cc9",
+   "answers": "ca95cdde803ad8a2",
+   "answers_by_group": "93be5aa50951c308",
    "audit": "9807b1f2445ca286",
-   "chart": "de782e5496679a82",
+   "chart": "158626f1ed0a523f",
    "contract": "b9feee64ebc051c8",
-   "count_answer": "b5fbfd18e29eb440",
-   "dashboard": "f9c77b0cd60cc5c2",
+   "count_answer": "e52f241ddc17328d",
+   "dashboard": "c77698e10a273c5a",
    "extras": "3c64a73af9efd05f",
    "frame": "0f1c0f526dd8b06b",
-   "kpis": "574f6a3e053b5f5c",
-   "model_segments": "347d5bbc30ac932b",
-   "standard_code": "d2309a71204527c7"
+   "kpis": "4901dbdc7a79c268",
+   "model_segments": "35471c4b1e903c3e",
+   "standard_code": "fd59e46aa8bb4aa2"
   },
   "work_orders-1": {
    "answers": "4f53cda18c2baa0c",
@@ -9703,6 +9703,318 @@
      "dtype": "int64",
      "id": false,
      "metric": true
+    }
+   }
+  },
+  "e2e-100": {
+   "roles": {
+    "Case Reserve": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Cat Event": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Claim Number": {
+     "date": false,
+     "dtype": "str",
+     "id": true,
+     "metric": false
+    },
+    "Claim Status": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Claimant Number": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": false
+    },
+    "Coverage": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Incurred": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Line of Business": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Loss Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    },
+    "Paid to Date": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Policy Number": {
+     "date": false,
+     "dtype": "str",
+     "id": true,
+     "metric": false
+    },
+    "Report Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    },
+    "Salvage Subrogation": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Valuation Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    }
+   }
+  },
+  "e2e-101": {
+   "roles": {
+    "converted": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": true
+    },
+    "department": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "group": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "session_minutes": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "visitor_id": {
+     "date": false,
+     "dtype": "int64",
+     "id": true,
+     "metric": false
+    }
+   }
+  },
+  "e2e-102": {
+   "roles": {
+    "Case Reserve": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Cat Event": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Claim Number": {
+     "date": false,
+     "dtype": "str",
+     "id": true,
+     "metric": false
+    },
+    "Claim Status": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Claimant Number": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": false
+    },
+    "Coverage": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Incurred": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Line of Business": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "Loss Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    },
+    "Paid to Date": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Policy Number": {
+     "date": false,
+     "dtype": "str",
+     "id": true,
+     "metric": false
+    },
+    "Report Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    },
+    "Salvage Subrogation": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "Valuation Date": {
+     "date": true,
+     "dtype": "datetime64[us]",
+     "id": false,
+     "metric": false
+    }
+   }
+  },
+  "e2e-103": {
+   "roles": {
+    "converted": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": true
+    },
+    "department": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "group": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "session_minutes": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "visitor_id": {
+     "date": false,
+     "dtype": "int64",
+     "id": true,
+     "metric": false
+    }
+   }
+  },
+  "e2e-104": {
+   "roles": {
+    "converted": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": true
+    },
+    "department": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "group": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "session_minutes": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "visitor_id": {
+     "date": false,
+     "dtype": "int64",
+     "id": true,
+     "metric": false
+    }
+   }
+  },
+  "e2e-108": {
+   "roles": {
+    "converted": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": true
+    },
+    "department": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "group": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "session_minutes": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "visitor_id": {
+     "date": false,
+     "dtype": "int64",
+     "id": true,
+     "metric": false
     }
    }
   },
@@ -16107,6 +16419,40 @@
      "metric": false
     }
    }
+  },
+  "e2e-99": {
+   "roles": {
+    "converted": {
+     "date": false,
+     "dtype": "int64",
+     "id": false,
+     "metric": true
+    },
+    "department": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "group": {
+     "date": false,
+     "dtype": "str",
+     "id": false,
+     "metric": false
+    },
+    "session_minutes": {
+     "date": false,
+     "dtype": "float64",
+     "id": false,
+     "metric": true
+    },
+    "visitor_id": {
+     "date": false,
+     "dtype": "int64",
+     "id": true,
+     "metric": false
+    }
+   }
   }
  },
  "insight": {
@@ -18686,7 +19032,7 @@
    }
   },
   "ins-42-ledger-overview": {
-   "context": "b5bcc256654c446e",
+   "context": "b76a8a08de9b4958",
    "roles": {
     "Account ID": {
      "date": false,
@@ -19321,7 +19667,7 @@
    }
   },
   "ins-49-saas-subscriptions-overview": {
-   "context": "13b005f697eadd6f",
+   "context": "f055e4964a64a39f",
    "roles": {
     "cancel_at": {
      "date": true,
@@ -19682,7 +20028,7 @@
    }
   },
   "ins-54-logi-shipments-overview": {
-   "context": "a30d7947b7debc16",
+   "context": "369b21efe8d6db09",
    "roles": {
     "Accessorials": {
      "date": false,

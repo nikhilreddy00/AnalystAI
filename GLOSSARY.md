@@ -73,10 +73,12 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   outside it are a part too.
 - **Term rows** — the rows a term reads at a date: in force then, of the KPI's row kinds, meeting
   its condition (paying, not a contractor).
-- **Counted record** — a row a count tile counts: of kind sale, in the main currency (`KPI.rows`'
-  default). A count by group, from the model's code or a generic chart, reads these
-  (`count_rows`); a cancelled, test or superseded row, a return line and another
-  currency's row are not counted records. Rows ≠ records where a record has lines (a claim).
+- **Counted record** — a row a count tile counts: of kind sale (`KPI.rows`' default), in any
+  currency. A count by group, from the model's code or a generic chart, reads these
+  (`count_rows`); a cancelled, test or superseded row and a return line are not counted records.
+  A currency is money's unit: it cuts a figure that is or reads money (`money_kpi`: a sum of
+  money, MRR, a ratio with a money side such as AOV, both sides on the same rows), never a
+  count (5.8c Part 6a, user decision). Rows ≠ records where a record has lines (a claim).
 - **Kind-deciding column** — a column whose values name a row's kind: the status, the currency, a
   non-product code, a version's void code (`kind_labels`). A breakdown by one keeps the kinds it
   names (a Status breakdown shows its cancelled rows); an id, a test marker or a version order is

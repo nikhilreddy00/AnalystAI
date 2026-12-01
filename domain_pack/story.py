@@ -16,7 +16,7 @@ from .detect import main_currency, row_kinds
 from .spell import (WINDOW_MONTHS, Window, _ended_undated, has_spell, not_counted_yet,
                     today_only, window, window_words)
 from .ledger import BRIDGE, MOVES, SIGN
-from .kpi import (_person_col, computable, kpi_roles, ledger_kpi, measure, stock_kpi, stock_rows,
+from .kpi import (_person_col, computable, kpi_roles, ledger_kpi, measure, money_rows, stock_kpi, stock_rows,
                   used_terms)
 
 
@@ -252,7 +252,8 @@ def _ledger_story(pack: Pack, df: pd.DataFrame, roles: dict[str, str], w: Window
                 line = (f"The largest month of {k.phrase}: {top.strftime('%b %Y')} with "
                         f"{say(k, e[top])} (a usual month: {say(k, usual)})")
                 ent, prev = roles[pack.spell.entity], (top - 1).end_time.normalize()
-                rows = stock_rows(df, roles, pack, prev)   # the tile's people (no test account)
+                money = k.num[0][0].sum   # churned MRR: its currency only (money_rows)
+                rows = money_rows(stock_rows(df, roles, pack, prev), roles, pack, money)
                 gone = rows[~rows[ent].isin(stock_rows(df, roles, pack, top.end_time.normalize())[ent])]
                 if len(gone) and (m := _column(gone, roles, k.num[0][0].sum)).notna().any():
                     big = m.groupby(gone[ent]).sum()
@@ -529,8 +530,10 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     if rules := row_rules(pack, roles, present):
         lines.append(f"Row kinds: {rules}.")
     if currency and "currency" in roles:
-        lines.append(f"Every figure uses {currency} rows only: rows in another currency are left "
-                     "out (never added across currencies).")
+        lines.append(f"Every money figure uses {currency} rows only: rows in another currency "
+                     "('other_currency') are left out of it (never added across currencies). A "
+                     "count of records (subscriptions, accounts, orders) has no currency: it "
+                     "keeps the 'other_currency' rows.")
     if grain == "line" and pack.order_key:
         lines.append(pack.say("grain_line", key=pack.order_key))
     for c in dict.fromkeys(concepts):

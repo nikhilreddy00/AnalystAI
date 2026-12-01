@@ -913,7 +913,8 @@ def test_a_cohort_rate_by_group_is_a_fact_up_to_15_groups(n):
     want = reference("saas_subscriptions", df)["logo_churn_rate_by_segment"]
     assert len(want) == n and line is not None
     said = dict(x.rsplit(" ", 1) for x in line.split("): ", 1)[1].rstrip(".").split(", "))
-    assert {k: float(v.rstrip("%")) / 100 for k, v in said.items()} == pytest.approx(want, abs=0.0005)
+    # said to 0.1%: half that, inclusive (31.25% is said "31.2%")
+    assert {k: float(v.rstrip("%")) / 100 for k, v in said.items()} == pytest.approx(want, abs=0.0005 + 1e-12)
 
 
 def test_a_total_and_an_unavailable_kpi_the_question_names_are_both_said():

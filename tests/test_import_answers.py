@@ -60,9 +60,39 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
         assert (ds.get("import") or {}).get(case), ds
 
 
-@pytest.mark.xfail(strict=True, reason="P58-46 Open: a subscription with two prices is two rows "
-                   "of Stripe's export; the built-in count counts rows (8), not subscriptions (7)")
+def _contract(export: str):
+    from connectors.csv_connector import CSVConnector, _read_bytes
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df, _ = _read_bytes((STRIPE / export).read_bytes(), ".csv")
+    return df, CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+
+
+def test_a_count_keeps_every_currency_and_money_the_main_one():
+    """5.8c Part 6a (user decision): a currency is money's unit; an invoice has none. Stripe's
+    invoice export is in 5 currencies: a count by Status reads all 10, a money column USD only."""
+    from domain_pack import count_rows, rows_for
+    df, contract = _contract("export_invoices.csv")
+    rows, note = count_rows(df, contract, "Status", None)
+    assert len(rows) == len(df) == 10 and "currenc" not in note, note
+    money, said = rows_for(df, contract, contract.roles["amount"])
+    assert set(money["Currency"].str.upper()) == {"USD"} and "USD" in said, said
+
+
+@pytest.mark.xfail(strict=True, reason="P58-46 Open: the record dedupe is the next commit")
+def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines():
+    """P58-46's seam (count_rows, D7-19): Status is one value per subscription, so a count by it
+    reads one row per subscription; Product differs within one, so a count by it reads lines."""
+    from domain_pack import count_rows
+    df, contract = _contract("export_subscriptions.csv")
+    by_status, note = count_rows(df, contract, "Status", None)
+    assert by_status["Status"].value_counts()["active"] == 7 and "subscription" in note, note
+    by_product, _ = count_rows(df, contract, "Product", None)
+    assert len(by_product) == len(df) == 10
+
+
+@pytest.mark.xfail(strict=True, reason="P58-46 Open: the record dedupe is the next commit")
 def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
+    """P58-46 (paid e2e-105): a subscription with two prices is two rows of Stripe's export."""
     answer = _session("export_subscriptions.csv", {
         "raw_query": "How many subscriptions have the status active?", "question_intent": "top_n",
         "analysis_types": ["eda", "segmentation"], "target_metrics": ["Status"],

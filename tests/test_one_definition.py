@@ -462,8 +462,10 @@ def test_the_in_force_marker_counts_the_stock_tiles_own_rows(name):
     from domain_pack.pack import _column
     for k in (k for u in ("count", "money") if (k := dp.stock_kpi(pack, roles, u)) and k.den is None):
         term = dp.used_terms(pack, k, roles)[0]
+        # the count tile: the marker's people in any currency; the money tile: their sum in the
+        # main currency (a currency is money's unit, 5.8c Part 6a)
         want = rows[roles[pack.spell.entity]].nunique() if term.sum is None \
-            else _column(rows, roles, term.sum).sum()
+            else _column(dp.money_rows(rows, roles, pack, term.sum), roles, term.sum).sum()
         assert dp.compute_kpi(df, roles, pack, k.name) == pytest.approx(want), k.name
 
 
