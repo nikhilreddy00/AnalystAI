@@ -105,12 +105,15 @@ def _file_table(store):
         frame.to_parquet(buf, index=False)
         try:
             digest, df, write_file = await readable_file(buf.getvalue(), ".parquet", uid)
-        except IngestionError:
+        except IngestionError as exc:   # our reader refused our own file: logged, never silent
+            log.warning("import table refused by the reader: dataset %s: %s", dataset_id,
+                        type(exc).__name__)   # (silent-failure m1; never the frame)
             raise imp.ImportFailure("unexpected") from None
         placed = await store.add_import_version(uid, dataset_id, content_hash=digest,
                                                 columns=[str(c) for c in df.columns],
                                                 rows=len(df), write_file=write_file)
         if placed is None:   # the dataset was deleted meanwhile
+            log.warning("import table not filed: dataset %s is gone", dataset_id)
             raise imp.ImportFailure("unexpected")
         return placed[1]
     return file_table

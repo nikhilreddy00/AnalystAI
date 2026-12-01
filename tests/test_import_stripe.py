@@ -330,6 +330,22 @@ async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
     assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
 
 
+async def test_a_refused_filing_is_logged_never_silent(monkeypatch, caplog):
+    """Silent-failure m1: our reader refusing our own parquet became 'Something went wrong
+    reading Stripe' with no log line anywhere."""
+    import pandas as pd
+
+    from agents.errors import IngestionError
+    from api.routes import imports as route
+
+    async def refuse(*a, **k):
+        raise IngestionError("too wide", "x")
+    monkeypatch.setattr(route, "readable_file", refuse)
+    with pytest.raises(ImportFailure, match="unexpected"):
+        await route._file_table(None)("u1", "ds1", pd.DataFrame({"a": [1]}))
+    assert "refused by the reader: dataset ds1" in caplog.text
+
+
 async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_end(monkeypatch):
     """Silent-failure m5: `has_more: true` on an empty page ended the list as whole and uncut."""
     def empty(request):
