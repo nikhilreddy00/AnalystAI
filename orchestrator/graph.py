@@ -19,18 +19,17 @@ Conditional branches:
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import hashlib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, TypedDict
 
-import pandas as pd
 from langgraph.graph import END, StateGraph
 from langgraph.types import interrupt
 
 from agents.analysis_agent import run_analysis_agent
+from memory.session_data import read_frame
 from agents.cleaning_agent import build_evidence as build_cleaning_evidence
 from agents.cleaning_agent import build_story_evidence
 from agents.cleaning_agent import run_cleaning_agent
@@ -230,7 +229,7 @@ async def ingestion_node(state: AgentState) -> dict:
             if payload is not None:
                 if session.data_contract:   # this run's LLM guard needs the PII values again
                     await asyncio.to_thread(lambda: remember_pii(
-                        pd.read_parquet(io.BytesIO(payload)), session.data_contract))
+                        read_frame(payload), session.data_contract))
                     # Patient data: the cache holds no names, so the guard reads the source too.
                     await seed_phi_guard(session, get_client())
                 session.__dict__["_df_parquet"] = payload
@@ -261,7 +260,7 @@ async def ingestion_node(state: AgentState) -> dict:
                 # FEAT-01: Auto-suggest questions after data connect
                 try:
                     raw = session.__dict__.get("_df_parquet")   # 5.7: questions this data answers
-                    frame = await asyncio.to_thread(pd.read_parquet, io.BytesIO(raw)) if raw else None
+                    frame = await asyncio.to_thread(read_frame, raw) if raw else None
                     questions = await generate_proactive_questions(contract, get_client(), frame)
                     if questions:
                         _emit(state, {
@@ -403,9 +402,7 @@ async def analysis_node(state: AgentState) -> dict:
         df_bytes: bytes | None = _frame()
         if df_bytes:
             try:
-                import io
-                import pandas as pd
-                df = pd.read_parquet(io.BytesIO(df_bytes))
+                df = read_frame(df_bytes)
                 roles = classify_columns(df)
                 query = session.task_plan.raw_query if session.task_plan else ""
                 findings.kpis = generate_smart_kpis(
@@ -668,9 +665,8 @@ async def targeted_analysis_node(state: AgentState) -> dict:
             response = handle_export_request(session, lambda ev: _emit(state, ev))
         elif intent == QuestionIntent.CHART_REQUEST:
             df_bytes = _frame()
-            import io
             import pandas as pd
-            df = pd.read_parquet(io.BytesIO(df_bytes)) if df_bytes else pd.DataFrame()
+            df = read_frame(df_bytes) if df_bytes else pd.DataFrame()
             response = handle_chart_request(session, df)
         else:
             response = run_targeted_analysis(session)

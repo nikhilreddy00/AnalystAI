@@ -112,12 +112,13 @@ wall-clock lines; its lessons are checks: `live()` holds the Mac awake beside a 
 `suite.py` names each unset test database URL (P58-21, recurrence). Two CI reds on the PR, both fixed:
 the note's wall-clock and retro-line shapes (`tests/test_plan_steps.py`: run it locally after a note edit),
 and a commit subject saying "retro" without a ledger row (reworded, force-pushed with the user's approval).
-**For Part 6c:** the `parquet long strings` child aborted again on Linux after printing "refused" (1 of 3
-CI runs since `e6313b8`; 0 of 160 local Linux runs in colima, arm64 and amd64 under load, pure pyarrow and
-the real child). Part 3's BufferReader fix didn't hold. The child now runs with `-X faulthandler`: read
-its stacks on the next abort before any fix. It aborted again on PR #35's CI (46479874022, 2 of 4 runs), but
-the `stderr[-2000:]` slice kept only faulthandler's module list, not the stacks: the test now prints the
-child's whole stderr on a failure (PR #35), so the next abort's stacks are in "Captured stdout call". Colima is installed here (`colima start`; mount under $HOME).
+**For Part 6c:** ~~the `parquet long strings` exit abort~~ done 2026-11-30, pulled forward (branch
+`5.8c-parquet-exit`, ledger P58-59). Cause, from a core dump's stack: an Arrow pool thread released the
+read's Python memory as the interpreter exited, and Python 3.11 ends such a thread with `pthread_exit`,
+which aborts through C++ (CPython gh-87135). Fix: every read of parquet bytes stays on the caller's
+thread (`memory/session_data.parquet_file` / `read_frame`), one place by an allow-list test, and a Linux
+thread-count test red on the old read. Colima, 6 parallel children: main 55 / 1200 aborts, the fix
+0 / 1200; CI evidence in the PR. Colima is installed here (`colima start`; mount under $HOME).
 - `docs/baselines/phase5_8c.md`: the mutation gate line (mutants, survivors, named), the full-suite line, CI,
   wall clock, a Retro line for the gate lessons above (sleep and caffeinate, the oracle in narrow runs) as
   a ledger row (new or recurrence: check `uv run python scripts/ledger.py --min-recurrences 1`).

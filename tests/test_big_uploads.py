@@ -272,6 +272,50 @@ def test_a_file_just_under_the_cell_bound_reads():
     assert len(df) == 1000
 
 
+# ── parquet reads stay on the caller's thread ──────────────────────────────────────────────────
+
+def test_a_parquet_read_starts_no_arrow_thread():
+    """CI 5.8c aborted the long-strings child after it printed "refused": an Arrow pool thread
+    left holding the read's Python bytes takes the GIL as the interpreter exits, and Python 3.11
+    ends it with pthread_exit, which aborts through C++ (CPython gh-87135). Racy at exit, so the
+    check is its cause: no Arrow thread exists after the reads (the old read left 3 on Linux,
+    4 on macOS)."""
+    before, after, rows = _in_a_child("""
+import io, os, subprocess
+import pyarrow as pa, pyarrow.parquet as pq
+from connectors.csv_connector import _read_bytes
+from memory.session_data import read_frame
+def threads():   # Linux: /proc; macOS: ps -M lists one line a thread
+    if os.path.isdir("/proc/self/task"):
+        return len(os.listdir("/proc/self/task"))
+    ps = subprocess.run(["ps", "-M", "-p", str(os.getpid())], capture_output=True, text=True)
+    return len(ps.stdout.splitlines()) - 1
+buf = io.BytesIO()   # text (its dictionary measured), numbers, a list column (read per column)
+pq.write_table(pa.table({"t": ["x", "y"] * 500, "n": list(range(1000)),
+                         "l": [[1, 2]] * 1000}), buf)
+content = buf.getvalue()
+before = threads()
+df, _ = _read_bytes(content, ".parquet")
+frame = read_frame(content)
+print(before, threads(), len(df) + len(frame))
+""")
+    assert after == before and rows == "2000"
+
+
+_PARQUET_READS = re.compile(r"\b(read_parquet|ParquetFile|read_table)\(")
+
+
+def test_parquet_bytes_are_read_through_one_place():
+    """One rule by meaning: memory/session_data.py's reads are the only ones (an allow list);
+    the dashboard reads a file path, memory Arrow owns."""
+    allowed = {"memory/session_data.py", "api/routes/dashboard.py"}
+    dirs = ["agents", "api", "connectors", "orchestrator", "memory", "llm", "worker", "sandbox",
+            "evals", "deterministic"]
+    files = [p for d in dirs for p in (ROOT / d).rglob("*.py")] + list(ROOT.glob("*.py"))
+    found = {str(p.relative_to(ROOT)) for p in files if _PARQUET_READS.search(p.read_text())}
+    assert found <= allowed, found - allowed
+
+
 # ── the route: a body past the cap is refused before it is stored ─────────────────────────────
 
 @pytest.fixture

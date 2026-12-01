@@ -14,7 +14,6 @@ Every chart carries a ChartRationale (rule, columns, aggregation, rows, evidence
 """
 from __future__ import annotations
 
-import io
 import logging
 import math
 import re
@@ -26,6 +25,7 @@ import pandas as pd
 from scipy import stats as scipy_stats
 
 from agents.analysis_agent import segment_id
+from memory.session_data import read_frame
 from connectors.base import parse_text_dates
 from agents.utils import (
     ranked,
@@ -2872,7 +2872,7 @@ async def run_visualization_agent(session: AnalysisSession) -> list[ChartConfig]
 
     df_parquet: bytes | None = session.__dict__.get("_df_parquet")
     try:
-        df = pd.read_parquet(io.BytesIO(df_parquet)) if df_parquet else pd.DataFrame()
+        df = read_frame(df_parquet) if df_parquet else pd.DataFrame()
     except Exception:
         df = pd.DataFrame()
     if df.empty:

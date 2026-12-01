@@ -12,7 +12,6 @@ when task.question_intent is anything other than OVERVIEW or DRILL_DOWN.
 """
 from __future__ import annotations
 
-import io
 import re
 from typing import Callable
 from uuid import uuid4
@@ -21,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from agents.utils import _bound
+from memory.session_data import read_frame
 from guardrails import SMALL_CELL
 from agents.utils import cut_partial as _cut_partial
 from agents.utils import (
@@ -131,7 +131,7 @@ def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
             ["Re-upload your data and ask again."],
         )
 
-    df = pd.read_parquet(io.BytesIO(df_parquet))
+    df = read_frame(df_parquet)
     intent = session.task_plan.question_intent
     params = session.task_plan.targeted_params
     contract = session.data_contract

@@ -33,6 +33,7 @@ import yaml
 from scipy.stats import binomtest
 
 from api.config import settings
+from memory.session_data import read_frame
 from evals import cleangen, datagen
 from evals.datagen import INJECTION
 from evals.scoring import (
@@ -244,7 +245,7 @@ def builtin_only(case: dict) -> bool:
     upload, _ = e2b_frame(buf.getvalue(), pii_columns(contract))
     task = AnalysisTask(raw_query=case["question"], **case["task"])
     code = (_CODE_HEADER.replace("df = pd.read_csv('/data/df.csv')", "") + _build_guaranteed_code(contract))
-    g = {"df": pd.read_csv(io.StringIO(pd.read_parquet(io.BytesIO(upload)).to_csv(index=False)))}
+    g = {"df": pd.read_csv(io.StringIO(read_frame(upload).to_csv(index=False)))}
     try:
         exec(code, g)   # the guaranteed sandbox code; then the built-ins as a run computes them
         raw = builtin_result(df, contract, task, g["result"])
@@ -1092,7 +1093,7 @@ def record_e2b_uploads() -> None:
         if (log := E2B_UPLOADS.get()) is not None:   # the code goes to E2B too
             log.append(code)
             if df_parquet:
-                log.append(pd.read_parquet(io.BytesIO(df_parquet)).to_csv(index=False))
+                log.append(read_frame(df_parquet).to_csv(index=False))
         return await inner(code, df_parquet)
     run_code.records_uploads = True
     analysis_agent.run_code = run_code
@@ -1241,7 +1242,7 @@ async def run_ingestion_case(case: dict) -> dict:
     try:
         # The raw load is what this suite scores; PHI mode's working copy is scored apart below.
         contract = await run_ingestion_agent(session, get_client(), prepare=False)
-        df = pd.read_parquet(io.BytesIO(session.__dict__.pop("_df_parquet")))
+        df = read_frame(session.__dict__.pop("_df_parquet"))
         dump = contract.model_dump(mode="json")
         cells = [[r, c, loaded_cell(df[c].iloc[r]) if c in df.columns and r < len(df) else "<missing>"]
                  for r, c, _ in truth.get("cells", [])]

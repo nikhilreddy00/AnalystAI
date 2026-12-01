@@ -254,7 +254,8 @@
     "old": "metric = params.metric_column or (params.target_columns[:1] or [None])[0] if params else None",
     "reason": "[:1] or [:2] then [0] take the same first column"
    }
-  ]
+  ],
+  "hash": "60a0730f9b8a3999"
  },
  "agents/visualization_agent.py::_overview_asks": {
   "equivalents": [
@@ -544,7 +545,7 @@
  },
  "connectors/csv_connector.py::_read_parquet": {
   "equivalents": [],
-  "hash": "67a920de73b51670"
+  "hash": "a9cb483282b042af"
  },
  "connectors/csv_connector.py::_read_text_table": {
   "equivalents": [
@@ -572,7 +573,7 @@
     "reason": "in every file a writer makes, values (num_values: nulls and an empty list counted) is at least rows × columns, so the product never sets the max; it bounds only a hand-made footer declaring more rows than values, which no test writes (5.8c, measured with nulls and empty lists)"
    }
   ],
-  "hash": "b1263c075ecf5c2e"
+  "hash": "2d18ce5d7fc42cb7"
  },
  "connectors/imports.py::ImportFailure.__init__": {
   "equivalents": [],

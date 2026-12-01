@@ -15,10 +15,10 @@ import io
 import os
 from dataclasses import dataclass, field
 
-import pandas as pd
 from e2b_code_interpreter import AsyncSandbox
 
 from api.config import settings
+from memory.session_data import read_frame
 
 
 @dataclass
@@ -38,7 +38,7 @@ def _ensure_api_key() -> None:
 
 def _parquet_to_csv_bytes(df_parquet: bytes) -> bytes:
     """Convert parquet bytes → CSV bytes locally (pyarrow is available here)."""
-    df = pd.read_parquet(io.BytesIO(df_parquet))
+    df = read_frame(df_parquet)
     buf = io.StringIO()
     df.to_csv(buf, index=False)
     return buf.getvalue().encode("utf-8")
