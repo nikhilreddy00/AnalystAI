@@ -97,8 +97,9 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     # from `error`, which a new key clears (6a review M1: one field held two meanings). A refresh
     # still running says nothing yet: its tables are the last good copies, as they were.
     running = rec.state == "refreshing" and not rec.interrupted(now)
-    stale = bool(s.get("as_of") and rec.started_at and not running
-                 and dt.datetime.fromisoformat(s["as_of"]) < _utc(rec.started_at))
+    stale = bool(s.get("as_of") and rec.started_at and (
+        bool(s.get("error")) if running   # mid-refresh: a table still holding its last failure
+        else dt.datetime.fromisoformat(s["as_of"]) < _utc(rec.started_at)))
     error = s.get("error") or ({"code": "interrupted"} if rec.interrupted(now) else None)
     empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []

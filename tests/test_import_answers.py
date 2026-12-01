@@ -111,6 +111,10 @@ def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():
     assert table_state(mended, "subscriptions", later)["stale"]
     running = rec("refreshing", {"subscriptions": {"as_of": before, "rows": 1, "error": None}})
     assert not table_state(running, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
+    # code review #7: a refresh running over a table whose last one failed: still stale
+    failed = rec("refreshing", {"subscriptions": {"as_of": before, "rows": 1,
+                                                  "error": {"code": "vendor_down", "what": "HTTP 500"}}})
+    assert table_state(failed, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
 
 
 async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
