@@ -27,6 +27,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# every job's token reads only (zizmor excessive-permissions; a job that needs more says so)
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -85,10 +89,11 @@ jobs:
       # nightly: the property tests' 500-example profile (tests/conftest.py); else 25, derandomized
       HYPOTHESIS_PROFILE: ${{ github.event_name == 'schedule' && 'deep' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
+          persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0   # tests/test_retro_ledger.py reads the retro commits (37 MB)
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e   # v6
         with:
           python-version: "3.11"
       # SQL Server's driver (pyodbc needs Microsoft's ODBC Driver 18; the runner image may carry it)
@@ -115,8 +120,9 @@ jobs:
     permissions:
       contents: read   # the token handed to a third-party action can only read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
+          persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0
       # third-party actions pinned to a commit (a moved tag can't swap the code that sees the token)
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7   # v2
@@ -134,10 +140,11 @@ jobs:
   zero-suites:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
+          persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0   # the mutation gate diffs against the merge-base with main
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e   # v6
         with:
           python-version: "3.11"
       - run: uv sync --frozen --extra dev
@@ -155,8 +162,10 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
         with:
           node-version: "22"
           cache: npm
@@ -168,7 +177,7 @@ jobs:
       # Phase 5.6a: dropped stream + reopened tab replay every event once (mock backend, $0)
       - run: npx playwright install --with-deps chromium
       # the mock API and the dashboard fixtures (git-ignored, $0, built by e2e/global-setup.ts)
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e   # v6
         with:
           python-version: "3.11"
       - run: npx playwright test
@@ -192,8 +201,10 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e   # v6
         with:
           python-version: "3.11"
       - run: uv sync --frozen
@@ -201,7 +212,7 @@ jobs:
           SUITE: ${{ inputs.eval_suite }}
           K: ${{ inputs.k }}
         run: uv run python -m evals.run "$SUITE" --k "$K"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: eval-report-${{ inputs.eval_suite }}
           path: evals/reports/
