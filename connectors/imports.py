@@ -112,6 +112,8 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     if cut:
         notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
                      "earlier rows are not in this data.")
+    if s.get("note"):   # what the table couldn't say in its rows (Table.note)
+        notes.append(s["note"])
     return {"stale": stale, "cut": cut, "empty": empty, "notes": notes}
 
 
@@ -223,6 +225,8 @@ class Table:
     columns: list[Column]
     fetch: Callable[..., Awaitable[tuple[list[dict], str | None]]]   # (records, cut_from)
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
+    # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state
+    note: Callable[[list[dict]], str | None] | None = None
 
     def frame(self, records: list[dict]) -> pd.DataFrame:
         """The table as its export reads: typed by the catalog, through QueryResult.frame."""
@@ -321,7 +325,8 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                         filed = await file_table(rec.user_id, rec.tables[table.name], frame) \
                             if len(frame) else "empty"
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
-                                              "cut_from": cut_from, "filed": filed, "error": None}
+                                              "cut_from": cut_from, "filed": filed, "error": None,
+                                              "note": table.note(records) if table.note else None}
                     except ImportFailure as f:
                         fail([table.name], f)
                         if f.code in ACCOUNT_WIDE:
@@ -383,9 +388,10 @@ _ZERO_DECIMAL = frozenset("BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV X
 _THREE_DECIMAL = frozenset("BHD JOD KWD OMR TND".split())
 
 
-def stripe_money(amount: int | None, currency: str | None) -> decimal.Decimal | None:
+def stripe_money(amount: int | str | None, currency: str | None) -> decimal.Decimal | None:
     """Minor units as the major amount Stripe's exports show (500 JPY is 500; 1999 USD is
-    19.99; 1000 KWD thousandths is 1.000)."""
+    19.99; 1000 KWD thousandths is 1.000); a `unit_amount_decimal` string read exactly
+    ("1234.5" USD is 12.345)."""
     if amount is None:
         return None
     code = (currency or "").upper()
@@ -469,8 +475,44 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
                                           cap=ROW_CAP - len(rows))
         rows += [{"sub": s, "item": it, "names": names} for it in items]
         if len(rows) >= ROW_CAP:   # the cap is on rows, never on subscriptions (review)
-            return rows[:ROW_CAP], _cut_date([s], True)
-    return rows, _cut_date(subs, cut)
+            rows, cut_from = rows[:ROW_CAP], _cut_date([s], True)
+            break
+    else:
+        cut_from = _cut_date(subs, cut)
+    # a price billed in another currency than its own: that currency's amount, from the price's
+    # currency_options (not returned by default; too deep to expand from the list: research)
+    options: dict[str, dict] = {}
+    for r in rows:
+        price = _ITEM(r, "price")
+        if r["sub"].get("currency") not in (None, price.get("currency")):
+            if price["id"] not in options:
+                got = await get_json(client, f"{STRIPE_API}/prices/{price['id']}", what="Prices",
+                                     headers=headers, params={"expand[]": "currency_options"})
+                options[price["id"]] = got.get("currency_options") or {}
+            r["options"] = options[price["id"]]
+    return rows, cut_from
+
+
+def item_money(r: dict) -> tuple[str | None, decimal.Decimal | None]:
+    """THE money of one subscription item: (the currency it bills in, its price per interval).
+    The subscription's own currency (a multi-currency price bills in it: 6a review M2); the
+    amount from that currency's option, else the price's own when it is in that currency. Allow
+    list: a per-unit price only; tiered or with no amount in that currency: None, said by the
+    table's note, never read as 0."""
+    price = _ITEM(r, "price")
+    cur = r["sub"].get("currency") or price.get("currency")
+    src = price if price.get("currency") == cur else (r.get("options") or {}).get(cur) or {}
+    if price.get("billing_scheme", "per_unit") != "per_unit":
+        return cur, None
+    amount = src.get("unit_amount")
+    return cur, stripe_money(amount if amount is not None else src.get("unit_amount_decimal"), cur)
+
+
+def _unvalued(rows: list[dict]) -> str | None:
+    n = sum(1 for r in rows if item_money(r)[1] is None)
+    return (f"{n:,} subscription item{'s' * (n != 1)} {'have' if n != 1 else 'has'} a price this "
+            "import can't value (tiered, or with no amount in the subscription's currency): "
+            "Amount is blank there, so MRR leaves them out.") if n else None
 
 
 def _customer(sub: dict, key: str):
@@ -500,6 +542,7 @@ STRIPE_SUBSCRIPTIONS = Table(
     name="subscriptions", label="Stripe · Subscriptions", what="Subscriptions",
     fetch=_stripe_subscriptions,
     key=lambda r: (r["sub"]["id"], r["item"]["id"]),
+    note=_unvalued,
     columns=[
         Column("id", lambda r: _SUB(r, "id")),
         Column("Customer ID", lambda r: _customer(r["sub"], "id")),
@@ -508,14 +551,13 @@ STRIPE_SUBSCRIPTIONS = Table(
         Column("Product", lambda r: r["names"].get(_ITEM(r, "price", "product"))),
         Column("Product ID", lambda r: _ITEM(r, "price", "product")),
         Column("Quantity", lambda r: _ITEM(r, "quantity")),
-        Column("Currency", lambda r: _ITEM(r, "price", "currency")),
+        Column("Currency", lambda r: item_money(r)[0]),
         Column("Cancellation Reason",
                lambda r: (r["sub"].get("cancellation_details") or {}).get("reason")),
         Column("Cancellation Feedback",
                lambda r: (r["sub"].get("cancellation_details") or {}).get("feedback")),
         Column("Interval", lambda r: _RECURRING(r).get("interval")),
-        Column("Amount", lambda r: stripe_money(_ITEM(r, "price", "unit_amount"),
-                                                _ITEM(r, "price", "currency"))),
+        Column("Amount", lambda r: item_money(r)[1]),
         Column("Status", lambda r: _SUB(r, "status")),
         Column("Created (UTC)", lambda r: instant(_SUB(r, "created"))),
         Column("Start Date (UTC)", lambda r: instant(_SUB(r, "start_date"))),

@@ -254,6 +254,69 @@ def test_an_amount_with_no_currency_has_two_places():
     assert str(imp.stripe_money(1999, None)) == "19.99"
 
 
+# ── a subscription's money: what it bills, in its own currency (6a review M2, D1-38) ───────────
+# Shapes from Stripe's API reference (docs/research/2026-12-01-stripe-subscription-money.md): the
+# recorded account held only same-currency per-unit prices, so the oracle could not fail on these.
+
+class StripePrices(Stripe):
+    """Stripe answering `/v1/prices/{id}` with `currency_options` expanded."""
+
+    def __init__(self, *a, prices=None, **k):
+        super().__init__(*a, **k)
+        self.prices = prices or {}
+
+    def __call__(self, request):
+        url = urlparse(str(request.url))
+        if not url.path.startswith("/v1/prices/") or url.path.startswith(tuple(self.fail)) or \
+                request.headers.get("authorization") != f"Bearer {self.key}":
+            return super().__call__(request)
+        q = {k: v for k, v in parse_qs(url.query).items()}
+        self.seen.append((url.path, q))
+        return httpx.Response(200, json=self.prices[url.path.rsplit("/", 1)[1]])
+
+
+def _one_item(sub: dict, **price) -> dict:
+    sub["items"]["data"][0]["price"].update(price)
+    return sub
+
+
+async def test_a_subscription_billed_in_another_currency_reads_that_currencys_amount(monkeypatch):
+    """A multi-currency price (USD 29.00, EUR 27.00) on a subscription billed in EUR: the row is
+    EUR 27.00, never USD 29.00 counted in the USD MRR."""
+    sub = _sub(1)
+    sub["currency"] = "eur"
+    price = {"id": "price_0", "currency": "usd", "unit_amount": 2900, "billing_scheme": "per_unit",
+             "currency_options": {"usd": {"unit_amount": 2900, "unit_amount_decimal": "2900"},
+                                  "eur": {"unit_amount": 2700, "unit_amount_decimal": "2700"}}}
+    stripe = StripePrices([sub], prices={"price_0": price})
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, stripe)
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert (f["Currency"].iloc[0], f["Amount"].iloc[0]) == ("eur", 27.0)
+    asked = [q for p, q in stripe.seen if p == "/v1/prices/price_0"]
+    assert asked and asked[0]["expand[]"] == ["currency_options"]
+    same = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, StripePrices([_sub(2)]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(same[0])["Amount"].iloc[0] == 29.0   # no lookup
+
+
+async def test_a_price_below_a_cent_is_read_exactly_from_its_decimal(monkeypatch):
+    sub = _one_item(_sub(1), unit_amount=None, unit_amount_decimal="1234.5",
+                    billing_scheme="per_unit")
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(rows)["Amount"].iloc[0] == 12.345
+
+
+async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
+    """Allow list: a per-unit price has an amount; any other scheme (tiered) none, and the table
+    says how many items it couldn't value: never a silent 0 in MRR."""
+    sub = _one_item(_sub(1, items=1), unit_amount=None, unit_amount_decimal=None,
+                    billing_scheme="tiered", tiers_mode="graduated")
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub, _sub(2)]))
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert f["Amount"].isna().tolist() == [True, False]
+    assert "1 subscription item" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
+    assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
+
+
 async def test_a_whole_import_is_never_said_cut(client, monkeypatch):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     body = (await _connect(client)).json()
