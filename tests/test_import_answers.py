@@ -228,6 +228,8 @@ def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
                             "segment_column": "Status", "segment_value": "active",
                             "group_by": "Status", "order": "desc", "aggregation": "count"}})
     assert re.search(r"active\D{0,12}7(\.0+)?\b", answer), answer
+    # a count reads as a count of what it counts (paid e2e-105, user decision 2026-12-01)
+    assert "7 subscriptions" in answer and "7.00" not in answer, answer
 
 
 def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column():

@@ -531,9 +531,11 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
 
     chart_data = [{group: str(k), metric: float(v)} for k, v in grouped.items()]
     direction = "Bottom" if asc else "Top"
+    lead = f"{grouped.index[0]} = {_num(grouped.iloc[0])}"
+    if agg == "count":   # a count reads as one: whole, with what it counts (paid e2e-105, user)
+        lead = f"{grouped.index[0]} with {int(grouped.iloc[0]):,} {_counted_noun(contract, df, kept)}"
     answer = (
-        f"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. "
-        f"Leader: {grouped.index[0]} = {_num(grouped.iloc[0])}."
+        f"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}."
     ) + (f" {kept}" if kept else "") + hidden_note(agged.attrs.get("hidden", []),
                                                    _is_protected_column(contract, group))
     chart = _chart(
@@ -547,6 +549,15 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
          code=_code(f"df.groupby({group!r})[{metric!r}]", agg, metric, contract)
          + f".sort_index(kind='stable').sort_values(ascending={asc}, kind='stable').head({n})")
     return TargetedResponse(intent=QuestionIntent.TOP_N, answer_text=answer, chart_configs=[chart])
+
+
+def _counted_noun(contract, df: pd.DataFrame, kept: str) -> str:
+    """What a count counted: its records when count_rows counted each once ('subscriptions',
+    'orders', 'claims'), else rows."""
+    pack = defaults_pack(contract)
+    record = pack.record_key({r: c for r, c in contract.roles.items() if c in df.columns}) \
+        if pack and "Counted once per" in kept else None
+    return f"{record.removesuffix('_id')}s" if record else "rows"
 
 
 def hidden_note(hidden: list, protected: bool) -> str:
