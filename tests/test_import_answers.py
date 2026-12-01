@@ -56,10 +56,20 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
         did = body["tables"][0]["dataset_id"]
         ds = (await client.get(f"/api/datasets/{did}")).json()
         assert (ds.get("import") or {}).get(case), ds
-        # the run reads the same words: chat._source puts them on the session each turn
-        from api.routes.chat import ChatRequest, _source
-        src = await _source(ChatRequest(message="q", dataset_id=did), "u1", deps.session_store)
-        assert src.notes == ds["import"]["notes"] and src.notes, src
+        # the run reads the same words on every turn, from the thread's own dataset: a follow-up
+        # names no data (test review M1: the notes froze at the first turn)
+        from api.routes.chat import _import_notes
+        from orchestrator.state import AnalysisSession
+        thread = AnalysisSession(session_id="t", user_id="u1", dataset_id=did,
+                                 dataset_version_id=ds["latest"]["id"])
+        assert await _import_notes(deps.session_store, thread) == ds["import"]["notes"]
+        if case == "stale":   # a good refresh mends it: the next turn says nothing more
+            serve(monkeypatch, Stripe([_sub(1), _sub(2)], [_inv(1), _inv(2)]))   # the key works again
+            await client.post(f"/api/imports/{body['id']}/refresh")
+            await _settle(client)
+            latest = (await client.get(f"/api/datasets/{did}")).json()["latest"]["id"]
+            thread.dataset_version_id = latest
+            assert await _import_notes(deps.session_store, thread) == []
 
 
 def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():

@@ -62,7 +62,21 @@ class _Source(BaseModel):
     version_id: str | None = None
     name: str | None = None
     file_hash: str | None = None
-    notes: list[str] = []   # what an import says of its table (stale, cut, empty: P58-51)
+
+
+async def _import_notes(store, session: AnalysisSession) -> list[str]:
+    """What an import says of the table this thread reads (stale, cut, empty: P58-51), read
+    from the thread's own dataset on every turn: a follow-up names no data, and a refresh since
+    may have mended or broken it (test review M1). Only the latest copy: that is what the import
+    describes (an older version's own state is no longer known)."""
+    if not session.dataset_id:
+        return []
+    ds = await store.get_dataset(session.dataset_id, session.user_id)
+    if ds is None or ds.kind != "import" or ds.latest is None \
+            or ds.latest.id != session.dataset_version_id:
+        return []
+    state = await imports.dataset_state(store, ds.id, session.user_id)
+    return state["notes"] if state else []
 
 
 def _owned_config(raw: dict, uid: str) -> ConnectorConfig:
@@ -86,10 +100,9 @@ async def _source(body: ChatRequest, uid: str, store) -> _Source | None:
             raise HTTPException(status_code=404, detail="Dataset not found")
         if ds.kind == "live":
             return _Source(config=ds.config, dataset_id=ds.id, name=ds.name)
-        state = await imports.dataset_state(store, ds.id, uid) if ds.kind == "import" else None
         return _Source(config=ConnectorConfig(type=ConnectorType.CSV, file_path=version.file_path),
                        dataset_id=ds.id, version_id=version.id, name=ds.name,
-                       file_hash=version.content_hash, notes=state["notes"] if state else [])
+                       file_hash=version.content_hash)
     if not body.connector_config:
         return None
     config = _owned_config(body.connector_config, uid)
@@ -205,8 +218,7 @@ async def chat(
         # Answers and caches about the old data don't carry over.
         session.high_null_answer = None
         session.cleaned_data_path = None
-    if src is not None:   # each turn: a refresh since may have mended a stale table (P58-51)
-        session.source_notes = src.notes
+    session.source_notes = await _import_notes(session_store, session)   # each turn (P58-51)
 
     if session is not None and body.is_approval and body.approval_context == "rerun_overview":
         # User chose "Run fresh" on the rerun-overview modal. Reset the
