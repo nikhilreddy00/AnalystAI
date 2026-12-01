@@ -544,7 +544,8 @@
   "hash": "0a0db60e04c9ae9b"
  },
  "connectors/csv_connector.py::_read_parquet": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "a9cb483282b042af"
  },
  "connectors/csv_connector.py::_read_text_table": {
   "equivalents": [
