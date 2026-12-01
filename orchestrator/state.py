@@ -694,6 +694,9 @@ class AnalysisSession(BaseModel):
     file_hash: str | None = None
     dataset_id: str | None = None          # Phase 5.6b: the dataset this thread analyses
     dataset_version_id: str | None = None  # uploads: the version its current data came from
+    # what the source says of its own data, said on every answer (5.8c P58-51: an import table
+    # stale after a failed refresh, cut at its row limit, empty at the source)
+    source_notes: list[str] = Field(default_factory=list)
     status: Literal["in_progress", "completed", "failed"] = "in_progress"
     cleaned_data_path: str | None = None
     error_message: str | None = None

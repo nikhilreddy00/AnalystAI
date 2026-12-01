@@ -215,6 +215,8 @@ def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
         response.answer_text += f" Period: {period}."
     if averaged and response.answer_text and not response.unanswerable_reason:
         response.answer_text += f" {params.metric_column} is a measured level: averaged, never summed."
+    if session.source_notes and response.answer_text:   # stale, cut or empty import table (P58-51)
+        response.answer_text += " " + " ".join(session.source_notes)
     response.chart_configs = finalize_charts(response.chart_configs, ctx)
     return response
 

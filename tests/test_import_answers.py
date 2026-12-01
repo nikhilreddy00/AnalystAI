@@ -24,9 +24,6 @@ def _session(export: str, plan: dict):
     return run_targeted_analysis(s).answer_text
 
 
-@pytest.mark.xfail(strict=True, reason="P58-51 Open: what the import card says of a table (stale, "
-                   "cut, empty) never reaches the dataset an analysis reads: its answers read the "
-                   "last good copy as current and complete")
 @pytest.mark.parametrize("case", ["stale", "cut", "empty"])
 async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monkeypatch, tmp_path):
     """Audit 1 (senior audit M2, m3) and the plan's red-team line "a failed table's staleness
@@ -47,7 +44,8 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
     limiter.reset()
     if case == "cut":
         monkeypatch.setattr(imp, "ROW_CAP", 1)
-    async with _client(in_memory_deps()) as client:
+    deps = in_memory_deps()
+    async with _client(deps) as client:
         serve(monkeypatch, Stripe([_sub(1), _sub(2)], [_inv(1), _inv(2)]))
         body = (await _connect(client)).json()
         if case != "cut":
@@ -58,6 +56,37 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
         did = body["tables"][0]["dataset_id"]
         ds = (await client.get(f"/api/datasets/{did}")).json()
         assert (ds.get("import") or {}).get(case), ds
+        # the run reads the same words: chat._source puts them on the session each turn
+        from api.routes.chat import ChatRequest, _source
+        src = await _source(ChatRequest(message="q", dataset_id=did), "u1", deps.session_store)
+        assert src.notes == ds["import"]["notes"] and src.notes, src
+
+
+async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
+    """P58-51: the run reads the dataset's import state (chat._source → session.source_notes →
+    ingestion's notes → the source evidence, alerted) and a built-in answer says it."""
+    from agents.ingestion_agent import run_ingestion_agent
+    from connectors import csv_connector
+    monkeypatch.setattr(csv_connector, "_UPLOADS_DIR", tmp_path)
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisSession, AnalysisTask, ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    note = "Stale: the last Stripe refresh of this table failed."
+    path = tmp_path / "subs.csv"
+    path.write_bytes((STRIPE / "export_subscriptions.csv").read_bytes())
+    s = AnalysisSession(session_id="t", source_notes=[note],
+                        connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
+    contract = await run_ingestion_agent(s, None, None, seed_last=False)
+    assert note in contract.source_evidence.assumptions
+    df, raw = _contract("export_subscriptions.csv")
+    t, _, _, _ = _prepared(df, raw, ConnectorType.CSV, {})
+    t.source_notes = [note]
+    t.task_plan = AnalysisTask(raw_query="How many subscriptions are active?",
+                               question_intent="top_n", analysis_types=["eda"],
+                               target_metrics=["Status"], targeted_params={
+                                   "metric_column": "Status", "group_by": "Status",
+                                   "aggregation": "count"})
+    assert note in run_targeted_analysis(t).answer_text
 
 
 def _contract(export: str):

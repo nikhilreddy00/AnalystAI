@@ -27,6 +27,7 @@ from memory.session_data import read_frame
 from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
+from connectors import imports
 from connectors.csv_connector import check_upload_owner
 from memory.run_store import RunConflict
 from memory.session_store import DatasetGone, make_title
@@ -61,6 +62,7 @@ class _Source(BaseModel):
     version_id: str | None = None
     name: str | None = None
     file_hash: str | None = None
+    notes: list[str] = []   # what an import says of its table (stale, cut, empty: P58-51)
 
 
 def _owned_config(raw: dict, uid: str) -> ConnectorConfig:
@@ -84,9 +86,10 @@ async def _source(body: ChatRequest, uid: str, store) -> _Source | None:
             raise HTTPException(status_code=404, detail="Dataset not found")
         if ds.kind == "live":
             return _Source(config=ds.config, dataset_id=ds.id, name=ds.name)
+        state = await imports.dataset_state(store, ds.id, uid) if ds.kind == "import" else None
         return _Source(config=ConnectorConfig(type=ConnectorType.CSV, file_path=version.file_path),
                        dataset_id=ds.id, version_id=version.id, name=ds.name,
-                       file_hash=version.content_hash)
+                       file_hash=version.content_hash, notes=state["notes"] if state else [])
     if not body.connector_config:
         return None
     config = _owned_config(body.connector_config, uid)
@@ -202,6 +205,8 @@ async def chat(
         # Answers and caches about the old data don't carry over.
         session.high_null_answer = None
         session.cleaned_data_path = None
+    if src is not None:   # each turn: a refresh since may have mended a stale table (P58-51)
+        session.source_notes = src.notes
 
     if session is not None and body.is_approval and body.approval_context == "rerun_overview":
         # User chose "Run fresh" on the rerun-overview modal. Reset the

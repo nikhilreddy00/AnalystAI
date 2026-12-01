@@ -85,6 +85,39 @@ def said(vendor: str, error: dict) -> str:
         vendor=label, what=error.get("what") or "")
 
 
+def table_state(rec, name: str, now: dt.datetime) -> dict:
+    """THE state of one import table, for the dataset and every run that reads it (P58-51: the
+    card said it, the analysis never heard): stale (its last refresh failed, timed out or was
+    interrupted: the copy is the last good one), cut (only rows from `cut` on: the row limit),
+    empty (the vendor had no rows at the last refresh: the copy is an earlier one). With its
+    words: each said on every answer."""
+    s = rec.status.get(name) or {}
+    label = VENDORS[rec.vendor].label if rec.vendor in VENDORS else rec.vendor
+    error = s.get("error") or ({"code": "interrupted"} if rec.interrupted(now) else None)
+    empty, cut = s.get("filed") == "empty" and not error, s.get("cut_from")
+    notes = []
+    if error:
+        notes.append(f"Stale: this {label} table's last refresh failed ({said(rec.vendor, error)}) "
+                     "This is the last good copy, not today's data.")
+    if empty:
+        notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
+                     f"so this is an earlier copy of rows {label} may no longer hold.")
+    if cut:
+        notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
+                     "earlier rows are not in this data.")
+    return {"stale": bool(error), "cut": cut, "empty": empty, "notes": notes}
+
+
+async def dataset_state(store, dataset_id: str, user_id: str) -> dict | None:
+    """table_state of the import table that is this dataset, or None (not an import's)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    for rec in await store.list_imports(user_id):   # five per user at most (P58-55)
+        name = next((t for t, d in rec.tables.items() if d == dataset_id), None)
+        if name is not None:
+            return table_state(rec, name, now)
+    return None
+
+
 # ── The vendor's own client ────────────────────────────────────────────────────────────────────
 
 def vendor_client(hosts: frozenset[str]) -> httpx.AsyncClient:
