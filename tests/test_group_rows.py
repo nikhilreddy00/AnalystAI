@@ -162,6 +162,21 @@ def test_a_count_by_the_column_that_decides_a_kind_keeps_that_kind():
     assert (rows["Currency"] != "USD").any()
 
 
+def test_a_count_never_counts_an_exit_record():
+    """6a code review #6: the built-in counts moved to count_rows and lost rows_for's hr-8 rule
+    (a spell's snapshot row past its end holds no one). One rule for who is there: count_rows
+    leaves those rows out too, and says so."""
+    from domain_pack import count_rows, ended_records
+    _, df, contract, _ = _built("hr_snapshots")
+    gone = ended_records(df, contract)
+    assert gone.any()
+    rows, how = count_rows(df, contract, "Department", None)
+    assert not rows.index.isin(df.index[gone]).any(), how
+    assert "exit records" in how, how
+    status = contract.roles["status"]   # a breakdown by the column that says it shows them
+    assert count_rows(df, contract, status, None)[0].index.isin(df.index[gone]).any()
+
+
 def test_a_count_by_an_id_keeps_every_other_rule():
     """Doubt review of the first draft: judging kinds without the group column switched off its
     other rules: by Claim ID, health_claims counted 663 earlier versions (5,999 for 5,336); by

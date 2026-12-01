@@ -102,7 +102,9 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     where the row is left out, so `utils.aggregate` / `latest_rows` judge each entity's latest row
     first. A count of rows BY a column reads `count_rows`. Anything else: every row, no note."""
     pack = defaults_pack(contract)
-    role = next((r for r, c in contract.roles.items() if c == column), None) if pack else None
+    if pack is None:   # no pack (or no contract): every row, no note
+        return df, ""
+    role = next((r for r, c in contract.roles.items() if c == column), None)
     if role and pack.roles[role].over_time == "last" and (gone := ended_records(df, contract)).any():
         # a spell's snapshot row past its end (its exit record) holds no one: its level is
         # blank, so latest_rows never averages a leaver in (Domain 5 gate: hr-8)
@@ -167,6 +169,12 @@ def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -
     kept = kinds.eq("sale")
     left = kinds[~kept].value_counts()
     words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" for k, n in left.items()]
+    # a spell's snapshot row past its end holds no one (hr-8, as rows_for), unless the count is
+    # by the column whose values say it (a Status breakdown shows its exits)
+    if own not in kind_labels(pack) and (gone := ended_records(df, contract) & kept).any():
+        kept &= ~gone
+        words.append(f"{int(gone.sum()):,} {pack.spell.words.end} records "
+                     f"({pack.spell.words.after_end})")
     out, said = df[kept], [f"Left out, as the tiles count: {', '.join(words)}."] if words else []
     # a record's rows (a subscription's prices, an order's lines) carry its own fields on each:
     # a count by one of them counts records, once each; by a field its rows differ in, rows
