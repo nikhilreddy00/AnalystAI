@@ -16,20 +16,19 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
-import io
 import logging
 import time
 import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
-import pandas as pd
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command
 
 from llm.client import get_client, pii_values, run_meter
+from memory.session_data import read_frame
 from memory.run_store import (CANCELLED, HEARTBEAT_S, InMemoryRunStore, Run, RunStore,
                               cancel_events)
 from agents.errors import AgentError
@@ -203,7 +202,7 @@ async def _restore_frame(env: RunEnv, session: AnalysisSession, ref: str | None)
         frame = read_cleaned_parquet(session.session_id)
         if frame is None or hashlib.sha256(frame).hexdigest() != want:
             raise DataChanged("the cleaned data saved for this analysis is gone or was replaced")
-        await asyncio.to_thread(lambda: remember_pii(pd.read_parquet(io.BytesIO(frame)),
+        await asyncio.to_thread(lambda: remember_pii(read_frame(frame),
                                                      session.data_contract))
         await seed_phi_guard(session, get_client())   # patient data: the cache holds no names
     else:

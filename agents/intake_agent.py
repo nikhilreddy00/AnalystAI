@@ -8,7 +8,6 @@ agent (agents.utils.conversation_context), and `llm` as a parameter.
 from __future__ import annotations
 
 import difflib
-import io
 import json
 import logging
 import re
@@ -19,6 +18,7 @@ import pandas as pd
 from pydantic import BaseModel, ValidationError
 
 from agents.errors import LLMOutputError
+from memory.session_data import read_frame
 from agents.utils import conversation_context, strip_markdown_fences
 from domain_pack import (
     spell_terms,
@@ -144,7 +144,7 @@ def _spans(session: AnalysisSession) -> dict | None:
     pack = defaults_pack(contract)
     if not (raw and pack and pack.spell):
         return None
-    return window_span(pack, pd.read_parquet(io.BytesIO(raw)), contract.roles)
+    return window_span(pack, read_frame(raw), contract.roles)
 
 
 # A calendar period the targeted path can filter to (not "last month": the built-in MoM has it).

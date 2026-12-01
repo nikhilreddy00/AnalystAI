@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from agents.data_cleaning import try_numeric_conversion
+from memory.session_data import read_frame
 from agents.errors import IngestionError
 from agents.utils import conversation_context, looks_like_sequential_id
 from connectors.base import _looks_like_dates, epoch_times, get_connector, parse_text_dates
@@ -489,7 +490,7 @@ async def _seed_guard_from_last_turn(session: AnalysisSession, llm: LLMClient) -
     from memory.session_data import read_cleaned_parquet
     cached = await asyncio.to_thread(read_cleaned_parquet, session.session_id)
     if cached is not None:
-        await asyncio.to_thread(lambda: remember_pii(pd.read_parquet(io.BytesIO(cached)),
+        await asyncio.to_thread(lambda: remember_pii(read_frame(cached),
                                                      session.data_contract))
     await seed_phi_guard(session, llm)
 

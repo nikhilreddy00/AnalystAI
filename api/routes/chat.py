@@ -23,6 +23,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Depends
 from api.auth import get_current_user, UserProfile
+from memory.session_data import read_frame
 from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
@@ -123,9 +124,7 @@ def _last_turn_pii(session: AnalysisSession) -> set[str]:
     answers quoting that data stay guarded after the user switches datasets."""
     if not (session.data_contract and session.cleaned_data_path):
         return set()
-    import io
 
-    import pandas as pd
 
     from agents.ingestion_agent import build_contract, known_pii_values
     from memory.session_data import read_cleaned_parquet
@@ -144,7 +143,7 @@ def _last_turn_pii(session: AnalysisSession) -> set[str]:
                                 "Start a new analysis instead.") from exc
         return known_pii_values(raw, build_contract(raw, session.connector_config.type, {}))
     cached = read_cleaned_parquet(session.session_id)
-    return known_pii_values(pd.read_parquet(io.BytesIO(cached)), session.data_contract) \
+    return known_pii_values(read_frame(cached), session.data_contract) \
         if cached else set()
 
 

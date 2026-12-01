@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from agents.anomaly_detector import detect_anomalies
+from memory.session_data import read_frame
 from agents.data_cleaning import (
     detect_dates_aggressive,
     triage_columns,
@@ -146,7 +147,7 @@ def build_context(session: AnalysisSession, drop_high_null: bool = False) -> Cle
     contract = session.data_contract
     if contract is None:
         raise ValueError("No DataContract in session.")
-    df = pd.read_parquet(io.BytesIO(df_parquet))
+    df = read_frame(df_parquet)
     ids = {c.name for c in contract.columns if c.is_id}
     dates = {c.name for c in contract.columns if c.is_date} - ids
     task = session.task_plan

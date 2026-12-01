@@ -6,13 +6,13 @@ small JSON response into a TargetedResponse.
 """
 from __future__ import annotations
 
-import io
 import json
 import uuid
 
 import pandas as pd
 
 from agents.errors import LLMOutputError
+from memory.session_data import read_frame
 from agents.utils import aggregate, ranked, strip_markdown_fences
 from domain_pack import count_rows, entity_rows, pack_for, rows_for
 from guardrails import (
@@ -200,7 +200,7 @@ Answer in JSON as specified.
             ))
             # The model suggested this chart: it gets the same lint as any agent chart (repaired
             # or dropped), and its rationale says a model picked it.
-            frame = pd.read_parquet(io.BytesIO(df_parquet))
+            frame = read_frame(df_parquet)
             agg = "none" if chart_type == ChartType.SCATTER else (
                 "mean" if pd.api.types.is_numeric_dtype(frame[y]) and x != y else "count")
             ctx = build_context(frame, session.task_plan, narrative=session.narrative,
@@ -256,7 +256,7 @@ def _chart_data(df_parquet: bytes | None, chart_type: str, x: str, y: str,
     if not df_parquet:
         return []
     # every column: the row rule needs the row kinds' and the level's columns (rows_for)
-    df = pd.read_parquet(io.BytesIO(df_parquet))
+    df = read_frame(df_parquet)
     if x not in df.columns or y not in df.columns:
         return []
     df, _ = rows_for(df, contract, y)   # the rows its tiles and answers read

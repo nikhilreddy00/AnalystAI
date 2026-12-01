@@ -22,6 +22,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from agents.errors import GuardrailViolation, SandboxError
+from memory.session_data import read_frame
 from agents.utils import display_values, pii_columns, safe_column_name, strip_markdown_fences
 from domain_pack import (
     protected_groups,
@@ -688,7 +689,7 @@ def _domain(contract: DataContract, task: AnalysisTask, audit, parquet: bytes | 
                if d.operation == "flag" and d.strategy in ROW_KINDS}
     grain = audit.grain if audit else None
     spell = pack.spell and parquet and defaults_pack(contract)
-    frame = pd.read_parquet(io.BytesIO(parquet)) if spell else None
+    frame = read_frame(parquet) if spell else None
     # the span pack prose names (PR7-03): the audit's, else read from the frame, as intake does
     spans = audit.window_span if audit else window_span(pack, frame, roles) if spell else None
     brief = pack_brief(pack, roles, concepts, grain, present, audit.main_currency if audit else None,
@@ -776,8 +777,8 @@ def e2b_frame(df_parquet: bytes, pii: Iterable[str], scope: str = "",
     text are masked; columns and headers are unchanged, so counts and group-bys still work and
     no code that names a column breaks. The map stays here: it puts names back in the results.
     Nothing personal anywhere: the same bytes."""
-    df = pd.read_parquet(io.BytesIO(df_parquet))
-    years = [c for c in years if c in df.columns]
+    df = read_frame(df_parquet)
+    years =[c for c in years if c in df.columns]
     for c in years:   # a birth date reaches E2B as its year: ages stay computable, the day doesn't
         df[c] = pd.to_datetime(df[c], format="mixed", errors="coerce").dt.year.astype("Int64")
     cols = [c for c in pii if c in df.columns and c not in years]
@@ -913,7 +914,7 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
     known = [c.name for c in contract.columns]
     if ctx.domain or defaults_pack(contract):   # 5.7: row kinds as a column code filters on
         def framed_bytes() -> tuple[bytes, str | None]:
-            framed, extra = model_frame(pd.read_parquet(io.BytesIO(df_parquet)), contract)
+            framed, extra = model_frame(read_frame(df_parquet), contract)
             buf = io.BytesIO()
             framed.to_parquet(buf, index=False)
             return buf.getvalue(), extra
@@ -945,7 +946,7 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             if not response.tool_calls:
                 break
             if df is None:
-                df = pd.read_parquet(io.BytesIO(df_parquet))
+                df = read_frame(df_parquet)
             results = []
             for call in response.tool_calls:
                 text, is_error = run_tool(call["name"], call["input"], df,
@@ -973,8 +974,7 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             code = pseudonymize_literals(full_code, back, [*pii_columns(contract), *raw_ids])
             if contract.deidentified:   # record numbers the user named → their pseudonyms
                 ids = [d.column for d in contract.deidentification if d.operation == "pseudonymize"]
-                frame = await asyncio.to_thread(pd.read_parquet, io.BytesIO(df_parquet),
-                                                columns=ids) if ids else None
+                frame = await asyncio.to_thread(read_frame, df_parquet, columns=ids) if ids else None
                 present = {c: {str(v) for v in frame[c].dropna().unique()} for c in ids} if ids else {}
                 others = {c.name for c in contract.columns if c.name not in ids and not c.is_id}
                 code = pseudonymize_id_literals(code, present, pseudonym_key(session.user_id),
@@ -1004,14 +1004,14 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             raw = restore_pseudonyms(raw, back)   # names back for the owner (the guard re-tokenizes)
             # the built-ins on the frame as loaded (never after the model's code changed it), by
             # the shared functions; the LLM client still tokenizes personal values in any prompt
-            frame = await asyncio.to_thread(pd.read_parquet, io.BytesIO(df_parquet))
+            frame = await asyncio.to_thread(read_frame, df_parquet)
             await asyncio.to_thread(standard_stats, raw, frame, contract, session.task_plan)
             findings = _parse_findings(raw, full_code, execution.figures_base64)
             if dropped := drop_formula_correlations(findings, contract):
                 raw["assumptions"] = [dropped, *(raw.get("assumptions") or [])]
             levels = any(c.aggregation in ("last", "first") for c in contract.columns)
             if (levels or defaults_pack(contract)) and (fixed := await asyncio.to_thread(
-                    lambda: repair_breakdowns(findings, pd.read_parquet(io.BytesIO(df_parquet)),
+                    lambda: repair_breakdowns(findings, read_frame(df_parquet),
                                               contract, session.task_plan,
                                               set(raw.get("builtin") or [])))):
                 for note in fixed:   # one label per kind of repair (one meaning per counter)
