@@ -495,7 +495,8 @@ def reference_by(name: str, df: pd.DataFrame, cols: list[str], metric: str, agg:
     today = today or pd.Timestamp(os.environ.get("ANALYSTAI_TODAY") or pd.Timestamp.today())
     rows = prepare(df, spec)
     at = as_of(rows, spec, today.normalize())
-    now = in_force(rows, spec, at)
+    # a count has no currency (GLOSSARY Counted record); a sum or mean of money, the main one
+    now = in_force(rows, spec, at, (lambda r: r["pop_any"]) if agg == "count" else (lambda r: r["pop"]))
 
     def value(r) -> float | None:
         if metric == spec.levels[0] and spec.money:

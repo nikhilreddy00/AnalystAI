@@ -7,7 +7,7 @@ import pandas as pd
 from .pack import Pack, ROW_KIND_COLUMN, _day, _snapshot_column, defaults_pack, pack_for
 from .detect import main_currency, row_kinds, superseded
 from .spell import _ended, _ended_undated, _spell_events, has_spell, window
-from .kpi import counted, money_rows, stock_kpi, stock_rows, used_terms
+from .kpi import counted, stock_rows
 
 
 def version_roles(pack: Pack | None) -> set[str]:
@@ -35,9 +35,9 @@ def with_row_kind(df: pd.DataFrame, contract) -> tuple[pd.DataFrame, str | None]
     name = next(n for n in (ROW_KIND_COLUMN, f"_{ROW_KIND_COLUMN}", f"pack_{ROW_KIND_COLUMN}")
                 if n not in df.columns)   # never a user's own column
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
-    kinds = row_kinds(df, roles, pack)
-    keep, _, _ = main_currency(df, roles)
-    out = df.assign(**{name: kinds.map(pack.code).where(keep, "other_currency")})
+    # the row's kind only: its currency is its own column (6a code review: 'other_currency'
+    # written over the kind hid a foreign test order once a count kept every currency)
+    out = df.assign(**{name: row_kinds(df, roles, pack).map(pack.code)})
     return with_spell_events(out, pack, roles), name
 
 
@@ -86,14 +86,10 @@ def with_spell_events(df: pd.DataFrame, pack: Pack, roles: dict[str, str]) -> pd
             out[window_col] = (out[col] > lo).map({True: "yes", False: ""})
         out[col] = out[col].dt.strftime("%Y-%m-%d")
     out[unknown_col] = _ended_undated(df, roles, pack).map({True: "yes", False: ""})
+    # who is in force, in any currency (one meaning: 6a code review); the brief says a money figure
+    # keeps only the main currency's rows (smoke saas-6: MRR is summed over this marker)
     out[now_col] = ""
-    # the model sums the stock's money over this marker (smoke saas-6): the MRR tile's rows, in its
-    # currency (money_rows); who is paying, in any currency, it is given as a computed fact
-    stock = stock_kpi(pack, roles)
-    term = next((t for t in used_terms(pack, stock, roles) if t.spell), None) if stock else None
-    now = money_rows(df.loc[in_force_counted(df, roles, pack, as_of)], roles, pack,
-                     term.sum if term is not None and isinstance(term.sum, str) else None)
-    out.loc[now.index, now_col] = "yes"
+    out.loc[in_force_counted(df, roles, pack, as_of), now_col] = "yes"
     return out
 
 
@@ -114,7 +110,10 @@ def rows_for(df: pd.DataFrame, contract, column: str,
             f"{int(gone.sum()):,} {pack.spell.words.end} records ({pack.spell.words.after_end}) " \
             f"hold no {column}."
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
-    if pack and role is None and column in df.columns and pd.api.types.is_numeric_dtype(df[column]):
+    # (a pack's derived column, transit_days on the model's frame, is named after its role: no
+    # currency of its own; P58-47's first draft cut it)
+    if pack and role is None and column not in pack.roles and column in df.columns \
+            and pd.api.types.is_numeric_dtype(df[column]):
         # a number no role names, beside a currency column: in the row's currency, never added
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
         keep, currency, other = main_currency(df, roles)

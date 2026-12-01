@@ -521,7 +521,7 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     # question naming no KPI, 'average base salary', still reads them; Domain 5 gate: hr-8)
     if present - {"sale"} or concepts or (pack.spell and pack.spell.entity in roles):
         lines.append(f"`df` has one column more than the schema shows: '{kind_column}', each row's "
-                     f"kind ({', '.join(pack.code(k) for k in ROW_KINDS)}, other_currency), "
+                     f"kind ({', '.join(pack.code(k) for k in ROW_KINDS)}), "
                      "computed by these rules: filter on "
                      "it, never re-derive it. Personal columns (email, names) reach you as "
                      f"pseudonyms, so {pack.label('test')} cannot be found from them: only this "
@@ -530,9 +530,10 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     if rules := row_rules(pack, roles, present):
         lines.append(f"Row kinds: {rules}.")
     if currency and "currency" in roles:
-        lines.append(f"Every money figure uses {currency} rows only: rows in another currency "
-                     "('other_currency') are left out of it (never added across currencies). A "
-                     "count of records has no currency: it keeps the 'other_currency' rows.")
+        lines.append(f"Every money figure (a sum, a level such as MRR or a balance, an average "
+                     f"amount) uses only rows whose currency is {currency}, beside the "
+                     "row-kind and in-force filters: never added across currencies. A count of "
+                     "records has no currency: it keeps every currency.")
     if grain == "line" and (key := pack.record_key(roles)):
         lines.append(pack.say("grain_line", key=key))
     for c in dict.fromkeys(concepts):

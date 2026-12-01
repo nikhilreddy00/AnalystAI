@@ -254,13 +254,17 @@ def test_a_level_summed_for_a_stated_period_is_removed():
 
 
 def test_in_force_now_is_the_mrr_tiles_own_rows():
-    """Smoke saas-6: the model summed mrr over every row. The brief points it at in_force_now,
-    which must be exactly the tile's rows (test accounts and other currencies out too)."""
+    """Smoke saas-6: the model summed mrr over every row. The brief points it at in_force_now:
+    who is in force (test accounts out), in any currency, so its customers are the tile's; MRR is
+    its main-currency rows (6a code review #1+2: one meaning per column, user decision)."""
     from agents.analysis_agent import model_frame
     df, contract, pack, roles, t = _setup("saas_subscriptions")
-    f, _ = model_frame(df, contract)
-    by = f[f["in_force_now"] == "yes"].groupby("segment")["mrr"].sum()
+    f, added = model_frame(df, contract)
+    now = f[f["in_force_now"] == "yes"]
+    assert now["customer_id"].nunique() == t["paying_customers"]
+    by = now[now["currency"] == "USD"].groupby("segment")["mrr"].sum()
     assert by.to_dict() == pytest.approx(t["mrr_by_segment"])
+    assert "other_currency" not in set(f[added[0]])   # the kind column says a row's kind only
 
 
 def test_a_column_and_its_formula_inputs_are_never_a_correlation_finding():
