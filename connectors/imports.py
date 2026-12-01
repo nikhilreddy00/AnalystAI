@@ -184,6 +184,8 @@ async def fetch(client: httpx.AsyncClient, url: str, *, what: str, method: str,
             raise ImportFailure("host") from None
         except BodyTooLarge:
             raise ImportFailure("too_large") from None
+        except httpx.TimeoutException:   # reached, but slow: the vendor, this table only (m3)
+            raise ImportFailure("vendor_down", "a timeout") from None
         except (httpx.TransportError, ValueError) as exc:   # ValueError: capped_body's refusals
             raise ImportFailure("network" if isinstance(exc, httpx.TransportError)
                                 else "vendor_down", type(exc).__name__) from None

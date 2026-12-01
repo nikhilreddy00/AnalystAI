@@ -330,6 +330,18 @@ async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
     assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
 
 
+async def test_a_slow_answer_is_the_vendor_never_the_network():
+    """Silent-failure m3: a read timeout (a TransportError) was said "Couldn't reach Stripe from
+    this server" and, `network` being account-wide, failed every table after it."""
+    def slow(request):
+        raise httpx.ReadTimeout("slow", request=request)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as c:
+        with pytest.raises(ImportFailure) as e:
+            await imp.fetch(c, "https://api.stripe.com/v1/invoices", what="Invoices", method="GET")
+    assert e.value.public() == {"code": "vendor_down", "what": "a timeout"}
+    assert e.value.code not in imp.ACCOUNT_WIDE
+
+
 async def test_a_whole_import_is_never_said_cut(client, monkeypatch):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     body = (await _connect(client)).json()
