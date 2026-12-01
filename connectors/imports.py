@@ -481,14 +481,22 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
         cut_from = _cut_date(subs, cut)
     # a price billed in another currency than its own: that currency's amount, from the price's
     # currency_options (not returned by default; too deep to expand from the list: research)
-    options: dict[str, dict] = {}
+    # ponytail: one request per such price, in sequence; a bounded gather if accounts with many
+    # multi-currency prices show it near the deadline
+    options: dict[str, dict | None] = {}
     for r in rows:
         price = _ITEM(r, "price")
         if r["sub"].get("currency") not in (None, price.get("currency")):
             if price["id"] not in options:
-                got = await get_json(client, f"{STRIPE_API}/prices/{price['id']}", what="Prices",
-                                     headers=headers, params={"expand[]": "currency_options"})
-                options[price["id"]] = got.get("currency_options") or {}
+                try:
+                    got = await get_json(client, f"{STRIPE_API}/prices/{price['id']}",
+                                         what="Prices", headers=headers,
+                                         params={"expand[]": "currency_options"})
+                    options[price["id"]] = got.get("currency_options") or {}
+                except ImportFailure as f:   # the key test doesn't ask for Prices (review #3):
+                    if f.code != "permission":   # only this item's amount is unknown, said
+                        raise
+                    options[price["id"]] = None
             r["options"] = options[price["id"]]
     return rows, cut_from
 
@@ -510,9 +518,14 @@ def item_money(r: dict) -> tuple[str | None, decimal.Decimal | None]:
 
 def _unvalued(rows: list[dict]) -> str | None:
     n = sum(1 for r in rows if item_money(r)[1] is None)
+    if not n:
+        return None
+    why = ("the key can't read Prices (give it Read access to Prices), so a price in another "
+           "currency than the subscription's has no amount" if any(
+               "options" in r and r["options"] is None for r in rows)
+           else "tiered, or with no amount in the subscription's currency")
     return (f"{n:,} subscription item{'s' * (n != 1)} {'have' if n != 1 else 'has'} a price this "
-            "import can't value (tiered, or with no amount in the subscription's currency): "
-            "Amount is blank there, so MRR leaves them out.") if n else None
+            f"import can't value ({why}): Amount is blank there, so MRR leaves them out.")
 
 
 def _customer(sub: dict, key: str):

@@ -298,6 +298,19 @@ async def test_a_subscription_billed_in_another_currency_reads_that_currencys_am
     assert imp.STRIPE_SUBSCRIPTIONS.frame(same[0])["Amount"].iloc[0] == 29.0   # no lookup
 
 
+async def test_a_key_that_cant_read_prices_leaves_only_those_amounts_blank_and_says_why(monkeypatch):
+    """6a code review #3: the price lookup isn't in the key test, so a key without Prices read
+    failed the whole table on the first multi-currency subscription. Only that item's amount is
+    unknown: blank, and the note names the missing permission."""
+    sub = _sub(1)
+    sub["currency"] = "eur"
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
+                           StripePrices([sub, _sub(2)], fail={"/v1/prices/": 403}))
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert f["Amount"].isna().tolist() == [True, False]
+    assert "can't read Prices" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
+
+
 async def test_a_price_below_a_cent_is_read_exactly_from_its_decimal(monkeypatch):
     sub = _one_item(_sub(1), unit_amount=None, unit_amount_decimal="1234.5",
                     billing_scheme="per_unit")
