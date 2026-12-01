@@ -101,8 +101,18 @@ def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
     assert re.search(r"active\D{0,12}7(\.0+)?\b", answer), answer
 
 
-@pytest.mark.xfail(strict=True, reason="P58-47 Open: the plan asks for paid invoices' Total by "
-                   "Currency; the built-in groups by Paid and sums every currency (3,915.20)")
+def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column():
+    """P58-47's class: Stripe's invoice export has nine amount columns and one role (amount =
+    Subtotal); the rest summed every currency. Fail-closed: beside a currency column of more than
+    one code, a numeric column is in the row's currency unless a role says it isn't money."""
+    from domain_pack import rows_for
+    df, contract = _contract("export_invoices.csv")
+    rows, said = rows_for(df, contract, "Total")
+    assert set(rows["Currency"].str.upper()) == {"USD"} and "USD" in said, said
+    one = df[df["Currency"] == "usd"]
+    assert rows_for(one, contract, "Total")[0].equals(one)   # one currency: as it is
+
+
 def test_money_is_never_summed_across_currencies():
     answer = _session("export_invoices.csv", {
         "raw_query": "What is the sum of the Total column over the paid invoices in USD?",

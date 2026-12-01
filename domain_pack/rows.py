@@ -113,9 +113,16 @@ def rows_for(df: pd.DataFrame, contract, column: str,
         return df.assign(**{column: df[column].where(~gone)}), \
             f"{int(gone.sum()):,} {pack.spell.words.end} records ({pack.spell.words.after_end}) " \
             f"hold no {column}."
+    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
+    if pack and role is None and column in df.columns and pd.api.types.is_numeric_dtype(df[column]):
+        # a number no role names, beside a currency column: in the row's currency, never added
+        # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
+        keep, currency, other = main_currency(df, roles)
+        if other:
+            return df[keep], pack.say("money_rows_note", currency=f" in {currency}", n=f"{other:,}")
+        return df, ""
     if not (role and counted(pack, role)):
         return df, ""
-    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     keep, currency, _ = main_currency(df, roles)
     if pack.roles[role].kind != "money":   # a currency is money's unit: units, counts and weights
         keep, currency = pd.Series(True, index=df.index), None   # keep every currency (money_kpi)
