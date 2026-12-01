@@ -140,25 +140,26 @@ def test_a_count_the_model_filtered_on_purpose_is_left_as_written():
 
 
 def test_a_count_by_group_reads_the_counted_records():
-    """The generic Carrier donut counted 3,000 rows beside the 2,840-shipment tile: cancelled
-    and other-currency rows are no shipments."""
+    """The generic Carrier donut counted 3,000 rows beside the shipment tile: cancelled rows are
+    no shipments. A shipment in another currency is one (5.8c Part 6a: a currency cuts money
+    only)."""
     from domain_pack import count_rows
     _, df, contract, truth = _built("tms_shipments")
     rows, how = count_rows(df, contract, "Carrier", None)
-    live = df[(df["Status"].str.lower() != "cancelled") & (df["Currency"] == "USD")]
+    live = df[df["Status"].str.lower() != "cancelled"]
     assert rows.groupby("Carrier").size().to_dict() == live.groupby("Carrier").size().to_dict()
     assert len(rows) == truth["shipments"] and "cancelled" in how
 
 
 def test_a_count_by_the_column_that_decides_a_kind_keeps_that_kind():
     """The ruled-out one-filter fix: a Status breakdown exists to show the cancelled rows. Put
-    back only the kind Status decides; other currencies stay out (as the tiles): 62 cancelled,
-    4 of them in another currency."""
+    back only the kind Status decides: all 62 cancelled, in any currency (a count has none,
+    5.8c Part 6a)."""
     from domain_pack import count_rows
     _, df, contract, truth = _built("tms_shipments")
     rows, _ = count_rows(df, contract, "Status", None)
-    assert (rows["Status"].str.lower() == "cancelled").sum() == truth["cancelled"] - 4 == 58
-    assert (rows["Currency"] == "USD").all()
+    assert (rows["Status"].str.lower() == "cancelled").sum() == truth["cancelled"] == 62
+    assert (rows["Currency"] != "USD").any()
 
 
 def test_a_count_by_an_id_keeps_every_other_rule():

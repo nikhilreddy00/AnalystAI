@@ -532,8 +532,7 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     if currency and "currency" in roles:
         lines.append(f"Every money figure uses {currency} rows only: rows in another currency "
                      "('other_currency') are left out of it (never added across currencies). A "
-                     "count of records (subscriptions, accounts, orders) has no currency: it "
-                     "keeps the 'other_currency' rows.")
+                     "count of records has no currency: it keeps the 'other_currency' rows.")
     if grain == "line" and (key := pack.record_key(roles)):
         lines.append(pack.say("grain_line", key=key))
     for c in dict.fromkeys(concepts):
