@@ -429,8 +429,10 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
         out.extend(o for o in data if keep(o))
         if len(out) >= cap:
             return out[:cap], True
-        if not need(page, "has_more") or not data:
+        if not need(page, "has_more"):
             return out, False
+        if not data:   # "more follow" with nothing to page from: never the list's end (m5)
+            raise ImportFailure("vendor_down", "an empty page")
         after = need(data[-1], "id")
 
 

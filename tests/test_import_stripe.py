@@ -330,6 +330,15 @@ async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
     assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
 
 
+async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_end(monkeypatch):
+    """Silent-failure m5: `has_more: true` on an empty page ended the list as whole and uncut."""
+    def empty(request):
+        return httpx.Response(200, json={"object": "list", "data": [], "has_more": True})
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, empty)
+    assert e.value.code == "vendor_down"
+
+
 async def test_a_slow_answer_is_the_vendor_never_the_network():
     """Silent-failure m3: a read timeout (a TransportError) was said "Couldn't reach Stripe from
     this server" and, `network` being account-wide, failed every table after it."""
