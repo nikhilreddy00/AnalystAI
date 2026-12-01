@@ -19,6 +19,7 @@ legacy thread with no dataset). One dataset per thread: other data on an existin
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Depends
@@ -34,8 +35,9 @@ from memory.session_store import DatasetGone, make_title
 from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
-GATES = ("clarification", "high_null")   # the gates a run waits at (interrupt())
+GATES =("clarification", "high_null")   # the gates a run waits at (interrupt())
 GATE_WAIT_POLLS = 30   # × 0.1 s
 BUSY = "An analysis is already running in this conversation. Wait for it to finish, or stop it."
 OTHER_DATA = ("This analysis is about another dataset. Start a new analysis to ask about this "
@@ -71,11 +73,16 @@ async def _import_notes(store, session: AnalysisSession) -> list[str]:
     describes (an older version's own state is no longer known)."""
     if not session.dataset_id:
         return []
-    ds = await store.get_dataset(session.dataset_id, session.user_id)
-    if ds is None or ds.kind != "import" or ds.latest is None \
-            or ds.latest.id != session.dataset_version_id:
+    try:   # a word beside the answer: a store hiccup or an undecryptable import never fails the
+        # turn (6a code review #8); logged, never silent
+        ds = await store.get_dataset(session.dataset_id, session.user_id)
+        if ds is None or ds.kind != "import" or ds.latest is None \
+                or ds.latest.id != session.dataset_version_id:
+            return []
+        state = await imports.dataset_state(store, ds.id, session.user_id)
+    except Exception:
+        log.exception("import notes not read for dataset %s", session.dataset_id)
         return []
-    state = await imports.dataset_state(store, ds.id, session.user_id)
     return state["notes"] if state else []
 
 

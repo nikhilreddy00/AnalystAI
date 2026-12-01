@@ -72,6 +72,20 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
             assert await _import_notes(deps.session_store, thread) == []
 
 
+async def test_a_store_failure_reading_an_imports_state_never_fails_the_turn(caplog):
+    """6a code review #8 / silent-failure m7: the notes are a word beside the answer; a store
+    hiccup or an import that won't decrypt returns none and is logged, never a 500."""
+    from api.routes.chat import _import_notes
+    from orchestrator.state import AnalysisSession
+
+    class Broken:
+        async def get_dataset(self, *a):
+            raise RuntimeError("store down")
+    thread = AnalysisSession(session_id="t", user_id="u1", dataset_id="d", dataset_version_id="v")
+    assert await _import_notes(Broken(), thread) == []
+    assert "import notes" in caplog.text
+
+
 def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():
     """6a review M1 + type review m2: staleness is the copy's own time against the last refresh's
     start. An interrupted refresh leaves the tables it filed fresh; a mended key (error cleared)
