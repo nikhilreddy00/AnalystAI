@@ -160,6 +160,8 @@ def test_a_count_keeps_every_currency_and_money_the_main_one():
     assert len(rows) == len(df) == 10 and "currenc" not in note, note
     money, said = rows_for(df, contract, contract.roles["amount"])
     assert set(money["Currency"].str.upper()) == {"USD"} and "USD" in said, said
+    # a number no role names: its own sentence, never a pack's note of other filters (review #5)
+    assert rows_for(df, contract, "Total")[1] == "USD only: 4 rows in other currencies left out."
 
 
 def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines():

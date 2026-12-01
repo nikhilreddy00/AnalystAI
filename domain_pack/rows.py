@@ -119,8 +119,8 @@ def rows_for(df: pd.DataFrame, contract, column: str,
         # a number no role names, beside a currency column: in the row's currency, never added
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
         keep, currency, other = main_currency(df, roles)
-        if other:
-            return df[keep], pack.say("money_rows_note", currency=f" in {currency}", n=f"{other:,}")
+        if other:   # only the currency cut: never a pack's note naming filters it didn't apply
+            return df[keep], f"{currency} only: {other:,} rows in other currencies left out."
         return df, ""
     if not (role and counted(pack, role)):
         return df, ""
