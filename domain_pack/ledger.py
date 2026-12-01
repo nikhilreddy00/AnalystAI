@@ -92,7 +92,11 @@ def _ledger_term(view: SpellView, term: Term, part, counted, by, axis, groups, c
 
     # from the month-end before the first period, so the first period's moves have a start
     before = (w.first.to_period("M") - 1).end_time.normalize()
-    history = [before, *(t for t in _month_ends(before, as_of) if t <= as_of)]
+    # inside the window, only its own month-ends (GLOSSARY Window): a mid-month start's own
+    # month-end is none of a 12-month window's 12, and read it made moves the reference never
+    # sees (P58-18: an end and a return 12 days later read as a churn and a reactivation)
+    history = [before, *(t for t in _month_ends(before, as_of)
+                         if t <= lo or t in w.month_ends)]
     if term.spell == "moves":
         points = sorted({*history, lo, as_of})
     else:
