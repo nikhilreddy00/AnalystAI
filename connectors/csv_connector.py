@@ -478,13 +478,12 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
     ponytail: text inside a list column isn't measured this way; its values count as cells."""
     import pyarrow as pa
     import pyarrow.compute as pc
-    from memory.session_data import parquet_file, read_frame
-    try:
-        pf = parquet_file(content)   # on this thread only: the exit abort (parquet_file)
-        fields = pf.schema_arrow
+    from memory.session_data import parquet_file, read_arrow, read_frame
+    try:   # every read on this thread: the exit abort (parquet_file)
+        fields = parquet_file(content).schema_arrow
         text = [f.name for f in fields if pa.types.is_string(f.type) or pa.types.is_binary(f.type)
                 or pa.types.is_large_string(f.type) or pa.types.is_large_binary(f.type)]
-        packed = parquet_file(content, read_dictionary=text).read(use_threads=False)
+        packed = read_arrow(content, read_dictionary=text)
         unpacked = sum(packed.column(n).nbytes for n in packed.column_names if n not in text)
         for name in text:
             for chunk in packed.column(name).chunks:
@@ -497,7 +496,7 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
         for f in fields:
             if pa.types.is_nested(f.type):
                 df[f.name] = [None if v is None else json.dumps(v, default=str)
-                              for v in pf.read(columns=[f.name], use_threads=False).column(0).to_pylist()]
+                              for v in read_arrow(content, [f.name]).column(0).to_pylist()]
     except IngestionError:
         raise
     except Exception as exc:   # pyarrow raises its own types for a corrupt file
