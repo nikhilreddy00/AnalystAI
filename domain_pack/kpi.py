@@ -178,9 +178,9 @@ def _spell(df, kinds, roles, pack, kpi, term: Term, by):
 def _order_level(df: pd.DataFrame, roles: dict[str, str], pack: Pack, expr) -> bool:
     """A single order-level role (Shopify's discount) whose value is constant within every
     order: counted once per order. A per-line discount differs within an order: summed."""
-    if not isinstance(expr, str) or pack.roles[expr].level != "order" or pack.order_key not in roles:
+    if not isinstance(expr, str) or pack.roles[expr].level != "order" or not (key := pack.record_key(roles)):
         return False
-    per = df.groupby(df[roles[pack.order_key]], dropna=True)[roles[expr]].nunique(dropna=False)
+    per = df.groupby(df[roles[key]], dropna=True)[roles[expr]].nunique(dropna=False)
     return bool(len(per)) and int(per.max()) <= 1
 
 
@@ -256,7 +256,7 @@ def _term(df, kinds, roles, pack, kpi, term: Term, by):
     if _order_level(df, roles, pack, expr):
         # One value per order on each of its lines: counted once. Grouped by anything inside an
         # order (a product, a category), each line takes its share of the order's line value.
-        order = part[roles[pack.order_key]]
+        order = part[roles[pack.record_key(roles)]]
         lw = pack.line_weight
         weight = (_column(part, roles, lw) if lw and {lw[0], lw[2]} <= roles.keys()
                   else pd.Series(1.0, index=part.index))

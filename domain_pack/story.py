@@ -335,7 +335,7 @@ def describe_kpi(pack: Pack, name: str, roles: dict[str, str],
         expr = t.sum if t.sum is not None else t.sum_abs
         cols = roles[expr] if isinstance(expr, str) else _expr_words(expr, roles)
         once = " (once per order)" if isinstance(expr, str) and pack.roles[expr].level == "order" \
-            and pack.order_key in roles else ""
+            and pack.record_key(roles) else ""
         return scaled(f"{'sum of |' + cols + '|' if t.sum_abs is not None else 'sum of ' + cols}{once}",
                       t.times) + (f" where {where(t.where)}" if t.where else "")
 
@@ -534,8 +534,8 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
                      "('other_currency') are left out of it (never added across currencies). A "
                      "count of records (subscriptions, accounts, orders) has no currency: it "
                      "keeps the 'other_currency' rows.")
-    if grain == "line" and pack.order_key:
-        lines.append(pack.say("grain_line", key=pack.order_key))
+    if grain == "line" and (key := pack.record_key(roles)):
+        lines.append(pack.say("grain_line", key=key))
     for c in dict.fromkeys(concepts):
         if kpi := pack.kpi(c):
             if computable(pack, c, roles):

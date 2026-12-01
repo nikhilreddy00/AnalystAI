@@ -78,7 +78,10 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   (`count_rows`); a cancelled, test or superseded row and a return line are not counted records.
   A currency is money's unit: it cuts a figure that is or reads money (`money_kpi`: a sum of
   money, MRR, a ratio with a money side such as AOV, both sides on the same rows), never a
-  count (5.8c Part 6a, user decision). Rows ≠ records where a record has lines (a claim).
+  count (5.8c Part 6a, user decision). Rows ≠ records where a record has lines (a claim, an
+  order, a subscription's prices): a count by a field the record holds once (its status, its
+  country) counts each record once (`Pack.record_key`); by a field its lines differ in (a
+  product), lines.
 - **Kind-deciding column** — a column whose values name a row's kind: the status, the currency, a
   non-product code, a version's void code (`kind_labels`). A breakdown by one keeps the kinds it
   names (a Status breakdown shows its cancelled rows); an id, a test marker or a version order is

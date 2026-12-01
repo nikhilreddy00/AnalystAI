@@ -510,7 +510,8 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
     asc = (params.order or "desc").lower() == "asc"
     if refused := _by_pay(QuestionIntent.TOP_N, group, contract, df, f"{metric} by a group"):
         return refused
-    df, kept = rows_for(df, contract, metric)   # a domain's money: the rows its tiles count
+    # a count reads the counted records (count_rows: a subscription once, P58-46); money its rows
+    df, kept = count_rows(df, contract, group, None) if agg == "count" else rows_for(df, contract, metric)
 
     try:
         agged = aggregate(df, [group], metric, agg, contract)
@@ -659,7 +660,8 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
         extra = [c for c in ([*hint.aggregation_by, hint.aggregation_time] if hint else [])
                  if c and c in df.columns and c not in (date, metric)]
         avg_week = ""
-        rows, kept = rows_for(df, contract, metric)   # a domain's money: the rows its chart counts
+        rows, kept = count_rows(df, contract, date, None) if agg == "count" \
+            else rows_for(df, contract, metric)   # a count: its records (P58-46); money: its rows
         s = rows[[date, metric, *extra]].copy()
         s[date] = _local(as_times(s[date]))
         s = s.dropna(subset=[date, metric])
@@ -858,7 +860,8 @@ def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: D
     agg = effective_agg(contract, metric, asked) or "mean"
     if refused := _by_pay(QuestionIntent.SEGMENT_COMPARE, segment, contract, df, f"{metric} by a group"):
         return refused
-    df, kept = rows_for(df, contract, metric)   # a domain's money: the rows its tiles count
+    # a count reads the counted records (count_rows: a subscription once, P58-46); money its rows
+    df, kept = count_rows(df, contract, segment, None) if agg == "count" else rows_for(df, contract, metric)
 
     try:
         full = aggregate(df, [segment], metric, agg, contract)

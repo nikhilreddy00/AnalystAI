@@ -78,7 +78,6 @@ def test_a_count_keeps_every_currency_and_money_the_main_one():
     assert set(money["Currency"].str.upper()) == {"USD"} and "USD" in said, said
 
 
-@pytest.mark.xfail(strict=True, reason="P58-46 Open: the record dedupe is the next commit")
 def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines():
     """P58-46's seam (count_rows, D7-19): Status is one value per subscription, so a count by it
     reads one row per subscription; Product differs within one, so a count by it reads lines."""
@@ -90,7 +89,6 @@ def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines()
     assert len(by_product) == len(df) == 10
 
 
-@pytest.mark.xfail(strict=True, reason="P58-46 Open: the record dedupe is the next commit")
 def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
     """P58-46 (paid e2e-105): a subscription with two prices is two rows of Stripe's export."""
     answer = _session("export_subscriptions.csv", {

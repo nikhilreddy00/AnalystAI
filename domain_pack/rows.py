@@ -159,11 +159,22 @@ def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -
     whole = full if full is not None and df.index.isin(full.index).all() else df
     kinds = row_kinds(whole, judged, pack).reindex(df.index)
     kept = kinds.eq("sale")
-    if kept.all():
-        return df, ""
     left = kinds[~kept].value_counts()
     words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" for k, n in left.items()]
-    return df[kept], f"Left out, as the tiles count: {', '.join(words)}."
+    out, said = df[kept], [f"Left out, as the tiles count: {', '.join(words)}."] if words else []
+    # a record's rows (a subscription's prices, an order's lines) carry its own fields on each:
+    # a count by one of them counts records, once each; by a field its rows differ in, rows
+    # (P58-46: 8 active rows for 7 active subscriptions)
+    record = pack.record_key(roles)
+    key = roles.get(record or "")
+    if key and by in out.columns and key != by:
+        keyed = out[key].notna()
+        per = out[keyed].groupby(out.loc[keyed, key])[by].nunique(dropna=False)
+        if len(per) and per.max() <= 1 and (repeat := out[keyed].duplicated(subset=key)).any():
+            out = out.drop(repeat[repeat].index)
+            said.append(f"Counted once per {record} ({key}): {int(repeat.sum()):,} more rows of "
+                        f"the same {record}.")
+    return out, " ".join(said)
 
 
 def ended_records(df: pd.DataFrame, contract) -> pd.Series:
