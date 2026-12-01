@@ -164,6 +164,28 @@ def test_a_count_keeps_every_currency_and_money_the_main_one():
     assert rows_for(df, contract, "Total")[1] == "USD only: 4 rows in other currencies left out."
 
 
+def test_a_records_repeat_is_dropped_by_position_never_by_its_label():
+    """Code review #10: the dedupe dropped by index label; a frame whose labels repeat across
+    two subscriptions (a concat) lost the first subscription's kept row with the repeat."""
+    from domain_pack import count_rows
+    df, contract = _contract("export_subscriptions.csv")
+    labels = list(range(len(df)))
+    labels[6] = labels[0]   # the two-price subscription's second row shares row 0's label
+    rows, _ = count_rows(df.set_axis(labels), contract, "Status", None)
+    assert rows["Status"].value_counts()["active"] == 7 and len(rows) == 9
+
+
+def test_money_rows_takes_a_role_or_an_expression():
+    """Code review #9: a KPI term sums a role or an expression ([unit_amount, '*', quantity]);
+    money_rows took only a role and raised on a list. An expression: rows as they are."""
+    import domain_pack as dp
+    df, contract = _contract("export_subscriptions.csv")
+    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
+    pack = dp.pack_for("saas")
+    assert dp.money_rows(df, roles, pack, ["unit_amount", "*", "quantity"]) is df
+    assert len(dp.money_rows(df, roles, pack, "unit_amount")) == 6   # USD rows
+
+
 def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines():
     """P58-46's seam (count_rows, D7-19): Status is one value per subscription, so a count by it
     reads one row per subscription; Product differs within one, so a count by it reads lines."""

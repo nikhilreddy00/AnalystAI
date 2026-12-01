@@ -182,10 +182,12 @@ def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -
     record = pack.record_key(roles)
     key = roles.get(record or "")
     if key and by in out.columns and key != by:
-        keyed = out[key].notna()
-        per = out[keyed].groupby(out.loc[keyed, key])[by].nunique(dropna=False)
-        if len(per) and per.max() <= 1 and (repeat := out[keyed].duplicated(subset=key)).any():
-            out = out.drop(repeat[repeat].index)
+        keyed = out[key].notna().to_numpy()
+        per = out[keyed].groupby(out[key].to_numpy()[keyed])[by].nunique(dropna=False)
+        # by position, never by label: a frame's labels may repeat (code review #10)
+        repeat = out[key].duplicated().to_numpy() & keyed
+        if len(per) and per.max() <= 1 and repeat.any():
+            out = out[~repeat]
             said.append(f"Counted once per {record} ({key}): {int(repeat.sum()):,} more rows of "
                         f"the same {record}.")
     return out, " ".join(said)

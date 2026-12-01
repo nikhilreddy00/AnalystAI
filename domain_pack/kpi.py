@@ -80,10 +80,11 @@ def stock_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack,
     return term_rows(df, roles, pack, counted, term.where, t)
 
 
-def money_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack, role: str | None) -> pd.DataFrame:
+def money_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack,
+               role: str | list | None) -> pd.DataFrame:
     """`df` cut to the main currency when `role` is money; as it is otherwise (money_kpi's rule
-    for a column: a currency is money's unit)."""
-    if role in pack.roles and pack.roles[role].kind == "money":
+    for a column: a currency is money's unit). A term's expression (a list): as it is."""
+    if isinstance(role, str) and role in pack.roles and pack.roles[role].kind == "money":
         return df[main_currency(df, roles)[0]]
     return df
 
