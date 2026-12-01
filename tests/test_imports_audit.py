@@ -67,8 +67,13 @@ async def test_a_new_key_clears_the_old_keys_failure_and_its_lockout(client, mon
                          json={"vendor": "stripe", "key": "rk_test_" "51NEWKEY0000000000000000"})
     assert r.status_code == 200 and r.json()["state"] == "idle"
     assert not any(t["said"] for t in r.json()["tables"])
+    # a new key mends the key, not the data: the copy is still older than the failed refresh
+    # (6a review M1: the cleared error had erased "stale" from every answer)
+    did = after["tables"][0]["dataset_id"]
+    assert (await client.get(f"/api/datasets/{did}")).json()["import"]["stale"]
     assert (await client.post(f"/api/imports/{after['id']}/refresh")).status_code == 202
     await _settle(client)
+    assert not (await client.get(f"/api/datasets/{did}")).json()["import"]["stale"]
 
 
 @pytest.mark.parametrize("how", ["delete", "split"])

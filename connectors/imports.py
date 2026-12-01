@@ -30,7 +30,7 @@ from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, ca
                              credential_scope,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
-from memory.session_store import REFRESH_DEADLINE_S, ImportRecord
+from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
 
 log = logging.getLogger(__name__)
 
@@ -93,19 +93,26 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     words: each said on every answer."""
     s = rec.status.get(name) or {}
     label = VENDORS[rec.vendor].label if rec.vendor in VENDORS else rec.vendor
+    # stale: the copy is older than the last refresh's start, from the data's own time; never
+    # from `error`, which a new key clears (6a review M1: one field held two meanings). A refresh
+    # still running says nothing yet: its tables are the last good copies, as they were.
+    running = rec.state == "refreshing" and not rec.interrupted(now)
+    stale = bool(s.get("as_of") and rec.started_at and not running
+                 and dt.datetime.fromisoformat(s["as_of"]) < _utc(rec.started_at))
     error = s.get("error") or ({"code": "interrupted"} if rec.interrupted(now) else None)
-    empty, cut = s.get("filed") == "empty" and not error, s.get("cut_from")
+    empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []
-    if error:
-        notes.append(f"Stale: this {label} table's last refresh failed ({said(rec.vendor, error)}) "
-                     "This is the last good copy, not today's data.")
+    if stale:
+        why = f"{said(rec.vendor, error)} " if error else ""
+        notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
+                     "is the last good copy, not today's data.")
     if empty:
         notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
                      f"so this is an earlier copy of rows {label} may no longer hold.")
     if cut:
         notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
                      "earlier rows are not in this data.")
-    return {"stale": bool(error), "cut": cut, "empty": empty, "notes": notes}
+    return {"stale": stale, "cut": cut, "empty": empty, "notes": notes}
 
 
 async def dataset_state(store, dataset_id: str, user_id: str) -> dict | None:

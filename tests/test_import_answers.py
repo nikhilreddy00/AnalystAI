@@ -62,6 +62,33 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
         assert src.notes == ds["import"]["notes"] and src.notes, src
 
 
+def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():
+    """6a review M1 + type review m2: staleness is the copy's own time against the last refresh's
+    start. An interrupted refresh leaves the tables it filed fresh; a mended key (error cleared)
+    leaves the old copy stale; a refresh still running says nothing yet."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    before, after = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(minutes=1)).isoformat()
+
+    def rec(state, status):
+        return ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                            secrets={}, tables={"subscriptions": "d1", "invoices": "d2"},
+                            window_from=None, state=state, owner=None, started_at=t0,
+                            last_success_at=None, attempts=0, attempts_since=None, status=status,
+                            progress=None, created_at=t0)
+    later = t0 + dt.timedelta(hours=2)   # past the deadline: the "refreshing" row was interrupted
+    r = rec("refreshing", {"subscriptions": {"as_of": after, "rows": 1, "error": None},
+                           "invoices": {"as_of": before, "rows": 1, "error": None}})
+    assert not table_state(r, "subscriptions", later)["stale"]
+    assert table_state(r, "invoices", later)["stale"]
+    mended = rec("idle", {"subscriptions": {"as_of": before, "rows": 1, "error": None}})
+    assert table_state(mended, "subscriptions", later)["stale"]
+    running = rec("refreshing", {"subscriptions": {"as_of": before, "rows": 1, "error": None}})
+    assert not table_state(running, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
+
+
 async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
     """P58-51: the run reads the dataset's import state (chat._source → session.source_notes →
     ingestion's notes → the source evidence, alerted) and a built-in answer says it."""
