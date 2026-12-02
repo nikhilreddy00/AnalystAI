@@ -168,7 +168,16 @@
   ]
  },
  "agents/targeted_analysis_agent.py::_counted_noun": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "b98d7d3a7fdef843"
+ },
+ "agents/targeted_analysis_agent.py::_lead_and_last": {
+  "equivalents": [],
+  "hash": "348789b9ae64d06b"
+ },
+ "agents/targeted_analysis_agent.py::_num": {
+  "equivalents": [],
+  "hash": "1d59035efee179fa"
  },
  "agents/targeted_analysis_agent.py::handle_distribution": {
   "equivalents": [],
@@ -222,7 +231,8 @@
   "hash": "960892f08c03d6b5"
  },
  "agents/targeted_analysis_agent.py::handle_segment_compare": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "984e6234e31797a1"
  },
  "agents/targeted_analysis_agent.py::handle_time_series": {
   "equivalents": [
@@ -244,7 +254,8 @@
     "old": "freq = (params.frequency or (\"D\" if spc else _default_freq(df[date], agg) if conventions",
     "reason": "freq is upper-cased: 'd' is 'D'"
    }
-  ]
+  ],
+  "hash": "d8d8159173ccbfc9"
  },
  "agents/targeted_analysis_agent.py::handle_top_n": {
   "equivalents": [
@@ -260,7 +271,8 @@
     "old": "f\"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}.\"",
     "reason": "_of's over_time defaults to False"
    }
-  ]
+  ],
+  "hash": "0286a17dbea85ace"
  },
  "agents/targeted_analysis_agent.py::run_targeted_analysis": {
   "equivalents": [
@@ -276,7 +288,8 @@
     "old": "metric = params.metric_column or (params.target_columns[:1] or [None])[0] if params else None",
     "reason": "[:1] or [:2] then [0] take the same first column"
    }
-  ]
+  ],
+  "hash": "66d2b6aeda97eda5"
  },
  "agents/visualization_agent.py::_overview_asks": {
   "equivalents": [
@@ -766,7 +779,8 @@
   "hash": "fae9d718effc741d"
  },
  "connectors/imports.py::_stripe_list": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "eae44a089ec65cc8"
  },
  "connectors/imports.py::_stripe_subscriptions": {
   "equivalents": [
@@ -794,7 +808,8 @@
     "old": "what=\"Prices\", headers=headers,",
     "reason": "as `what=None`: the 403 that reads it is caught here, never said"
    }
-  ]
+  ],
+  "hash": "63cea274f92de5a3"
  },
  "connectors/imports.py::_stripe_test": {
   "equivalents": [
@@ -836,10 +851,12 @@
   "hash": "653f170c780abe44"
  },
  "connectors/imports.py::_unvalued": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "585cf277ac882572"
  },
  "connectors/imports.py::dataset_state": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "8e7c79ae1db3023f"
  },
  "connectors/imports.py::fetch": {
   "equivalents": [
@@ -880,7 +897,8 @@
   "hash": "5c71150e10c6018f"
  },
  "connectors/imports.py::item_money": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "a490ce096b0cb714"
  },
  "connectors/imports.py::need": {
   "equivalents": [],
@@ -900,7 +918,8 @@
     "old": "lost = False",
     "reason": "`lost` is read only as `not lost`: None and False alike"
    }
-  ]
+  ],
+  "hash": "5eaa6dca69a492fe"
  },
  "connectors/imports.py::said": {
   "equivalents": [],
@@ -926,7 +945,8 @@
   "hash": "ffd692537f542004"
  },
  "connectors/imports.py::table_state": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "b662f68d11278f32"
  },
  "connectors/imports.py::vendor_client": {
   "equivalents": [],
@@ -1389,7 +1409,8 @@
     "old": "if t <= lo or t in w.month_ends)]",
     "reason": "history is read only into the move points, sorted({*history, lo, as_of}): a month-end equal to lo is in them either way"
    }
-  ]
+  ],
+  "hash": "005c74df229e756e"
  },
  "domain_pack/pack.py::_column": {
   "equivalents": [
@@ -1450,6 +1471,12 @@
     "new": "terms = [f\"{'+' if SIGN[m] >= 0 else '−'} {k.phrase} {say(k, v)}\" for m, (k, v) in b.moves.items()]",
     "old": "terms = [f\"{'+' if SIGN[m] > 0 else '−'} {k.phrase} {say(k, v)}\" for m, (k, v) in b.moves.items()]",
     "reason": "every SIGN value is +1 or -1, never 0"
+   },
+   {
+    "n": 1,
+    "new": "money = k.num[1][0].sum   # churned MRR: its currency only (money_rows)",
+    "old": "money = k.num[0][0].sum   # churned MRR: its currency only (money_rows)",
+    "reason": "the only churn move KPI (saas churned_mrr) sums mrr in both its alternatives"
    }
   ]
  },
