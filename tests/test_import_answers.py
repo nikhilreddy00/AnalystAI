@@ -312,6 +312,54 @@ def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column
     assert rows_for(one, contract, "Total")[0].equals(one)   # one currency: as it is
 
 
+def _ask(df, contract, metric, group, agg, notes=(), intent="top_n"):
+    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask, ConnectorType
+    from tests.test_oracle import _prepared
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.source_notes = list(notes)
+    s.task_plan = AnalysisTask(raw_query="q", question_intent=intent, analysis_types=["eda"],
+                               target_metrics=[metric], targeted_params={
+                                   "metric_column": metric, "group_by": group, "aggregation": agg})
+    got = run_targeted_analysis(s)
+    return got.unanswerable_reason or got.answer_text
+
+
+def _b2b():
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_retail_pack import _gen
+    df = _gen("b2b_invoices")
+    return df, CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+
+
+@pytest.mark.parametrize("data, metric, group, agg, notes, want", [
+    ("export_subscriptions.csv", "Status", "Status", "count", (),   # one per subscription
+     "Top 3 Status by count(Status). Leader: active with 7 subscriptions. Counted once per "
+     "subscription (id): 1 more rows of the same subscription."),
+    ("export_subscriptions.csv", "Product", "Product", "count", (),   # differs within one: lines
+     "Top 7 Product by count(Product). Leader: Pro with 4 rows."),
+    ("b2b", "Country", "Country", "count", (),   # a record key's _id is no part of its noun
+     "Top 5 Country by count(Country). Leader: United Kingdom with 842 orders. Left out, as the "
+     "tiles count: 266 non-product lines, 119 returns. Counted once per order_id (InvoiceNo): "
+     "1,496 more rows of the same order_id."),
+    ("export_invoices.csv", "Total", "Status", "sum", (),   # money: its rows, the main currency
+     "Top 2 Status by sum(Total). Leader: paid = 415.20. USD only: 4 rows in other currencies "
+     "left out."),
+    ("export_invoices.csv", "Total", "Description", "sum", (),   # rows left, none with a group
+     "no rows have both Description and Total"),
+    ("export_subscriptions.csv", "Product", "Product", "count", ("Stale: one.", "Cut: two."),
+     "Top 7 Product by count(Product). Leader: Pro with 4 rows. Stale: one. Cut: two."),
+])
+def test_a_top_n_answer_says_what_it_counted_or_summed_in_its_own_words(data, metric, group, agg,
+                                                                        notes, want):
+    """6a mutation gate: handle_top_n, _counted_noun and the source notes, each answer's exact
+    sentence (the tests read '7 subscriptions' and '415.2' inside it, never the rest)."""
+    df, contract = _b2b() if data == "b2b" else _contract(data)
+    assert _ask(df, contract, metric, group, agg, notes) == want
+
+
 def test_money_is_never_summed_across_currencies():
     answer = _session("export_invoices.csv", {
         "raw_query": "What is the sum of the Total column over the paid invoices in USD?",

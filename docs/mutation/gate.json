@@ -247,7 +247,20 @@
   ]
  },
  "agents/targeted_analysis_agent.py::handle_top_n": {
-  "equivalents": []
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "f\"{direction} {len(grouped)} {group} by {_of(agg, metric, None)}. Leader: {lead}.\"",
+    "old": "f\"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}.\"",
+    "reason": "_of's over_time is read only as a truth value: None is False"
+   },
+   {
+    "n": 1,
+    "new": "f\"{direction} {len(grouped)} {group} by {_of(agg, metric, )}. Leader: {lead}.\"",
+    "old": "f\"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}.\"",
+    "reason": "_of's over_time defaults to False"
+   }
+  ]
  },
  "agents/targeted_analysis_agent.py::run_targeted_analysis": {
   "equivalents": [
