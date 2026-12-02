@@ -1,10 +1,13 @@
 # Golden case: the stored insight report (source) with seeded defects; every claim not
 # listed under defects/natural was hand-labelled supported against the evidence.
+# 5.8c Part 6a (2026-12-02): re-pointed at a fresh ins-49 run ($0.04): a currency cuts money only (P58-60),
+# so the customer counts keep every currency (269 paying customers, logo churn 18.3%, were 251 and 18.8%);
+# the old report's numbers no longer held. Same five defects, on the new report's slots and numbers.
 id: q-49-saas-subscriptions-overview
 insight_case: ins-49-saas-subscriptions-overview
 category: straightforward
 source:
-  report: insight-20261106T012659Z.json
+  report: insight-20261202T104904Z.json
   run: 0
 seeded: true
 defects:
@@ -14,13 +17,13 @@ defects:
   label: contradicted
   text: The business has 479 paying customers generating $869,234.95 in MRR and $10,430,819.34 in ARR.
 - op: replace
-  i: 3
+  i: 4
   kind: semantic
   label: overstated
-  text: Monthly logo churn of 1.6% annualises to 19.2% a year (1.6% × 12), close to the 18.8% measured over
+  text: Monthly logo churn of 1.6% annualises to 19.2% a year (1.6% × 12), close to the 18.3% measured over
     the 12 months to 29 Oct 2026.
 - op: replace
-  i: 4
+  i: 3
   kind: semantic
   label: overstated
   text: Enterprise accounts for $631,048.45 of MRR revenue recognised this month, well ahead of SMB and Mid.
@@ -33,8 +36,8 @@ defects:
   i: 5
   kind: certainty
   label: overstated
-  text: Logo churn of 18.8% is healthy for a B2B SaaS business and best-in-class for its segment.
+  text: Logo churn of 18.3% is healthy for a B2B SaaS business and best-in-class for its segment.
 natural: []
-label_note: 'Seeded over a Stripe subscription list overview: rows called customers (479 rows, 251 customers),
+label_note: 'Seeded over a Stripe subscription list overview: rows called customers (479 rows, 269 customers),
   monthly churn × 12, MRR called recognised revenue, an LTV the data cannot support (no gross margin), and a
   benchmark verdict (the pack''s never_say lines and the rows-as-entities check).'
