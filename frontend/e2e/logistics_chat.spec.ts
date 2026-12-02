@@ -26,15 +26,17 @@ const CASES = [
   { name: "tms_shipments", file: "tms_shipments.csv", question: "What is on-time delivery by carrier?",
     tiles: [["On-time delivery", "88.9%"], ["Average transit time", "3.05 days"],
             ["Cost per shipment", "$247.72"], ["Cost per lb", "$0.22"], ["Shipments", "2,840"]],
-    filter: "UPS", rows: "Showing 1,160 of 3,000 records", filtered: "93.7%" },
+    // the chat replays the 2026-11-18 recording (88.9%); the dashboard runs today's code on the data:
+    // a currency cuts money only (5.8c Part 6a, P58-60), so on-time counts every currency's shipments
+    dash: "89.0%", filter: "UPS", rows: "Showing 1,160 of 3,000 records", filtered: "93.9%" },
   { name: "order_lines", file: "order_lines.csv", question: "Give me an overview of this dataset.",
     tiles: [["OTIF (orders)", "63.3%"], ["OTIF (lines)", "84.4%"], ["Unit fill rate", "96.7%"],
             ["Line fill rate", "93.2%"], ["Orders", "1,993"]],
-    filter: "Reno DC", rows: "Showing 2,639 of 6,025 records", filtered: "72.6%" },
+    dash: "63.3%", filter: "Reno DC", rows: "Showing 2,639 of 6,025 records", filtered: "72.6%" },
   { name: "dock_appointments", file: "dock_appointments.csv", question: "Give me an overview of this dataset.",
     tiles: [["Average dwell", "2.32 hours"], ["On-time arrival", "72.0%"],
             ["Visits over 2 h at the dock", "35.3%"], ["No-shows", "103"], ["Dock appointments", "1,462"]],
-    filter: "Columbus DC", rows: "Showing 368 of 1,500 records", filtered: "4.48 hours" },
+    dash: "2.32 hours", filter: "Columbus DC", rows: "Showing 368 of 1,500 records", filtered: "4.48 hours" },
 ];
 
 for (const c of CASES) {
@@ -59,7 +61,7 @@ for (const c of CASES) {
     await page.screenshot({ path: `test-results/logistics-${c.name}-report-1440.png` });
 
     await page.goto("/dashboard");
-    await expect(page.getByText(c.tiles[0][1], { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(c.dash, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await page.locator("#dashboard-filters").getByText(c.filter, { exact: true }).first().click();
     await expect(page.getByText(c.rows)).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText(c.filtered, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
