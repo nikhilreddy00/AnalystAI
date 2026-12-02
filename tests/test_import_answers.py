@@ -312,18 +312,48 @@ def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column
     assert rows_for(one, contract, "Total")[0].equals(one)   # one currency: as it is
 
 
-def _ask(df, contract, metric, group, agg, notes=(), intent="top_n"):
-    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis."""
+def _ask(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
+    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis.
+    `group` is the plan's group_by (top N), segment_column (a comparison) or date_column (a series)."""
     from agents.targeted_analysis_agent import run_targeted_analysis
     from orchestrator.state import AnalysisTask, ConnectorType
     from tests.test_oracle import _prepared
     s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
     s.source_notes = list(notes)
+    by = {"top_n": "group_by", "segment_compare": "segment_column", "time_series": "date_column"}
     s.task_plan = AnalysisTask(raw_query="q", question_intent=intent, analysis_types=["eda"],
                                target_metrics=[metric], targeted_params={
-                                   "metric_column": metric, "group_by": group, "aggregation": agg})
+                                   "metric_column": metric, by[intent]: group, "aggregation": agg,
+                                   **extra})
     got = run_targeted_analysis(s)
     return got.unanswerable_reason or got.answer_text
+
+
+@pytest.mark.parametrize("intent, group, extra", [
+    ("top_n", "Country", {}),
+    ("segment_compare", "Country", {}),
+    ("time_series", "InvoiceDate", {"frequency": "M"}),
+])
+def test_every_built_in_count_reads_as_a_whole_number(intent, group, extra):
+    """Re-plan 4 F1 (D1-38): the e2e-105 decision (a count reads as a count) was made at top N's
+    own call site; the comparison read 'leads at 842.00', the series '(78.00 → 83.00)'. The class:
+    every built-in answer that counts, no count with decimals."""
+    df, contract = _b2b()
+    answer = _ask(df, contract, "InvoiceNo", group, "count", intent=intent, **extra)
+    assert not re.search(r"\d\.\d\d\b", answer), answer
+
+
+def test_a_count_by_segment_and_over_time_says_its_whole_numbers():
+    df, contract = _b2b()
+    seg = _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare")
+    assert seg.startswith("count(InvoiceNo) by Country: 'United Kingdom' leads at 842; 'France' at "
+                          "65; 'EIRE' at 34; 'Germany' at 33; 'Netherlands' is lowest at 32."), seg
+    series = _ask(df, contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                  frequency="M")
+    assert series.endswith("Latest period (2026-01-31) vs the one before: +6.4% (78 → 83)."), series
+    # money keeps its cents (a sum), and so does an average of whole things
+    inv, c = _contract("export_invoices.csv")
+    assert "415.20" in _ask(inv, c, "Total", "Status", "sum", intent="segment_compare")
 
 
 def _b2b():

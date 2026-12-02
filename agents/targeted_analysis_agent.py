@@ -533,7 +533,7 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
     direction = "Bottom" if asc else "Top"
     lead = f"{grouped.index[0]} = {_num(grouped.iloc[0])}"
     if agg == "count":   # a count reads as one: whole, with what it counts (paid e2e-105, user)
-        lead = f"{grouped.index[0]} with {int(grouped.iloc[0]):,} {_counted_noun(contract, df, kept)}"
+        lead = f"{grouped.index[0]} with {_num(grouped.iloc[0], agg)} {_counted_noun(contract, df, kept)}"
     answer = (
         f"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}."
     ) + (f" {kept}" if kept else "") + hidden_note(agged.attrs.get("hidden", []),
@@ -584,8 +584,11 @@ def _why_failed(exc: Exception) -> str:
     return str(exc) if isinstance(exc, LevelUnavailable) else type(exc).__name__
 
 
-def _num(v: float) -> str:
-    """An answer's number: 2 decimals, 4 under 1 (a rate of 0.0743 isn't 0.07)."""
+def _num(v: float, agg: str | None = None) -> str:
+    """THE answer's number: a count whole (paid e2e-105, user: a count reads as a count, in every
+    answer: re-plan 4); else 2 decimals, 4 under 1 (a rate of 0.0743 isn't 0.07)."""
+    if agg == "count":
+        return f"{round(v):,}"
     return f"{v:,.4f}" if abs(v) < 1 else f"{v:,.2f}"
 
 
@@ -725,13 +728,13 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
     scope = f" for {params.segment_column} {group}" if group is not None else ""
     # a process reading (°C) has no true zero: its change is in its own units, never a percent
     size = f" by {_num(abs(last - first))} ({_num(first)} → {_num(last)})" if spc else \
-        f" {abs(pct):.1f}%" if pct is not None else f" ({_num(first)} → {_num(last)})"
+        f" {abs(pct):.1f}%" if pct is not None else f" ({_num(first, agg)} → {_num(last, agg)})"
     answer = (
         f"{metric}{avg_week}{scope} trended {direction}{size} from {series.index[0].date()} to "
         f"{series.index[-1].date()} (freq={freq}, agg={_agg_name(agg, True)})."
     ) if len(series) > 1 else (   # partial ends cut: one complete period is no trend
         f"{metric}{avg_week}{scope} in {_period_name(series.index[-1], freq)} (freq={freq}, agg={_agg_name(agg, True)}): "
-        f"{_num(series.iloc[-1])}; there is no earlier complete period to compare with.")
+        f"{_num(series.iloc[-1], agg)}; there is no earlier complete period to compare with.")
     if avg_week:
         answer += " Weekly data: each month is its average week (months have 4 or 5 week-endings)."
     answer += f" {kept}" if kept else ""
@@ -741,7 +744,7 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
         answer += (f" Latest period ({series.index[-1].date()}) vs the one before: "
                    + (f"{series.iloc[-1] - series.iloc[-2]:+,.2f} " if spc else
                       f"{step:+.1f}% " if step is not None else "")
-                   + f"({_num(series.iloc[-2])} → {_num(series.iloc[-1])}).")
+                   + f"({_num(series.iloc[-2], agg)} → {_num(series.iloc[-1], agg)}).")
     answer += partial
     chart = _chart(
         ChartType.LINE, f"{_of(agg, metric, True)}{avg_week} over time", chart_data,
@@ -829,10 +832,10 @@ def control_limits(series: pd.Series) -> tuple[float, float, float] | str:
     return cl, cl + 3 * mr / 1.128, cl - 3 * mr / 1.128
 
 
-def _lead_and_last(order: pd.Series) -> str:
+def _lead_and_last(order: pd.Series, agg: str | None = None) -> str:
     """The highest and the lowest group of a ranking, saying so when groups tie; of 5 groups or
     fewer, the ones between too ("each line?", e2e-86). The pooled small-groups bucket is never
-    named (guardrails.rankable)."""
+    named (guardrails.rankable). Each number as _num says one of `agg`."""
     order = order[[rankable(k) for k in order.index]] if any(rankable(k) for k in order.index) else order
 
     def names(at) -> str:
@@ -842,13 +845,13 @@ def _lead_and_last(order: pd.Series) -> str:
             else f"{', '.join(tied[:2])} and {len(tied) - 2} more")
     top, low = order.iloc[0], order.iloc[-1]
     if top == low:
-        return f"all {len(order)} groups are at {_num(top)}"
+        return f"all {len(order)} groups are at {_num(top, agg)}"
     lead = names(top)
-    lead += f" tie at {_num(top)}" if (order == top).sum() > 1 else f" leads at {_num(top)}"
+    lead += f" tie at {_num(top, agg)}" if (order == top).sum() > 1 else f" leads at {_num(top, agg)}"
     if len(order) <= 5:
-        lead += "".join(f"; '{g}' at {_num(v)}" for g, v in order.items() if top != v != low)
-    return f"{lead}; {names(low)} is lowest at {_num(low)}" if (order == low).sum() == 1 else \
-        f"{lead}; {names(low)} are lowest at {_num(low)}"
+        lead += "".join(f"; '{g}' at {_num(v, agg)}" for g, v in order.items() if top != v != low)
+    return f"{lead}; {names(low)} is lowest at {_num(low, agg)}" if (order == low).sum() == 1 else \
+        f"{lead}; {names(low)} are lowest at {_num(low, agg)}"
 
 
 def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
@@ -894,14 +897,14 @@ def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: D
     order = ranked(full)
     per = average_entity(contract, metric) if agg == "mean" else None   # an average per claim
     what = f"Average {metric} per {per}" if per else _of(agg, metric, False)
-    answer = f"{what} by {segment}: {_lead_and_last(order)}." + (f" {kept}" if kept else "") + (
+    answer = f"{what} by {segment}: {_lead_and_last(order, agg)}." + (f" {kept}" if kept else "") + (
         f" Per {per}: each group's total ÷ its distinct {per} with a value." if per else "") + \
         hidden_note(full.attrs.get("hidden", []), _is_protected_column(contract, segment))
     group = _named_group(df, params)
     if group is not None:
         # from the same totals as the comparison (a group that stopped reporting is 0, not stale)
         value = float(full[full.index.astype(str) == group].sum())
-        answer = f"{what} for {segment} '{group}': {_num(value)}. " + answer
+        answer = f"{what} for {segment} '{group}': {_num(value, agg)}. " + answer
     ctx = ctx or build_context(df, contract=contract)
     chart = group_bars(df, segment, metric, agg, ctx, top=20)
     if chart and chart.rationale:
