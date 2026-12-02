@@ -77,6 +77,10 @@ _SAAS_AUDIT1 = ("Domain 6 audit 1: the SaaS pack's caveat (a one-month customer 
                 "figure), the ledger story in generic words and the cohort window words changed the "
                 "deterministic text after the model")
 CHANGED = {
+    # 5.8c Part 6a, CI on PR #37 (P58-60 rec 2): a count tile no longer says other currencies were
+    # left out (it counts them); the run, recorded for q-49 an hour earlier, carried the old note
+    ("insight-20261202T104904Z.json", "ins-49-saas-subscriptions-overview"):
+        "5.8c Part 6a: a count tile's context drops the currency note",
     # 5.8c Part 6a (user decision): a currency cuts money only, so shipments and their counts keep
     # the 102 non-USD rows; the stored run's facts counted USD shipments only
     ("insight-20261118T161651Z.json", "ins-54-logi-shipments-overview"):
