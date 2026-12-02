@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from .pack import Pack, ROW_KIND_COLUMN, _day, _snapshot_column, defaults_pack, pack_for
-from .detect import main_currency, row_kinds, superseded
+from .detect import currency_note, main_currency, row_kinds, superseded
 from .spell import _ended, _ended_undated, _spell_events, has_spell, window
 from .kpi import counted, stock_rows
 
@@ -120,7 +120,7 @@ def rows_for(df: pd.DataFrame, contract, column: str,
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
         keep, currency, other = main_currency(df, roles)
         if other:   # only the currency cut: never a pack's note naming filters it didn't apply
-            return df[keep], f"{currency} only: {other:,} rows in other currencies left out."
+            return df[keep], currency_note(currency, other) + "."
         return df, ""
     if not (role and counted(pack, role)):
         return df, ""

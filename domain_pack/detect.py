@@ -224,3 +224,10 @@ def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> tuple[pd.Series, s
     main = str(counts.index[0])
     keep = cur.eq(main) | df[roles["currency"]].isna()
     return keep, main, int((~keep).sum())
+
+
+def currency_note(currency: str | None, other: int) -> str:
+    """THE words for money read in the main currency: 'USD only: 102 rows in other currencies left
+    out' ('' when none were). The caller decides whether its number is money (money_kpi, a money
+    role): a count keeps every currency and says nothing (P58-60, user decision)."""
+    return f"{currency} only: {other:,} rows in other currencies left out" if other else ""

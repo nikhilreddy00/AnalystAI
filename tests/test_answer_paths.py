@@ -142,4 +142,4 @@ def test_tms_shipments_count_tiles_keep_every_currency_and_money_says_what_it_le
     assert (tiles["shipments"].value, tiles["shipments"].context) == (f"{truth['shipments']:,}", "")
     assert (tiles["on_time_delivery"].value, tiles["on_time_delivery"].context) == (
         f"{truth['on_time_rate']:.1%}", "")
-    assert tiles["cost_per_shipment"].context == "USD only; 102 rows in other currencies left out"
+    assert tiles["cost_per_shipment"].context == "USD only: 102 rows in other currencies left out"

@@ -69,6 +69,7 @@ from .detect import (  # noqa: F401
     _versions,
     superseded,
     main_currency,
+    currency_note,
 )
 from .columns import (  # noqa: F401
     filled_statuses,
