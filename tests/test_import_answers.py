@@ -313,8 +313,14 @@ def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column
 
 
 def _ask(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
-    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis.
-    `group` is the plan's group_by (top N), segment_column (a comparison) or date_column (a series)."""
+    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis."""
+    got = _respond(df, contract, metric, group, agg, notes, intent, **extra)
+    return got.unanswerable_reason or got.answer_text
+
+
+def _respond(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
+    """run_targeted_analysis's response to one plan. `group` is the plan's group_by (top N),
+    segment_column (a comparison) or date_column (a series)."""
     from agents.targeted_analysis_agent import run_targeted_analysis
     from orchestrator.state import AnalysisTask, ConnectorType
     from tests.test_oracle import _prepared
@@ -325,8 +331,7 @@ def _ask(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
                                target_metrics=[metric], targeted_params={
                                    "metric_column": metric, by[intent]: group, "aggregation": agg,
                                    **extra})
-    got = run_targeted_analysis(s)
-    return got.unanswerable_reason or got.answer_text
+    return run_targeted_analysis(s)
 
 
 @pytest.mark.parametrize("intent, group, extra", [
@@ -353,16 +358,30 @@ def test_a_comparison_of_a_column_by_itself_answers_never_raises():
 
 
 def test_a_count_by_segment_and_over_time_says_its_whole_numbers():
+    """Re-plan 4 F1 and the mutation gate: the comparison's and the series' count answers whole,
+    each read from count_rows (an order once: 842 orders, not its 2,000+ lines)."""
     df, contract = _b2b()
+    kept = ("Left out, as the tiles count: 266 non-product lines, 119 returns. Counted once per "
+            "order_id (InvoiceNo): 1,496 more rows of the same order_id.")
     seg = _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare")
-    assert seg.startswith("count(InvoiceNo) by Country: 'United Kingdom' leads at 842; 'France' at "
-                          "65; 'EIRE' at 34; 'Germany' at 33; 'Netherlands' is lowest at 32."), seg
+    assert seg == ("count(InvoiceNo) by Country: 'United Kingdom' leads at 842; 'France' at 65; "
+                   f"'EIRE' at 34; 'Germany' at 33; 'Netherlands' is lowest at 32. {kept}"), seg
     series = _ask(df, contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
                   frequency="M")
-    assert series.endswith("Latest period (2026-01-31) vs the one before: +6.4% (78 → 83)."), series
-    # money keeps its cents (a sum), and so does an average of whole things
+    assert series == ("InvoiceNo trended down 7.8% from 2025-01-31 to 2026-01-31 (freq=M, "
+                      f"agg=count). {kept} Latest period (2026-01-31) vs the one before: +6.4% "
+                      "(78 → 83)."), series
+    # money keeps its cents (a sum)
     inv, c = _contract("export_invoices.csv")
     assert "415.20" in _ask(inv, c, "Total", "Status", "sum", intent="segment_compare")
+
+
+def test_a_comparison_with_rows_kept_but_none_in_a_segment_says_which_and_what_next():
+    """Mutation gate: rows are left (USD), none has a Description: never 'no rows to count'."""
+    inv, c = _contract("export_invoices.csv")
+    got = _respond(inv, c, "Total", "Description", "sum", intent="segment_compare")
+    assert (got.unanswerable_reason, got.suggestions) == (
+        "no rows have both Description and Total", ["Distribution of Total", "Pick a different segment"])
 
 
 def _b2b():
