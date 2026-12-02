@@ -4,6 +4,7 @@ host-locked client on the fake socket; the Stripe here answers as its API does (
 .py's, plus the subscription-items list)."""
 from __future__ import annotations
 
+import decimal
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -340,6 +341,9 @@ def test_an_unvalued_items_note_says_how_many_and_why_in_its_own_words():
             r["options"] = options
         return r
     assert imp.item_money(row("tiered")) == ("usd", None)
+    yen = {"sub": {"currency": "jpy"}, "item": {"price": {
+        "id": "p", "currency": "jpy", "unit_amount": 500, "billing_scheme": "per_unit"}}}
+    assert imp.item_money(yen) == ("jpy", decimal.Decimal(500))   # zero-decimal: 500 yen, not 5.00
     tail = ": Amount is blank there, so MRR leaves them out."
     tiered = "(tiered, or with no amount in the subscription's currency)"
     assert imp._unvalued([row(), row()]) is None
