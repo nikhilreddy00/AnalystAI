@@ -404,3 +404,15 @@ def test_the_committed_gate_is_well_formed():
         assert "::" in key and Path(ROOT / key.split("::")[0]).is_file(), key
         assert all(e.keys() == {"old", "new", "n", "reason"} and e["reason"].strip()
                    for e in entry["equivalents"]), key
+
+
+def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
+    """5.8c Part 6a: mutmut's stats phase runs the selected tests serially (~1 h) and dies on the
+    first red one: twice, on a commit subject the retro history test read. The run now runs them
+    once in parallel first and stops on red, naming it."""
+    from scripts.mutation import preflight
+    (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n")
+    (tmp_path / "test_red.py").write_text("def test_red():\n    assert False\n")
+    assert preflight(["test_ok.py"], tmp_path) is None
+    red = preflight(["test_ok.py", "test_red.py"], tmp_path)
+    assert red is not None and "test_red.py::test_red" in red

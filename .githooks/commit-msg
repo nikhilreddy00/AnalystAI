@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# A retro commit changes the ledger: refused here, in a second, not an hour into a mutation run
+# (5.8c Part 6a, twice). The rule: scripts/ledger.py unledgered_retro (the history test reads it too).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+exec uv run python scripts/ledger.py --commit-msg "$1"

@@ -332,6 +332,16 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
+def preflight(tests: list[str], cwd: Path) -> str | None:
+    """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    run = subprocess.run([str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8", "-p",
+                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
+                         capture_output=True, text=True)
+    return None if run.returncode == 0 else "\n".join(
+        ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+
+
 def unreached(stats: dict, functions: list[str]) -> list[str]:
     """The functions no selected test calls, from mutmut's stats (each of their mutants would
     be no_tests): known before any mutant runs, so a narrow --tests list fails in minutes."""
@@ -545,6 +555,9 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
+        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
+            print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
+            return 2
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,

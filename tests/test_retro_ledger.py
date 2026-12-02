@@ -3,6 +3,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from scripts import ledger
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,7 +125,20 @@ def test_every_retro_commit_changes_the_ledger():
             pytest.fail("CI checked out without history: set fetch-depth 0 (.github/workflows/ci.yml)")
         pytest.skip("a shallow clone: no retro history to read")
     log = git("log", "--no-merges", "--format=%h %s", f"{LEDGER_BORN}..HEAD").stdout.splitlines()
-    retros = [ln.split(" ", 1)[0] for ln in log if re.search(r"\bretro\b", ln.split(" ", 1)[1], re.I)]
-    missing = [h for h in retros if h not in UNLEDGERED and "docs/retro-ledger.md" not in
-               git("show", "--name-only", "--format=", h).stdout.split()]
+    missing = [h for h, subject in (ln.split(" ", 1) for ln in log) if h not in UNLEDGERED
+               and ledger.unledgered_retro(subject, git("show", "--name-only", "--format=", h).stdout.split())]
     assert missing == [], f"retro commits with no ledger row: {missing}"
+
+
+@pytest.mark.parametrize("subject,files,refused", [
+    ("fix: the retro's class fix", ["agents/x.py"], True),
+    ("Retro D7-19: rows", ["docs/retro-ledger.md", "agents/x.py"], False),
+    ("chore(5.8c-retro): guardrails", ["scripts/x.py"], True),     # 5.8c 6a: the subject that killed a mutation run
+    ("fix: retroactive dates", ["agents/x.py"], False),            # a word, not a retro
+])
+def test_a_retro_commit_without_a_ledger_row_is_refused_at_commit(subject, files, refused):
+    """5.8c Part 6a: the history test above runs in the suite, so a 'retro' subject was found an
+    hour into a mutation run, twice. The commit-msg hook asks the same rule at commit time."""
+    assert ledger.unledgered_retro(subject, files) is refused
+    hook = (ROOT / ".githooks" / "commit-msg").read_text()
+    assert "scripts/ledger.py --commit-msg" in hook

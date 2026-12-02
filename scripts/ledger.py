@@ -43,7 +43,28 @@ def select(rs: list[dict], cls: str | None = None, min_rec: int = 0,
             and (not names or any(n in " ".join(r.values()) for n in names))]
 
 
+def unledgered_retro(subject: str, files: list[str]) -> bool:
+    """THE rule: a commit whose subject names a retro changes the ledger (its fix is a row with a
+    check, or prose that comes back). Read by the commit-msg hook and the history test."""
+    return bool(re.search(r"\bretro\b", subject, re.I)) and "docs/retro-ledger.md" not in files
+
+
+def commit_msg(path: str) -> int:
+    """The commit-msg hook: refuse a retro subject whose commit leaves the ledger untouched."""
+    import subprocess
+    subject = Path(path).read_text().splitlines()[0] if Path(path).read_text().strip() else ""
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], capture_output=True,
+                            text=True, check=True).stdout.split()
+    if unledgered_retro(subject, staged):
+        print("commit-msg: the subject names a retro: stage its docs/retro-ledger.md row (or reword "
+              "the subject; tests/test_retro_ledger.py reads every commit since the ledger)")
+        return 1
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--commit-msg"]:
+        return commit_msg(sys.argv[2])
     ap = argparse.ArgumentParser()
     ap.add_argument("--class", dest="cls", help="C0-C9 or a process theme A-G")
     ap.add_argument("--min-recurrences", type=int, default=0)
