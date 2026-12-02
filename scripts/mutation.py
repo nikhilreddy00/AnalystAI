@@ -335,7 +335,8 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
     and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
-    run = subprocess.run([str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8", "-p",
+    # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
                           "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
                          capture_output=True, text=True)
     return None if run.returncode == 0 else "\n".join(
