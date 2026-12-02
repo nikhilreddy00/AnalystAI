@@ -330,6 +330,29 @@ async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
     assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
 
 
+def test_an_unvalued_items_note_says_how_many_and_why_in_its_own_words():
+    """6a mutation gate: the note's exact sentence, singular and plural, each reason; and the
+    allow list holds even when a tiered price carries an amount (only per-unit is valued)."""
+    def row(scheme="per_unit", cur="usd", options=False):
+        r = {"sub": {"currency": cur}, "item": {"price": {
+            "id": "p", "currency": "usd", "unit_amount": 1000, "billing_scheme": scheme}}}
+        if options is not False:
+            r["options"] = options
+        return r
+    assert imp.item_money(row("tiered")) == ("usd", None)
+    tail = ": Amount is blank there, so MRR leaves them out."
+    tiered = "(tiered, or with no amount in the subscription's currency)"
+    assert imp._unvalued([row(), row()]) is None
+    assert imp._unvalued([row("tiered"), row()]) == (
+        f"1 subscription item has a price this import can't value {tiered}{tail}")
+    assert imp._unvalued([row("tiered"), row("tiered")]) == (
+        f"2 subscription items have a price this import can't value {tiered}{tail}")
+    assert imp._unvalued([row(cur="eur", options=None), row()]) == (
+        "1 subscription item has a price this import can't value (the key can't read Prices (give "
+        "it Read access to Prices), so a price in another currency than the subscription's has no "
+        f"amount){tail}")
+
+
 async def test_a_refused_filing_is_logged_never_silent(monkeypatch, caplog):
     """Silent-failure m1: our reader refusing our own parquet became 'Something went wrong
     reading Stripe' with no log line anywhere."""
