@@ -1478,7 +1478,8 @@
     "old": "money = k.num[0][0].sum   # churned MRR: its currency only (money_rows)",
     "reason": "the only churn move KPI (saas churned_mrr) sums mrr in both its alternatives"
    }
-  ]
+  ],
+  "hash": "77a0c52d29e596f6"
  },
  "domain_pack/story.py::bridge": {
   "equivalents": [],
