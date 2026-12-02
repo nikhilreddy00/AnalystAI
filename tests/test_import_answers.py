@@ -117,6 +117,45 @@ def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():
     assert table_state(failed, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
 
 
+_STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}This is the last good copy, not today's data."
+
+
+@pytest.mark.parametrize("status, state, vendor, want", [
+    ({"as_of": "-1d", "error": {"code": "vendor_down", "what": "HTTP 500"}}, "idle", "stripe",
+     (True, None, False, [_STALE.format(v="Stripe", why="Stripe didn't answer properly (HTTP 500). Try again later. ")])),
+    ({"as_of": "-1d"}, "idle", "stripe",   # the key mended, the copy still old: no why
+     (True, None, False, [_STALE.format(v="Stripe", why="")])),
+    ({"as_of": "-1d"}, "refreshing", "stripe",   # past the deadline: interrupted, said
+     (True, None, False, [_STALE.format(v="Stripe", why="The refresh was interrupted (the server restarted). ")])),
+    ({"as_of": "0"}, "idle", "stripe", (False, None, False, [])),   # the copy from that very refresh
+    ({"as_of": "+1m", "filed": "empty"}, "idle", "stripe",
+     (False, None, True, ["Empty at the source: the last Stripe refresh found no rows for this table, so "
+                          "this is an earlier copy of rows Stripe may no longer hold."])),
+    ({"as_of": "+1m", "cut_from": "2026-01-01"}, "idle", "stripe",
+     (False, "2026-01-01", False, ["Cut: only rows from 2026-01-01 on were imported (the import's row "
+                                   "limit); earlier rows are not in this data."])),
+    ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",
+     (False, None, False, ["3 items can't be valued."])),
+    ({"as_of": "-1d"}, "idle", "acme",   # a vendor no longer known: its own name
+     (True, None, False, [_STALE.format(v="acme", why="")])),
+])
+def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, want):
+    """6a mutation gate: table_state's words, each case's exact sentence (a test comparing the
+    route's notes with the run's read the same function twice, so no word was pinned)."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    at = {"-1d": t0 - dt.timedelta(days=1), "0": t0, "+1m": t0 + dt.timedelta(minutes=1)}
+    status = {**status, "as_of": at[status["as_of"]].isoformat()}
+    r = ImportRecord(id="i", user_id="u", vendor=vendor, account="a", test_mode=True, secrets={},
+                     tables={"t": "d"}, window_from=None, state=state, owner=None, started_at=t0,
+                     last_success_at=None, attempts=0, attempts_since=None, status={"t": status},
+                     progress=None, created_at=t0)
+    got = table_state(r, "t", t0 + dt.timedelta(hours=2))
+    assert (got["stale"], got["cut"], got["empty"], got["notes"]) == want
+
+
 async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
     """P58-51: the run reads the dataset's import state (chat._source → session.source_notes →
     ingestion's notes → the source evidence, alerted) and a built-in answer says it."""
