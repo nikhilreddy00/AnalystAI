@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from api.auth import UserProfile, get_current_user
 from api.rate_limit import limiter
 from api.routes.sessions import forget_thread
+from connectors import imports
 from memory.session_store import DatasetConflict
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,8 @@ async def get_dataset(request: Request, dataset_id: str,
     threads = await store.list_sessions(current_user.uid, dataset_id=dataset_id)
     charts = await store.get_dashboard(current_user.uid, {t.session_id for t in threads}) \
         if threads else []
-    return {**ds.public(analyses=len(threads)),
+    state = await imports.dataset_state(store, ds.id, current_user.uid) if ds.kind == "import" else None
+    return {**ds.public(analyses=len(threads)), "import": state,
             "threads": [t.model_dump(mode="json") for t in threads], "charts": charts}
 
 

@@ -542,7 +542,7 @@ def clean(ctx: CleanContext) -> tuple[pd.DataFrame, CleaningAudit]:
     keys = [c for c in ids if c in df.columns
             and df[c].nunique() >= 0.9 * max(int(df[c].notna().sum()), 1)]
     pack = ctx.pack
-    order = ctx.roles.get(pack.order_key) if pack and pack.order_key else None
+    order = ctx.roles.get(pack.record_key(ctx.roles) or "") if pack else None
     item = next((ctx.roles[r] for r in (pack.item_roles if pack else []) if r in ctx.roles), None)
     if n_dup and not keys and order and item and not ctx.deidentified:   # whole orders: any match
         # Order lines: an export overlap repeats whole orders (their copies go); one line

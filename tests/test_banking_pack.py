@@ -573,15 +573,18 @@ def test_a_percent_change_needs_a_positive_base():
 
 def test_a_split_by_currency_keeps_every_currency(tape):
     """Final audit M1: 'total balance by currency' returned USD only. Split by currency, each
-    currency is its own group (never added to another); everything else stays main-currency, so
-    tiles side by side read the same rows (balance / accounts = average)."""
+    currency is its own group (never added to another); money stays main-currency, and a figure
+    with money in it reads both sides on the same rows (balance / accounts = average). A count
+    keeps every currency (5.8c Part 6a, user decision: a currency is money's unit; an account
+    has none. The Domain 5 follow-up: 54 accounts shown as 32)."""
     df, c = tape
     fx = df.assign(Currency=["USD"] * 10 + ["EUR"])   # L6 (opened in October) in euros
     cf = _contract(fx)
     by = compute_kpi(fx, cf.roles, BANK, "total_balance", by="Currency")
     assert by.to_dict() == {"EUR": 2000.0, "USD": OCT - 2000}
     assert compute_kpi(fx, cf.roles, BANK, "total_balance") == pytest.approx(OCT - 2000)
-    assert compute_kpi(fx, cf.roles, BANK, "open_accounts") == 3   # USD, as the balance beside it
+    assert compute_kpi(fx, cf.roles, BANK, "open_accounts") == 4   # every account, any currency
+    assert compute_kpi(fx, cf.roles, BANK, "avg_balance") == pytest.approx((OCT - 2000) / 3)
 
 
 # ── Plan v2 R3: header variants (one vocabulary, abbreviations in the pack) ──────────────────

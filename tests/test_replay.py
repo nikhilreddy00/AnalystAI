@@ -77,6 +77,14 @@ _SAAS_AUDIT1 = ("Domain 6 audit 1: the SaaS pack's caveat (a one-month customer 
                 "figure), the ledger story in generic words and the cohort window words changed the "
                 "deterministic text after the model")
 CHANGED = {
+    # 5.8c Part 6a, CI on PR #37 (P58-60 rec 2): a count tile no longer says other currencies were
+    # left out (it counts them); the run, recorded for q-49 an hour earlier, carried the old note
+    ("insight-20261202T104904Z.json", "ins-49-saas-subscriptions-overview"):
+        "5.8c Part 6a: a count tile's context drops the currency note",
+    # 5.8c Part 6a (user decision): a currency cuts money only, so shipments and their counts keep
+    # the 102 non-USD rows; the stored run's facts counted USD shipments only
+    ("insight-20261118T161651Z.json", "ins-54-logi-shipments-overview"):
+        "5.8c Part 6a: counts keep every currency",
     # Domain 8: on-time's numerator no longer reads 'Status has a value' (the no-status guard moved
     # to the flag denominator after the model copied it into broken code, logi-4); its How changed
     ("insight-20261118T174137Z.json", "ins-54-logi-shipments-overview"):
@@ -237,7 +245,11 @@ def _analysis_runs():
 # A run that loses a check it passed: a later change moved it on purpose, or its code fails only
 # under this machine's pandas, never E2B's (health-6's second run: KeyError 'Claim ID' here):
 # (report, case) → why. A listed run that loses nothing fails (the list never rots).
-CHANGED_ANALYSIS: dict[tuple[str, str], str] = {}
+CHANGED_ANALYSIS: dict[tuple[str, str], str] = {
+    # 5.8c Part 6a (user decision): units per order is a count ratio, so its truth keeps the CAD
+    # orders; the stored model followed the old brief (every figure in USD) and computed USD only
+    ("analysis-20261103T184608Z.json", "retail-2"): "5.8c Part 6a: a count keeps every currency",
+}
 
 
 @pytest.mark.parametrize("report, cid, run", _analysis_runs())

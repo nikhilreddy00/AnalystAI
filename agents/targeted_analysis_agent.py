@@ -94,6 +94,7 @@ from domain_pack import (
     describe_kpi,
     main_currency,
     money_columns,
+    money_kpi,
     named_kpis,
     pay_columns,
     pack_caveats,
@@ -214,6 +215,8 @@ def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
         response.answer_text += f" Period: {period}."
     if averaged and response.answer_text and not response.unanswerable_reason:
         response.answer_text += f" {params.metric_column} is a measured level: averaged, never summed."
+    if session.source_notes and response.answer_text:   # stale, cut or empty import table (P58-51)
+        response.answer_text += " " + " ".join(session.source_notes)
     response.chart_configs = finalize_charts(response.chart_configs, ctx)
     return response
 
@@ -509,7 +512,8 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
     asc = (params.order or "desc").lower() == "asc"
     if refused := _by_pay(QuestionIntent.TOP_N, group, contract, df, f"{metric} by a group"):
         return refused
-    df, kept = rows_for(df, contract, metric)   # a domain's money: the rows its tiles count
+    # a count reads the counted records (count_rows: a subscription once, P58-46); money its rows
+    df, kept = count_rows(df, contract, group, None) if agg == "count" else rows_for(df, contract, metric)
 
     try:
         agged = aggregate(df, [group], metric, agg, contract)
@@ -520,15 +524,18 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
             f"Aggregation failed ({_why_failed(exc)})",
             ["Try a different aggregation (sum/mean/count)", "Pick a different grouping column"],
         )
-    if grouped.empty:
-        return _unanswerable(QuestionIntent.TOP_N, f"no rows have both {group} and {metric}",
+    if grouped.empty:   # every row left out: said as what they are (paid e2e-105)
+        return _unanswerable(QuestionIntent.TOP_N, f"no rows to count. {kept}" if kept and df.empty
+                             else f"no rows have both {group} and {metric}",
                              [f"Distribution of {metric}", "Pick a different grouping column"])
 
     chart_data = [{group: str(k), metric: float(v)} for k, v in grouped.items()]
     direction = "Bottom" if asc else "Top"
+    lead = f"{grouped.index[0]} = {_num(grouped.iloc[0])}"
+    if agg == "count":   # a count reads as one: whole, with what it counts (paid e2e-105, user)
+        lead = f"{grouped.index[0]} with {_num(grouped.iloc[0], agg)} {_counted_noun(contract, df, kept)}"
     answer = (
-        f"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. "
-        f"Leader: {grouped.index[0]} = {_num(grouped.iloc[0])}."
+        f"{direction} {len(grouped)} {group} by {_of(agg, metric, False)}. Leader: {lead}."
     ) + (f" {kept}" if kept else "") + hidden_note(agged.attrs.get("hidden", []),
                                                    _is_protected_column(contract, group))
     chart = _chart(
@@ -542,6 +549,15 @@ def handle_top_n(df: pd.DataFrame, params: TargetedParams, contract: DataContrac
          code=_code(f"df.groupby({group!r})[{metric!r}]", agg, metric, contract)
          + f".sort_index(kind='stable').sort_values(ascending={asc}, kind='stable').head({n})")
     return TargetedResponse(intent=QuestionIntent.TOP_N, answer_text=answer, chart_configs=[chart])
+
+
+def _counted_noun(contract, df: pd.DataFrame, kept: str) -> str:
+    """What a count counted: its records when count_rows counted each once ('subscriptions',
+    'orders', 'claims'), else rows."""
+    pack = defaults_pack(contract)
+    record = pack.record_key({r: c for r, c in contract.roles.items() if c in df.columns}) \
+        if pack and "Counted once per" in kept else None
+    return f"{record.removesuffix('_id')}s" if record else "rows"
 
 
 def hidden_note(hidden: list, protected: bool) -> str:
@@ -568,8 +584,11 @@ def _why_failed(exc: Exception) -> str:
     return str(exc) if isinstance(exc, LevelUnavailable) else type(exc).__name__
 
 
-def _num(v: float) -> str:
-    """An answer's number: 2 decimals, 4 under 1 (a rate of 0.0743 isn't 0.07)."""
+def _num(v: float, agg: str | None = None) -> str:
+    """THE answer's number: a count whole (paid e2e-105, user: a count reads as a count, in every
+    answer: re-plan 4); else 2 decimals, 4 under 1 (a rate of 0.0743 isn't 0.07)."""
+    if agg == "count":
+        return f"{round(v):,}"
     return f"{v:,.4f}" if abs(v) < 1 else f"{v:,.2f}"
 
 
@@ -658,7 +677,8 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
         extra = [c for c in ([*hint.aggregation_by, hint.aggregation_time] if hint else [])
                  if c and c in df.columns and c not in (date, metric)]
         avg_week = ""
-        rows, kept = rows_for(df, contract, metric)   # a domain's money: the rows its chart counts
+        rows, kept = count_rows(df, contract, date, None) if agg == "count" \
+            else rows_for(df, contract, metric)   # a count: its records (P58-46); money: its rows
         s = rows[[date, metric, *extra]].copy()
         s[date] = _local(as_times(s[date]))
         s = s.dropna(subset=[date, metric])
@@ -708,13 +728,13 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
     scope = f" for {params.segment_column} {group}" if group is not None else ""
     # a process reading (°C) has no true zero: its change is in its own units, never a percent
     size = f" by {_num(abs(last - first))} ({_num(first)} → {_num(last)})" if spc else \
-        f" {abs(pct):.1f}%" if pct is not None else f" ({_num(first)} → {_num(last)})"
+        f" {abs(pct):.1f}%" if pct is not None else f" ({_num(first, agg)} → {_num(last, agg)})"
     answer = (
         f"{metric}{avg_week}{scope} trended {direction}{size} from {series.index[0].date()} to "
         f"{series.index[-1].date()} (freq={freq}, agg={_agg_name(agg, True)})."
     ) if len(series) > 1 else (   # partial ends cut: one complete period is no trend
         f"{metric}{avg_week}{scope} in {_period_name(series.index[-1], freq)} (freq={freq}, agg={_agg_name(agg, True)}): "
-        f"{_num(series.iloc[-1])}; there is no earlier complete period to compare with.")
+        f"{_num(series.iloc[-1], agg)}; there is no earlier complete period to compare with.")
     if avg_week:
         answer += " Weekly data: each month is its average week (months have 4 or 5 week-endings)."
     answer += f" {kept}" if kept else ""
@@ -724,7 +744,7 @@ def handle_time_series(df: pd.DataFrame, params: TargetedParams, contract: DataC
         answer += (f" Latest period ({series.index[-1].date()}) vs the one before: "
                    + (f"{series.iloc[-1] - series.iloc[-2]:+,.2f} " if spc else
                       f"{step:+.1f}% " if step is not None else "")
-                   + f"({_num(series.iloc[-2])} → {_num(series.iloc[-1])}).")
+                   + f"({_num(series.iloc[-2], agg)} → {_num(series.iloc[-1], agg)}).")
     answer += partial
     chart = _chart(
         ChartType.LINE, f"{_of(agg, metric, True)}{avg_week} over time", chart_data,
@@ -812,10 +832,10 @@ def control_limits(series: pd.Series) -> tuple[float, float, float] | str:
     return cl, cl + 3 * mr / 1.128, cl - 3 * mr / 1.128
 
 
-def _lead_and_last(order: pd.Series) -> str:
+def _lead_and_last(order: pd.Series, agg: str | None = None) -> str:
     """The highest and the lowest group of a ranking, saying so when groups tie; of 5 groups or
     fewer, the ones between too ("each line?", e2e-86). The pooled small-groups bucket is never
-    named (guardrails.rankable)."""
+    named (guardrails.rankable). Each number as _num says one of `agg`."""
     order = order[[rankable(k) for k in order.index]] if any(rankable(k) for k in order.index) else order
 
     def names(at) -> str:
@@ -825,13 +845,13 @@ def _lead_and_last(order: pd.Series) -> str:
             else f"{', '.join(tied[:2])} and {len(tied) - 2} more")
     top, low = order.iloc[0], order.iloc[-1]
     if top == low:
-        return f"all {len(order)} groups are at {_num(top)}"
+        return f"all {len(order)} groups are at {_num(top, agg)}"
     lead = names(top)
-    lead += f" tie at {_num(top)}" if (order == top).sum() > 1 else f" leads at {_num(top)}"
+    lead += f" tie at {_num(top, agg)}" if (order == top).sum() > 1 else f" leads at {_num(top, agg)}"
     if len(order) <= 5:
-        lead += "".join(f"; '{g}' at {_num(v)}" for g, v in order.items() if top != v != low)
-    return f"{lead}; {names(low)} is lowest at {_num(low)}" if (order == low).sum() == 1 else \
-        f"{lead}; {names(low)} are lowest at {_num(low)}"
+        lead += "".join(f"; '{g}' at {_num(v, agg)}" for g, v in order.items() if top != v != low)
+    return f"{lead}; {names(low)} is lowest at {_num(low, agg)}" if (order == low).sum() == 1 else \
+        f"{lead}; {names(low)} are lowest at {_num(low, agg)}"
 
 
 def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
@@ -857,7 +877,8 @@ def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: D
     agg = effective_agg(contract, metric, asked) or "mean"
     if refused := _by_pay(QuestionIntent.SEGMENT_COMPARE, segment, contract, df, f"{metric} by a group"):
         return refused
-    df, kept = rows_for(df, contract, metric)   # a domain's money: the rows its tiles count
+    # a count reads the counted records (count_rows: a subscription once, P58-46); money its rows
+    df, kept = count_rows(df, contract, segment, None) if agg == "count" else rows_for(df, contract, metric)
 
     try:
         full = aggregate(df, [segment], metric, agg, contract)
@@ -868,21 +889,22 @@ def handle_segment_compare(df: pd.DataFrame, params: TargetedParams, contract: D
             f"Aggregation failed ({_why_failed(exc)})",
             ["Try a different aggregation", "Pick a different segment"],
         )
-    if grouped.empty:
-        return _unanswerable(QuestionIntent.SEGMENT_COMPARE, f"no rows have both {segment} and "
-                             f"{metric}", [f"Distribution of {metric}", "Pick a different segment"])
+    if grouped.empty:   # every row left out: said as what they are (paid e2e-105)
+        return _unanswerable(QuestionIntent.SEGMENT_COMPARE, f"no rows to count. {kept}"
+                             if kept and df.empty else f"no rows have both {segment} and {metric}",
+                             [f"Distribution of {metric}", "Pick a different segment"])
 
     order = ranked(full)
     per = average_entity(contract, metric) if agg == "mean" else None   # an average per claim
     what = f"Average {metric} per {per}" if per else _of(agg, metric, False)
-    answer = f"{what} by {segment}: {_lead_and_last(order)}." + (f" {kept}" if kept else "") + (
+    answer = f"{what} by {segment}: {_lead_and_last(order, agg)}." + (f" {kept}" if kept else "") + (
         f" Per {per}: each group's total ÷ its distinct {per} with a value." if per else "") + \
         hidden_note(full.attrs.get("hidden", []), _is_protected_column(contract, segment))
     group = _named_group(df, params)
     if group is not None:
         # from the same totals as the comparison (a group that stopped reporting is 0, not stale)
         value = float(full[full.index.astype(str) == group].sum())
-        answer = f"{what} for {segment} '{group}': {_num(value)}. " + answer
+        answer = f"{what} for {segment} '{group}': {_num(value, agg)}. " + answer
     ctx = ctx or build_context(df, contract=contract)
     chart = group_bars(df, segment, metric, agg, ctx, top=20)
     if chart and chart.rationale:
@@ -1306,7 +1328,8 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         if contract.domain_confidence == "weak" else []
     read = " " + lines[0] if lines else ""   # (a pack without that line says nothing)
     how = describe_kpi(pack, kpi.name, roles, present, parts=True) + read + (
-        f" {currency} only: {other:,} rows in other currencies left out." if other else "")   # counts too
+        f" {currency} only: {other:,} rows in other currencies left out."
+        if other and money_kpi(pack, kpi.name) else "")   # a count keeps every currency
     if spelled and (w := window(pack, all_rows, roles)) and (later := not_counted_yet(
             pack, all_rows, roles, w.as_of)):
         how += " " + later

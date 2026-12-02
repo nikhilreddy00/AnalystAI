@@ -451,7 +451,9 @@ class Pack(_Strict):
     order_fields: list[str] = Field(default_factory=list)
     # The row layout, in this domain's roles (none: the behaviour is off, never borrowed):
     negative_is_return: list[str] = Field(default_factory=list)   # a negative value: a return
-    order_key: str | None = None    # the role that groups rows into one order (orders, dedup)
+    # the roles that group rows into one record (an order, a claim, an invoice, a subscription):
+    # the first the data has is its record key (`record_key`; one name in YAML is a list of one)
+    order_key: list[str] = Field(default_factory=list)
     item_roles: list[str] = Field(default_factory=list)   # a line's item: order + item = one line
     line_weight: list[str] | None = None   # [role, '*', role]: a line's share of an order value
     cost_roles: list[str] = Field(default_factory=list)   # margin or profit needs one of these
@@ -526,6 +528,17 @@ class Pack(_Strict):
     def kpi(self, name: str) -> KPI | None:
         return next((k for k in self.kpis if k.name == name), None)
 
+    def record_key(self, roles: dict[str, str]) -> str | None:
+        """THE role that groups this data's rows into records: the first of `order_key` it has."""
+        return next((r for r in self.order_key if r in roles), None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_key_is_a_list(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("order_key"), str):
+            data = {**data, "order_key": [data["order_key"]]}
+        return data
+
     def value_words(self) -> dict[str, set[str]]:
         """role → the written values a pack rule reads (a KPI's `where` words, status words,
         version voids, non-product codes), as `words()` compares them: pooling these values
@@ -594,8 +607,8 @@ class Pack(_Strict):
                    for r in self.stuck_hours if r not in self.roles or not self.series_key]
         refs = [*self.order_fields, *self.sentinels, *self.ranges, *self.credit_prefix, *self.non_product,
                 *self.test_roles, *self.negative_is_return, *self.item_roles, *self.cost_roles, *self.overview_groups,
-                *(r for r in (self.order_key, self.location_role, self.snapshot_key,
-                              self.version_order) if r),
+                *self.order_key,
+                *(r for r in (self.location_role, self.snapshot_key, self.version_order) if r),
                 *self.version_key, *self.version_void, *self.conditional_fields, *self.marker_fields,
                 *([self.runout.role] if self.runout else []),
                 *([self.maturity.role, *self.maturity.measures, *self.maturity.dated]

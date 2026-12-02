@@ -30,7 +30,7 @@ from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, ca
                              credential_scope,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
-from memory.session_store import REFRESH_DEADLINE_S, ImportRecord
+from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +83,49 @@ def said(vendor: str, error: dict) -> str:
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
     return REASONS.get(error.get("code"), REASONS["unexpected"]).format(
         vendor=label, what=error.get("what") or "")
+
+
+def table_state(rec, name: str, now: dt.datetime) -> dict:
+    """THE state of one import table, for the dataset and every run that reads it (P58-51: the
+    card said it, the analysis never heard): stale (its last refresh failed, timed out or was
+    interrupted: the copy is the last good one), cut (only rows from `cut` on: the row limit),
+    empty (the vendor had no rows at the last refresh: the copy is an earlier one). With its
+    words: each said on every answer."""
+    s = rec.status.get(name) or {}
+    label = VENDORS[rec.vendor].label if rec.vendor in VENDORS else rec.vendor
+    # stale: the copy is older than the last refresh's start, from the data's own time; never
+    # from `error`, which a new key clears (6a review M1: one field held two meanings). A refresh
+    # still running says nothing yet: its tables are the last good copies, as they were.
+    running = rec.state == "refreshing" and not rec.interrupted(now)
+    stale = bool(s.get("as_of") and rec.started_at and (
+        bool(s.get("error")) if running   # mid-refresh: a table still holding its last failure
+        else dt.datetime.fromisoformat(s["as_of"]) < _utc(rec.started_at)))
+    error = s.get("error") or ({"code": "interrupted"} if rec.interrupted(now) else None)
+    empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
+    notes = []
+    if stale:
+        why = f"{said(rec.vendor, error)} " if error else ""
+        notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
+                     "is the last good copy, not today's data.")
+    if empty:
+        notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
+                     f"so this is an earlier copy of rows {label} may no longer hold.")
+    if cut:
+        notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
+                     "earlier rows are not in this data.")
+    if s.get("note"):   # what the table couldn't say in its rows (Table.note)
+        notes.append(s["note"])
+    return {"stale": stale, "cut": cut, "empty": empty, "notes": notes}
+
+
+async def dataset_state(store, dataset_id: str, user_id: str) -> dict | None:
+    """table_state of the import table that is this dataset, or None (not an import's)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    for rec in await store.list_imports(user_id):   # five per user at most (P58-55)
+        name = next((t for t, d in rec.tables.items() if d == dataset_id), None)
+        if name is not None:
+            return table_state(rec, name, now)
+    return None
 
 
 # ── The vendor's own client ────────────────────────────────────────────────────────────────────
@@ -141,6 +184,8 @@ async def fetch(client: httpx.AsyncClient, url: str, *, what: str, method: str,
             raise ImportFailure("host") from None
         except BodyTooLarge:
             raise ImportFailure("too_large") from None
+        except httpx.TimeoutException:   # reached, but slow: the vendor, this table only (m3)
+            raise ImportFailure("vendor_down", "a timeout") from None
         except (httpx.TransportError, ValueError) as exc:   # ValueError: capped_body's refusals
             raise ImportFailure("network" if isinstance(exc, httpx.TransportError)
                                 else "vendor_down", type(exc).__name__) from None
@@ -183,6 +228,8 @@ class Table:
     columns: list[Column]
     fetch: Callable[..., Awaitable[tuple[list[dict], str | None]]]   # (records, cut_from)
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
+    # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state
+    note: Callable[[list[dict]], str | None] | None = None
 
     def frame(self, records: list[dict]) -> pd.DataFrame:
         """The table as its export reads: typed by the catalog, through QueryResult.frame."""
@@ -281,7 +328,8 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                         filed = await file_table(rec.user_id, rec.tables[table.name], frame) \
                             if len(frame) else "empty"
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
-                                              "cut_from": cut_from, "filed": filed, "error": None}
+                                              "cut_from": cut_from, "filed": filed, "error": None,
+                                              "note": table.note(records) if table.note else None}
                     except ImportFailure as f:
                         fail([table.name], f)
                         if f.code in ACCOUNT_WIDE:
@@ -343,9 +391,10 @@ _ZERO_DECIMAL = frozenset("BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV X
 _THREE_DECIMAL = frozenset("BHD JOD KWD OMR TND".split())
 
 
-def stripe_money(amount: int | None, currency: str | None) -> decimal.Decimal | None:
+def stripe_money(amount: int | str | None, currency: str | None) -> decimal.Decimal | None:
     """Minor units as the major amount Stripe's exports show (500 JPY is 500; 1999 USD is
-    19.99; 1000 KWD thousandths is 1.000)."""
+    19.99; 1000 KWD thousandths is 1.000); a `unit_amount_decimal` string read exactly
+    ("1234.5" USD is 12.345)."""
     if amount is None:
         return None
     code = (currency or "").upper()
@@ -380,8 +429,10 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
         out.extend(o for o in data if keep(o))
         if len(out) >= cap:
             return out[:cap], True
-        if not need(page, "has_more") or not data:
+        if not need(page, "has_more"):
             return out, False
+        if not data:   # "more follow" with nothing to page from: never the list's end (m5)
+            raise ImportFailure("vendor_down", "an empty page")
         after = need(data[-1], "id")
 
 
@@ -429,8 +480,57 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
                                           cap=ROW_CAP - len(rows))
         rows += [{"sub": s, "item": it, "names": names} for it in items]
         if len(rows) >= ROW_CAP:   # the cap is on rows, never on subscriptions (review)
-            return rows[:ROW_CAP], _cut_date([s], True)
-    return rows, _cut_date(subs, cut)
+            rows, cut_from = rows[:ROW_CAP], _cut_date([s], True)
+            break
+    else:
+        cut_from = _cut_date(subs, cut)
+    # a price billed in another currency than its own: that currency's amount, from the price's
+    # currency_options (not returned by default; too deep to expand from the list: research)
+    # ponytail: one request per such price, in sequence; a bounded gather if accounts with many
+    # multi-currency prices show it near the deadline
+    options: dict[str, dict | None] = {}
+    for r in rows:
+        price = _ITEM(r, "price")
+        if r["sub"].get("currency") not in (None, price.get("currency")):
+            if price["id"] not in options:
+                try:
+                    got = await get_json(client, f"{STRIPE_API}/prices/{price['id']}",
+                                         what="Prices", headers=headers,
+                                         params={"expand[]": "currency_options"})
+                    options[price["id"]] = got.get("currency_options") or {}
+                except ImportFailure as f:   # the key test doesn't ask for Prices (review #3):
+                    if f.code != "permission":   # only this item's amount is unknown, said
+                        raise
+                    options[price["id"]] = None
+            r["options"] = options[price["id"]]
+    return rows, cut_from
+
+
+def item_money(r: dict) -> tuple[str | None, decimal.Decimal | None]:
+    """THE money of one subscription item: (the currency it bills in, its price per interval).
+    The subscription's own currency (a multi-currency price bills in it: 6a review M2); the
+    amount from that currency's option, else the price's own when it is in that currency. Allow
+    list: a per-unit price only; tiered or with no amount in that currency: None, said by the
+    table's note, never read as 0."""
+    price = _ITEM(r, "price")
+    cur = r["sub"].get("currency") or price.get("currency")
+    src = price if price.get("currency") == cur else (r.get("options") or {}).get(cur) or {}
+    if price.get("billing_scheme", "per_unit") != "per_unit":
+        return cur, None
+    amount = src.get("unit_amount")
+    return cur, stripe_money(amount if amount is not None else src.get("unit_amount_decimal"), cur)
+
+
+def _unvalued(rows: list[dict]) -> str | None:
+    n = sum(1 for r in rows if item_money(r)[1] is None)
+    if not n:
+        return None
+    why = ("the key can't read Prices (give it Read access to Prices), so a price in another "
+           "currency than the subscription's has no amount" if any(
+               "options" in r and r["options"] is None for r in rows)
+           else "tiered, or with no amount in the subscription's currency")
+    return (f"{n:,} subscription item{'s' * (n != 1)} {'have' if n != 1 else 'has'} a price this "
+            f"import can't value ({why}): Amount is blank there, so MRR leaves them out.")
 
 
 def _customer(sub: dict, key: str):
@@ -460,6 +560,7 @@ STRIPE_SUBSCRIPTIONS = Table(
     name="subscriptions", label="Stripe · Subscriptions", what="Subscriptions",
     fetch=_stripe_subscriptions,
     key=lambda r: (r["sub"]["id"], r["item"]["id"]),
+    note=_unvalued,
     columns=[
         Column("id", lambda r: _SUB(r, "id")),
         Column("Customer ID", lambda r: _customer(r["sub"], "id")),
@@ -468,14 +569,13 @@ STRIPE_SUBSCRIPTIONS = Table(
         Column("Product", lambda r: r["names"].get(_ITEM(r, "price", "product"))),
         Column("Product ID", lambda r: _ITEM(r, "price", "product")),
         Column("Quantity", lambda r: _ITEM(r, "quantity")),
-        Column("Currency", lambda r: _ITEM(r, "price", "currency")),
+        Column("Currency", lambda r: item_money(r)[0]),
         Column("Cancellation Reason",
                lambda r: (r["sub"].get("cancellation_details") or {}).get("reason")),
         Column("Cancellation Feedback",
                lambda r: (r["sub"].get("cancellation_details") or {}).get("feedback")),
         Column("Interval", lambda r: _RECURRING(r).get("interval")),
-        Column("Amount", lambda r: stripe_money(_ITEM(r, "price", "unit_amount"),
-                                                _ITEM(r, "price", "currency"))),
+        Column("Amount", lambda r: item_money(r)[1]),
         Column("Status", lambda r: _SUB(r, "status")),
         Column("Created (UTC)", lambda r: instant(_SUB(r, "created"))),
         Column("Start Date (UTC)", lambda r: instant(_SUB(r, "start_date"))),

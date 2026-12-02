@@ -163,6 +163,11 @@ first draft committed red (P58-32). Not done: semgrep, zizmor, actionlint (not i
 - Part 5: red nightlies already fixed on the branch hid a new one behind their job name → P58-21 (recurrence: the warning named jobs, not tests or commits; `scripts/nightly.py` says each run's commit, lag, tests and frames)
 - Part 5: P58-18's open-shape predicate held its first example, not its class → D1-38 (recurrence: must-pass cases covered fixes, not a pin's predicate; a D failure on an open row names the row)
 - Part 5: false "could not be resolved" on every edit again → P58-37 (recurrence: the editor's Pyright outlives /clear and predated the fix; a SessionStart hook says when to restart Claude Code)
+- Part 6a: a count was cut to the main currency, parked since Domain 5 as "decide" → P58-60 (new)
+- Part 6a: a Stripe subscription's money was read from its price, never what it bills → P58-61 (new)
+- Part 6a: one field held two meanings three times (an import's error, the row kind, in_force_now) → P58-62 (new)
+- Part 6a: a new key's cleared error erased "stale" → P58-50 (recurrence: one field held "the key needs action" and "the copy is old")
+- Part 6a: shared-seam fixes broke neighbours that narrow runs never reached (test pins, a derived span, 208 chart tests, a brief's nouns) → D1-38 (recurrence: "a widened rule lists its readers" was a standard, not a command; now a shared-seam commit runs the whole suite)
 
 ## Post-merge quick audit (2026-11-30, Part 5)
 
@@ -182,3 +187,70 @@ Report: UNENFORCED 76 (≤ 76); 32 rows with ≥ 2 recurrences (31 before 5.8c).
 D1-38, P58-21, P58-32, P58-42, P58-49, P58-54 (above); by this audit: P58-21 (2 → 3: the red above sat two
 nights unread behind a job name a fixed flake had used; the pre-push warning now names the failed tests,
 checked on a sample log). New rows in PR #33: P58-39..58.
+
+## Part 6a (2026-12-01): Stripe, senior review and retest
+
+Branch `5.8c-review-stripe`, one session (first commit 10:55, last before close-out 15:20). Plan:
+`~/.claude/plans/pasted-content-id-bf0b-phase-lovely-crystal-of-0924ec9d-cf76-4c28-a271-0031f9fde289.md`
+(re-planned three times, each with the user, under the working rule "a recurring bug stops the work").
+
+**The four open rows, each red first, one commit each:**
+- P58-18 (property D, subscription lists): the product read a month-end inside the window that isn't one
+  of its 12 (30 Jun after a 6 Jun start). Moves read at `Window.month_ends` only; the open shape left
+  `OPEN_SHAPES`; a 500-draw deep scan on both SaaS shapes passes.
+- P58-46: a count by a record's own field counts records (`Pack.record_key`, `order_key` a list; SaaS
+  `[invoice, subscription]`); built-in counts read `count_rows`. 7 active, not 8.
+- P58-47: a number no role names, beside a multi-currency column, is read in one currency (fail-closed,
+  an allow list). 415.20, not 3,915.20.
+- P58-51: `imports.table_state` is THE state of an import table (stale from the copy's own time, cut,
+  empty, a table's note); the dataset GET returns it; every chat turn reads it from the thread's own
+  dataset; ingestion, insight alerts and the built-in answer say it. Shared seam: Shopify gets it too.
+
+**User decisions (2026-12-01):** a currency cuts money only (P58-60; the Domain 5 banking follow-up
+closed); record counting cross-domain (retail's count by Country is orders); one meaning per column in
+the model's frame (P58-62); exit records out of HR counts; certifi + cryptography bumped here, the rest in
+the upgrade PR before v0.1; CI hardened here; e2e-105's seed customers renamed off `@example.com` (a test
+account to the SaaS pack) on the Stripe test account; a built-in count reads as a count ("active with 7
+subscriptions"). Golden moves were each shown before commit: 0 money figures moved.
+
+**Review (the bar: 0 open at major or above):**
+| reviewer / tool | result |
+|---|---|
+| senior audit (pagination, 429, partial fetch, multi-currency, zero-decimal, test mode, Refresh race) | through the reviewers below; the delete-mid-refresh race held |
+| `code-review` (high) | 10 findings: 5 major (#1/#2 one column two meanings, #3 Prices permission, #6 hr-8 lost, #8 notes fail a turn), 5 minor; all fixed except #4 (serial price lookups: rare, a `ponytail:` ceiling) |
+| silent-failure-hunter | 2 major (M1 re-key erased stale, M2 subscription money from the price), 8 minor: m1, m3, m5, m6, m7, m8 fixed; m2 (our store failure worded as the vendor's) and m4 (one retry on 5xx) deferred to 6b, the shared client's review |
+| pr-test-analyzer | 1 critical (two old-rule pins red), 2 major (notes frozen at turn 1; table_state unpinned): fixed; minors partly (dedupe neighbours, insight alert assertion left) |
+| type-design-analyzer | 0 major; 7 minor: #2 fixed (with M1), #1 fixed (notes for the latest copy only), rest naming/typing, left |
+| security-review | 0 findings |
+| gitleaks 8.24.3, full history (1,006 commits) | no leaks |
+| actionlint / zizmor | clean / 21 → 0 (actions pinned to SHAs, read-only token, no persisted credentials) |
+| semgrep (p/python, p/secrets, p/owasp-top-ten, p/typescript) | 1 false positive (constant DDL in `text()`) |
+| pip-audit | 137 advisories in ~15 packages, report-only by decision; the 2 on the Stripe path bumped |
+| mutation gate's survivors (re-plan 4, 2026-12-02) | 2 major, both fixed: F1 a count read as money in the comparison and series answers (`842.00`; the e2e-105 decision had reached top-N only: one formatter `_num(v, agg)` now, guard `test_every_built_in_count_reads_as_a_whole_number`; D1-38 rec 12); F2 a comparison of a column by itself crashed `group_bars` and failed the turn (also on main; P58-63) |
+| CI on PR #37 (re-plan 5, 2026-12-02) | frontend e2e red: the logistics specs pinned main's tiles (88.9%, 2,840). Rebuilding the fixture found 1 major: every tile said "USD only; 102 rows in other currencies left out", counts too (P58-60 rec 2). Fixed: `pack_kpis` asks `money_kpi`; guard over every pack dataset; golden 9 text changes (only that note); specs pin `_tms_truth` (89.0%, 2,938, UPS 93.9%); 51 e2e passed locally |
+
+**Gates:**
+- Stripe oracle + matrix rows: green. Golden: re-pinned five times, each move shown to the user.
+- full suite: 4983ce3 5,034 passed, 1 failed (`test_big_uploads` csv bound, 6.5 s vs 5 s under suite load;
+  3/3 alone at 2.8 s; reader untouched); 6acfa26 (after re-plan 4): 5,072 passed, 3 skipped, 4 xfailed, 0 failed.
+- mutation gate: `--lines main --record` on the 16 functions the branch changed: every survivor on a changed
+  line killed (about 145, by exact-answer tests) or named in `gate.json` with its reason (8: the Prices
+  lookup's `what` read only on a 403 it catches (4), a window start that is a move point either way (1),
+  top-N's over-time flag `None`/default reads false (2), churned MRR's two alternatives sum one column (1)).
+  `--check main` passes. Lesson: the suite runs on a commit before a long mutation run starts (a commit
+  subject tripped the retro check twice, about 2 h lost).
+- paid E2E k=1: e2e-105 pass (after the re-seed and the count wording), e2e-106/107/108 pass.
+- live check, 1440 px, production mode, real worker, headed (the user watched): Stripe connected through
+  the API (the key never in a tool call), the card (2 tables, 10 rows), "How many subscriptions have the
+  status active?" → the high-null gate answered Continue → stored `completed` → "7 subscriptions have the
+  status 'active'…" (`.live/6a-0*.png`); no key in any log. Not done live: a stale table (Replace key tests
+  a new key first, a refresh is refused 30 min after a good one; covered through the routes in tests).
+
+**Spend:** e2e $0.10 + $0.03 + $0.02, live $0.135, ins-49 $0.04: about $0.33 of $2.50.
+
+**$0 quality gate:** the pre-push run fell to 0.846 (< 0.85): q-49's stored report quoted the old counts
+(251 customers, 18.8% logo churn; P58-60 keeps every currency in a count: 269, 18.3%). Re-pointed at a fresh
+ins-49 report (as q-16, 14ff9fe), the same five defects: 0.8654, main's rate, 0 hard violations.
+
+**Flaky, logged:** the P58-50 delete-mid-refresh test lost once in seven parallel runs (the in-process
+refresh can file a table before the delete lands); `test_big_uploads`' 5 s bound under full-suite load.

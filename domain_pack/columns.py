@@ -26,7 +26,7 @@ def layout_columns(df: pd.DataFrame, pack: Pack | None, roles: dict[str, str]) -
     if pack is None:
         return {}
     out: dict[str, str] = {}
-    key = roles.get(pack.order_key) if pack.order_key else None
+    key = roles.get(pack.record_key(roles) or "")
     if key is not None and key in df.columns:
         out |= {c: "order" for c in df.columns if c != key and df[c].isna().any()
                 and first_line_only(df, df[key], c)}

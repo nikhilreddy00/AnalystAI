@@ -59,10 +59,15 @@ def main() -> None:
     coupon = post("/coupons", percent_off=20, duration="forever", name="Launch 20%")["id"]
 
     def customer(n: int) -> str:
-        email = f"seed{n}@example.com"
+        # not @example.com: the SaaS pack reads that as a test account, left out of every count
+        # (5.8c Part 6a, paid e2e-105); .invalid is reserved, never delivered (RFC 2606)
+        email = f"seed{n}@seed-shop.invalid"
         got = c.get("/customers", params={"email": email}).json().get("data")
         if got:
             return got[0]["id"]
+        old = c.get("/customers", params={"email": f"seed{n}@example.com"}).json().get("data")
+        if old:   # seeded before 6a: renamed in place, its subscriptions kept
+            return post(f"/customers/{old[0]['id']}", email=email)["id"]
         cus = post("/customers", email=email, name=f"Seed Customer {n}",
                    payment_method="pm_card_visa",
                    **{"invoice_settings[default_payment_method]": "pm_card_visa",

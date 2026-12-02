@@ -810,6 +810,8 @@ async def run_ingestion_agent(session: AnalysisSession, llm: LLMClient,
     info = dict(connector.read_info)
     if result_notes:
         info["notes"] = [*info.get("notes", []), *result_notes]
+    if session.source_notes:   # an import table's own state (stale, cut, empty: P58-51)
+        info["notes"] = [*info.get("notes", []), *session.source_notes]
     if renamed:
         info["notes"] = [*info.get("notes", []),
                          f"Duplicate column names were renamed: {', '.join(renamed[:5])}."]

@@ -115,3 +115,31 @@ def test_a_stock_reconciles_with_its_flows_every_month(name):
         ended = int((sts.isin(set(domain_pack.words(pd.Series(pack.spell.ended))))
                      & clean[roles[pack.spell.end]].isna()).sum())
     assert (gap <= 0).all() and -gap.sum() <= ended, (name, gap[gap != 0].to_dict(), ended)
+
+
+@pytest.mark.parametrize("name", PACK_DATASETS)
+def test_a_tile_says_other_currencies_were_left_out_exactly_when_it_is_money(name):
+    """5.8c Part 6a, CI on PR #37 (P58-60 recurrence): a currency cuts money only, and the answer
+    said so, but every tile still read 'USD only; 102 rows in other currencies left out', the
+    shipment count too, which counted them. The tile's note follows money_kpi, as the answer's."""
+    from agents.visualization_agent import UNAVAILABLE, pack_kpis
+    _, clean, contract, _ = _built(name)
+    pack = domain_pack.pack_for(contract.domain)
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    other = domain_pack.main_currency(clean, roles)[2]
+    for tile in pack_kpis(clean, contract):
+        if tile.value == UNAVAILABLE:
+            continue
+        said = "other currencies left out" in tile.context
+        assert said == bool(other and domain_pack.money_kpi(pack, tile.recipe.kpi)), (
+            name, tile.label, tile.context)
+
+
+def test_tms_shipments_count_tiles_keep_every_currency_and_money_says_what_it_left_out():
+    from agents.visualization_agent import pack_kpis
+    _, clean, contract, truth = _built("tms_shipments")
+    tiles = {k.recipe.kpi: k for k in pack_kpis(clean, contract)}
+    assert (tiles["shipments"].value, tiles["shipments"].context) == (f"{truth['shipments']:,}", "")
+    assert (tiles["on_time_delivery"].value, tiles["on_time_delivery"].context) == (
+        f"{truth['on_time_rate']:.1%}", "")
+    assert tiles["cost_per_shipment"].context == "USD only; 102 rows in other currencies left out"

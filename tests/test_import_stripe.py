@@ -4,6 +4,7 @@ host-locked client on the fake socket; the Stripe here answers as its API does (
 .py's, plus the subscription-items list)."""
 from __future__ import annotations
 
+import decimal
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -252,6 +253,145 @@ def test_an_invoices_money_is_its_currencys_major_unit():
 
 def test_an_amount_with_no_currency_has_two_places():
     assert str(imp.stripe_money(1999, None)) == "19.99"
+
+
+# ── a subscription's money: what it bills, in its own currency (6a review M2, D1-38) ───────────
+# Shapes from Stripe's API reference (docs/research/2026-12-01-stripe-subscription-money.md): the
+# recorded account held only same-currency per-unit prices, so the oracle could not fail on these.
+
+class StripePrices(Stripe):
+    """Stripe answering `/v1/prices/{id}` with `currency_options` expanded."""
+
+    def __init__(self, *a, prices=None, **k):
+        super().__init__(*a, **k)
+        self.prices = prices or {}
+
+    def __call__(self, request):
+        url = urlparse(str(request.url))
+        if not url.path.startswith("/v1/prices/") or url.path.startswith(tuple(self.fail)) or \
+                request.headers.get("authorization") != f"Bearer {self.key}":
+            return super().__call__(request)
+        q = {k: v for k, v in parse_qs(url.query).items()}
+        self.seen.append((url.path, q))
+        return httpx.Response(200, json=self.prices[url.path.rsplit("/", 1)[1]])
+
+
+def _one_item(sub: dict, **price) -> dict:
+    sub["items"]["data"][0]["price"].update(price)
+    return sub
+
+
+async def test_a_subscription_billed_in_another_currency_reads_that_currencys_amount(monkeypatch):
+    """A multi-currency price (USD 29.00, EUR 27.00) on a subscription billed in EUR: the row is
+    EUR 27.00, never USD 29.00 counted in the USD MRR."""
+    sub = _sub(1)
+    sub["currency"] = "eur"
+    price = {"id": "price_0", "currency": "usd", "unit_amount": 2900, "billing_scheme": "per_unit",
+             "currency_options": {"usd": {"unit_amount": 2900, "unit_amount_decimal": "2900"},
+                                  "eur": {"unit_amount": 2700, "unit_amount_decimal": "2700"}}}
+    stripe = StripePrices([sub], prices={"price_0": price})
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, stripe)
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert (f["Currency"].iloc[0], f["Amount"].iloc[0]) == ("eur", 27.0)
+    asked = [q for p, q in stripe.seen if p == "/v1/prices/price_0"]
+    assert asked and asked[0]["expand[]"] == ["currency_options"]
+    same = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, StripePrices([_sub(2)]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(same[0])["Amount"].iloc[0] == 29.0   # no lookup
+
+
+async def test_a_key_that_cant_read_prices_leaves_only_those_amounts_blank_and_says_why(monkeypatch):
+    """6a code review #3: the price lookup isn't in the key test, so a key without Prices read
+    failed the whole table on the first multi-currency subscription. Only that item's amount is
+    unknown: blank, and the note names the missing permission."""
+    sub = _sub(1)
+    sub["currency"] = "eur"
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
+                           StripePrices([sub, _sub(2)], fail={"/v1/prices/": 403}))
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert f["Amount"].isna().tolist() == [True, False]
+    assert "can't read Prices" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
+
+
+async def test_a_price_below_a_cent_is_read_exactly_from_its_decimal(monkeypatch):
+    sub = _one_item(_sub(1), unit_amount=None, unit_amount_decimal="1234.5",
+                    billing_scheme="per_unit")
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(rows)["Amount"].iloc[0] == 12.345
+
+
+async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
+    """Allow list: a per-unit price has an amount; any other scheme (tiered) none, and the table
+    says how many items it couldn't value: never a silent 0 in MRR."""
+    sub = _one_item(_sub(1, items=1), unit_amount=None, unit_amount_decimal=None,
+                    billing_scheme="tiered", tiers_mode="graduated")
+    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub, _sub(2)]))
+    f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
+    assert f["Amount"].isna().tolist() == [True, False]
+    assert "1 subscription item" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
+    assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
+
+
+def test_an_unvalued_items_note_says_how_many_and_why_in_its_own_words():
+    """6a mutation gate: the note's exact sentence, singular and plural, each reason; and the
+    allow list holds even when a tiered price carries an amount (only per-unit is valued)."""
+    def row(scheme="per_unit", cur="usd", options=False):
+        r = {"sub": {"currency": cur}, "item": {"price": {
+            "id": "p", "currency": "usd", "unit_amount": 1000, "billing_scheme": scheme}}}
+        if options is not False:
+            r["options"] = options
+        return r
+    assert imp.item_money(row("tiered")) == ("usd", None)
+    yen = {"sub": {"currency": "jpy"}, "item": {"price": {
+        "id": "p", "currency": "jpy", "unit_amount": 500, "billing_scheme": "per_unit"}}}
+    assert imp.item_money(yen) == ("jpy", decimal.Decimal(500))   # zero-decimal: 500 yen, not 5.00
+    tail = ": Amount is blank there, so MRR leaves them out."
+    tiered = "(tiered, or with no amount in the subscription's currency)"
+    assert imp._unvalued([row(), row()]) is None
+    assert imp._unvalued([row("tiered"), row()]) == (
+        f"1 subscription item has a price this import can't value {tiered}{tail}")
+    assert imp._unvalued([row("tiered"), row("tiered")]) == (
+        f"2 subscription items have a price this import can't value {tiered}{tail}")
+    assert imp._unvalued([row(cur="eur", options=None), row()]) == (
+        "1 subscription item has a price this import can't value (the key can't read Prices (give "
+        "it Read access to Prices), so a price in another currency than the subscription's has no "
+        f"amount){tail}")
+
+
+async def test_a_refused_filing_is_logged_never_silent(monkeypatch, caplog):
+    """Silent-failure m1: our reader refusing our own parquet became 'Something went wrong
+    reading Stripe' with no log line anywhere."""
+    import pandas as pd
+
+    from agents.errors import IngestionError
+    from api.routes import imports as route
+
+    async def refuse(*a, **k):
+        raise IngestionError("too wide", "x")
+    monkeypatch.setattr(route, "readable_file", refuse)
+    with pytest.raises(ImportFailure, match="unexpected"):
+        await route._file_table(None)("u1", "ds1", pd.DataFrame({"a": [1]}))
+    assert "refused by the reader: dataset ds1" in caplog.text
+
+
+async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_end(monkeypatch):
+    """Silent-failure m5: `has_more: true` on an empty page ended the list as whole and uncut."""
+    def empty(request):
+        return httpx.Response(200, json={"object": "list", "data": [], "has_more": True})
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, empty)
+    assert (e.value.code, e.value.what) == ("vendor_down", "an empty page")
+
+
+async def test_a_slow_answer_is_the_vendor_never_the_network():
+    """Silent-failure m3: a read timeout (a TransportError) was said "Couldn't reach Stripe from
+    this server" and, `network` being account-wide, failed every table after it."""
+    def slow(request):
+        raise httpx.ReadTimeout("slow", request=request)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as c:
+        with pytest.raises(ImportFailure) as e:
+            await imp.fetch(c, "https://api.stripe.com/v1/invoices", what="Invoices", method="GET")
+    assert e.value.public() == {"code": "vendor_down", "what": "a timeout"}
+    assert e.value.code not in imp.ACCOUNT_WIDE
 
 
 async def test_a_whole_import_is_never_said_cut(client, monkeypatch):

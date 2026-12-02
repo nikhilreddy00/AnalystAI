@@ -24,9 +24,6 @@ def _session(export: str, plan: dict):
     return run_targeted_analysis(s).answer_text
 
 
-@pytest.mark.xfail(strict=True, reason="P58-51 Open: what the import card says of a table (stale, "
-                   "cut, empty) never reaches the dataset an analysis reads: its answers read the "
-                   "last good copy as current and complete")
 @pytest.mark.parametrize("case", ["stale", "cut", "empty"])
 async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monkeypatch, tmp_path):
     """Audit 1 (senior audit M2, m3) and the plan's red-team line "a failed table's staleness
@@ -47,7 +44,8 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
     limiter.reset()
     if case == "cut":
         monkeypatch.setattr(imp, "ROW_CAP", 1)
-    async with _client(in_memory_deps()) as client:
+    deps = in_memory_deps()
+    async with _client(deps) as client:
         serve(monkeypatch, Stripe([_sub(1), _sub(2)], [_inv(1), _inv(2)]))
         body = (await _connect(client)).json()
         if case != "cut":
@@ -58,11 +56,238 @@ async def test_a_dataset_read_from_an_import_says_what_its_card_says(case, monke
         did = body["tables"][0]["dataset_id"]
         ds = (await client.get(f"/api/datasets/{did}")).json()
         assert (ds.get("import") or {}).get(case), ds
+        # the run reads the same words on every turn, from the thread's own dataset: a follow-up
+        # names no data (test review M1: the notes froze at the first turn)
+        from api.routes.chat import _import_notes
+        from orchestrator.state import AnalysisSession
+        thread = AnalysisSession(session_id="t", user_id="u1", dataset_id=did,
+                                 dataset_version_id=ds["latest"]["id"])
+        assert await _import_notes(deps.session_store, thread) == ds["import"]["notes"]
+        if case == "stale":   # a good refresh mends it: the next turn says nothing more
+            serve(monkeypatch, Stripe([_sub(1), _sub(2)], [_inv(1), _inv(2)]))   # the key works again
+            await client.post(f"/api/imports/{body['id']}/refresh")
+            await _settle(client)
+            latest = (await client.get(f"/api/datasets/{did}")).json()["latest"]["id"]
+            thread.dataset_version_id = latest
+            assert await _import_notes(deps.session_store, thread) == []
 
 
-@pytest.mark.xfail(strict=True, reason="P58-46 Open: a subscription with two prices is two rows "
-                   "of Stripe's export; the built-in count counts rows (8), not subscriptions (7)")
+async def test_a_store_failure_reading_an_imports_state_never_fails_the_turn(caplog):
+    """6a code review #8 / silent-failure m7: the notes are a word beside the answer; a store
+    hiccup or an import that won't decrypt returns none and is logged, never a 500."""
+    from api.routes.chat import _import_notes
+    from orchestrator.state import AnalysisSession
+
+    class Broken:
+        async def get_dataset(self, *a):
+            raise RuntimeError("store down")
+    thread = AnalysisSession(session_id="t", user_id="u1", dataset_id="d", dataset_version_id="v")
+    assert await _import_notes(Broken(), thread) == []
+    assert "import notes" in caplog.text
+
+
+def test_stale_is_the_copy_older_than_the_last_refresh_not_an_error_flag():
+    """6a review M1 + type review m2: staleness is the copy's own time against the last refresh's
+    start. An interrupted refresh leaves the tables it filed fresh; a mended key (error cleared)
+    leaves the old copy stale; a refresh still running says nothing yet."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    before, after = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(minutes=1)).isoformat()
+
+    def rec(state, status):
+        return ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                            secrets={}, tables={"subscriptions": "d1", "invoices": "d2"},
+                            window_from=None, state=state, owner=None, started_at=t0,
+                            last_success_at=None, attempts=0, attempts_since=None, status=status,
+                            progress=None, created_at=t0)
+    later = t0 + dt.timedelta(hours=2)   # past the deadline: the "refreshing" row was interrupted
+    r = rec("refreshing", {"subscriptions": {"as_of": after, "rows": 1, "error": None},
+                           "invoices": {"as_of": before, "rows": 1, "error": None}})
+    assert not table_state(r, "subscriptions", later)["stale"]
+    assert table_state(r, "invoices", later)["stale"]
+    mended = rec("idle", {"subscriptions": {"as_of": before, "rows": 1, "error": None}})
+    assert table_state(mended, "subscriptions", later)["stale"]
+    running = rec("refreshing", {"subscriptions": {"as_of": before, "rows": 1, "error": None}})
+    assert not table_state(running, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
+    # code review #7: a refresh running over a table whose last one failed: still stale
+    failed = rec("refreshing", {"subscriptions": {"as_of": before, "rows": 1,
+                                                  "error": {"code": "vendor_down", "what": "HTTP 500"}}})
+    assert table_state(failed, "subscriptions", t0 + dt.timedelta(minutes=2))["stale"]
+
+
+_STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}This is the last good copy, not today's data."
+
+
+@pytest.mark.parametrize("status, state, vendor, want", [
+    ({"as_of": "-1d", "error": {"code": "vendor_down", "what": "HTTP 500"}}, "idle", "stripe",
+     (True, None, False, [_STALE.format(v="Stripe", why="Stripe didn't answer properly (HTTP 500). Try again later. ")])),
+    ({"as_of": "-1d"}, "idle", "stripe",   # the key mended, the copy still old: no why
+     (True, None, False, [_STALE.format(v="Stripe", why="")])),
+    ({"as_of": "-1d"}, "refreshing", "stripe",   # past the deadline: interrupted, said
+     (True, None, False, [_STALE.format(v="Stripe", why="The refresh was interrupted (the server restarted). ")])),
+    ({"as_of": "0"}, "idle", "stripe", (False, None, False, [])),   # the copy from that very refresh
+    ({"as_of": "+1m", "filed": "empty"}, "idle", "stripe",
+     (False, None, True, ["Empty at the source: the last Stripe refresh found no rows for this table, so "
+                          "this is an earlier copy of rows Stripe may no longer hold."])),
+    ({"as_of": "+1m", "cut_from": "2026-01-01"}, "idle", "stripe",
+     (False, "2026-01-01", False, ["Cut: only rows from 2026-01-01 on were imported (the import's row "
+                                   "limit); earlier rows are not in this data."])),
+    ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",
+     (False, None, False, ["3 items can't be valued."])),
+    ({"as_of": "-1d"}, "idle", "acme",   # a vendor no longer known: its own name
+     (True, None, False, [_STALE.format(v="acme", why="")])),
+])
+def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, want):
+    """6a mutation gate: table_state's words, each case's exact sentence (a test comparing the
+    route's notes with the run's read the same function twice, so no word was pinned)."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    at = {"-1d": t0 - dt.timedelta(days=1), "0": t0, "+1m": t0 + dt.timedelta(minutes=1)}
+    status = {**status, "as_of": at[status["as_of"]].isoformat()}
+    r = ImportRecord(id="i", user_id="u", vendor=vendor, account="a", test_mode=True, secrets={},
+                     tables={"t": "d"}, window_from=None, state=state, owner=None, started_at=t0,
+                     last_success_at=None, attempts=0, attempts_since=None, status={"t": status},
+                     progress=None, created_at=t0)
+    got = table_state(r, "t", t0 + dt.timedelta(hours=2))
+    assert (got["stale"], got["cut"], got["empty"], got["notes"]) == want
+
+
+async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now():
+    """6a mutation gate: dataset_state finds the one table that is this dataset, among the
+    owner's imports only, and reads it at the real time (a refresh dead for a day is said)."""
+    import datetime as dt
+    from connectors.imports import dataset_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+    old, new = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(minutes=1)).isoformat()
+
+    def rec(tables, state, status):
+        return ImportRecord(id="i", user_id="u1", vendor="stripe", account="a", test_mode=True,
+                            secrets={}, tables=tables, window_from=None, state=state, owner=None,
+                            started_at=t0, last_success_at=None, attempts=0, attempts_since=None,
+                            status=status, progress=None, created_at=t0)
+
+    class Store:
+        async def list_imports(self, user_id):
+            return {"u1": [rec({"x": "d0"}, "idle", {"x": {"as_of": old}}),
+                           rec({"subscriptions": "d1", "invoices": "d2"}, "refreshing",
+                               {"subscriptions": {"as_of": new}, "invoices": {"as_of": old}})]
+                    }.get(user_id, [])
+    got = await dataset_state(Store(), "d2", "u1")
+    assert got["stale"] and "interrupted" in got["notes"][0]
+    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "empty": False,
+                                                         "notes": []}
+    assert await dataset_state(Store(), "d9", "u1") is None   # no import holds it
+    assert await dataset_state(Store(), "d2", "u2") is None   # another user's import
+
+
+async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
+    """P58-51: the run reads the dataset's import state (chat._source → session.source_notes →
+    ingestion's notes → the source evidence, alerted) and a built-in answer says it."""
+    from agents.ingestion_agent import run_ingestion_agent
+    from connectors import csv_connector
+    monkeypatch.setattr(csv_connector, "_UPLOADS_DIR", tmp_path)
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisSession, AnalysisTask, ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    note = "Stale: the last Stripe refresh of this table failed."
+    path = tmp_path / "subs.csv"
+    path.write_bytes((STRIPE / "export_subscriptions.csv").read_bytes())
+    s = AnalysisSession(session_id="t", source_notes=[note],
+                        connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
+    contract = await run_ingestion_agent(s, None, None, seed_last=False)
+    assert note in contract.source_evidence.assumptions
+    df, raw = _contract("export_subscriptions.csv")
+    t, _, _, _ = _prepared(df, raw, ConnectorType.CSV, {})
+    t.source_notes = [note]
+    t.task_plan = AnalysisTask(raw_query="How many subscriptions are active?",
+                               question_intent="top_n", analysis_types=["eda"],
+                               target_metrics=["Status"], targeted_params={
+                                   "metric_column": "Status", "group_by": "Status",
+                                   "aggregation": "count"})
+    assert note in run_targeted_analysis(t).answer_text
+
+
+def _contract(export: str):
+    from connectors.csv_connector import CSVConnector, _read_bytes
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df, _ = _read_bytes((STRIPE / export).read_bytes(), ".csv")
+    return df, CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+
+
+def test_a_count_keeps_every_currency_and_money_the_main_one():
+    """5.8c Part 6a (user decision): a currency is money's unit; an invoice has none. Stripe's
+    invoice export is in 5 currencies: a count by Status reads all 10, a money column USD only."""
+    from domain_pack import count_rows, rows_for
+    df, contract = _contract("export_invoices.csv")
+    rows, note = count_rows(df, contract, "Status", None)
+    assert len(rows) == len(df) == 10 and "currenc" not in note, note
+    money, said = rows_for(df, contract, contract.roles["amount"])
+    assert set(money["Currency"].str.upper()) == {"USD"} and "USD" in said, said
+    # a number no role names: its own sentence, never a pack's note of other filters (review #5)
+    assert rows_for(df, contract, "Total")[1] == "USD only: 4 rows in other currencies left out."
+
+
+def test_a_records_repeat_is_dropped_by_position_never_by_its_label():
+    """Code review #10: the dedupe dropped by index label; a frame whose labels repeat across
+    two subscriptions (a concat) lost the first subscription's kept row with the repeat."""
+    from domain_pack import count_rows
+    df, contract = _contract("export_subscriptions.csv")
+    labels = list(range(len(df)))
+    labels[6] = labels[0]   # the two-price subscription's second row shares row 0's label
+    rows, _ = count_rows(df.set_axis(labels), contract, "Status", None)
+    assert rows["Status"].value_counts()["active"] == 7 and len(rows) == 9
+
+
+def test_money_rows_takes_a_role_or_an_expression():
+    """Code review #9: a KPI term sums a role or an expression ([unit_amount, '*', quantity]);
+    money_rows took only a role and raised on a list. An expression: rows as they are."""
+    import domain_pack as dp
+    df, contract = _contract("export_subscriptions.csv")
+    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
+    pack = dp.pack_for("saas")
+    assert dp.money_rows(df, roles, pack, ["unit_amount", "*", "quantity"]) is df
+    assert len(dp.money_rows(df, roles, pack, "unit_amount")) == 6   # USD rows
+
+
+def test_a_count_by_a_records_own_field_counts_records_by_an_items_field_lines():
+    """P58-46's seam (count_rows, D7-19): Status is one value per subscription, so a count by it
+    reads one row per subscription; Product differs within one, so a count by it reads lines."""
+    from domain_pack import count_rows
+    df, contract = _contract("export_subscriptions.csv")
+    by_status, note = count_rows(df, contract, "Status", None)
+    assert by_status["Status"].value_counts()["active"] == 7 and "subscription" in note, note
+    by_product, _ = count_rows(df, contract, "Product", None)
+    assert len(by_product) == len(df) == 10
+
+
+def test_a_count_with_every_row_left_out_says_why(tmp_path):
+    """Paid e2e-105 (5.8c Part 6a): a test-mode account whose customers are all test accounts
+    (@example.com) counted nothing and said 'no rows have both Status and Status'. Every row
+    left out is said as what it is, as the tiles count."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask, ConnectorType
+    from tests.test_oracle import _prepared
+    df, _ = _contract("export_subscriptions.csv")
+    df = df.assign(**{"Customer Email": [f"seed{i}@example.com" for i in range(len(df))]})
+    contract = _contract("export_subscriptions.csv")[1]
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.task_plan = AnalysisTask(raw_query="How many subscriptions have the status active?",
+                               question_intent="top_n", analysis_types=["eda"],
+                               target_metrics=["Status"], targeted_params={
+                                   "metric_column": "Status", "group_by": "Status",
+                                   "aggregation": "count"})
+    got = run_targeted_analysis(s)
+    said = got.unanswerable_reason or got.answer_text
+    assert "test" in said.lower() and "both Status and Status" not in said, said
+
+
 def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
+    """P58-46 (paid e2e-105): a subscription with two prices is two rows of Stripe's export."""
     answer = _session("export_subscriptions.csv", {
         "raw_query": "How many subscriptions have the status active?", "question_intent": "top_n",
         "analysis_types": ["eda", "segmentation"], "target_metrics": ["Status"],
@@ -71,10 +296,181 @@ def test_active_subscriptions_are_counted_as_subscriptions_never_item_rows():
                             "segment_column": "Status", "segment_value": "active",
                             "group_by": "Status", "order": "desc", "aggregation": "count"}})
     assert re.search(r"active\D{0,12}7(\.0+)?\b", answer), answer
+    # a count reads as a count of what it counts (paid e2e-105, user decision 2026-12-01)
+    assert "7 subscriptions" in answer and "7.00" not in answer, answer
 
 
-@pytest.mark.xfail(strict=True, reason="P58-47 Open: the plan asks for paid invoices' Total by "
-                   "Currency; the built-in groups by Paid and sums every currency (3,915.20)")
+def test_a_column_no_role_names_is_read_in_one_currency_beside_a_currency_column():
+    """P58-47's class: Stripe's invoice export has nine amount columns and one role (amount =
+    Subtotal); the rest summed every currency. Fail-closed: beside a currency column of more than
+    one code, a numeric column is in the row's currency unless a role says it isn't money."""
+    from domain_pack import rows_for
+    df, contract = _contract("export_invoices.csv")
+    rows, said = rows_for(df, contract, "Total")
+    assert set(rows["Currency"].str.upper()) == {"USD"} and "USD" in said, said
+    one = df[df["Currency"] == "usd"]
+    assert rows_for(one, contract, "Total")[0].equals(one)   # one currency: as it is
+
+
+def _ask(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
+    """A built-in answer (or why there is none) to one plan, through run_targeted_analysis."""
+    got = _respond(df, contract, metric, group, agg, notes, intent, **extra)
+    return got.unanswerable_reason or got.answer_text
+
+
+def _respond(df, contract, metric, group, agg, notes=(), intent="top_n", **extra):
+    """run_targeted_analysis's response to one plan. `group` is the plan's group_by (top N),
+    segment_column (a comparison) or date_column (a series)."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask, ConnectorType
+    from tests.test_oracle import _prepared
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.source_notes = list(notes)
+    by = {"top_n": "group_by", "segment_compare": "segment_column", "time_series": "date_column"}
+    s.task_plan = AnalysisTask(raw_query="q", question_intent=intent, analysis_types=["eda"],
+                               target_metrics=[metric], targeted_params={
+                                   "metric_column": metric, by[intent]: group, "aggregation": agg,
+                                   **extra})
+    return run_targeted_analysis(s)
+
+
+@pytest.mark.parametrize("intent, group, extra", [
+    ("top_n", "Country", {}),
+    ("segment_compare", "Country", {}),
+    ("time_series", "InvoiceDate", {"frequency": "M"}),
+])
+def test_every_built_in_count_reads_as_a_whole_number(intent, group, extra):
+    """Re-plan 4 F1 (D1-38): the e2e-105 decision (a count reads as a count) was made at top N's
+    own call site; the comparison read 'leads at 842.00', the series '(78.00 → 83.00)'. The class:
+    every built-in answer that counts, no count with decimals."""
+    df, contract = _b2b()
+    answer = _ask(df, contract, "InvoiceNo", group, "count", intent=intent, **extra)
+    assert not re.search(r"\d\.\d\d\b", answer), answer
+
+
+def test_a_comparison_of_a_column_by_itself_answers_never_raises():
+    """P58-63 (re-plan 4 F2, on main too): a count of Status by Status, a plan the model gives
+    ("how many are active?"), raised in group_bars (the column selected twice is a frame), so the
+    turn ended 'Targeted analysis failed'. Top N answered the same plan."""
+    df, contract = _contract("export_subscriptions.csv")
+    answer = _ask(df, contract, "Status", "Status", "count", intent="segment_compare")
+    assert answer.startswith("count(Status) by Status: 'active' leads at 7; "), answer
+
+
+def test_a_count_by_segment_and_over_time_says_its_whole_numbers():
+    """Re-plan 4 F1 and the mutation gate: the comparison's and the series' count answers whole,
+    each read from count_rows (an order once: 842 orders, not its 2,000+ lines)."""
+    df, contract = _b2b()
+    kept = ("Left out, as the tiles count: 266 non-product lines, 119 returns. Counted once per "
+            "order_id (InvoiceNo): 1,496 more rows of the same order_id.")
+    seg = _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare")
+    assert seg == ("count(InvoiceNo) by Country: 'United Kingdom' leads at 842; 'France' at 65; "
+                   f"'EIRE' at 34; 'Germany' at 33; 'Netherlands' is lowest at 32. {kept}"), seg
+    series = _ask(df, contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                  frequency="M")
+    assert series == ("InvoiceNo trended down 7.8% from 2025-01-31 to 2026-01-31 (freq=M, "
+                      f"agg=count). {kept} Latest period (2026-01-31) vs the one before: +6.4% "
+                      "(78 → 83)."), series
+    # money keeps its cents (a sum)
+    inv, c = _contract("export_invoices.csv")
+    assert "415.20" in _ask(inv, c, "Total", "Status", "sum", intent="segment_compare")
+
+
+@pytest.mark.parametrize("order, said", [
+    ([3, 3], "all 2 groups are at 3"),
+    ([5, 5, 2], "'a' and 'b' tie at 5; 'c' is lowest at 2"),
+    ([5, 2, 2], "'a' leads at 5; 'b' and 'c' are lowest at 2"),
+])
+def test_a_rankings_ties_and_equal_groups_say_a_count_whole(order, said):
+    """Mutation gate (re-plan 4 F1): every branch of the ranking's words takes the count rule."""
+    import pandas as pd
+    from agents.targeted_analysis_agent import _lead_and_last
+    assert _lead_and_last(pd.Series(order, index=list("abc")[:len(order)], dtype=float), "count") == said
+
+
+def test_the_series_and_comparisons_rare_branches_keep_their_rows_and_whole_counts():
+    """Mutation gate: a series' first complete month empty (no percent off 0), one complete month,
+    a money series (its rows: the main currency), a named group, a comparison with nothing left
+    out, and one with everything left out."""
+    import pandas as pd
+    df, contract = _b2b()
+    d = pd.to_datetime(df["InvoiceDate"])
+    m = d.dt.to_period("M")
+    first, second, fourth = sorted(m.unique())[0], sorted(m.unique())[1], sorted(m.unique())[3]
+    gap = df[((m == first) & (d.dt.day >= 15)) | (m > second)]
+    assert _ask(gap, contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                frequency="M").startswith("InvoiceNo trended up (0 → 83) from 2025-02-28 to 2026-01-31")
+    assert _ask(df[m == fourth], contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                frequency="M").startswith("InvoiceNo in 2025-04 (freq=M, agg=count): 69; there is no "
+                                          "earlier complete period to compare with.")
+    assert _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare",
+                segment_value="France").startswith("count(InvoiceNo) for Country 'France': 65. ")
+    inv, c = _contract("export_invoices.csv")
+    assert _ask(inv, c, "Total", "Date (UTC)", "sum", intent="time_series", frequency="D") == (
+        "Total in 2026-11-23 (freq=D, agg=sum): 493.20; there is no earlier complete period to "
+        "compare with. USD only: 4 rows in other currencies left out.")
+    assert _ask(inv, c, "Status", "Status", "count", intent="segment_compare") == (
+        "count(Status) by Status: 'paid' leads at 9; 'open' is lowest at 1.")
+    subs, s = _contract("export_subscriptions.csv")
+    tests = subs.assign(**{"Customer Email": [f"seed{i}@example.com" for i in range(len(subs))]})
+    assert _ask(tests, s, "Status", "Status", "count", intent="segment_compare") == (
+        "no rows to count. Left out, as the tiles count: 10 test.")
+
+
+def test_a_top_n_of_a_level_names_its_latest_total():
+    """Mutation gate: a balance by group is each account's latest snapshot, said as such."""
+    from connectors.csv_connector import CSVConnector
+    from evals import datagen
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_retail_pack import _load
+    df = _load(datagen.make_bank_balances(1)[0].to_csv(index=False))
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert _ask(df, contract, "balance", "segment", None) == (
+        "Top 2 segment by latest total of balance. Leader: business = 2,563,209.81.")
+
+
+def test_a_comparison_with_rows_kept_but_none_in_a_segment_says_which_and_what_next():
+    """Mutation gate: rows are left (USD), none has a Description: never 'no rows to count'."""
+    inv, c = _contract("export_invoices.csv")
+    got = _respond(inv, c, "Total", "Description", "sum", intent="segment_compare")
+    assert (got.unanswerable_reason, got.suggestions) == (
+        "no rows have both Description and Total", ["Distribution of Total", "Pick a different segment"])
+
+
+def _b2b():
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_retail_pack import _gen
+    df = _gen("b2b_invoices")
+    return df, CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+
+
+@pytest.mark.parametrize("data, metric, group, agg, notes, want", [
+    ("export_subscriptions.csv", "Status", "Status", "count", (),   # one per subscription
+     "Top 3 Status by count(Status). Leader: active with 7 subscriptions. Counted once per "
+     "subscription (id): 1 more rows of the same subscription."),
+    ("export_subscriptions.csv", "Product", "Product", "count", (),   # differs within one: lines
+     "Top 7 Product by count(Product). Leader: Pro with 4 rows."),
+    ("b2b", "Country", "Country", "count", (),   # a record key's _id is no part of its noun
+     "Top 5 Country by count(Country). Leader: United Kingdom with 842 orders. Left out, as the "
+     "tiles count: 266 non-product lines, 119 returns. Counted once per order_id (InvoiceNo): "
+     "1,496 more rows of the same order_id."),
+    ("export_invoices.csv", "Total", "Status", "sum", (),   # money: its rows, the main currency
+     "Top 2 Status by sum(Total). Leader: paid = 415.20. USD only: 4 rows in other currencies "
+     "left out."),
+    ("export_invoices.csv", "Total", "Description", "sum", (),   # rows left, none with a group
+     "no rows have both Description and Total"),
+    ("export_subscriptions.csv", "Product", "Product", "count", ("Stale: one.", "Cut: two."),
+     "Top 7 Product by count(Product). Leader: Pro with 4 rows. Stale: one. Cut: two."),
+])
+def test_a_top_n_answer_says_what_it_counted_or_summed_in_its_own_words(data, metric, group, agg,
+                                                                        notes, want):
+    """6a mutation gate: handle_top_n, _counted_noun and the source notes, each answer's exact
+    sentence (the tests read '7 subscriptions' and '415.2' inside it, never the rest)."""
+    df, contract = _b2b() if data == "b2b" else _contract(data)
+    assert _ask(df, contract, metric, group, agg, notes) == want
+
+
 def test_money_is_never_summed_across_currencies():
     answer = _session("export_invoices.csv", {
         "raw_query": "What is the sum of the Total column over the paid invoices in USD?",

@@ -205,7 +205,8 @@ def test_a_per_line_discount_is_summed_per_line():
 def test_money_kpis_use_the_main_currency_only():
     df = _lines(o=["1", "2", "3"], q=[1, 1, 1], p=[10.0, 10.0, 999.0], c=["USD", "USD", "CAD"])
     assert compute_kpi(df, _r(df), RETAIL, "net_sales") == 20.0
-    assert compute_kpi(df, _r(df), RETAIL, "orders") == 2
+    assert compute_kpi(df, _r(df), RETAIL, "aov") == 10.0   # money: both sides in USD
+    assert compute_kpi(df, _r(df), RETAIL, "orders") == 3   # a count has no currency (5.8c 6a)
 
 
 @pytest.mark.parametrize("df, kpi", [
@@ -1623,10 +1624,14 @@ def test_the_stores_note_covers_only_the_periods_compared():
     assert "opened or closed" in q1, q1
 
 
-def test_a_count_kpi_says_other_currencies_were_left_out():
-    """Audit pass 2 (m4): Orders drops the CAD rows as the tile does, and says so as the tile does."""
+def test_a_count_kpi_keeps_every_currency_and_a_money_kpi_says_what_it_left_out():
+    """Audit pass 2 (m4) said a count's left-out rows; 5.8c Part 6a (user decision): a currency is
+    money's unit, so Orders keeps the CAD orders (said nothing of them) and Net sales says them."""
     from orchestrator.state import QuestionIntent
-    text = _answer(_gen("retail_lines"), QuestionIntent.TIME_SERIES, kpi="orders", frequency="M").answer_text
+    lines = _gen("retail_lines")
+    text = _answer(lines, QuestionIntent.TIME_SERIES, kpi="orders", frequency="M").answer_text
+    assert "other currencies" not in text, text
+    text = _answer(lines, QuestionIntent.TIME_SERIES, kpi="net_sales", frequency="M").answer_text
     assert "USD only" in text and "other currencies left out" in text, text
 
 

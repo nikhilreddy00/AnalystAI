@@ -576,8 +576,9 @@ def test_a_levels_count_and_mean_on_a_spell_list_are_per_customer():
     df, contract, *_ = _setup("saas_subscriptions")
     f, _ = model_frame(df, contract)
     now = f[f["in_force_now"] == "yes"]
-    n = now.groupby("segment")["customer_id"].nunique()
-    arpa = now.groupby("segment")["mrr"].sum() / n
+    n = now.groupby("segment")["customer_id"].nunique()   # a count: every currency (5.8c 6a)
+    usd = now[now["currency"] == "USD"]   # a money ratio: both sides in the main currency
+    arpa = usd.groupby("segment")["mrr"].sum() / usd.groupby("segment")["customer_id"].nunique()
     segs = [SegmentResult(segment_column="segment", metric_column="mrr", aggregation=a,
                           results=[{"name": k, "value": float(v)} for k, v in s.items()])
             for a, s in (("count", n), ("mean", arpa))]
@@ -733,7 +734,8 @@ def test_segment_value_on_spell_data_reads_the_reference_never_every_row():
     from agents.analysis_agent import model_frame
     df, contract, *_ = _setup("saas_subscriptions")
     f, _ = model_frame(df, contract)
-    now = f[f["in_force_now"] == "yes"].groupby("segment")["mrr"].sum()
+    in_force = f[(f["in_force_now"] == "yes") & (f["currency"] == "USD")]   # money: its currency
+    now = in_force.groupby("segment")["mrr"].sum()
     every = df.groupby("segment")["mrr"].sum()
     spell = _spell("saas_subscriptions")
     assert check_segment_value(_findings(segments=[_seg("segment", "mrr", "sum", now)]),

@@ -783,26 +783,12 @@ def test_tier_b_money_in_another_scale_scales_money_kpis_only(name, k):
 
 # ── D: the product against the independent reference (evals/reference_kpis.py) ──────────────
 
-def _two_moves_of_a_customer_within_a_month(df: pd.DataFrame) -> bool:
-    """P58-18's class: a customer with two subscriptions and two of their starts and ends less
-    than a month apart. The product reads each day's move, the reference each customer once a
-    month, so a short one, an end and a quick return, or two close starts count differently.
-    The first predicate held only the first example (a short subscription): nightlies 2026-11-28/29
-    drew the other two shapes (5.8c Part 5)."""
-    for _, g in df.groupby("customer_id"):
-        moves = pd.concat([g["created"], g["ended_at"]]).dropna().sort_values()
-        if len(g) > 1 and (moves.diff() < pd.Timedelta(days=31)).any():
-            return True
-    return False
-
-
 # The open rows' shapes, left out of the generative check (the module's contract above): each is
 # pinned by its own xfail-strict test, named by its row in that test's reason. Retro 5.8b
 # hardening: these two were pinned but still drawn, so the nightly was red every night, and a new
 # red (the security job, three nights) looked like the old one (P58-21's warning held no news).
 OPEN_SHAPES = {
     "book_order_lines": ("D1-40", lambda df: bool(df["delivered_date"].isna().all())),
-    "book_subscription_list": ("P58-18", _two_moves_of_a_customer_within_a_month),
 }
 
 
@@ -879,30 +865,13 @@ def test_d_lines_all_open_past_their_request_are_0_otif_not_unknown():
             dp.compute_kpi(df, LINE_ROLES, LOGI, "otif_line")) == (0.0, 0.0)
 
 
-@pytest.mark.xfail(strict=True, reason="P58-18 (Open, nightly 2026-11-20): a one-day subscription "
-                   "followed a month later by another for the same customer: the product counts 3 "
-                   "churns and a reactivation, the reference 2 and none; which is the truth is the "
-                   "fix PR's first question")
-def test_d_a_one_day_subscription_then_a_return_counts_as_the_reference_does():
-    """The nightly's falsifying example (CI run 44770917010, subscription_list)."""
-    from evals.reference_kpis import reference
-    df = pd.DataFrame({"customer_id": ["c0", "c0", "c1"],
-                       "created": pd.to_datetime(["2025-06-06", "2025-07-09", "2025-05-03"]),
-                       "ended_at": pd.to_datetime(["2025-06-07", "2025-10-31", "2026-06-06"]),
-                       "status": ["canceled"] * 3, "mrr": [50.0] * 3, "segment": ["SMB"] * 3})
-    ref = reference("book_subscription_list", df)
-    got = {k: dp.compute_kpi(df, LIST_ROLES, SAAS, k) for k in
-           ("churned_mrr", "reactivation_mrr", "churned_customers", "reactivated_customers")}
-    assert got == {k: pytest.approx(ref[k]) for k in got}
-
-
 def _subs(rows: list[tuple]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=["customer_id", "created", "ended_at", "status", "mrr"])
     return df.assign(created=pd.to_datetime(df["created"]), ended_at=pd.to_datetime(df["ended_at"]),
                      segment="SMB")
 
 
-P58_18_NIGHTLIES = {   # the nightlies' falsifying examples
+P58_18_NIGHTLIES = {   # the nightlies' falsifying examples (P58-18, fixed in 5.8c Part 6a)
     "one-day subscription, then a return (CI 44770917010)": _subs([
         ("c0", "2025-06-06", "2025-06-07", "canceled", 50.0),
         ("c0", "2025-07-09", "2025-10-31", "canceled", 50.0),
@@ -918,29 +887,26 @@ P58_18_NIGHTLIES = {   # the nightlies' falsifying examples
         ("c2", "2024-11-24", "2025-11-09", "canceled", 50.0)])}
 
 
-@pytest.mark.xfail(strict=True, reason="P58-18 (Open; nightlies 2026-11-28/29, the row's class past "
-                   "its first example): a customer's two moves less than a month apart: the product "
-                   "and the reference count different churn, reactivation and new")
-@pytest.mark.parametrize("df", list(P58_18_NIGHTLIES.values())[1:], ids=list(P58_18_NIGHTLIES)[1:])
-def test_d_a_customer_with_a_second_subscription_counts_as_the_reference_does(df):
+@pytest.mark.parametrize("df", P58_18_NIGHTLIES.values(), ids=P58_18_NIGHTLIES)
+def test_d_moves_are_read_at_the_windows_month_ends_only(df):
+    """P58-18: each example's two moves fell either side of the month-end of the window's first
+    day (30 Jun after a 6 Jun start), which is no month-end of a 12-month window (GLOSSARY
+    Window: the next 12 are); the product read it, the reference didn't."""
     from evals.reference_kpis import reference
     _same_as_the_reference(SAAS, LIST_ROLES, df, reference("book_subscription_list", df))
 
 
-@pytest.mark.parametrize("df", P58_18_NIGHTLIES.values(), ids=P58_18_NIGHTLIES)
-def test_each_p58_18_example_is_left_out_of_property_d(df):
-    """The open row's predicate holds its class, not its first example (5.8c Part 5: it held
-    only the short subscription, and the nightly went red on the other two)."""
-    assert OPEN_SHAPES["book_subscription_list"][1](df)
-
-
 def test_a_d_failure_on_a_spec_with_an_open_row_names_the_row():
     from evals.reference_kpis import reference
-    df = list(P58_18_NIGHTLIES.values())[1]
-    ref = reference("book_subscription_list", df)
-    with pytest.raises(AssertionError, match="open row P58-18.*class.*or a new row"):
-        _same_as_the_reference_or_name_the_open_row("book_subscription_list", SAAS, LIST_ROLES,
-                                                     df, ref)
+    df = pd.DataFrame({"order_date": pd.to_datetime(["2026-03-03", "2026-03-01"]),   # D1-40's pin
+                       "requested_date": pd.to_datetime(["2026-03-04", "2026-03-02"]),
+                       "delivered_date": pd.to_datetime([pd.NaT, pd.NaT]),
+                       "order_id": ["O0", "O1"], "order_line_id": ["O0-10", "O1-10"],
+                       "warehouse": ["Reno", "Reno"], "status": ["Open", "Backordered"],
+                       "qty_ordered": [1, 1], "qty_shipped": [0, 0]})
+    ref = reference("book_order_lines", df)
+    with pytest.raises(AssertionError, match="open row D1-40.*class.*or a new row"):
+        _same_as_the_reference_or_name_the_open_row("book_order_lines", LOGI, LINE_ROLES, df, ref)
 
 
 def test_d_a_log_of_cancelled_orders_counts_no_assets():

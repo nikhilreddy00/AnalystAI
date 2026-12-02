@@ -67,16 +67,26 @@ def stock_kpi(pack: Pack, roles: dict[str, str], unit: str | None = None) -> KPI
 
 def stock_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack,
                t: pd.Timestamp | None = None) -> pd.DataFrame:
-    """THE rows the stock tile (headcount, MRR) counts: term_rows of its spell term, its row kinds
-    in the main currency (Domain 6 smoke: test accounts and EUR subscriptions were marked in
-    force, the tile leaves them out); with `t`, those in force then. The in-force marker, a level
-    by group and the story's churned entities read the same rows."""
+    """THE rows the stock tile (headcount, MRR) counts: term_rows of its spell term, of its row
+    kinds (Domain 6 smoke: test accounts were marked in force, the tile leaves them out), in any
+    currency: who is in force has no currency (5.8c Part 6a); a money reader cuts it to the main
+    one itself (`money_rows`). With `t`, those in force then. The in-force marker, a level by
+    group and the story's churned entities read the same rows."""
     stock = stock_kpi(pack, roles)
     if stock is None:
         return df if t is None else _in_force(df, roles, pack, t)
     term = next(x for x in used_terms(pack, stock, roles) if x.spell)   # stock_kpi: it has one
-    counted = row_kinds(df, roles, pack).isin(set(term.rows or stock.rows)) & main_currency(df, roles)[0]
+    counted = row_kinds(df, roles, pack).isin(set(term.rows or stock.rows))
     return term_rows(df, roles, pack, counted, term.where, t)
+
+
+def money_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack,
+               role: str | list | None) -> pd.DataFrame:
+    """`df` cut to the main currency when `role` is money; as it is otherwise (money_kpi's rule
+    for a column: a currency is money's unit). A term's expression (a list): as it is."""
+    if isinstance(role, str) and role in pack.roles and pack.roles[role].kind == "money":
+        return df[main_currency(df, roles)[0]]
+    return df
 
 
 def _spell(df, kinds, roles, pack, kpi, term: Term, by):
@@ -169,9 +179,9 @@ def _spell(df, kinds, roles, pack, kpi, term: Term, by):
 def _order_level(df: pd.DataFrame, roles: dict[str, str], pack: Pack, expr) -> bool:
     """A single order-level role (Shopify's discount) whose value is constant within every
     order: counted once per order. A per-line discount differs within an order: summed."""
-    if not isinstance(expr, str) or pack.roles[expr].level != "order" or pack.order_key not in roles:
+    if not isinstance(expr, str) or pack.roles[expr].level != "order" or not (key := pack.record_key(roles)):
         return False
-    per = df.groupby(df[roles[pack.order_key]], dropna=True)[roles[expr]].nunique(dropna=False)
+    per = df.groupby(df[roles[key]], dropna=True)[roles[expr]].nunique(dropna=False)
     return bool(len(per)) and int(per.max()) <= 1
 
 
@@ -247,7 +257,7 @@ def _term(df, kinds, roles, pack, kpi, term: Term, by):
     if _order_level(df, roles, pack, expr):
         # One value per order on each of its lines: counted once. Grouped by anything inside an
         # order (a product, a category), each line takes its share of the order's line value.
-        order = part[roles[pack.order_key]]
+        order = part[roles[pack.record_key(roles)]]
         lw = pack.line_weight
         weight = (_column(part, roles, lw) if lw and {lw[0], lw[2]} <= roles.keys()
                   else pd.Series(1.0, index=part.index))
@@ -436,7 +446,7 @@ def measure(df: pd.DataFrame, roles: dict[str, str], pack: Pack, name: str,
     whole = None if full is None else row_kinds(full, roles, pack)
     kinds = whole.reindex(df.index) if whole is not None and df.index.isin(full.index).all() \
         else row_kinds(df, roles, pack)
-    if not (by and by == roles.get("currency")):
+    if not (by and by == roles.get("currency")) and money_kpi(pack, name):   # a count: every currency
         kinds = kinds.where(keep, "other_currency")
         if whole is not None:   # the whole data's kinds too: a spell's entity is chosen on them
             # (Domain 6: a month's MRR counted the EUR subscriptions the tile leaves out)
@@ -724,6 +734,26 @@ def kpi_roles(pack: Pack, name: str) -> set[str]:
                                     "status") if r}
     # a derived role reads the roles it is made of (repair hours: the actual start and finish)
     return out | {r for d, e in pack.derived.items() if d in out for r in operands(pack, e)}
+
+
+def money_kpi(pack: Pack, name: str, _seen: frozenset = frozenset()) -> bool:
+    """THE test of whether the main currency cuts a KPI's rows: it is money, or reads money (sums
+    a money role, or refers to a KPI that does: NPL ratio's balances, AOV's net sales). A currency
+    is money's unit; a count of accounts or subscriptions has none, so it keeps every currency
+    (5.8c Part 6a, user decision; the Domain 5 follow-up: 54 accounts shown as 32). Referred KPIs
+    read the asked KPI's rows, so a ratio's two sides stay on the same rows."""
+    kpi = pack.kpi(name)
+    if kpi is None or name in _seen:
+        return False
+    if kpi.unit == "money":
+        return True
+    for t in (t for alt in [*kpi.num, *(kpi.den or [])] for t in alt):
+        expr = t.sum if t.sum is not None else t.sum_abs
+        reads = [expr] if isinstance(expr, str) else operands(pack, expr) if expr else []
+        if any(r in pack.roles and pack.roles[r].kind == "money" for r in reads) or (
+                t.kpi and money_kpi(pack, t.kpi, _seen | {name})):
+            return True
+    return False
 
 
 def counted(pack: Pack, role: str) -> bool:

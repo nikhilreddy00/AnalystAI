@@ -35,9 +35,9 @@ def with_row_kind(df: pd.DataFrame, contract) -> tuple[pd.DataFrame, str | None]
     name = next(n for n in (ROW_KIND_COLUMN, f"_{ROW_KIND_COLUMN}", f"pack_{ROW_KIND_COLUMN}")
                 if n not in df.columns)   # never a user's own column
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
-    kinds = row_kinds(df, roles, pack)
-    keep, _, _ = main_currency(df, roles)
-    out = df.assign(**{name: kinds.map(pack.code).where(keep, "other_currency")})
+    # the row's kind only: its currency is its own column (6a code review: 'other_currency'
+    # written over the kind hid a foreign test order once a count kept every currency)
+    out = df.assign(**{name: row_kinds(df, roles, pack).map(pack.code)})
     return with_spell_events(out, pack, roles), name
 
 
@@ -86,6 +86,8 @@ def with_spell_events(df: pd.DataFrame, pack: Pack, roles: dict[str, str]) -> pd
             out[window_col] = (out[col] > lo).map({True: "yes", False: ""})
         out[col] = out[col].dt.strftime("%Y-%m-%d")
     out[unknown_col] = _ended_undated(df, roles, pack).map({True: "yes", False: ""})
+    # who is in force, in any currency (one meaning: 6a code review); the brief says a money figure
+    # keeps only the main currency's rows (smoke saas-6: MRR is summed over this marker)
     out[now_col] = ""
     out.loc[in_force_counted(df, roles, pack, as_of), now_col] = "yes"
     return out
@@ -100,17 +102,31 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     where the row is left out, so `utils.aggregate` / `latest_rows` judge each entity's latest row
     first. A count of rows BY a column reads `count_rows`. Anything else: every row, no note."""
     pack = defaults_pack(contract)
-    role = next((r for r, c in contract.roles.items() if c == column), None) if pack else None
+    if pack is None:   # no pack (or no contract): every row, no note
+        return df, ""
+    role = next((r for r, c in contract.roles.items() if c == column), None)
     if role and pack.roles[role].over_time == "last" and (gone := ended_records(df, contract)).any():
         # a spell's snapshot row past its end (its exit record) holds no one: its level is
         # blank, so latest_rows never averages a leaver in (Domain 5 gate: hr-8)
         return df.assign(**{column: df[column].where(~gone)}), \
             f"{int(gone.sum()):,} {pack.spell.words.end} records ({pack.spell.words.after_end}) " \
             f"hold no {column}."
+    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
+    # (a pack's derived column, transit_days on the model's frame, is named after its role: no
+    # currency of its own; P58-47's first draft cut it)
+    if pack and role is None and column not in pack.roles and column in df.columns \
+            and pd.api.types.is_numeric_dtype(df[column]):
+        # a number no role names, beside a currency column: in the row's currency, never added
+        # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
+        keep, currency, other = main_currency(df, roles)
+        if other:   # only the currency cut: never a pack's note naming filters it didn't apply
+            return df[keep], f"{currency} only: {other:,} rows in other currencies left out."
+        return df, ""
     if not (role and counted(pack, role)):
         return df, ""
-    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     keep, currency, _ = main_currency(df, roles)
+    if pack.roles[role].kind != "money":   # a currency is money's unit: units, counts and weights
+        keep, currency = pd.Series(True, index=df.index), None   # keep every currency (money_kpi)
     # `full`: the whole data when `df` is a filtered part of it (a row's kind can depend on rows
     # outside the part: a claim line replaced later)
     kinds = row_kinds(full, roles, pack).reindex(df.index) if full is not None \
@@ -136,8 +152,8 @@ def kind_labels(pack: Pack) -> set[str]:
 def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -> tuple[pd.DataFrame, str]:
     """(rows, what was left out): THE rows a count of rows by `by` reads, from the model's code or a
     generic chart (D7-19; GLOSSARY Counted record): the rows a count tile reads (`KPI.rows`
-    default, sale, in the main currency), except the kinds `by` itself names: a Status breakdown
-    keeps its cancelled rows, a Currency breakdown every currency (Kind-deciding column). The
+    default, sale), in every currency (a count has no currency: money_kpi), except the kinds `by`
+    itself names: a Status breakdown keeps its cancelled rows (Kind-deciding column). The
     kinds are judged as if `by` were not there; on `full`, the whole data, when `df` is a part of
     it (None on purpose: `df` is the whole). No pack: every row, no note."""
     pack = defaults_pack(contract)
@@ -145,21 +161,36 @@ def count_rows(df: pd.DataFrame, contract, by: str, full: pd.DataFrame | None) -
         return df, ""
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     own = next((r for r, c in roles.items() if c == by), None)
-    keep, _, _ = main_currency(df, roles)
-    if own == "currency":
-        keep = pd.Series(True, index=df.index)
     # only a column whose values NAME a kind puts it back (a status, a void code, a non-product
     # code); an id, a test marker or a version order never does (a claim id keeps its chain)
     judged = {r: c for r, c in roles.items() if r != own or r not in kind_labels(pack)}
     whole = full if full is not None and df.index.isin(full.index).all() else df
     kinds = row_kinds(whole, judged, pack).reindex(df.index)
-    kept = keep & kinds.eq("sale")
-    if kept.all():
-        return df, ""
-    left = kinds.where(keep, "other_currency")[~kept].value_counts()
-    words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" if k != "other_currency"
-             else f"{n:,} rows in other currencies" for k, n in left.items()]
-    return df[kept], f"Left out, as the tiles count: {', '.join(words)}."
+    kept = kinds.eq("sale")
+    left = kinds[~kept].value_counts()
+    words = [f"{n:,} {pack.row_labels.get(k) or pack.code(k).replace('_', ' ')}" for k, n in left.items()]
+    # a spell's snapshot row past its end holds no one (hr-8, as rows_for), unless the count is
+    # by the column whose values say it (a Status breakdown shows its exits)
+    if own not in kind_labels(pack) and (gone := ended_records(df, contract) & kept).any():
+        kept &= ~gone
+        words.append(f"{int(gone.sum()):,} {pack.spell.words.end} records "
+                     f"({pack.spell.words.after_end})")
+    out, said = df[kept], [f"Left out, as the tiles count: {', '.join(words)}."] if words else []
+    # a record's rows (a subscription's prices, an order's lines) carry its own fields on each:
+    # a count by one of them counts records, once each; by a field its rows differ in, rows
+    # (P58-46: 8 active rows for 7 active subscriptions)
+    record = pack.record_key(roles)
+    key = roles.get(record or "")
+    if key and by in out.columns and key != by:
+        keyed = out[key].notna().to_numpy()
+        per = out[keyed].groupby(out[key].to_numpy()[keyed])[by].nunique(dropna=False)
+        # by position, never by label: a frame's labels may repeat (code review #10)
+        repeat = out[key].duplicated().to_numpy() & keyed
+        if len(per) and per.max() <= 1 and repeat.any():
+            out = out[~repeat]
+            said.append(f"Counted once per {record} ({key}): {int(repeat.sum()):,} more rows of "
+                        f"the same {record}.")
+    return out, " ".join(said)
 
 
 def ended_records(df: pd.DataFrame, contract) -> pd.Series:

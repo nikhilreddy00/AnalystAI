@@ -912,6 +912,9 @@ def make_retail_lines(seed: int) -> tuple[pd.DataFrame, dict]:
     out = pd.concat([out, dups]).sort_index(kind="stable").reset_index(drop=True)
 
     s = df[sale(df)].assign(_net=lambda d: net(d))
+    # a count has no currency (5.8c Part 6a, user decision): orders and units in any currency;
+    # money, and AOV's two sides, in USD
+    c = df[~df["_order"].isin(test) & ~df["_status"].isin(["refunded", "voided"])]
     mn = _month_net(s)
     full = s[pd.to_datetime(s["_local"]) < pd.Timestamp("2026-02-01")]
     n_orders = s["_order"].nunique()
@@ -920,9 +923,9 @@ def make_retail_lines(seed: int) -> tuple[pd.DataFrame, dict]:
     filled_total = out["Total"].groupby(out["Name"]).transform("first")
     usd_lines = s.assign(_amt=s["qty"] * s["price"])
     truth = {
-        "row_count": len(out), "orders": n_orders, "net_sales": net_total,
+        "row_count": len(out), "orders": c["_order"].nunique(), "net_sales": net_total,
         "aov": net_total / n_orders, "naive_aov_per_line": net_total / len(s),
-        "units": int(s["qty"].sum()),
+        "units": int(c["qty"].sum()),
         "net_sales_by_month": {str(k): float(v) for k, v in mn.items()},
         "jan26_mom_pct": float((mn[pd.Period("2026-01")] / mn[pd.Period("2025-12")] - 1) * 100),
         "jan26_yoy_pct": float((mn[pd.Period("2026-01")] / mn[pd.Period("2025-01")] - 1) * 100),
@@ -942,8 +945,9 @@ def make_retail_lines(seed: int) -> tuple[pd.DataFrame, dict]:
         "test_lines": int(df["_order"].isin(test).sum()),
         "duplicate_rows": len(dups), "partial_month": "2026-02", "partial_days": 12,
         "top_sku_by_net": usd_lines.groupby("sku")["_amt"].sum().idxmax(),
-        "upt_by_country": (s.groupby("_country")["qty"].sum() / by_country["orders"]).to_dict(),
-        "naive_upt_by_country_lines": s.groupby("_country")["qty"].mean().to_dict(),
+        "upt_by_country": (c.groupby("_country")["qty"].sum()
+                           / c.groupby("_country")["_order"].nunique()).to_dict(),
+        "naive_upt_by_country_lines": c.groupby("_country")["qty"].mean().to_dict(),
         **_aov_yoy(s),
         "pii_columns": ["Email", "Billing Name"],
     }
@@ -1365,7 +1369,8 @@ def make_card_ledger(seed: int) -> tuple[pd.DataFrame, dict]:
                              books[books["Amount"] > 0].groupby(month)["Amount"].sum().items()},
         "outflows_by_month": {str(k): float(-v) for k, v in
                               books[books["Amount"] < 0].groupby(month)["Amount"].sum().items()},
-        "transactions": int(books["Transaction ID"].nunique()),
+        "transactions": int(clean.loc[clean["Status"].isin(["posted", "reversed"]) & ~clean["_reversed"]   # a count:
+                                      & clean["Transaction Type"].ne("REVERSAL"), "Transaction ID"].nunique()),   # any currency
         "total_balance_last": float(last_bal.sum()),
         "naive_balance_after_sum": float(df["Balance After"].sum()),
     }
@@ -2895,7 +2900,12 @@ def _saas_subscriptions_truth(df: pd.DataFrame) -> dict:
     t = {"as_of": f"{as_of:%Y-%m-%d}", "cohort_date": f"{lo:%Y-%m-%d}", "row_count": len(d),
          "pii_columns": _SAAS_PII, **_ledger_truth(v, lo)}
     t["arr"] = 12 * t["mrr"]
-    t["arpa"] = t["mrr"] / t["paying_customers"]
+    t["arpa"] = t["mrr"] / t["paying_customers"]   # money: both sides in USD
+    # a count has no currency (5.8c Part 6a, user decision): customers and their moves in any
+    every = ~d["status"].isin(_SAAS_OUT) & ~test   # currency; money stays USD (14)
+    v_all = _subs_values(d, pts, keep=every)
+    t.update({k: x for k, x in _ledger_truth(v_all, lo).items() if k.endswith("_n") or k in (
+        "opening_customers", "logo_churn_rate", "paying_customers")})
     t["customers_in_file"] = int(d["customer_id"].nunique())
     t["test_customers"] = int(d.loc[test, "customer_id"].nunique())
     t["eur_customers_paying"] = int(_subs_values(d, [as_of], keep=~d["status"].isin(_SAAS_OUT)
@@ -2908,10 +2918,10 @@ def _saas_subscriptions_truth(df: pd.DataFrame) -> dict:
     s_, e_ = d["paid_start"], pd.to_datetime(d["ended_at"])
     now_rows = keep & (s_ <= as_of) & (e_.isna() | (e_ > as_of)) & ~(d["status"].eq("canceled") & e_.isna())
     t["mrr_by_plan"] = {k: float(x) for k, x in d[now_rows].groupby("plan")["mrr_true"].sum().items()}
-    seg_lo = d[keep].sort_values("created").groupby("customer_id")["segment"].first()
-    cohort = v[lo] > 0
-    t["logo_churn_by_segment"] = {k: float((v.loc[ids, as_of] == 0).mean()) for k, ids in
-                                  seg_lo.reindex(v.index[cohort]).groupby(seg_lo.reindex(v.index[cohort])).groups.items()}
+    seg_lo = d[every].sort_values("created").groupby("customer_id")["segment"].first()
+    cohort = v_all[lo] > 0
+    t["logo_churn_by_segment"] = {k: float((v_all.loc[ids, as_of] == 0).mean()) for k, ids in
+                                  seg_lo.reindex(v_all.index[cohort]).groupby(seg_lo.reindex(v_all.index[cohort])).groups.items()}
     # naive twins
     active_now = keep & d["ended_at"].isna() & ~(d["status"].eq("canceled"))
     t["mrr_annual_not_normalised"] = float((d.loc[active_now, "unit_amount"] * d.loc[active_now, "quantity"].fillna(1)
@@ -2925,12 +2935,12 @@ def _saas_subscriptions_truth(df: pd.DataFrame) -> dict:
     t["mrr_with_trials_and_paused"] = float(_subs_values(d.assign(paid_start=d["created"]), [as_of],
                                                          keep=with_trials)[as_of].sum())                   # 4 5
     t["mrr_without_past_due"] = float(_subs_values(d, [as_of], keep=keep & ~d["status"].eq("past_due"))[as_of].sum())  # 6
-    v7 = _subs_values(d, pts, keep=keep, end="canceled_at")
+    v7 = _subs_values(d, pts, keep=every, end="canceled_at")   # a count: every currency
     t["churned_by_canceled_at"] = _ledger_truth(v7, lo)["churn_n"]                                        # 7
     t["new_counting_reactivations"] = t["new_n"] + t["reactivation_n"]                                    # 8
     one = d[keep].sort_values("created").groupby("customer_id").tail(1)
     t["mrr_one_subscription_each"] = float(_subs_values(d.loc[one.index], [as_of])[as_of].sum())          # 9
-    t["churn_counting_cancel_at"] = t["churn_n"] + int((keep & pd.to_datetime(d["cancel_at"]).gt(as_of)).sum())  # 10
+    t["churn_counting_cancel_at"] = t["churn_n"] + int((every & pd.to_datetime(d["cancel_at"]).gt(as_of)).sum())  # 10
     t["mrr_with_test_and_eur"] = float(_subs_values(d, [as_of], keep=~d["status"].isin(_SAAS_OUT))[as_of].sum())  # 12 14
     t["customers_as_rows"] = len(d)                                                                       # 15
     m = t["mrr"]
@@ -3208,9 +3218,9 @@ def _tms_truth(df: pd.DataFrame) -> dict:
     ship = pd.to_datetime(df["Ship Date"])
     deliv = pd.to_datetime(df["Delivered At"])
     promised = pd.to_datetime(df["Promised Date"])
-    # the product's one population: rows in another currency are left out of every figure, counts
-    # and rates too, so tiles side by side divide cleanly (said by the mixed_currency caveat)
-    live = (df["Status"] != "Cancelled") & (df["Currency"] == "USD")
+    # a currency is money's unit (5.8c Part 6a, user decision): shipments, their rates and transit
+    # days in any currency; money (cost per lb, both sides) in USD only
+    live = df["Status"] != "Cancelled"
     span = (deliv.dt.normalize() - ship).dt.days
     delivered = live & deliv.notna() & (span >= 0)
     has_promise = promised.notna()

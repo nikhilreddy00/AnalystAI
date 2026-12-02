@@ -16,7 +16,7 @@ from .detect import main_currency, row_kinds
 from .spell import (WINDOW_MONTHS, Window, _ended_undated, has_spell, not_counted_yet,
                     today_only, window, window_words)
 from .ledger import BRIDGE, MOVES, SIGN
-from .kpi import (_person_col, computable, kpi_roles, ledger_kpi, measure, stock_kpi, stock_rows,
+from .kpi import (_person_col, computable, kpi_roles, ledger_kpi, measure, money_rows, stock_kpi, stock_rows,
                   used_terms)
 
 
@@ -252,7 +252,8 @@ def _ledger_story(pack: Pack, df: pd.DataFrame, roles: dict[str, str], w: Window
                 line = (f"The largest month of {k.phrase}: {top.strftime('%b %Y')} with "
                         f"{say(k, e[top])} (a usual month: {say(k, usual)})")
                 ent, prev = roles[pack.spell.entity], (top - 1).end_time.normalize()
-                rows = stock_rows(df, roles, pack, prev)   # the tile's people (no test account)
+                money = k.num[0][0].sum   # churned MRR: its currency only (money_rows)
+                rows = money_rows(stock_rows(df, roles, pack, prev), roles, pack, money)
                 gone = rows[~rows[ent].isin(stock_rows(df, roles, pack, top.end_time.normalize())[ent])]
                 if len(gone) and (m := _column(gone, roles, k.num[0][0].sum)).notna().any():
                     big = m.groupby(gone[ent]).sum()
@@ -334,7 +335,7 @@ def describe_kpi(pack: Pack, name: str, roles: dict[str, str],
         expr = t.sum if t.sum is not None else t.sum_abs
         cols = roles[expr] if isinstance(expr, str) else _expr_words(expr, roles)
         once = " (once per order)" if isinstance(expr, str) and pack.roles[expr].level == "order" \
-            and pack.order_key in roles else ""
+            and pack.record_key(roles) else ""
         return scaled(f"{'sum of |' + cols + '|' if t.sum_abs is not None else 'sum of ' + cols}{once}",
                       t.times) + (f" where {where(t.where)}" if t.where else "")
 
@@ -520,7 +521,7 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     # question naming no KPI, 'average base salary', still reads them; Domain 5 gate: hr-8)
     if present - {"sale"} or concepts or (pack.spell and pack.spell.entity in roles):
         lines.append(f"`df` has one column more than the schema shows: '{kind_column}', each row's "
-                     f"kind ({', '.join(pack.code(k) for k in ROW_KINDS)}, other_currency), "
+                     f"kind ({', '.join(pack.code(k) for k in ROW_KINDS)}), "
                      "computed by these rules: filter on "
                      "it, never re-derive it. Personal columns (email, names) reach you as "
                      f"pseudonyms, so {pack.label('test')} cannot be found from them: only this "
@@ -529,10 +530,12 @@ def pack_brief(pack: Pack, roles: dict[str, str], concepts: list[str], grain: st
     if rules := row_rules(pack, roles, present):
         lines.append(f"Row kinds: {rules}.")
     if currency and "currency" in roles:
-        lines.append(f"Every figure uses {currency} rows only: rows in another currency are left "
-                     "out (never added across currencies).")
-    if grain == "line" and pack.order_key:
-        lines.append(pack.say("grain_line", key=pack.order_key))
+        lines.append(f"Every money figure (a sum, a level such as MRR or a balance, an average "
+                     f"amount) uses only rows whose currency is {currency}, beside the "
+                     "row-kind and in-force filters: never added across currencies. A count of "
+                     "records has no currency: it keeps every currency.")
+    if grain == "line" and (key := pack.record_key(roles)):
+        lines.append(pack.say("grain_line", key=key))
     for c in dict.fromkeys(concepts):
         if kpi := pack.kpi(c):
             if computable(pack, c, roles):

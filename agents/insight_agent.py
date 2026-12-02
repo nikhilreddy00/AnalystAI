@@ -632,6 +632,9 @@ def _alerts(session: AnalysisSession) -> tuple[list[AnomalyAlert], str]:
         alert(Severity.HIGH, "", "Only part of the data was loaded", note,
               "Narrow the source, or connect the database without a table so questions are "
               "answered in the database.")
+    for note in session.source_notes:   # an import table stale, cut or empty (P58-51)
+        alert(Severity.HIGH, "", "This import's data is not complete or current", note,
+              "Get the latest data on the import's card (Stripe / Shopify), then ask again.")
     if audit is None:
         return _compress_alerts(out)
 
