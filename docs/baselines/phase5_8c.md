@@ -226,12 +226,18 @@ subscriptions"). Golden moves were each shown before commit: 0 money figures mov
 | actionlint / zizmor | clean / 21 → 0 (actions pinned to SHAs, read-only token, no persisted credentials) |
 | semgrep (p/python, p/secrets, p/owasp-top-ten, p/typescript) | 1 false positive (constant DDL in `text()`) |
 | pip-audit | 137 advisories in ~15 packages, report-only by decision; the 2 on the Stripe path bumped |
+| mutation gate's survivors (re-plan 4, 2026-12-02) | 2 major, both fixed: F1 a count read as money in the comparison and series answers (`842.00`; the e2e-105 decision had reached top-N only: one formatter `_num(v, agg)` now, guard `test_every_built_in_count_reads_as_a_whole_number`; D1-38 rec 12); F2 a comparison of a column by itself crashed `group_bars` and failed the turn (also on main; P58-63) |
 
 **Gates:**
 - Stripe oracle + matrix rows: green. Golden: re-pinned five times, each move shown to the user.
 - full suite: 4983ce3 5,034 passed, 1 failed (`test_big_uploads` csv bound, 6.5 s vs 5 s under suite load;
-  3/3 alone at 2.8 s; reader untouched); final commit: see the PR.
-- mutation gate: see the PR (29 functions recorded).
+  3/3 alone at 2.8 s; reader untouched); 6acfa26 (after re-plan 4): 5,072 passed, 3 skipped, 4 xfailed, 0 failed.
+- mutation gate: `--lines main --record` on the 16 functions the branch changed: every survivor on a changed
+  line killed (about 145, by exact-answer tests) or named in `gate.json` with its reason (8: the Prices
+  lookup's `what` read only on a 403 it catches (4), a window start that is a move point either way (1),
+  top-N's over-time flag `None`/default reads false (2), churned MRR's two alternatives sum one column (1)).
+  `--check main` passes. Lesson: the suite runs on a commit before a long mutation run starts (a commit
+  subject tripped the retro check twice, about 2 h lost).
 - paid E2E k=1: e2e-105 pass (after the re-seed and the count wording), e2e-106/107/108 pass.
 - live check, 1440 px, production mode, real worker, headed (the user watched): Stripe connected through
   the API (the key never in a tool call), the card (2 tables, 10 rows), "How many subscriptions have the

@@ -152,7 +152,7 @@ the next starts.
 - A live browser check of the source at 1440 px (the user watches, doesn't click).
 
 Order:
-- [ ] **6a Stripe**, with the open rows it owns: P58-46 (subscription item rows counted as subscriptions),
+- [x] **6a Stripe** (done 2026-12-02, branch `5.8c-review-stripe`; `docs/baselines/phase5_8c.md` → Part 6a), with the open rows it owns: P58-46 (subscription item rows counted as subscriptions),
   P58-47 (money summed across currencies), P58-51 (a table's stale / cut / empty state never reaches the
   analysis; shared with Shopify, fixed once here). All three are pinned xfail-strict in
   `tests/test_import_answers.py`. E2E cases e2e-105..108 (2 of 4 passed at handoff).
