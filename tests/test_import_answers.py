@@ -156,6 +156,35 @@ def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, w
     assert (got["stale"], got["cut"], got["empty"], got["notes"]) == want
 
 
+async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now():
+    """6a mutation gate: dataset_state finds the one table that is this dataset, among the
+    owner's imports only, and reads it at the real time (a refresh dead for a day is said)."""
+    import datetime as dt
+    from connectors.imports import dataset_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+    old, new = (t0 - dt.timedelta(days=1)).isoformat(), (t0 + dt.timedelta(minutes=1)).isoformat()
+
+    def rec(tables, state, status):
+        return ImportRecord(id="i", user_id="u1", vendor="stripe", account="a", test_mode=True,
+                            secrets={}, tables=tables, window_from=None, state=state, owner=None,
+                            started_at=t0, last_success_at=None, attempts=0, attempts_since=None,
+                            status=status, progress=None, created_at=t0)
+
+    class Store:
+        async def list_imports(self, user_id):
+            return {"u1": [rec({"x": "d0"}, "idle", {"x": {"as_of": old}}),
+                           rec({"subscriptions": "d1", "invoices": "d2"}, "refreshing",
+                               {"subscriptions": {"as_of": new}, "invoices": {"as_of": old}})]
+                    }.get(user_id, [])
+    got = await dataset_state(Store(), "d2", "u1")
+    assert got["stale"] and "interrupted" in got["notes"][0]
+    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "empty": False,
+                                                         "notes": []}
+    assert await dataset_state(Store(), "d9", "u1") is None   # no import holds it
+    assert await dataset_state(Store(), "d2", "u2") is None   # another user's import
+
+
 async def test_a_run_on_an_import_table_carries_its_state_into_the_answer(tmp_path, monkeypatch):
     """P58-51: the run reads the dataset's import state (chat._source → session.source_notes →
     ingestion's notes → the source evidence, alerted) and a built-in answer says it."""
