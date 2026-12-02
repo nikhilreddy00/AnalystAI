@@ -877,6 +877,23 @@ def test_what_moved_between_segments_is_said_for_the_period_and_part_asked():
             "out to another plan or segment (customers who changed plan or segment") in text
 
 
+def test_the_largest_churn_months_one_customer_is_read_in_its_currency_only():
+    """6a mutation gate (P58-60): the month's churned MRR is the main currency's, so the share of
+    it one customer holds is too; a customer billed in EUR who left that month is no part of it
+    (it read 2199% of it one customer in SMB)."""
+    df, _, pack, roles, t = _setup("saas_mrr_snapshots")
+    top = pd.Period(t["biggest_churn_month"], "M")
+    before = sorted(m for m in df["month"].unique() if pd.Timestamp(m).to_period("M") < top)
+    eur = pd.DataFrame({"month": before, "customer_id": "eur_big", "mrr": 1_000_000.0,
+                        "plan": "Pro", "segment": "SMB", "country": "DE", "currency": "EUR"})
+    both = pd.concat([df.assign(currency="USD"), eur], ignore_index=True)
+
+    def big(frame, r):
+        return next(ln for ln in dp.spell_story(pack, frame, r)
+                    if ln.startswith("The largest month of churned MRR"))
+    assert big(both, {**roles, "currency": "currency"}) == big(df, roles)
+
+
 def test_the_story_says_the_ledger_and_each_rate_against_a_year_earlier():
     """5.7b-2a gate: the story's rate lines against the reference (a year earlier: the reference
     a year back), a cohort without a full year-earlier cohort says so, the churned-customer

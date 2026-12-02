@@ -1369,7 +1369,14 @@
   "hash": "58ba7589a5f26e93"
  },
  "domain_pack/ledger.py::_ledger_term": {
-  "equivalents": []
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "if t < lo or t in w.month_ends)]",
+    "old": "if t <= lo or t in w.month_ends)]",
+    "reason": "history is read only into the move points, sorted({*history, lo, as_of}): a month-end equal to lo is in them either way"
+   }
+  ]
  },
  "domain_pack/pack.py::_column": {
   "equivalents": [
