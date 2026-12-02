@@ -227,6 +227,7 @@ subscriptions"). Golden moves were each shown before commit: 0 money figures mov
 | semgrep (p/python, p/secrets, p/owasp-top-ten, p/typescript) | 1 false positive (constant DDL in `text()`) |
 | pip-audit | 137 advisories in ~15 packages, report-only by decision; the 2 on the Stripe path bumped |
 | mutation gate's survivors (re-plan 4, 2026-12-02) | 2 major, both fixed: F1 a count read as money in the comparison and series answers (`842.00`; the e2e-105 decision had reached top-N only: one formatter `_num(v, agg)` now, guard `test_every_built_in_count_reads_as_a_whole_number`; D1-38 rec 12); F2 a comparison of a column by itself crashed `group_bars` and failed the turn (also on main; P58-63) |
+| CI on PR #37 (re-plan 5, 2026-12-02) | frontend e2e red: the logistics specs pinned main's tiles (88.9%, 2,840). Rebuilding the fixture found 1 major: every tile said "USD only; 102 rows in other currencies left out", counts too (P58-60 rec 2). Fixed: `pack_kpis` asks `money_kpi`; guard over every pack dataset; golden 9 text changes (only that note); specs pin `_tms_truth` (89.0%, 2,938, UPS 93.9%); 51 e2e passed locally |
 
 **Gates:**
 - Stripe oracle + matrix rows: green. Golden: re-pinned five times, each move shown to the user.
