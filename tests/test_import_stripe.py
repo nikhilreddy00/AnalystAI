@@ -379,7 +379,7 @@ async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_e
         return httpx.Response(200, json={"object": "list", "data": [], "has_more": True})
     with pytest.raises(ImportFailure) as e:
         await _fetch(monkeypatch, imp.STRIPE_INVOICES, empty)
-    assert e.value.code == "vendor_down"
+    assert (e.value.code, e.value.what) == ("vendor_down", "an empty page")
 
 
 async def test_a_slow_answer_is_the_vendor_never_the_network():

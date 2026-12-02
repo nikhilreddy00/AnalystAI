@@ -390,6 +390,17 @@ async def test_an_account_with_no_subscriptions_says_so_and_isnt_a_failure(clien
     assert t["subscriptions"]["filed"] == "empty" and t["invoices"]["rows"] == 1
 
 
+async def test_a_refresh_stores_what_a_table_cant_say_in_its_rows(client, monkeypatch):
+    """6a mutation gate: refresh keeps the table's note beside its status (table_state says it
+    on every answer); a table with no note keeps none."""
+    serve(monkeypatch, Stripe([_sub(1, amount=None), _sub(2)], [_inv(1)]))
+    t = _tables((await client.get(f"/api/imports/{(await _connect(client)).json()['id']}")).json())
+    assert t["subscriptions"]["note"] == (
+        "1 subscription item has a price this import can't value (tiered, or with no amount in "
+        "the subscription's currency): Amount is blank there, so MRR leaves them out.")
+    assert t["invoices"]["note"] is None
+
+
 async def test_a_window_keeps_subscriptions_in_force_whenever_they_started(client, monkeypatch):
     """Red-team 1: a date cut by `created` dropped old active subscriptions (MRR understated)."""
     old_active = _sub(1, created=T - 900 * 86400)

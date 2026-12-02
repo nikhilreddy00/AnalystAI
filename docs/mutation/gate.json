@@ -167,6 +167,9 @@
    }
   ]
  },
+ "agents/targeted_analysis_agent.py::_counted_noun": {
+  "equivalents": []
+ },
  "agents/targeted_analysis_agent.py::handle_distribution": {
   "equivalents": [],
   "hash": "49e0a6cc93aeec02"
@@ -216,7 +219,10 @@
     "reason": "the series branch has a non-empty series built from dated rows, so t is never None or empty there"
    }
   ],
-  "hash": "d21a2a97c69a4faa"
+  "hash": "960892f08c03d6b5"
+ },
+ "agents/targeted_analysis_agent.py::handle_segment_compare": {
+  "equivalents": []
  },
  "agents/targeted_analysis_agent.py::handle_time_series": {
   "equivalents": [
@@ -240,6 +246,9 @@
    }
   ]
  },
+ "agents/targeted_analysis_agent.py::handle_top_n": {
+  "equivalents": []
+ },
  "agents/targeted_analysis_agent.py::run_targeted_analysis": {
   "equivalents": [
    {
@@ -254,8 +263,7 @@
     "old": "metric = params.metric_column or (params.target_columns[:1] or [None])[0] if params else None",
     "reason": "[:1] or [:2] then [0] take the same first column"
    }
-  ],
-  "hash": "60a0730f9b8a3999"
+  ]
  },
  "agents/visualization_agent.py::_overview_asks": {
   "equivalents": [
@@ -745,12 +753,35 @@
   "hash": "fae9d718effc741d"
  },
  "connectors/imports.py::_stripe_list": {
-  "equivalents": [],
-  "hash": "448ff5cf12a5bf59"
+  "equivalents": []
  },
  "connectors/imports.py::_stripe_subscriptions": {
-  "equivalents": [],
-  "hash": "bf1df888ed987013"
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "what=None, headers=headers,",
+    "old": "what=\"Prices\", headers=headers,",
+    "reason": "the price lookup's `what` is read only by fetch's 403 (`permission`), which this caller catches and turns into a blank amount said by the table's note; every other failure carries its own `what` (HTTP status, timeout): the word reaches no one"
+   },
+   {
+    "n": 1,
+    "new": "what=\"XXPricesXX\", headers=headers,",
+    "old": "what=\"Prices\", headers=headers,",
+    "reason": "as `what=None`: the 403 that reads it is caught here, never said"
+   },
+   {
+    "n": 1,
+    "new": "what=\"prices\", headers=headers,",
+    "old": "what=\"Prices\", headers=headers,",
+    "reason": "as `what=None`: the 403 that reads it is caught here, never said"
+   },
+   {
+    "n": 1,
+    "new": "what=\"PRICES\", headers=headers,",
+    "old": "what=\"Prices\", headers=headers,",
+    "reason": "as `what=None`: the 403 that reads it is caught here, never said"
+   }
+  ]
  },
  "connectors/imports.py::_stripe_test": {
   "equivalents": [
@@ -791,6 +822,12 @@
   "equivalents": [],
   "hash": "653f170c780abe44"
  },
+ "connectors/imports.py::_unvalued": {
+  "equivalents": []
+ },
+ "connectors/imports.py::dataset_state": {
+  "equivalents": []
+ },
  "connectors/imports.py::fetch": {
   "equivalents": [
    {
@@ -812,7 +849,7 @@
     "reason": "'XXXX' isn't digits, so a missing Retry-After waits RETRY_WAIT_S as '' does"
    }
   ],
-  "hash": "765bc96bc4fa4fc7"
+  "hash": "66943f02762b060c"
  },
  "connectors/imports.py::get_json": {
   "equivalents": [
@@ -828,6 +865,9 @@
  "connectors/imports.py::instant": {
   "equivalents": [],
   "hash": "5c71150e10c6018f"
+ },
+ "connectors/imports.py::item_money": {
+  "equivalents": []
  },
  "connectors/imports.py::need": {
   "equivalents": [],
@@ -847,8 +887,7 @@
     "old": "lost = False",
     "reason": "`lost` is read only as `not lost`: None and False alike"
    }
-  ],
-  "hash": "d3f4c7fdb85b136e"
+  ]
  },
  "connectors/imports.py::said": {
   "equivalents": [],
@@ -871,7 +910,10 @@
     "reason": "'XXXX' is in neither decimal set: a missing currency has two places as '' does"
    }
   ],
-  "hash": "56b42b44dfc6b08e"
+  "hash": "ffd692537f542004"
+ },
+ "connectors/imports.py::table_state": {
+  "equivalents": []
  },
  "connectors/imports.py::vendor_client": {
   "equivalents": [],
@@ -1183,6 +1225,10 @@
   "equivalents": [],
   "hash": "b4aa996bb892b48d"
  },
+ "domain_pack/columns.py::layout_columns": {
+  "equivalents": [],
+  "hash": "04d71049967063e2"
+ },
  "domain_pack/columns.py::pack_columns": {
   "equivalents": [],
   "hash": "f9ad34f904bfc0da"
@@ -1238,6 +1284,10 @@
   ],
   "hash": "151fa0cb63df31c3"
  },
+ "domain_pack/kpi.py::_order_level": {
+  "equivalents": [],
+  "hash": "f2191a26f39d1a79"
+ },
  "domain_pack/kpi.py::_summed": {
   "equivalents": [],
   "hash": "d2493a9b1f966ec8"
@@ -1251,7 +1301,7 @@
     "reason": "the column name only reaches rate_values' notes, which _term drops (`rate, _ =`)"
    }
   ],
-  "hash": "0f0f4825016b70cb"
+  "hash": "b52863b51a19f431"
  },
  "domain_pack/kpi.py::_words_only": {
   "equivalents": [],
@@ -1289,7 +1339,19 @@
     "reason": "astype(None) gives float64 as astype(float) does (checked)"
    }
   ],
-  "hash": "923c114c75534b5d"
+  "hash": "751b30f791681133"
+ },
+ "domain_pack/kpi.py::money_kpi": {
+  "equivalents": [],
+  "hash": "88ce93293680068b"
+ },
+ "domain_pack/kpi.py::money_rows": {
+  "equivalents": [],
+  "hash": "956b5bf7d7e06116"
+ },
+ "domain_pack/kpi.py::stock_rows": {
+  "equivalents": [],
+  "hash": "f87adc8a344d440a"
  },
  "domain_pack/kpi.py::unavailable_words": {
   "equivalents": [],
@@ -1306,6 +1368,9 @@
   ],
   "hash": "58ba7589a5f26e93"
  },
+ "domain_pack/ledger.py::_ledger_term": {
+  "equivalents": []
+ },
  "domain_pack/pack.py::_column": {
   "equivalents": [
    {
@@ -1318,7 +1383,7 @@
  },
  "domain_pack/rows.py::count_rows": {
   "equivalents": [],
-  "hash": "e7e3f19e48ce3cb2"
+  "hash": "ae1054591847d064"
  },
  "domain_pack/rows.py::kind_labels": {
   "equivalents": [],
@@ -1326,7 +1391,11 @@
  },
  "domain_pack/rows.py::rows_for": {
   "equivalents": [],
-  "hash": "d397d4c02a630113"
+  "hash": "2222ab7b6d86fc27"
+ },
+ "domain_pack/rows.py::with_row_kind": {
+  "equivalents": [],
+  "hash": "1caa47bbbb78a305"
  },
  "domain_pack/spell.py::_spell_as_of": {
   "equivalents": [],
@@ -1362,8 +1431,7 @@
     "old": "terms = [f\"{'+' if SIGN[m] > 0 else '−'} {k.phrase} {say(k, v)}\" for m, (k, v) in b.moves.items()]",
     "reason": "every SIGN value is +1 or -1, never 0"
    }
-  ],
-  "hash": "66e631757c679cba"
+  ]
  },
  "domain_pack/story.py::bridge": {
   "equivalents": [],
@@ -1384,7 +1452,7 @@
     "reason": "an exact 1e-9 error of 1/N in floating point does not occur: < and <= decide alike"
    }
   ],
-  "hash": "913fd5df95fd8561"
+  "hash": "a94d2391600d5099"
  },
  "domain_pack/story.py::first_questions": {
   "equivalents": [],
@@ -1400,7 +1468,7 @@
  },
  "domain_pack/story.py::pack_brief": {
   "equivalents": [],
-  "hash": "951c056c92b35785"
+  "hash": "b774b8b38a2946eb"
  },
  "domain_pack/story.py::unit_clashes": {
   "equivalents": [],
