@@ -199,6 +199,16 @@ def test_every_number_a_user_reads_takes_its_rows_from_rows_for():
     assert not _forgets_rows_for("ok", "def ok(df, c):\n    df, _ = rows_for(df, c, 'x')\n    return aggregate(df)\n")
 
 
+def test_the_currency_note_is_written_in_one_place():
+    """5.8c Part 6a (P58-60 rec 2): the note was written at three sites; the fix reached the
+    answer's and the tile kept saying it left out rows it counted. One function owns the words;
+    each site asks it (and decides, by its own rule, whether the note applies)."""
+    import subprocess
+    files = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "in other currencies left out", "--",
+                            "*.py", ":!tests/"], capture_output=True, text=True).stdout.split()
+    assert files == ["domain_pack/detect.py"], files
+
+
 def test_a_question_without_its_number_asks_never_guesses_the_first_column():
     """Plan v2 R3: 'the balance' on a loan tape read Original Amount (metric_columns[0]). One
     resolver (targeted_analysis_agent._metric); the guess appears nowhere else."""

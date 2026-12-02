@@ -49,6 +49,7 @@ from domain_pack import (
     computable,
     defaults_pack,
     describe_kpi,
+    currency_note,
     main_currency,
     measure,
     money_kpi,
@@ -1204,8 +1205,7 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
                              how=describe_kpi(pack, k.name, roles, present)))
             continue
         v = v.value
-        context = f"{currency} only; {other:,} rows in other currencies left out" \
-            if other and money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
+        context = currency_note(currency, other) if money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
         # a headcount is as of a date, an attrition rate over 12 months to it: the tile says which
         context = "; ".join(x for x in (window_words(pack, df if full is None else full, roles, k.name,
                                                      window),

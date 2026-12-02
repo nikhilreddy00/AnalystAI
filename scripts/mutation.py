@@ -332,6 +332,29 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
+def preflight(tests: list[str], cwd: Path) -> str | None:
+    """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
+                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
+                         capture_output=True, text=True)
+    return None if run.returncode == 0 else "\n".join(
+        ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+
+
+MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
+
+
+def short_of_disk() -> str | None:
+    """The refusal when the disk can't hold a run (5.8c retro: one died at 'No space left on
+    device' after its hour). None when it can."""
+    import shutil
+    free = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
+    return None if free >= MIN_FREE_GB else (
+        f"{free:.1f} GB free, a run needs {MIN_FREE_GB} GB: free space first")
+
+
 def unreached(stats: dict, functions: list[str]) -> list[str]:
     """The functions no selected test calls, from mutmut's stats (each of their mutants would
     be no_tests): known before any mutant runs, so a narrow --tests list fails in minutes."""
@@ -534,6 +557,9 @@ def main() -> int:
                  f"there from also_copy)")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
+    if short := short_of_disk():
+        print(short, file=sys.stderr)
+        return 2
     with worktree() as wt:
         cfg = wt / "pyproject.toml"
         text = cfg.read_text()
@@ -545,6 +571,9 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
+        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
+            print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
+            return 2
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,

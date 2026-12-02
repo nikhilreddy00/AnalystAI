@@ -92,6 +92,7 @@ from domain_pack import (
     zero_note,
     defaults_pack,
     describe_kpi,
+    currency_note,
     main_currency,
     money_columns,
     money_kpi,
@@ -1328,7 +1329,7 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         if contract.domain_confidence == "weak" else []
     read = " " + lines[0] if lines else ""   # (a pack without that line says nothing)
     how = describe_kpi(pack, kpi.name, roles, present, parts=True) + read + (
-        f" {currency} only: {other:,} rows in other currencies left out."
+        f" {currency_note(currency, other)}."
         if other and money_kpi(pack, kpi.name) else "")   # a count keeps every currency
     if spelled and (w := window(pack, all_rows, roles)) and (later := not_counted_yet(
             pack, all_rows, roles, w.as_of)):

@@ -119,6 +119,7 @@ connector or UI component lives, and update it in the commit that adds or moves 
 
 ## Code Conventions
 
+- **Repo edits**: through Edit/Write (`scripts/hooks/no_shell_edits.sh` refuses `sed -i`, redirects and write scripts into the repo; the scratchpad is free)
 - **Python**: 3.11+, `ruff` linter, `async/await` everywhere
 - **Pydantic v2**: all schemas use `BaseModel`, `model_dump_json()`, `model_validate_json()`
 - **LLM responses**: always strip markdown fences (```` ```json ... ``` ````) before JSON parsing
@@ -132,7 +133,7 @@ connector or UI component lives, and update it in the commit that adds or moves 
 - **LLM calls**: through `llm/client.py` — never a new `AsyncAnthropic`. Contract agents (all but drill-down) take `llm: LLMClient` as a parameter; the rest still call `get_client()` until their Phase 5 PR. Every system prompt is a module constant and is prompt-cached by `ClaudeClient` (keep it constant: per-call text belongs in messages). Model is pinned in `settings.llm_model`; traces go to `traces/<date>.jsonl` (metadata, tool names and guardrail rule labels only)
 - **Agent contract**: new/refactored agents follow `docs/agent-contract.md` (card, prompt file, context builder, tools, evidence, guardrails)
 - **Review**: reviewers apply `CODING_STANDARDS.md` (judgement calls; mechanical rules are tests/linters)
-- **Before pushing**: `.githooks/pre-push` runs ruff, the branch's touched tests + the contract gates, the $0 suites and the frontend checks, ~2-3 min (turn on once: `git config core.hooksPath .githooks`; `PREPUSH_FULL=1` runs the whole suite, `PREPUSH_E2E=1` adds the Playwright e2e). CI (4 shards, ~8 min) is the merge gate
+- **Before pushing**: `.githooks/pre-push` runs ruff, the branch's touched tests + the contract gates, the $0 suites, the frontend checks and the Playwright e2e when the branch touches more than docs/tests (`scripts/push_checks.py`) (turn on once: `git config core.hooksPath .githooks`; `PREPUSH_FULL=1` runs the whole suite, `PREPUSH_E2E=1` Playwright on any push). CI (4 shards, ~8 min) is the merge gate
 - **Tests, fast**: while iterating run only the touched test files; the golden per dataset (`pytest tests/test_suite_inputs_unchanged.py -k <dataset>`, ~3 s); the full suite once per batch, in the background on HEAD in a worktree, so edits can't race it (`uv run python scripts/suite.py`, ~12 min). Database tests locally: `eval "$(scripts/test_dbs.sh up)"` (Postgres + MySQL; `down` stops them). **Is a golden or domain_diff change only the text you meant?** `python -m evals.snapshot text <ref>` and `scripts/domain_diff.py main --show` print each change once
 - **Tests**: `uv run pytest` — offline, no keys (an autouse `RecordedClient` makes real model calls impossible). Append to the `recorded_llm` fixture's `responses` to fake LLM output
 - **Evals (real money, the user's prepaid credits)**: before any paid run read `docs/agent-contract.md` →
