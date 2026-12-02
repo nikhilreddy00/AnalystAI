@@ -416,3 +416,14 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     assert preflight(["test_ok.py"], tmp_path) is None
     red = preflight(["test_ok.py", "test_red.py"], tmp_path)
     assert red is not None and "test_red.py::test_red" in red
+
+
+def test_a_run_short_of_disk_stops_before_it_starts(monkeypatch):
+    """5.8c retro: a record died at 'No space left on device' after its hour. Measured: a
+    --lines run on two functions took 17.5 GB (22.2 → 4.7 GB free), so it refuses under 20 GB."""
+    import shutil
+    from scripts import mutation
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 19 * 2**30))
+    assert "19.0 GB free" in mutation.short_of_disk()
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 21 * 2**30))
+    assert mutation.short_of_disk() is None

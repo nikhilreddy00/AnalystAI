@@ -343,6 +343,18 @@ def preflight(tests: list[str], cwd: Path) -> str | None:
         ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
 
 
+MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
+
+
+def short_of_disk() -> str | None:
+    """The refusal when the disk can't hold a run (5.8c retro: one died at 'No space left on
+    device' after its hour). None when it can."""
+    import shutil
+    free = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
+    return None if free >= MIN_FREE_GB else (
+        f"{free:.1f} GB free, a run needs {MIN_FREE_GB} GB: free space first")
+
+
 def unreached(stats: dict, functions: list[str]) -> list[str]:
     """The functions no selected test calls, from mutmut's stats (each of their mutants would
     be no_tests): known before any mutant runs, so a narrow --tests list fails in minutes."""
@@ -545,6 +557,9 @@ def main() -> int:
                  f"there from also_copy)")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
+    if short := short_of_disk():
+        print(short, file=sys.stderr)
+        return 2
     with worktree() as wt:
         cfg = wt / "pyproject.toml"
         text = cfg.read_text()
