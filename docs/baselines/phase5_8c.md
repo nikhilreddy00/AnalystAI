@@ -245,7 +245,11 @@ subscriptions"). Golden moves were each shown before commit: 0 money figures mov
   status 'active'…" (`.live/6a-0*.png`); no key in any log. Not done live: a stale table (Replace key tests
   a new key first, a refresh is refused 30 min after a good one; covered through the routes in tests).
 
-**Spend:** e2e $0.10 + $0.03 + $0.02, live $0.135: about $0.29 of $2.50.
+**Spend:** e2e $0.10 + $0.03 + $0.02, live $0.135, ins-49 $0.04: about $0.33 of $2.50.
+
+**$0 quality gate:** the pre-push run fell to 0.846 (< 0.85): q-49's stored report quoted the old counts
+(251 customers, 18.8% logo churn; P58-60 keeps every currency in a count: 269, 18.3%). Re-pointed at a fresh
+ins-49 report (as q-16, 14ff9fe), the same five defects: 0.8654, main's rate, 0 hard violations.
 
 **Flaky, logged:** the P58-50 delete-mid-refresh test lost once in seven parallel runs (the in-process
 refresh can file a table before the delete lands); `test_big_uploads`' 5 s bound under full-suite load.
