@@ -376,6 +376,59 @@ def test_a_count_by_segment_and_over_time_says_its_whole_numbers():
     assert "415.20" in _ask(inv, c, "Total", "Status", "sum", intent="segment_compare")
 
 
+@pytest.mark.parametrize("order, said", [
+    ([3, 3], "all 2 groups are at 3"),
+    ([5, 5, 2], "'a' and 'b' tie at 5; 'c' is lowest at 2"),
+    ([5, 2, 2], "'a' leads at 5; 'b' and 'c' are lowest at 2"),
+])
+def test_a_rankings_ties_and_equal_groups_say_a_count_whole(order, said):
+    """Mutation gate (re-plan 4 F1): every branch of the ranking's words takes the count rule."""
+    import pandas as pd
+    from agents.targeted_analysis_agent import _lead_and_last
+    assert _lead_and_last(pd.Series(order, index=list("abc")[:len(order)], dtype=float), "count") == said
+
+
+def test_the_series_and_comparisons_rare_branches_keep_their_rows_and_whole_counts():
+    """Mutation gate: a series' first complete month empty (no percent off 0), one complete month,
+    a money series (its rows: the main currency), a named group, a comparison with nothing left
+    out, and one with everything left out."""
+    import pandas as pd
+    df, contract = _b2b()
+    d = pd.to_datetime(df["InvoiceDate"])
+    m = d.dt.to_period("M")
+    first, second, fourth = sorted(m.unique())[0], sorted(m.unique())[1], sorted(m.unique())[3]
+    gap = df[((m == first) & (d.dt.day >= 15)) | (m > second)]
+    assert _ask(gap, contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                frequency="M").startswith("InvoiceNo trended up (0 → 83) from 2025-02-28 to 2026-01-31")
+    assert _ask(df[m == fourth], contract, "InvoiceNo", "InvoiceDate", "count", intent="time_series",
+                frequency="M").startswith("InvoiceNo in 2025-04 (freq=M, agg=count): 69; there is no "
+                                          "earlier complete period to compare with.")
+    assert _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare",
+                segment_value="France").startswith("count(InvoiceNo) for Country 'France': 65. ")
+    inv, c = _contract("export_invoices.csv")
+    assert _ask(inv, c, "Total", "Date (UTC)", "sum", intent="time_series", frequency="D") == (
+        "Total in 2026-11-23 (freq=D, agg=sum): 493.20; there is no earlier complete period to "
+        "compare with. USD only: 4 rows in other currencies left out.")
+    assert _ask(inv, c, "Status", "Status", "count", intent="segment_compare") == (
+        "count(Status) by Status: 'paid' leads at 9; 'open' is lowest at 1.")
+    subs, s = _contract("export_subscriptions.csv")
+    tests = subs.assign(**{"Customer Email": [f"seed{i}@example.com" for i in range(len(subs))]})
+    assert _ask(tests, s, "Status", "Status", "count", intent="segment_compare") == (
+        "no rows to count. Left out, as the tiles count: 10 test.")
+
+
+def test_a_top_n_of_a_level_names_its_latest_total():
+    """Mutation gate: a balance by group is each account's latest snapshot, said as such."""
+    from connectors.csv_connector import CSVConnector
+    from evals import datagen
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_retail_pack import _load
+    df = _load(datagen.make_bank_balances(1)[0].to_csv(index=False))
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert _ask(df, contract, "balance", "segment", None) == (
+        "Top 2 segment by latest total of balance. Leader: business = 2,563,209.81.")
+
+
 def test_a_comparison_with_rows_kept_but_none_in_a_segment_says_which_and_what_next():
     """Mutation gate: rows are left (USD), none has a Description: never 'no rows to count'."""
     inv, c = _contract("export_invoices.csv")
