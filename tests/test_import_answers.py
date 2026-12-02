@@ -343,6 +343,15 @@ def test_every_built_in_count_reads_as_a_whole_number(intent, group, extra):
     assert not re.search(r"\d\.\d\d\b", answer), answer
 
 
+def test_a_comparison_of_a_column_by_itself_answers_never_raises():
+    """P58-63 (re-plan 4 F2, on main too): a count of Status by Status, a plan the model gives
+    ("how many are active?"), raised in group_bars (the column selected twice is a frame), so the
+    turn ended 'Targeted analysis failed'. Top N answered the same plan."""
+    df, contract = _contract("export_subscriptions.csv")
+    answer = _ask(df, contract, "Status", "Status", "count", intent="segment_compare")
+    assert answer.startswith("count(Status) by Status: 'active' leads at 7; "), answer
+
+
 def test_a_count_by_segment_and_over_time_says_its_whole_numbers():
     df, contract = _b2b()
     seg = _ask(df, contract, "InvoiceNo", "Country", "count", intent="segment_compare")

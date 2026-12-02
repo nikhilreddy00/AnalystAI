@@ -2269,7 +2269,8 @@ def group_bars(df: pd.DataFrame, x: str, metric: str, agg: str, ctx: VizContext,
         # mean, n and CI over claims (agents.utils.aggregate gives the same value)
         df = df.assign(**{metric: pd.to_numeric(df[metric], errors="coerce")}).groupby(
             [*cols[:1], *cols[2:], per], dropna=True)[metric].sum(min_count=1).reset_index()
-    sub = df[cols].copy()
+    # a column by itself (a count of Status by Status) is selected once: twice is a frame (P58-63)
+    sub = df[list(dict.fromkeys(cols))].copy()
     sub[metric] = pd.to_numeric(sub[metric], errors="coerce")
     sub = sub.dropna()
     if sub.empty or sub[x].nunique() < 2 and not split:
