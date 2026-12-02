@@ -287,6 +287,39 @@ def _raw_in(tree: Path, out: Path, suites: list[str] | None = None, datasets: st
     subprocess.run([sys.executable, "-c", code, str(out)], cwd=tree, check=True,
                    env={**os.environ, "PYTHONPATH": str(tree)}, stdout=subprocess.DEVNULL)
 
+def _print_text(ref: str, suites: list[str] | None, datasets: str | None) -> None:
+    """Each distinct text change of the working tree against `ref`, unhashed (a rename: only it)."""
+    import subprocess
+    import sys
+    import tempfile
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    from scripts.live import live
+    suites = suites or (["deterministic"] if datasets else None)
+    with live("snapshot-text", minutes=20), tempfile.TemporaryDirectory() as tmp:
+        wt = Path(tmp) / "base"
+        subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(wt), ref],
+                       check=True, capture_output=True)
+        try:
+            _raw_in(wt, Path(tmp) / "a.json", suites, datasets)
+            _raw_in(root, Path(tmp) / "b.json", suites, datasets)
+            a, b = (json.loads((Path(tmp) / f).read_text()) for f in ("a.json", "b.json"))
+        finally:
+            subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)])
+        seen: set[tuple[str, str]] = set()
+        for core, line in text_changes(a, b):   # one change, once (its context windows differ)
+            if core not in seen:
+                seen.add(core)
+                print(line)
+        print(f"{len(seen)} distinct change(s) against {ref}")
+
+
+# what else holds outputs a re-pin just moved (5.8c Part 6a: found one gate at a time)
+OLD_OUTPUTS = ("Outputs moved: also read the stored runs that hold the old ones: tests/test_replay.py "
+               "(CHANGED names a deliberate change), evals/cases/quality (a q-* case's source report: "
+               "`evals.run quality --checks-only`), frontend/e2e specs (the pre-push runs Playwright).")
+
+
 def main(argv: list[str] | None = None) -> None:
     """pin (only at a domain's end, its changes listed in its review note) | diff A B | write
     PATH. Subcommands, never a bare path: `--help` once wrote a 443 KB file named '--help'."""
@@ -304,37 +337,23 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--datasets", help="deterministic datasets only, e.g. work_orders-1,tms_shipments-1")
     args = ap.parse_args(argv)
     if args.cmd == "text":
-        import subprocess
-        import sys
-        import tempfile
-        root = Path(__file__).resolve().parents[1]
-        sys.path.insert(0, str(root))
-        from scripts.live import live
-        suites = args.suite or (["deterministic"] if args.datasets else None)
-        with live("snapshot-text", minutes=20), tempfile.TemporaryDirectory() as tmp:
-            wt = Path(tmp) / "base"
-            subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(wt), args.ref],
-                           check=True, capture_output=True)
-            try:
-                _raw_in(wt, Path(tmp) / "a.json", suites, args.datasets)
-                _raw_in(root, Path(tmp) / "b.json", suites, args.datasets)
-                a, b = (json.loads((Path(tmp) / f).read_text()) for f in ("a.json", "b.json"))
-            finally:
-                subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)])
-            seen: set[tuple[str, str]] = set()
-            for core, line in text_changes(a, b):   # one change, once (its context windows differ)
-                if core not in seen:
-                    seen.add(core)
-                    print(line)
-            print(f"{len(seen)} distinct change(s) against {args.ref}")
+        _print_text(args.ref, args.suite, args.datasets)
         return
     if args.cmd == "diff":
         load = lambda p: json.loads(Path(p).read_text())   # noqa: E731
         print(json.dumps(diff(load(args.a), load(args.b)), indent=1))
         return
     out = GOLDEN if args.cmd == "pin" else Path(args.path)
-    out.write_text(json.dumps(asyncio.run(snapshot()), indent=1, sort_keys=True))
+    old = json.loads(out.read_text()) if args.cmd == "pin" and out.exists() else None
+    new = asyncio.run(snapshot())
+    out.write_text(json.dumps(new, indent=1, sort_keys=True))
     print(f"→ {out}")
+    if old is not None and (moved := {s: c for s, c in diff(new, old).items() if c}):
+        # a re-pin is read in its words, never its hashes (5.8c Part 6a: a tile's wrong note went
+        # through on the values beside it); only the cases that moved, so it stays minutes
+        print(f"moved: {json.dumps(moved)}")
+        _print_text("HEAD", sorted(moved), ",".join(moved.get("deterministic", [])) or None)
+        print(OLD_OUTPUTS)
 
 
 if __name__ == "__main__":
