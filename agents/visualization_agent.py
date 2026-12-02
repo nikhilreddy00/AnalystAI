@@ -51,6 +51,7 @@ from domain_pack import (
     describe_kpi,
     main_currency,
     measure,
+    money_kpi,
     Measured,
     MeasuredBy,
     money_columns,
@@ -1170,8 +1171,8 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
     are the KPIs the whole data supports (never a 0 for one it can't); under a filter (`full`)
     the strip keeps them, a tile the part can't support shown as '—' with its reason (C5: never
     a silent swap to the generic tiles). One that fails to compute is dropped and traced, and the
-    run goes on. Money is in the main currency; other currencies are left out, said in the
-    tile's context."""
+    run goes on. Money is in the main currency; other currencies are left out, said in a money
+    tile's context (a count keeps every currency: P58-60)."""
     pack = defaults_pack(contract)   # a weak match keeps the generic tiles (and says how it read)
     if pack is None or df is None or df.empty:
         return []
@@ -1203,7 +1204,8 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
                              how=describe_kpi(pack, k.name, roles, present)))
             continue
         v = v.value
-        context = f"{currency} only; {other:,} rows in other currencies left out" if other else ""
+        context = f"{currency} only; {other:,} rows in other currencies left out" \
+            if other and money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
         # a headcount is as of a date, an attrition rate over 12 months to it: the tile says which
         context = "; ".join(x for x in (window_words(pack, df if full is None else full, roles, k.name,
                                                      window),
