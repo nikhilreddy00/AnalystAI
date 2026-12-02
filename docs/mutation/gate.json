@@ -228,7 +228,7 @@
     "reason": "the series branch has a non-empty series built from dated rows, so t is never None or empty there"
    }
   ],
-  "hash": "960892f08c03d6b5"
+  "hash": "2cbc44960e02ab9e"
  },
  "agents/targeted_analysis_agent.py::handle_segment_compare": {
   "equivalents": [],
@@ -1432,7 +1432,7 @@
  },
  "domain_pack/rows.py::rows_for": {
   "equivalents": [],
-  "hash": "2222ab7b6d86fc27"
+  "hash": "d935175eadda6243"
  },
  "domain_pack/rows.py::with_row_kind": {
   "equivalents": [],
