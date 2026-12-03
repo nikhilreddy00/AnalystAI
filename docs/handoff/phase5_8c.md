@@ -156,7 +156,8 @@ Order:
   P58-47 (money summed across currencies), P58-51 (a table's stale / cut / empty state never reaches the
   analysis; shared with Shopify, fixed once here). All three are pinned xfail-strict in
   `tests/test_import_answers.py`. E2E cases e2e-105..108 (2 of 4 passed at handoff).
-- [ ] **6b Shopify**: P58-47 and P58-51 checked for orders (multi-currency shops; the 60-day window); the
+- [x] **6b Shopify** (done 2026-12-03, branch `5.8c-review-shopify`; `docs/baselines/phase5_8c.md` → Part 6b):
+  P58-47 and P58-51 checked for orders (multi-currency shops; the 60-day window); the
   retail pack reading the `Test` column.
 - [ ] **6c Uploads at 100 MB** (CSV/TSV, xlsx, JSON, parquet; the must-read corpus; `peak_mb()` bounds).
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,

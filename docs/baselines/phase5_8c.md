@@ -254,3 +254,82 @@ ins-49 report (as q-16, 14ff9fe), the same five defects: 0.8654, main's rate, 0 
 
 **Flaky, logged:** the P58-50 delete-mid-refresh test lost once in seven parallel runs (the in-process
 refresh can file a table before the delete lands); `test_big_uploads`' 5 s bound under full-suite load.
+
+## Part 6b (2026-12-02 → 03): Shopify, senior review and retest
+
+Branch `5.8c-review-shopify`, two sittings (first commit 12-02 19:19, last code commit 12-03 12:17;
+about 9 h of work). Plan: `~/.claude/plans/pasted-content-id-3a0c-phase-sleepy-cloud-of-1c5bfb2e-6ad2-4159-b79a-84d79dc940aa.md`,
+re-planned eight times under the working rule "any problem or a repeat: stop, plan mode, research".
+
+**Decisions (delegated: "a 30-year analyst, from primary sources";
+`docs/research/2026-12-02-shopify-orders-semantics.md`):** the rule is Shopify's own reports, said where we
+differ. D1 money is the shop currency (`shopMoney`, as the export and reports; the dev store's EUR order
+exports as USD 30.00), and the table says how many orders were paid in another currency. D2 `Cancelled at`
+set → cancel (Shopify reverses cancellations); D2b `Test` true → test (left out of Shopify's reports); D3 net
+sales takes off refunded line subtotals only (refunded shipping and tax are not sales reversals), including a
+return with no money back; D4 the 60-day `read_orders` window is said only when it cuts (shop older than 60
+days, token without `read_all_orders`), from the first whole day in the shop's zone. Known deviation, said:
+a reversal is booked on the order's day, as Shopify's export, not the refund's day.
+
+**Built (one commit per finding, red test first):**
+- API pinned 2026-10 (2026-01 ends 2027-01-16); a guard fails 90 days before the pin's year ends. The export
+  oracle caught 2026-10's `FULFILLMENT_NOT_REQUIRED`: read as the export writes it (`unfulfilled`).
+- `Pack.kind_flags` (retail: test, cancel), carried down each order in cleaning, read per line in
+  `row_kinds`; `Pack.time_role` (a pack's time axis was its first date role by YAML position: `cancelled_at`
+  became retail's time axis), all 8 packs name theirs.
+- `Lineitem refunded` from every refund's lines; money in one currency in every layout and without a pack
+  (fail-closed: a number is money unless its header says count/rate/number); `Cut(from_, by)` with its own
+  words per reason; the shared client retries one 5xx; a store failure is said as ours.
+- Recorded store re-seeded (EUR order, a return with no money back, a cancel with restock, an archived
+  order) and Shopify's own export of it is the fixture: net sales 378.50 over 9 orders, by hand.
+- The paid harness carries an import table's words to the run; new cases e2e-109 (net sales and order
+  count) and e2e-110 (a table cut by Shopify's window).
+
+**Review (the bar: 0 open at major or above):**
+| reviewer / tool | result |
+|---|---|
+| senior audit + silent-failure-hunter + pr-test-analyzer + type-design-analyzer | R1–R11: 6 major (filing failures said as Shopify's, a quantity cut to one currency, the cancel column offered for dropping, the blank-currency count on `attrs`, the cut's reason flattened, the 60-day cut ignoring the token's scopes), 5 minor; all fixed |
+| `code-review` (high) | C1–C10: 3 major (R2's default flipped money to fail-open, a flag lost on a filtered order's later lines, the window per vendor not per token), all fixed; C5 kept by design (said), C6 left (N+1 refund reads, `ponytail:`) |
+| `security-review` | 0 findings |
+| paid E2E k=1 | E1 a refusal on a cut table never said the cut (P58-51 rec 3), E2 "how many orders" dropped (D1-16 rec): both fixed, then k=3 3/3 |
+| live check | L1 one import saved under a lost server key made every import route a 500; fixed at its site, it recurred within the hour on the Datasets page: fixed at the class (one `_decrypt`, each reader's default named) |
+| gitleaks 8.24.3 full history (1,063 commits) / zizmor / actionlint | no leaks / clean / clean |
+| semgrep | 3 pre-existing test DDL hits (false positives) |
+| pip-audit (Shopify path) | anyio, cryptography, python-multipart, starlette: report-only (the upgrade PR before v0.1); the branch changes no dependency |
+Left, said: a run resumed from a checkpoint saved under a lost key fails as "stopped unexpectedly" (one run,
+Phase 6); the row cap may slice its last order (100k lines, `ponytail:`).
+
+**Gates:**
+- golden: unchanged on every commit (0 moves); `domain_diff` 35/35 identical (C fixes, E fixes).
+- full suite: 2bc54df 5,156; 405af15 5,165; 3f09f8b 5,168; 1b17964 5,175; af7406a 5,182; fdbc9a9 5,182
+  passed, 0 failed (test DBs up). One run (a6dae7a) had 3 load failures from my heavy tests run beside
+  it: they pass alone.
+- mutation gate: `--lines main --record` on the 29 changed functions it covers. 1b17964: 739 mutants,
+  16 functions clean, 45 survivors + 1 timeout in 14. af7406a: 42 killed by new tests (no-pack money by
+  the weak pack's role, EUR answers, the import's own window in the 12-month advice, a 0.00 refund line,
+  Kiritimati and edge shops, the store-failure logs, a key_unreadable refresh's stored word), 3 named
+  equivalents (`retried` None/False, httpx's case-insensitive headers, the row-cap row lending only the
+  shop's one zone). fdbc9a9: the timeout (a refund's lines never moving past page one) now fails at once
+  (the fake shop refuses a 500th ask; plant caught in 1.7 s); `_refunded` 104/104. `--check main` passes.
+- paid E2E: e2e-106 1/1; e2e-109 3/3; e2e-110 3/3 (after E1/E2).
+- live check, 1440 px, production mode, real worker, headed (the user watched): the dev store connected
+  through the API (the key read from `.env` by a script, never in a tool call); the cards (Shopify 16 rows
+  and its 60-day line; the 6a Stripe import "can't read the saved Stripe key", where it was a 500); the gate
+  named Discount Code, Vendor, Location (never the cancel/test columns), Continue; "Total net sales were
+  $378.50 across 9 orders, with cancelled and test orders excluded." (`.live/6b-0*.png`); no key in a log.
+
+**Spend:** e2e $0.076 + $0.179, live $0.097: **$0.35 of $2.50**.
+
+**Retro (each line → its ledger row):**
+- A fix placed where the symptom showed, not where the rule lives, recurred every time: R2 → C1 (P58-47
+  rec 3), R6 → C3 (P58-51), L1 → L1 rec (P58-73). The plan's checklist grew from "readers" to readers,
+  producers, removers and **defaults**; for L1 the missing step was `git grep` of the failing call
+  (`decrypt(`) before fixing the one site.
+- "Every answer says the cut" was tested on answers that got through, never a refusal (P58-51 rec 3).
+- A pack's time axis by YAML position (P58-69): an order of lines carrying a meaning.
+- Pages recorded from a half-seeded store (P58-72, G): a recording checks its count against the export.
+- Heavy test batches beside the full suite cause load failures: never run them together (logged, no row).
+- A mutant caught only by the clock (a loop re-asking one page) cost a 2 h record: a fake vendor bounds
+  its own asks, so a runaway loop fails the test at once (logged, no row).
+- The paid run found two answers right in what they said and incomplete in what they left: k=1 on new
+  cases before the review closes is worth its $0.08.

@@ -165,7 +165,8 @@
     "old": "f\"{k.written(_format_value(v.value, kind, currency if kind == 'currency' else None))}.\")",
     "reason": "_format_value ignores the currency for percent and count, and no pack's additive KPI is a number"
    }
-  ]
+  ],
+  "hash": "b7406d624f57f6a0"
  },
  "agents/targeted_analysis_agent.py::_answer": {
   "equivalents": [],
@@ -655,7 +656,8 @@
   "hash": "95ff7e52bcbd2372"
  },
  "connectors/imports.py::_converted": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "bfe1e1c8be90ee18"
  },
  "connectors/imports.py::_coupon": {
   "equivalents": [],
@@ -678,7 +680,8 @@
   "hash": "64209dcbb3d8fff2"
  },
  "connectors/imports.py::_filed": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "c9029a2e1ac58c3f"
  },
  "connectors/imports.py::_fulfillment": {
   "equivalents": [],
@@ -716,7 +719,8 @@
     "old": "in str(ext.get(\"documentation\", \"\")) else \"permission\", what)",
     "reason": "a missing documentation reads as 'XXXX', which holds no 'protected-customer-data': 'permission' as with ''"
    }
-  ]
+  ],
+  "hash": "3d48a4a86b4ccb28"
  },
  "connectors/imports.py::_inv_money": {
   "equivalents": [],
@@ -735,7 +739,8 @@
   "hash": "9ee4a0eb2319afd4"
  },
  "connectors/imports.py::_refunded": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "91d680d68e769720"
  },
  "connectors/imports.py::_shopify_auth": {
   "equivalents": [
@@ -745,7 +750,8 @@
     "old": "what=\"the app\", method=\"POST\",",
     "reason": "httpx upper-cases a request's method"
    }
-  ]
+  ],
+  "hash": "cdc5d363f13ef453"
  },
  "connectors/imports.py::_shopify_check": {
   "equivalents": [],
@@ -759,14 +765,16 @@
     "old": "return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o[\"createdAt\"]).date()",
     "reason": "the row only lends its zone, and every row of one shop carries the shop's one zone; the moment is the order's own createdAt"
    }
-  ]
+  ],
+  "hash": "d1c0dd5298b69be4"
  },
  "connectors/imports.py::_shopify_test": {
   "equivalents": [],
   "hash": "6f641dcfe84992bc"
  },
  "connectors/imports.py::_shopify_window": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "2bcf3c1159d9486e"
  },
  "connectors/imports.py::_since": {
   "equivalents": [],
@@ -922,7 +930,8 @@
     "old": "wait = r.headers.get(\"retry-after\", \"\")",
     "reason": "'XXXX' isn't digits, so a missing Retry-After waits RETRY_WAIT_S as '' does"
    }
-  ]
+  ],
+  "hash": "ac9158442abd4946"
  },
  "connectors/imports.py::get_json": {
   "equivalents": [
@@ -965,10 +974,12 @@
     "old": "lost = False",
     "reason": "`lost` is read only as `not lost`: None and False alike"
    }
-  ]
+  ],
+  "hash": "d72782df5fa55e05"
  },
  "connectors/imports.py::said": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "e673033951cb8a15"
  },
  "connectors/imports.py::secret_values": {
   "equivalents": [],
@@ -990,7 +1001,8 @@
   "hash": "ffd692537f542004"
  },
  "connectors/imports.py::table_state": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "7d5849c9272c9394"
  },
  "connectors/imports.py::vendor_client": {
   "equivalents": [],
@@ -1467,7 +1479,8 @@
   ]
  },
  "domain_pack/rows.py::_one_currency": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "acb687896b218ca6"
  },
  "domain_pack/rows.py::count_rows": {
   "equivalents": [],
@@ -1506,7 +1519,8 @@
   "hash": "3a96e0d6c123e360"
  },
  "domain_pack/story.py::_amount": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "b3659980216629a8"
  },
  "domain_pack/story.py::_expr_words": {
   "equivalents": [],
