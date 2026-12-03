@@ -994,10 +994,11 @@ def _converted(records: list[dict]) -> str | None:
     if not paid:
         return None
     n = len(paid)
+    it = "them" if n != 1 else "it"
     return (f"{n} order{'s were' if n != 1 else ' was'} paid in another currency "
-            f"({', '.join(sorted({p for p, _ in paid}))}); Shopify converted them to the shop's "
-            f"currency ({', '.join(sorted({s for _, s in paid}))}) when it charged them, as its own "
-            "reports do.")
+            f"({', '.join(sorted({p for p, _ in paid}))}); Shopify converted {it} to the shop's "
+            f"currency ({', '.join(sorted({s for _, s in paid}))}) when it charged {it}, as its "
+            "own reports do.")
 
 
 def _fulfillment(r: dict) -> str | None:

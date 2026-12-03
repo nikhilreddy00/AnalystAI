@@ -295,6 +295,44 @@ async def test_a_phi_contract_round_trips_through_the_store(store):
     assert isinstance(pd.DataFrame(back.data_contract.sample_rows), pd.DataFrame)
 
 
+async def test_data_saved_under_another_server_key_still_lists_and_loads(store, monkeypatch):
+    """6b L1, recurred (the live check): with ENCRYPTION_KEY changed, the Datasets page, the
+    Dashboard and every thread with a saved connection or guard values were a 500
+    (InvalidToken). Each unreadable field stays as stored (still `enc:`: never used), every
+    record still lists and loads; a readable one beside it reads as before."""
+    from memory.session_store import guard_unreadable, still_encrypted
+    from orchestrator.state import InsightReport
+    cfg = ConnectorConfig(type=ConnectorType.SQL, connection_string="postgresql://h1/db",
+                          table_name="orders")
+    old = await store.ensure_live_dataset("u1", "orders", cfg)
+    report = InsightReport(executive_summary="x", technical_findings=[], recommended_actions=[],
+                           anomaly_alerts=[], proactive_questions=[], methodology_notes="")
+    await store.create(_session("s1", connector_config=cfg, prior_pii=["Jane Doe"],
+                                insight_report=report))
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    new = await store.ensure_live_dataset("u1", "orders", cfg.model_copy(
+        update={"connection_string": "postgresql://h2/db"}))
+    await store.create(_session("s2", connector_config=cfg, prior_pii=["Ann Lee"]))
+    listed = {d.id: d for d, _ in await store.list_datasets("u1")}
+    assert set(listed) == {old.id, new.id}
+    assert still_encrypted(listed[old.id].config) and not still_encrypted(listed[new.id].config)
+    assert (await store.get_dataset(old.id, "u1")).config.connection_string.startswith("enc:")
+    assert {s.session_id for s in await store.list_sessions("u1")} == {"s1", "s2"}
+    lost = await store.load("s1")
+    if isinstance(store, SessionStore):   # the memory store keeps threads plain (dev only)
+        assert still_encrypted(lost.connector_config) and guard_unreadable(lost)
+    assert (await store.load("s2")).prior_pii == ["Ann Lee"]
+    assert (await store.get_latest_analysis("u1")).session_id == "s1"
+
+
+def test_one_decrypt_reads_every_saved_secret():
+    """6b L1 recurred: four decrypt sites, one fixed. Every read of a saved secret in the store
+    goes through `_decrypt` (one rule for a key this server can't read)."""
+    import re
+    src = Path(__file__).parents[1].joinpath("memory", "session_store.py").read_text()
+    assert len(re.findall(r"\.decrypt\(", src)) == 1, "decrypt outside _decrypt"
+
+
 async def test_the_guard_values_are_encrypted_at_rest(store):
     """`prior_pii` holds every personal value of a thread's earlier data: Fernet at rest (5.5)."""
     s = _session(prior_pii=["Jane Doe", "jane@x.io"])

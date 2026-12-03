@@ -440,6 +440,10 @@ async def test_orders_billed_in_another_currency_are_said_as_converted_by_shopif
     assert imp.SHOPIFY_ORDERS.note(rows) == (
         "2 orders were paid in another currency (CAD, EUR); Shopify converted them to the "
         "shop's currency (USD) when it charged them, as its own reports do.")
+    rows, _ = await _orders(monkeypatch, Shop([eur, usd]))   # one: 'it', never 'them'
+    assert imp.SHOPIFY_ORDERS.note(rows) == (
+        "1 order was paid in another currency (EUR); Shopify converted it to the shop's currency "
+        "(USD) when it charged it, as its own reports do.")
     rows, _ = await _orders(monkeypatch, Shop([usd]))
     assert imp.SHOPIFY_ORDERS.note(rows) is None
 

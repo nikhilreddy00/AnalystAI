@@ -160,6 +160,24 @@ async def test_a_post_to_an_unknown_thread_never_creates_it(ws):
     assert await deps.session_store.load("made-up") is None
 
 
+async def test_a_thread_whose_guard_values_cant_be_read_is_never_continued(ws):
+    """6b L1 recurred: a thread's PII guard values saved under another ENCRYPTION_KEY stay as
+    stored (`enc:`). A follow-up would send the thread's earlier personal values unguarded:
+    refused in words, no run made; a new analysis on the same data still works."""
+    from orchestrator.state import AnalysisSession
+    client, _, deps, csv = ws
+    up = (await _upload(client, csv)).json()
+    await deps.session_store.create(AnalysisSession(
+        session_id="t1", user_id="u1", prior_pii=["enc:gAAAA-not-this-key"],
+        dataset_id=up["dataset_id"], dataset_version_id=up["dataset_version_id"]))
+    r = await _ask(client, session_id="t1", dataset_version_id=up["dataset_version_id"])
+    assert r.status_code == 409
+    assert r.json()["detail"] == ("This analysis's saved data can't be read by this server (its "
+                                  "encryption key changed). Start a new analysis on the same "
+                                  "data.")
+    assert (await _ask(client, dataset_version_id=up["dataset_version_id"])).status_code == 200
+
+
 # ── Sidebar actions ────────────────────────────────────────────────────────────
 
 async def test_rename_pin_archive(ws):
