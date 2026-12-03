@@ -13,6 +13,7 @@ TOY = """
 domain: toystaff
 signals:
   - {who: [person_id], start: [start_date]}
+time_role: snapshot_date
 roles:
   snapshot_date: {kind: date, headers: [snapshot_date]}
   start_date:    {kind: date, headers: [start_date]}
