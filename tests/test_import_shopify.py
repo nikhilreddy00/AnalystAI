@@ -77,6 +77,8 @@ class Shop:
                 else "refund_lines" if "refund(id:" in q
                 else "lines" if "order(id:" in q else "orders")
         self.asked.append((kind, v))
+        # a loop re-asking one page (a cursor never moved on) fails here, never hangs the test
+        assert len(self.asked) < 500, f"asked {kind} 500 times"
         if len(self.asked) <= self.fail_first:
             return httpx.Response(200, json={"errors": [{"message": "Internal error",
                                                          "extensions": {"code": "INTERNAL_SERVER_ERROR"}}]})
