@@ -187,7 +187,7 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> Get latest data
         </button>
         <button type="button" onClick={() => setRekey(!rekey)} className="rounded-md border border-border px-2.5 py-1.5 text-xs text-foreground hover:bg-accent">Replace key</button>
-        {!imp.window_days && (
+        {(!imp.window_days || imp.window_from) && (   /* a window set before stays clearable (6b C4) */
           <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <input type="checkbox" checked={!!imp.window_from} onChange={(e) => act(() => setImportWindow(imp.id, e.target.checked))} />
             Last 12 months only

@@ -87,10 +87,10 @@ def _public(rec, request: Request) -> dict:
     out = rec.public(now)
     out["label"] = imp.VENDORS[rec.vendor].label if rec.vendor in imp.VENDORS else rec.vendor
     # the vendor's own window, shorter than 12 months (Shopify's 60 days): the card says it
-    out["window_days"] = imp.VENDORS[rec.vendor].window_days if rec.vendor in imp.VENDORS else None
+    out["window_days"] = days = imp.import_window(rec)   # this key's own (6b C3)
     out["tables"] = [{"name": t.name, "label": t.label, "dataset_id": rec.tables.get(t.name),
                       **out["status"].get(t.name, {}),
-                      "said": imp.said(rec.vendor, out["status"][t.name]["error"])
+                      "said": imp.said(rec.vendor, out["status"][t.name]["error"], days)
                       if out["status"].get(t.name, {}).get("error") else None}
                      for t in imp.VENDORS[rec.vendor].tables]
     if out["interrupted"]:
@@ -221,7 +221,7 @@ async def replace_key(import_id: str, request: Request, body: ImportKey,
 async def set_window(import_id: str, body: Window, request: Request,
                      current_user: UserProfile = Depends(get_current_user)) -> dict:
     rec = await _own(request, import_id, current_user.uid)
-    days = imp.VENDORS[rec.vendor].window_days if rec.vendor in imp.VENDORS else None
+    days = imp.import_window(rec)
     if days and body.last_12_months:   # 6b S9: a choice that changes nothing is never offered
         raise HTTPException(status_code=409, detail=f"{imp.VENDORS[rec.vendor].label} shares only "
                             f"the last {days} days of orders, so there is no 12-month choice.")

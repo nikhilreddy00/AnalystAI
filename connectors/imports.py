@@ -82,12 +82,18 @@ class ImportFailure(Exception):
         return {"code": self.code, "what": self.what}
 
 
-def said(vendor: str, error: dict) -> str:
-    """A stored failure in words, with the last good copy's fate (Q1: kept, said)."""
+_DEFAULT = object()
+
+
+def said(vendor: str, error: dict, window=_DEFAULT) -> str:
+    """A stored failure in words, with the last good copy's fate (Q1: kept, said). `window`:
+    the import's own (import_window); unknown, the vendor's default."""
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
     words = REASONS.get(error.get("code"), REASONS["unexpected"])
-    if error.get("code") == "deadline" and not (vendor in VENDORS and VENDORS[vendor].window_days):
-        words += " Or import the last 12 months only."   # (6b S9: a window vendor has no choice)
+    if window is _DEFAULT:
+        window = VENDORS[vendor].window_days if vendor in VENDORS else None
+    if error.get("code") == "deadline" and not window:   # (6b S9/C3: no choice with a window)
+        words += " Or import the last 12 months only."
     return words.format(vendor=label, what=error.get("what") or "")
 
 
@@ -110,14 +116,14 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []
     if stale:
-        why = f"{said(rec.vendor, error)} " if error else ""
+        why = f"{said(rec.vendor, error, import_window(rec))} " if error else ""
         notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
                      "is the last good copy, not today's data.")
     if empty:
         notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
                      f"so this is an earlier copy of rows {label} may no longer hold.")
     cut_by = (s.get("cut_by") or "row_limit") if cut else None   # (an old status: the limit)
-    days = VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
+    days = import_window(rec)
     if cut_by == "vendor_window" and days:   # (a vendor gone since: the generic words, R9)
         notes.append(f"Cut: {label} shares only the last {days} days of orders, so orders "
                      f"before {cut} are not all in this data.")
@@ -279,7 +285,10 @@ class Vendor:
     auth: Callable[..., Awaitable[dict]]                # request headers (a minted token too)
     tables: list[Table] = field(default_factory=list)
     limit: str = ""   # what the vendor itself withholds, said in the README's source list
-    window_days: int | None = None   # the vendor shares only this many days (no 12-month choice)
+    # the days the vendor shares a key by default (no 12-month choice); a key may hold more, said
+    # by `window` from its own auth answer and recorded by each refresh (6b C3: import_window)
+    window_days: int | None = None
+    window: Callable[[dict], int | None] = lambda headers: None
 
     def client(self, secrets: dict) -> httpx.AsyncClient:
         return vendor_client(self.hosts(secrets))
@@ -304,6 +313,15 @@ FileTable = Callable[[str, str, pd.DataFrame], Awaitable[str]]   # (user, datase
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+def import_window(rec) -> int | None:
+    """THE days this import's key may read (6b C3): what its last refresh recorded from the key
+    itself, else the vendor's default (before any refresh). None: no window of its own."""
+    seen = [s["window_days"] for s in (rec.status or {}).values() if "window_days" in s]
+    if seen:
+        return seen[0]
+    return VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
 
 
 def year_back() -> str:
@@ -353,6 +371,7 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                                      "name": vendor.tables[0].label,
                                      "started_at": started.isoformat()})
                 headers = await vendor.auth(client, rec.secrets)
+                days = vendor.window(headers)   # this key's own window, recorded (6b C3)
                 for i, table in enumerate(vendor.tables, 1):
                     progress = {"table": i, "of": len(vendor.tables), "name": table.label,
                                 "rows": 0, "started_at": started.isoformat()}
@@ -368,7 +387,7 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
                                               "cut_from": cut and cut.from_,
                                               "cut_by": cut and cut.by, "filed": filed, "error": None,
-                                              "note": note}
+                                              "note": note, "window_days": days}
                     except ImportFailure as f:
                         fail([table.name], f)
                         if f.code in ACCOUNT_WIDE:
@@ -408,7 +427,7 @@ async def _filed(file_table: FileTable, rec: ImportRecord, table: Table,
         return "empty"
     try:
         return await file_table(rec.user_id, rec.tables[table.name], frame)
-    except (ImportFailure, _Lost, asyncio.CancelledError):
+    except (ImportFailure, _Lost):   # (a cancellation is no Exception: it passes as it is)
         raise
     except Exception:
         log.exception("import table not filed: %s %s", rec.vendor, table.name)
@@ -776,6 +795,12 @@ def shop_host(pasted: str) -> str:
     return f"{name}.myshopify.com"
 
 
+def _shopify_window(headers: dict) -> int | None:
+    """THE rule: 60 days, unless the token holds read_all_orders (its own scope, the mint's
+    answer). The cut and every reader of the window ask it (6b C3)."""
+    return None if "read_all_orders" in headers.get("_scopes", ()) else SHOPIFY_DAYS
+
+
 def _shopify_check(secrets: dict) -> None:
     shop_host(secrets.get("shop", ""))
     if not secrets.get("client_id") or not secrets.get("key"):
@@ -864,6 +889,8 @@ _REFUND_LINES = f"""query($id: ID!, $after: String) {{ refund(id: $id) {{
 
 async def _refunded(client, headers, order: dict) -> dict[str, decimal.Decimal]:
     """{line id: its refunded subtotal}, every refund and every page of its lines."""
+    # ponytail: one request per refund, in sequence (N+1); nest refundLineItems in the orders
+    # query (paged on hasNextPage) when a shop's refunds bring a refresh near its deadline
     out: dict[str, decimal.Decimal] = {}
     for refund in need(order, "refunds") or []:
         after, seen = None, set()
@@ -907,7 +934,7 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
     first = edge.astimezone(ZoneInfo(tz)).date() + dt.timedelta(days=1)
     window = Cut(first.isoformat(), "vendor_window") \
         if dt.datetime.fromisoformat(need(shop, "createdAt")) < edge \
-        and "read_all_orders" not in headers.get("_scopes", ()) else None
+        and _shopify_window(headers) else None
     rows, after, seen = [], None, set()
     while True:
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,
@@ -957,7 +984,8 @@ def _converted(records: list[dict]) -> str | None:
     """6b D1: money is the shop's currency, as every Shopify report (shopMoney, converted when
     Shopify charged the order); how many orders a customer paid in another currency, said."""
     pairs = [(need(r["order"], "presentmentCurrencyCode"), need(r["order"], "currencyCode"))
-             for r in records if r["first"]]
+             for r in records if r["first"]   # only orders the figures read (6b C7)
+             and not need(r["order"], "test") and not need(r["order"], "cancelledAt")]
     paid = [(p, s) for p, s in pairs if p and p != s]
     if not paid:
         return None
@@ -1037,4 +1065,4 @@ VENDORS["shopify"] = Vendor(
     hosts=lambda s: frozenset({shop_host(s.get("shop", ""))}),
     check=_shopify_check, test=_shopify_test, auth=_shopify_auth, tables=[SHOPIFY_ORDERS],
     limit=f"orders of the last {SHOPIFY_DAYS} days (Shopify's own limit for an app without "
-          "`read_all_orders`)", window_days=SHOPIFY_DAYS)
+          "`read_all_orders`)", window_days=SHOPIFY_DAYS, window=_shopify_window)

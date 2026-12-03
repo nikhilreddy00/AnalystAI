@@ -586,10 +586,11 @@ def clean(ctx: CleanContext) -> tuple[pd.DataFrame, CleaningAudit]:
     if ctx.pack and order:
         by = df[order]
         layout = layout_columns(df, ctx.pack, ctx.roles)
-        for role in ctx.pack.order_fields:
-            col = ctx.roles.get(role)
-            if col is None or col == order or layout.get(col) != "order":
-                continue
+        flags = set(ctx.pack.kind_flags.values())   # an order's kind, on its every line (6b C2):
+        for role in [*ctx.pack.order_fields, *flags]:   # any part of the data keeps it (a marker
+            col = ctx.roles.get(role)                    # field, blank on unflagged orders, is
+            if col is None or col == order or (layout.get(col) != "order" and role not in flags):
+                continue                                 # never "order" layout: no gate for it)
             values = df[col].groupby(by).transform("nunique")
             gap = df[col].isna() & by.notna() & values.eq(1)
             if n := int(gap.sum()):

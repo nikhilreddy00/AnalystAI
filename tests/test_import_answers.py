@@ -653,6 +653,11 @@ def test_a_number_that_isnt_money_keeps_every_currency_with_or_without_a_pack():
     assert strong.domain_confidence == "strong"
     kept, said = rows_for(df, strong, "Attempt Count")
     assert len(kept) == len(df) and said == "", said
+    # 6b C1 (P58-47 fail-closed): money no pack names is still money: Stripe's Amount Due
+    for money_col in ("Amount Due", "Amount Remaining", "Ending Balance"):
+        if money_col in df.columns and money_col not in strong.roles.values():
+            cut, said = rows_for(df, strong, money_col)
+            assert len(cut) < len(df) and said.startswith("USD only:"), (money_col, said)
 
 
 def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatch):
@@ -671,18 +676,36 @@ def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatc
         domain_pack.Pack.model_validate(bad)
 
 
-def test_an_orders_flag_marks_its_every_line_test_first_and_a_blank_date_is_no_cancel():
-    """6b R11/R8: Shopify writes Test and Cancelled at on an order's first line only; the kind is
-    the order's, on every line. Test wins over cancel. A cancel date of spaces is no date."""
+def test_an_orders_flag_is_on_its_every_line_even_in_a_part_of_the_data():
+    """6b R11/R8/C2: Shopify writes Test and Cancelled at on an order's first line only. Cleaning
+    carries them down the order, so any part of the data (a top N filtered to one SKU, a
+    drill-down) still sees them: a cancelled order's second line is no sale. Test wins over
+    cancel. A cancel date of spaces is no date."""
     import pandas as pd
 
     import domain_pack
-    df = pd.DataFrame({"Name": ["#1001", "#1001", "#1002", "#1002", "#1003", "#1003", "#1004"],
-                       "Test": [True, None, False, None, True, None, False],
-                       "Cancelled at": [None, None, "2026-01-02", None, "2026-01-03", None, " "]})
-    roles = {"order_id": "Name", "test_flag": "Test", "cancelled_at": "Cancelled at"}
-    kinds = domain_pack.row_kinds(df, roles, domain_pack.pack_for("retail")).tolist()
-    assert kinds == ["test", "test", "cancel", "cancel", "test", "test", "sale"], kinds
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = pd.DataFrame({
+        "Name": ["#1001", "#1001", "#1002", "#1002", "#1003", "#1003", "#1004", "#1005"],
+        "Created at": pd.to_datetime(["2026-01-02"] * 8),
+        "Lineitem sku": ["TEE-001", "MUG-001", "TEE-001", "MUG-001", "TEE-001", "MUG-001",
+                         "MUG-001", "TEE-001"],
+        "Lineitem quantity": [1] * 8, "Lineitem price": [10.0] * 8,
+        "Financial Status": ["paid", None, "paid", None, "paid", None, "paid", "paid"],
+        "Test": [True, None, False, None, True, None, False, False],
+        "Cancelled at": pd.to_datetime([None, None, "2026-01-02", None, "2026-01-03", None, None,
+                                        None])})   # (a datetime column, as the import files it)
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    _, clean, contract, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    assert {"test_flag", "cancelled_at", "order_id"} <= set(roles), roles
+    retail = domain_pack.pack_for("retail")
+    assert domain_pack.row_kinds(clean, roles, retail).tolist() == \
+        ["test", "test", "cancel", "cancel", "test", "test", "sale", "sale"]
+    part = clean[clean["Lineitem sku"] == "MUG-001"]   # second lines only, but #1004's
+    assert domain_pack.row_kinds(part, roles, retail).tolist() == ["test", "cancel", "test", "sale"]
 
 
 def test_a_test_column_of_words_is_no_flag():

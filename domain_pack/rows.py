@@ -12,22 +12,35 @@ from .spell import _ended, _ended_undated, _spell_events, has_spell, window
 from .kpi import counted, stock_rows
 
 
-_CURRENCY_HEADERS = {"currency", "currency_code", "ccy", "curr", "iso_currency"}
-
-
 @functools.lru_cache(maxsize=1)
-def _money_headers() -> frozenset[str]:
-    """Every header some pack names as money: the packs' own vocabulary (an allow list)."""
+def _currency_headers() -> frozenset[str]:
+    """Every header some pack names as a currency (6b C8: the packs' own, never a hand copy)."""
     from .pack import load_packs
-    return frozenset(h for p in load_packs() for r in p.roles.values() if r.kind == "money"
+    return frozenset(h for p in load_packs() for r in p.roles.values() if r.kind == "currency"
                      for h in r.headers)
 
 
+# ("unit" isn't one: a unit price, a unit cost are money)
+_NOT_MONEY_WORDS = frozenset("count counts qty quantity units number num score rate pct percent "
+                              "percentage ratio age days hours minutes tenure weight".split())
+
+
+@functools.lru_cache(maxsize=1)
+def _not_money_headers() -> frozenset[str]:
+    """Every header some pack names as a count, a rate or a number: never money."""
+    from .pack import load_packs
+    return frozenset(h for p in load_packs() for r in p.roles.values()
+                     if r.kind in ("count", "rate", "number") for h in r.headers)
+
+
 def money_header(column: str) -> bool:
-    """A column no role names is money when its header is one a pack names as money (6b R2:
-    a quantity, a count or a score beside a currency column keeps every row, P58-60)."""
+    """A column no role names, beside a currency column, is money (P58-47: fail-closed, a cut
+    is said; a sum across currencies is silent) unless its header says it isn't: one a pack
+    names as a count, rate or number, or a word of those (quantity, units, count, rate, score,
+    days …; 6b C1: R2 had it the other way round, and Stripe's Amount Due summed every currency)."""
     from .pack import normalize_header
-    return normalize_header(str(column)) in _money_headers()
+    header = normalize_header(str(column))
+    return header not in _not_money_headers() and not set(header.split("_")) & _NOT_MONEY_WORDS
 
 
 def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame, str]:
@@ -41,7 +54,8 @@ def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame
     roles = {r: c for r, c in (contract.roles if contract else {}).items() if c in df.columns}
     if "currency" not in roles:
         from .pack import normalize_header
-        found = next((c for c in df.columns if normalize_header(str(c)) in _CURRENCY_HEADERS), None)
+        found = next((c for c in df.columns if normalize_header(str(c)) in _currency_headers()),
+                     None)
         if found is None:
             return df, ""
         roles = {**roles, "currency": found}

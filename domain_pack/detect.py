@@ -167,18 +167,17 @@ def row_kinds(df: pd.DataFrame, roles: dict[str, str], pack: Pack) -> pd.Series:
     if "status" in roles:
         kind[status.isin(set(words(pd.Series(pack.status_values.get("cancel", [])))))] = "cancel"
     kind = _versions(df, roles, pack, kind)
-    key = roles.get(pack.record_key(roles) or "")
-    for k in ("cancel", "test"):   # test wins, as below
-        col = roles.get(pack.kind_flags.get(k, ""))
-        if col in df.columns:   # a date set, or a yes: the order's every line (first-line fields)
+    for k in ("cancel", "test"):   # test wins, as below; each line's own value (cleaning carries
+        col = roles.get(pack.kind_flags.get(k, ""))   # an order's down its lines: 6b C2)
+        if col in df.columns:   # a date set, or a yes
             s = df[col]
-            if pack.roles[pack.kind_flags[k]].kind == "date":   # a date written, never spaces (R8)
+            if pack.roles[pack.kind_flags[k]].kind != "date":
+                hit = words(s.astype("string")).isin({"true", "yes"})
+            elif pd.api.types.is_datetime64_any_dtype(s):   # parsed by cleaning: read as is (C9)
+                hit = s.notna()
+            else:   # a date written, never spaces (R8)
                 from connectors.base import as_times
                 hit = as_times(s).notna()
-            else:
-                hit = words(s.astype("string")).isin({"true", "yes"})
-            if key in df.columns:
-                hit |= df[key].isin(df.loc[hit, key].dropna())
             kind[hit] = k
     if pack.test_marker:
         for role in pack.test_roles:

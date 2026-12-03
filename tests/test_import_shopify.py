@@ -537,6 +537,20 @@ async def test_a_vendor_window_cut_reaches_the_card_through_a_refresh(client, mo
     assert orders["cut_by"] == "vendor_window" and orders["cut_from"] == "2027-01-01", orders
 
 
+@pytest.mark.parametrize("scope, days", [("read_orders", 60), ("read_orders,read_all_orders", None)])
+async def test_the_60_day_window_is_the_tokens_own_on_every_reader(scope, days, client, monkeypatch):
+    """6b C3 (R6's other readers): a token holding read_all_orders has no 60-day window, so its
+    import offers the 12-month choice and the deadline advice; one without it doesn't."""
+    serve(monkeypatch, Shop([_order(1)], scope=scope))
+    body = (await client.post("/api/imports", json={"vendor": "shopify", **SECRETS})).json()
+    from tests.test_imports import _settle
+    await _settle(client)
+    view = (await client.get(f"/api/imports/{body['id']}")).json()
+    assert view["window_days"] == days, view
+    r = await client.put(f"/api/imports/{body['id']}/window", json={"last_12_months": True})
+    assert r.status_code == (409 if days else 200), r.text
+
+
 def test_shopifys_pinned_api_version_has_ninety_days_left():
     """Shopify serves a stable version for 12 months, then silently "falls forward" to the oldest one
     still served (shopify.dev/docs/api/usage/versioning): field shapes would change unseen. The pin
