@@ -126,6 +126,48 @@ async def test_a_second_429_or_one_stripe_says_not_to_retry_is_said_as_rate_limi
     assert (waits, len(seen)) == ([], 1)
 
 
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_a_5xx_is_asked_once_more_then_said_as_the_vendor(status, monkeypatch, waits):
+    """6b S7 (6a m4): "Most are transient, so retry the request" (Shopify response codes); a Stripe
+    GET is idempotent. Once, after SERVER_WAIT_S; a second 5xx is the vendor down; never when
+    Stripe says not to retry; never a 4xx."""
+    down, ok = httpx.Response(status, json={}), httpx.Response(200, json={"a": 1})
+    got, seen = await _get(monkeypatch, down, ok)
+    assert (got, len(seen), waits) == ({"a": 1}, 2, [imp.SERVER_WAIT_S])
+    waits.clear()
+    assert await _fail(_get(monkeypatch, down, down)) == {"code": "vendor_down",
+                                                          "what": f"HTTP {status}"}
+    never = httpx.Response(status, headers={"Stripe-Should-Retry": "false"})
+    handler, seen = _answer(never, ok)
+    serve(monkeypatch, handler)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        assert (await _fail(imp.get_json(c, URL, what="x")))["code"] == "vendor_down"
+    assert len(seen) == 1
+    handler, seen = _answer(httpx.Response(404, json={}), ok)
+    serve(monkeypatch, handler)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        assert (await _fail(imp.get_json(c, URL, what="x")))["code"] == "vendor_down"
+    assert len(seen) == 1
+
+
+async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(client, monkeypatch):
+    """6b S6 (6a m2): the vendor answered; this server couldn't file the copy. Said as ours, with
+    the last good copy kept, never "Something went wrong reading Stripe"."""
+    from api.routes import imports as route
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+
+    def broken(store):
+        async def file_table(*_a):
+            raise OSError("No space left on device")
+        return file_table
+    monkeypatch.setattr(route, "_file_table", broken)
+    body = (await _connect(client)).json()
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["subscriptions"]["error"] == {"code": "store", "what": ""}
+    assert t["subscriptions"]["said"] == ("This server couldn't save the Stripe table; the last good "
+                                          "copy is kept. Try again later.")
+
+
 async def test_an_answer_past_its_cap_is_too_large(monkeypatch):
     handler, _ = _answer(httpx.Response(200, content=b"x" * 100))
     serve(monkeypatch, handler)

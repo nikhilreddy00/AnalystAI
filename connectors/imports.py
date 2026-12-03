@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 ROW_CAP = 100_000             # per table, newest kept; sized from measured seconds a page (WP3)
 PAGE_BYTES = 20 * 2**20       # one answer
 RETRY_WAIT_S = 20             # a 429's wait when it names none (neither vendor sends Retry-After)
+SERVER_WAIT_S = 1             # before a 5xx's one retry ("most are transient": Shopify; 6b S7)
+_TRANSIENT = frozenset({500, 502, 503, 504})
 
 
 # ── Failures, in our words ─────────────────────────────────────────────────────────────────────
@@ -54,6 +56,9 @@ REASONS = {
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
     "host": "{vendor} pointed us at another server, which isn't allowed.",
     "unexpected": "Something went wrong reading {vendor}.",
+    # the vendor answered; this server couldn't file the copy (6b S6): ours, never the vendor's
+    "store": "This server couldn't save the {vendor} table; the last good copy is kept. Try "
+             "again later.",
     "slow_test": "{vendor} didn't answer the key's test within a minute. Try again in a moment.",
     # the key's form, before any request (Stripe)
     "live_secret_key": "That's a live secret key, which can also move money. Create a restricted "
@@ -164,15 +169,20 @@ async def get_json(client: httpx.AsyncClient, url: str, *, what: str, method: st
 async def fetch(client: httpx.AsyncClient, url: str, *, what: str, method: str,
                 cap: int = PAGE_BYTES, **kw) -> bytes:
     """One answer's body (at most `cap` bytes), its failure as a reason code. A 429 is waited out
-    once (its Retry-After if any, else RETRY_WAIT_S), never when the vendor says not to retry."""
+    once (its Retry-After if any, else RETRY_WAIT_S), a 5xx asked once more after SERVER_WAIT_S
+    (6b S7), never when the vendor says not to retry."""
     for attempt in (1, 2):
         try:
             async with client.stream(method, url, **kw) as r:
+                again = attempt == 1 and r.headers.get("stripe-should-retry") != "false"
                 if r.status_code == 429:
-                    if attempt == 2 or r.headers.get("stripe-should-retry") == "false":
+                    if not again:
                         break
                     wait = r.headers.get("retry-after", "")
                     await asyncio.sleep(min(float(wait) if wait.isdigit() else RETRY_WAIT_S, 60))
+                    continue
+                if r.status_code in _TRANSIENT and again:
+                    await asyncio.sleep(SERVER_WAIT_S)
                     continue
                 if r.status_code == 401:
                     raise ImportFailure("bad_key")
@@ -342,8 +352,7 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                         records, cut = await table.fetch(client, headers, window)
                         frame = table.frame(records)
                         await save(progress={**progress, "rows": len(frame)})   # still ours?
-                        filed = await file_table(rec.user_id, rec.tables[table.name], frame) \
-                            if len(frame) else "empty"
+                        filed = await _filed(file_table, rec, table, frame)
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
                                               "cut_from": cut and cut.from_,
                                               "cut_by": cut and cut.by, "filed": filed, "error": None,
@@ -377,6 +386,21 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
         if not lost and not asyncio.current_task().cancelling():
             await _end(store, rec, token, status)
         _SCOPE.reset(scope)
+
+
+async def _filed(file_table: FileTable, rec: ImportRecord, table: Table,
+                 frame: pd.DataFrame) -> str:
+    """The table filed as a new version ("empty": none to file). This server's failure to file it
+    (a full disk, the store) is said as ours, never as the vendor's (6b S6), and logged."""
+    if not len(frame):
+        return "empty"
+    try:
+        return await file_table(rec.user_id, rec.tables[table.name], frame)
+    except (ImportFailure, _Lost, asyncio.CancelledError):
+        raise
+    except Exception:
+        log.exception("import table not filed: %s %s", rec.vendor, table.name)
+        raise ImportFailure("store") from None
 
 
 class _Lost(Exception):
@@ -475,7 +499,7 @@ _STRIPE_FIRST = {
 }
 
 
-async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """One row per subscription item, as Stripe's own export (a subscription with two prices is
     two rows), every status (the API's default leaves canceled ones out: churn would read 0), the
     product by its name (the export's Product: its id is too deep to expand, so one product list).
@@ -613,7 +637,7 @@ STRIPE_SUBSCRIPTIONS = Table(
     ])
 
 
-async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """One row per invoice, as Stripe's Invoices export: its totals are the invoice's own, so no
     line is fetched (an invoice's lines past the embedded handful never leave a total short)."""
     since = _since(window_from)
@@ -769,12 +793,17 @@ async def _gql(client, headers: dict, query: str, what: str, **variables) -> dic
     """A GraphQL answer's data. Its errors arrive inside a 200: each said as a reason code; a
     throttle is waited out (the refresh's deadline bounds the waiting)."""
     shop = headers["_shop"]
+    retried = False
     for _ in range(THROTTLE_TRIES):   # bounded on its own too (security review: a key test runs
         got = await get_json(          # in the request, under no refresh's deadline)
             client, f"https://{shop}/admin/api/{SHOPIFY_API}/graphql.json", what=what,
             method="POST", headers={k: v for k, v in headers.items() if not k.startswith("_")},
             json={"query": query, "variables": variables})
         codes = [(e.get("extensions") or {}).get("code") for e in got.get("errors") or []]
+        if codes == ["INTERNAL_SERVER_ERROR"] and not retried:   # a 500 in a 200: once more (S7)
+            retried = True
+            await asyncio.sleep(SERVER_WAIT_S)
+            continue
         if codes != ["THROTTLED"]:
             break
         await asyncio.sleep(THROTTLE_WAIT_S)
@@ -849,7 +878,7 @@ def _cursor(page: dict, seen: set) -> str:
     return got
 
 
-async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """Every order's lines, newest order first, as the Orders export lays them out (one row a
     line; the order's own fields on its first line only: red-team 2, a total on every line
     multiplied it). Paged on Shopify's cursors (only the cursor is read from an answer); an

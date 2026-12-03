@@ -54,8 +54,9 @@ class Shop:
     ACCESS_DENIED; `errors`: GraphQL errors for every query."""
 
     def __init__(self, orders=(), *, tz="Asia/Kolkata", deny=None, errors=None, dev=True,
-                 created=None):
+                 created=None, fail_first=0):
         self.orders, self.tz, self.deny, self.errors, self.dev = list(orders), tz, deny, errors, dev
+        self.fail_first = fail_first   # GraphQL asks answered INTERNAL_SERVER_ERROR, in a 200
         self.created = created or imp._now().isoformat()   # a shop made today: never cut
         self.asked, self.minted = [], []
 
@@ -72,6 +73,9 @@ class Shop:
                 else "refunds" if "refunds" in q else "refund_lines" if "refund(id:" in q
                 else "lines" if "order(id:" in q else "orders")
         self.asked.append((kind, v))
+        if len(self.asked) <= self.fail_first:
+            return httpx.Response(200, json={"errors": [{"message": "Internal error",
+                                                         "extensions": {"code": "INTERNAL_SERVER_ERROR"}}]})
         if self.errors:
             return httpx.Response(200, json={"errors": self.errors})
         if kind == self.deny:
@@ -467,6 +471,18 @@ def test_an_orders_fulfillment_status_reads_as_the_export_writes_it(api, export)
     o["displayFulfillmentStatus"] = api
     status = next(c for c in imp.SHOPIFY_ORDERS.columns if c.name == "Fulfillment Status")
     assert status.get({"order": o, "line": o["_lines"][0], "first": True, "i": 0}) == export
+
+
+async def test_a_graphql_internal_error_is_asked_once_more_then_said_as_shopify(monkeypatch):
+    """6b S7: GraphQL returns INTERNAL_SERVER_ERROR in the body "instead of 500 Internal Server
+    Error in most circumstances" (shopify.dev admin-graphql): one more ask, as fetch's 5xx."""
+    shop = Shop([_order(1)], fail_first=1)
+    rows, _ = await _orders(monkeypatch, shop)
+    assert len(rows) == 1 and [k for k, _ in shop.asked][:3] == ["zone", "zone", "orders"]
+    got = await _failure(monkeypatch, Shop([_order(1)], fail_first=2),
+                         lambda c: imp.SHOPIFY_ORDERS.fetch(c, {"X-Shopify-Access-Token": TOKEN,
+                                                                "_shop": HOST}, None))
+    assert got == {"code": "vendor_down", "what": "GraphQL"}
 
 
 def test_shopifys_pinned_api_version_has_ninety_days_left():
