@@ -659,6 +659,14 @@ class Pack(_Strict):
             errors.append(f"kind_codes: distinct snake_case codes, never other_currency: {codes}")
         if self.conditional_fields and "status" not in self.roles:
             errors.append("conditional_fields: needs a status role")
+        # a flag's column is blank on every row the flag isn't set: a marker field, or the high-null
+        # gate can drop it and the kind with it (6b R3); a date (set) or a yes/no pattern (true)
+        errors += [f"kind_flags {k}: {r} must be a marker field" for k, r in self.kind_flags.items()
+                   if r in self.roles and r not in self.marker_fields]
+        errors += [f"kind_flags {k}: {r} must be a date or a yes/no category" for k, r in
+                   self.kind_flags.items() if r in self.roles and not (
+                       self.roles[r].kind == "date" or (self.roles[r].kind == "category"
+                                                        and self.roles[r].pattern))]
         dates = [r for r, x in self.roles.items() if x.kind == "date"]
         if not dates:
             errors.append("roles: one role of kind date is needed (periods, partial months)")

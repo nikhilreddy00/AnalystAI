@@ -107,6 +107,8 @@ test_roles: [email, customer_id, order_id]
 # An order's own field that says its kind (Shopify's API: `Test`, `Cancelled at`); Shopify's sales
 # reports leave test orders out and reverse cancellations (docs/research/2026-12-02-…).
 kind_flags: {cancel: cancelled_at, test: test_flag}
+# a flag's blank means "no", never missing: never offered for dropping as mostly empty (6b R3)
+marker_fields: [cancelled_at, test_flag]
 # Codes an export writes for "unknown". Read as missing only where they stand apart from the real
 # values (Cleaning: at least twice the largest other value). 9,999 is no price code: a ₹9,999 TV
 # among groceries can't be told from one.

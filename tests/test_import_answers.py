@@ -628,6 +628,22 @@ def test_a_number_that_isnt_money_keeps_every_currency_with_or_without_a_pack():
     assert len(kept) == len(df) and said == "", said
 
 
+def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatch):
+    """6b R3 (D1-04's class): `Cancelled at` is blank on every order not cancelled, so the
+    high-null gate offered to drop it, and "Drop those columns" took the cancel rule with it:
+    cancelled orders back in sales. A flag's blank means "no" (a marker field), never missing."""
+    s, _, _ = _shopify(monkeypatch)
+    assert not {"Cancelled at", "Test"} & set(s.cleaning_audit.high_null_columns), \
+        s.cleaning_audit.high_null_columns
+    import domain_pack
+    retail = domain_pack.pack_for("retail")
+    assert set(retail.kind_flags.values()) <= set(retail.marker_fields)
+    bad = retail.model_dump()
+    bad["marker_fields"] = [r for r in bad["marker_fields"] if r != "cancelled_at"]
+    with pytest.raises(ValueError, match="kind_flags"):
+        domain_pack.Pack.model_validate(bad)
+
+
 def test_a_test_column_of_words_is_no_flag():
     """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
     header (a lab test's name, a variant) is never a flag, and no row is a test order."""
