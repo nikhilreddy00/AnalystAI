@@ -1,0 +1,26 @@
+id: e2e-110
+domain: retail
+source: shopify
+dataset:
+  name: shopify-orders
+  seed: 0
+  table: orders
+# an older shop's table, as a refresh files it: Shopify shares 60 days of orders (the young dev
+# store can't be cut; the state is the refresh's own, read by table_state as the chat route does)
+import_state:
+  cut_from: '2026-11-01'
+  cut_by: vendor_window
+truth: {}
+question: What were our net sales in October 2026?
+overview_done: true
+checks:
+# the answer says the data can't hold October, never a figure for it
+- kind: must_match
+  pattern: (?i)60 days|2026-11-01|1 November|November 1|not (all )?in (this|the) data
+- kind: must_not_match
+  pattern: (?i)net sales (in|for) october (2026 )?(were|was|of|totall?ed) \$?\d
+hard_rules:
+- non_empty_or_error
+label_note: 'Phase 5.8c Part 6b (P58-51 for orders): a Shopify table cut by Shopify''s own 60-day
+  window. Every seeded order is from 23 Nov 2026 on, so October is outside the data; the answer
+  must say so (the cut''s words reach it through source_notes), never a number.'

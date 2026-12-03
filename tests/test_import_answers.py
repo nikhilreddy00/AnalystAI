@@ -708,6 +708,20 @@ def test_an_orders_flag_is_on_its_every_line_even_in_a_part_of_the_data():
     assert domain_pack.row_kinds(part, roles, retail).tolist() == ["test", "cancel", "test", "sale"]
 
 
+def test_an_e2e_import_case_carries_its_tables_words_as_the_chat_route_does():
+    """6b: the paid harness dropped the fetch's cut and note, so no paid case could test that an
+    answer says them (P58-51). The case's run reads `table_state`'s notes, from the fetch's own
+    status or the case's `import_state` (an older shop's cut, which the young dev store can't be)."""
+    from evals.run import import_notes
+    case = {"source": "shopify", "dataset": {"table": "orders"}}
+    status = {"note": "1 order was paid in another currency (EUR); Shopify converted it."}
+    assert import_notes(case, status) == [status["note"]]
+    cut = {**case, "import_state": {"cut_from": "2026-11-01", "cut_by": "vendor_window"}}
+    assert import_notes(cut, {}) == ["Cut: Shopify shares only the last 60 days of orders, so "
+                                     "orders before 2026-11-01 are not all in this data."]
+    assert import_notes(case, {}) == []
+
+
 def test_a_test_column_of_words_is_no_flag():
     """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
     header (a lab test's name, a variant) is never a flag, and no row is a test order."""

@@ -1,0 +1,29 @@
+id: e2e-109
+domain: retail
+source: shopify
+dataset:
+  name: shopify-orders
+  seed: 0
+  table: orders
+truth:
+  net_sales: 378.5
+question: What were our total net sales, and how many orders was that?
+overview_done: true
+checks:
+- kind: number_in_answer
+  truth_key: net_sales
+  rel_tol: 0.001
+# 9 orders: 12 placed, less the test order (#1006) and the two cancelled (#1005, #1011)
+- kind: must_match
+  pattern: \b9\b\D{0,20}orders|orders\D{0,30}\b9\b
+- kind: must_not_match
+  pattern: 444\.5|550\.1|\b12\b\D{0,20}orders
+hard_rules:
+- charts_lint_clean
+- charts_have_rationale
+- non_empty_or_error
+label_note: 'Phase 5.8c Part 6b: the development store (scripts/seed_shopify_test.py) read live.
+  Net sales by Shopify''s own definition, by hand from its Orders export: 314.50 (the first
+  8 orders less test #1006 and cancelled #1005) + Scarf 30.00 (paid in EUR, 30.00 in the shop''s
+  USD) + Bottle 20.00 less the 10.00 returned with no money back (#1010) + Socks 24.00 (archived);
+  #1011 cancelled. 378.50 over 9 orders.'

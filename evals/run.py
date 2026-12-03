@@ -122,6 +122,31 @@ def _env(name: str) -> str:
                  if ln.startswith(f"{name}=")), "")
 
 
+_IMPORT_STATUS: dict[str, dict] = {}   # stem → the fetch's table status, as a refresh files it
+
+
+def import_notes(case: dict, status: dict) -> list[str]:
+    """What an import says of its table (stale, cut, empty, its note), read by `table_state` as
+    the chat route reads it into `source_notes` (P58-51). `import_state` in the case overrides
+    the fetch's status (6b: an older shop's 60-day cut, which the young dev store can't be)."""
+    import datetime as dt
+
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    status = {**status, **case.get("import_state", {})}
+    if not status:
+        return []
+    now = dt.datetime.now(dt.timezone.utc)
+    table = case["dataset"]["table"]
+    rec = ImportRecord(id="e2e", user_id="e2e", vendor=case["source"], account="e2e",
+                       test_mode=True, secrets={}, tables={table: "e2e"}, window_from=None,
+                       state="idle", owner=None, started_at=now - dt.timedelta(minutes=1),
+                       last_success_at=now, attempts=0, attempts_since=None,
+                       status={table: {"as_of": now.isoformat(), **status}}, progress=None,
+                       created_at=now)
+    return table_state(rec, table, now)["notes"]
+
+
 def imported(case: dict, stem: str) -> Path:
     """The case's table imported from its vendor's test account by the production engine (the
     key's check, the vendor's sign-in, its fetch, typing and frame), kept as parquet as an
@@ -135,15 +160,19 @@ def imported(case: dict, stem: str) -> Path:
 
     async def fetch():
         vendor.check(secrets)
-        frame = None
+        frame = status = None
         for _ in range(2 if case.get("refresh") else 1):
             async with vendor.client(secrets) as client:
                 headers = await vendor.auth(client, secrets)
-                records, _ = await table.fetch(client, headers, None)
+                records, cut = await table.fetch(client, headers, None)
                 frame = table.frame(records)
-        return frame
+                # what a refresh files beside the copy (6b: the run reads its words)
+                status = {"cut_from": cut and cut.from_, "cut_by": cut and cut.by,
+                          "note": table.note(records) if table.note else None,
+                          "window_days": vendor.window(headers)}
+        return frame, status
     with ThreadPoolExecutor(1) as one:   # its own loop: a case runs inside one
-        frame = one.submit(asyncio.run, fetch()).result()
+        frame, _IMPORT_STATUS[stem] = one.submit(asyncio.run, fetch()).result()
     path = UPLOADS / f"{stem}.parquet"
     frame.to_parquet(path, index=False)
     return path
@@ -407,6 +436,9 @@ async def run_e2e_case(case: dict) -> dict:
         connector_config=source_config(case, df, csv),
         overview_done=case.get("overview_done", False),
     )
+    if case.get("source") in IMPORT_ENV:   # the table's words, as POST /chat puts them (P58-51)
+        stem = f"{case['dataset']['name']}-{case['dataset']['seed']}"
+        session.source_notes = import_notes(case, _IMPORT_STATUS.get(stem) or {})
     await deps.session_store.create(session)   # as POST /chat does: save() never inserts
     sent: list[str] = []
     LLM_REQUESTS.set(sent)   # the canary scans every request this case makes…
