@@ -45,6 +45,8 @@ _TRANSIENT = frozenset({500, 502, 503, 504})
 
 REASONS = {
     "bad_key": "{vendor} rejected the key: was it deleted or rotated? Replace the key to continue.",
+    "key_unreadable": "This server can't read the saved {vendor} key (its encryption key "
+                      "changed). Replace the key to continue.",
     "permission": "The key can't read {what}. Give it Read access to {what} and try again.",
     "rate_limited": "{vendor} asked us to slow down. Try again in a few minutes.",
     "vendor_down": "{vendor} didn't answer properly ({what}). Try again later.",
@@ -359,6 +361,8 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
             raise _Lost
 
     try:
+        if not rec.secrets:   # this server can't read the saved key (6b L1): never asked with none
+            raise ImportFailure("key_unreadable")
         register_secrets(*secret_values(rec.secrets))
         # the one window there is, "the last 12 months", from this refresh's day: a date stored
         # once would hold two years a year on (senior audit m2); stored, so the card says it
