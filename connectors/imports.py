@@ -831,7 +831,7 @@ _ORDERS = f"""query($after: String, $q: String) {{
       displayFulfillmentStatus subtotalPriceSet {_MONEY} totalShippingPriceSet {_MONEY}
       totalTaxSet {_MONEY} totalPriceSet {_MONEY} totalDiscountsSet {_MONEY}
       totalRefundedSet {_MONEY} totalOutstandingSet {_MONEY}
-      discountCodes tags sourceName retailLocation {{ name }}
+      discountCodes tags sourceName retailLocation {{ name }} refunds {{ id }}
       lineItems(first: {LINES_PAGE}) {{ pageInfo {{ hasNextPage endCursor }}
                                          edges {{ node {{ {_LINE} }} }} }} }} }} }} }}"""
 _MORE_LINES = f"""query($id: ID!, $after: String) {{ order(id: $id) {{
@@ -839,9 +839,9 @@ _MORE_LINES = f"""query($id: ID!, $after: String) {{ order(id: $id) {{
                                                   edges {{ node {{ {_LINE} }} }} }} }} }}"""
 
 
-# A refund's lines, only for an order with money refunded (6b S3: net sales takes off what a line
-# refunded, never the refund's shipping or tax; Shopify's finances report).
-_REFUNDS = "query($id: ID!) { order(id: $id) { refunds { id } } }"
+# A refund's lines (6b S3: net sales takes off what a line returned, never the refund's shipping
+# or tax; Shopify's finances report), asked only for an order with a refund (its ids come with
+# the order). Money or not (S16): a return with nothing paid back is a reversal all the same.
 _REFUND_LINES = f"""query($id: ID!, $after: String) {{ refund(id: $id) {{
   refundLineItems(first: {LINES_PAGE}, after: $after) {{ pageInfo {{ hasNextPage endCursor }}
     edges {{ node {{ lineItem {{ id }} subtotalSet {_MONEY} }} }} }} }} }}"""
@@ -850,10 +850,7 @@ _REFUND_LINES = f"""query($id: ID!, $after: String) {{ refund(id: $id) {{
 async def _refunded(client, headers, order: dict) -> dict[str, decimal.Decimal]:
     """{line id: its refunded subtotal}, every refund and every page of its lines."""
     out: dict[str, decimal.Decimal] = {}
-    if not _amount(order, "totalRefundedSet"):
-        return out
-    got = need(await _gql(client, headers, _REFUNDS, "Orders", id=order["id"]), "order", "refunds")
-    for refund in got or []:
+    for refund in need(order, "refunds") or []:
         after, seen = None, set()
         while True:
             page = need(await _gql(client, headers, _REFUND_LINES, "Orders",

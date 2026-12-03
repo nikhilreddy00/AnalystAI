@@ -489,7 +489,7 @@ def test_money_is_never_summed_across_currencies():
 # ── Shopify (Part 6b): the recorded development store through the production fetcher ─────────
 
 def _shopify_frame(monkeypatch):
-    """The recorded store's orders as the import files them (12 lines, 8 orders: #1005 cancelled
+    """The recorded store's orders as the import files them (16 lines, 12 orders: #1005 cancelled
     but paid, #1006 a test order), read back as every upload is."""
     import asyncio
 
@@ -521,9 +521,11 @@ def _shopify(monkeypatch):
 
 def test_a_shopify_test_order_and_a_cancelled_order_are_left_out_of_every_figure(monkeypatch):
     """6b S1/S2 (Shopify's own reports: test orders "aren't included in Sales reports"; sales
-    reversals "include … order cancellations"): #1006 (test, 20.00) and #1005 (cancelled, paid,
-    110.00) are no sales. Net sales 314.50 of 444.50 lines, 6 orders, in every place a figure is
-    read: the kinds, the tiles, a built-in answer, the model's row-kind column, the caveats."""
+    reversals "include … order cancellations"): #1006 (test, 20.00), #1005 (cancelled, paid,
+    110.00) and #1011 (cancelled, 25.00) are no sales; #1010's returned bottle (10.00, no money
+    back) is taken off (S16). Net sales 378.50 (by hand from Shopify's export: 314.50 + 30.00 +
+    20.00 − 10.00 + 24.00), 9 orders, in every place a figure is read: the kinds, the tiles, a
+    built-in answer, the model's row-kind column, the caveats."""
     import domain_pack
     from agents.visualization_agent import pack_kpis
     from domain_pack.rows import with_row_kind
@@ -534,17 +536,21 @@ def test_a_shopify_test_order_and_a_cancelled_order_are_left_out_of_every_figure
     roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
     kinds = domain_pack.row_kinds(clean, roles, pack)
     by_order = dict(zip(clean["Name"], kinds))
-    assert by_order["#1006"] == "test" and by_order["#1005"] == "cancel", by_order
-    assert (kinds[clean["Name"].isin(["#1005", "#1006"])].isin(["test", "cancel"])).all()
-    assert domain_pack.measure(clean, roles, pack, "net_sales").value == pytest.approx(314.5)
-    assert domain_pack.measure(clean, roles, pack, "orders").value == 6
+    assert (by_order["#1006"], by_order["#1005"], by_order["#1011"]) == ("test", "cancel", "cancel")
+    out = ["#1005", "#1006", "#1011"]
+    assert (kinds[clean["Name"].isin(out)].isin(["test", "cancel"])).all()
+    assert domain_pack.measure(clean, roles, pack, "net_sales").value == pytest.approx(378.5)
+    assert domain_pack.measure(clean, roles, pack, "orders").value == 9
     tiles = {k.recipe.kpi: k.value for k in pack_kpis(clean, contract)}
-    assert tiles["net_sales"].replace(",", "").endswith("314.50") and tiles["orders"] == "6", tiles
+    assert tiles["net_sales"].replace(",", "").endswith("378.50") and tiles["orders"] == "9", tiles
     units = _ask(clean, contract, "Lineitem quantity", "Lineitem sku", "sum")
-    # HOO-001: #1002's 1, not #1005's cancelled 2; the answer says what it left out
-    assert re.search(r"HOO-001 at 1\b", units) and "cancelled orders, test orders left out" in units
+    # e2e-106's truth leads; the answer says what it left out; HOO-001 sold #1002's 1, never
+    # #1005's cancelled 2
+    assert "STK-001 leads at 15" in units and "cancelled orders, test orders left out" in units
+    sold = clean[kinds.eq("sale")]
+    assert sold.loc[sold["Lineitem sku"] == "HOO-001", "Lineitem quantity"].sum() == 1
     framed, col = with_row_kind(clean, contract)
-    assert set(framed.loc[framed["Name"].isin(["#1005", "#1006"]), col]) == {"test", "cancel"}
+    assert set(framed.loc[framed["Name"].isin(out), col]) == {"test", "cancel"}
     said = " ".join(pack_caveats(pack, s.cleaning_audit, roles))
     assert "test-order" in said and "cancelled" in said, said
 

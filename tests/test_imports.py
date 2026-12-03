@@ -244,16 +244,19 @@ async def _recorded_shop(client, monkeypatch):
 
 
 async def test_every_recorded_shopify_page_imports(client, monkeypatch):
-    """A development store, recorded 2026-11-23 (scripts/seed_shopify_test.py): 8 orders of 1 to
-    3 lines, one cancelled, one pending, one test, one discounted. Each order's own fields on its
-    first line only (red-team 2: a total on every line multiplied it)."""
+    """A development store, recorded 2026-11-23 and 2026-12-02 (scripts/seed_shopify_test.py): 12
+    orders of 1 to 3 lines, two cancelled, one pending, one test, one discounted, one paid in EUR,
+    one returned with no money back, one archived. Each order's own fields on its first line only
+    (red-team 2: a total on every line multiplied it)."""
     orders = await _recorded_shop(client, monkeypatch)
-    assert len(orders) == 12 and orders["Name"].nunique() == 8
-    assert orders["Total"].sum() == pytest.approx(444.5)   # each order counted once
-    assert orders["Total"].notna().sum() == 8
+    assert len(orders) == 16 and orders["Name"].nunique() == 12
+    assert orders["Total"].sum() == pytest.approx(550.1)   # each order counted once
+    assert orders["Total"].notna().sum() == 12
     assert orders["Test"].dropna().tolist().count(True) == 1
-    assert orders["Cancelled at"].notna().sum() == 1
+    assert orders["Cancelled at"].notna().sum() == 2
     assert set(orders["Financial Status"].dropna()) == {"paid", "pending"}
+    # the return with no money back (#1010): its line says so; the export's Refunded Amount can't
+    assert orders.loc[orders["Name"] == "#1010", "Lineitem refunded"].tolist() == [10.0]
 
 
 async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypatch):

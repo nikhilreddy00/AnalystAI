@@ -82,6 +82,15 @@ Shopify's limit, never the import's row limit. A younger shop is whole.
   may not exceed a cost of 1,000 points" (https://shopify.dev/docs/api/usage/limits,
   https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits).
 
-Unverified (no page says it; checked on the dev store where noted in the Part 6b note): that a cancel
+## Checked on the development store (Shopify's own Orders export, 2026-12-02)
+- #1009, paid in EUR (presentment 27.50): the export writes Currency **USD**, Total **30.00**:
+  the shop's currency, as D1 reads it.
+- #1010, one of two bottles returned with its shipping and **no money back** (`refundCreate` with
+  `transactions: []`): `totalRefundedSet` 0.00; the export says "paid", Refunded Amount 0.00. Only
+  the refund's lines say a bottle came back (the import's `Lineitem refunded` 10.00).
+- #1012, archived (`orderClose`): in the export, and returned by `orders` with no filter.
+- #1011, cancelled with restock and no payment recorded: "paid", Cancelled at set.
+
+Unverified (no page says it; checked on the dev store where noted above): that a cancel
 without a refund books a money reversal; that cancelled lines read `currentQuantity` 0; that closed
 (archived) orders come back from `orders` by default.

@@ -70,7 +70,7 @@ class Shop:
         sent = json.loads(request.content)
         q, v = sent["query"], sent["variables"]
         kind = ("zone" if "ianaTimezone" in q else "test" if "partnerDevelopment" in q
-                else "refunds" if "refunds" in q else "refund_lines" if "refund(id:" in q
+                else "refund_lines" if "refund(id:" in q
                 else "lines" if "order(id:" in q else "orders")
         self.asked.append((kind, v))
         if len(self.asked) <= self.fail_first:
@@ -86,10 +86,6 @@ class Shop:
         if kind == "test":
             return httpx.Response(200, json={"data": {"shop": {"name": "My Store", "plan": {
                 "partnerDevelopment": self.dev}}, "orders": {"edges": []}}})
-        if kind == "refunds":
-            o = next(x for x in self.orders if x["id"] == v["id"])
-            return httpx.Response(200, json={"data": {"order": {"refunds": [
-                {"id": r["id"]} for r in o.get("_refunds", [])]}}})
         if kind == "refund_lines":
             r = next(r for o in self.orders for r in o.get("_refunds", []) if r["id"] == v["id"])
             return httpx.Response(200, json={"data": {"refund": {"refundLineItems": _page(
@@ -101,6 +97,7 @@ class Shop:
         return httpx.Response(200, json={"data": {"orders": _page(
             self.orders, v["after"], imp.ORDERS_PAGE,
             lambda o: {**{k: x for k, x in o.items() if k not in ("_lines", "_refunds")},
+                       "refunds": [{"id": r["id"]} for r in o.get("_refunds", [])],
                        "lineItems": _page(o["_lines"], None, imp.LINES_PAGE, lambda x: x)})}})
 
 
@@ -382,6 +379,17 @@ async def test_a_partial_refund_takes_off_its_lines_never_its_shipping_or_tax(mo
     assert contract.domain == "retail" and contract.roles.get("refunded_line") == "Lineitem refunded"
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     assert domain_pack.measure(df, roles, pack, "net_sales").value == pytest.approx(80.0)
+
+
+async def test_a_return_with_no_money_refunded_still_takes_its_line_off(monkeypatch):
+    """6b S16: Shopify's sales reversals are "the value of goods returned", money or not; a
+    refund may record returned lines with no transaction (totalRefundedSet 0). Its lines are
+    read all the same: asking for them only when money was refunded left the return in sales."""
+    order = _sold(1, refunded="0.00")
+    _refund(order, 1, (0, "10.00"))
+    rows, _ = await _orders(monkeypatch, Shop([order, _sold(2)]))
+    assert imp.SHOPIFY_ORDERS.frame(rows)["Lineitem refunded"].astype(float).tolist() == \
+        [0, 0, 10.0, 0]
 
 
 async def test_a_refunds_lines_are_paged_and_a_refund_of_shipping_only_takes_off_nothing(monkeypatch):
