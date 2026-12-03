@@ -15,6 +15,9 @@ from connectors import imports as imp
 from connectors.imports import ImportFailure
 from tests.fake_network import serve
 
+from tests import test_imports as _ti   # noqa: E402
+client, _key = _ti.client, _ti._key   # the import tests' fixtures (a route-level test)
+
 HOST = "mystore.myshopify.com"
 SECRETS = {"shop": HOST, "client_id": "cid-0000", "key": "shpss_secret000000"}
 TOKEN = "shpat_minted0000000000"
@@ -505,6 +508,33 @@ async def test_a_graphql_internal_error_is_asked_once_more_then_said_as_shopify(
                          lambda c: imp.SHOPIFY_ORDERS.fetch(c, {"X-Shopify-Access-Token": TOKEN,
                                                                 "_shop": HOST}, None))
     assert got == {"code": "vendor_down", "what": "GraphQL"}
+
+
+def test_every_recorded_query_asks_well_under_shopifys_cost_limit():
+    """6b R11 (senior m5): "A single query may not exceed a cost of 1,000 points"; the orders
+    page asks 25 orders × 50 lines. Shopify's own count, from the recording, stays under it."""
+    import pathlib
+    pages = json.loads((pathlib.Path(__file__).parent / "fixtures" / "imports" / "shopify"
+                        / "pages.json").read_text())["pages"]
+    costs = [p["body"]["extensions"]["cost"]["requestedQueryCost"] for p in pages
+             if "extensions" in p.get("body", {})]
+    assert costs and max(costs) < 1000, costs
+
+
+async def test_a_vendor_window_cut_reaches_the_card_through_a_refresh(client, monkeypatch):
+    """6b R11: refresh stores cut_by beside cut_from; dropped, a Shopify window cut would read as
+    our row limit. The recorded store (created 2026-11-23) refreshed in March 2027."""
+    import datetime as dt
+
+    from tests.test_imports import SHOP, _settle, recorded
+    monkeypatch.setattr(imp, "_now", lambda: dt.datetime(2027, 3, 1, 12, tzinfo=dt.timezone.utc))
+    serve(monkeypatch, recorded("shopify"))
+    body = (await client.post("/api/imports", json=SHOP)).json()
+    await _settle(client)
+    view = (await client.get(f"/api/imports/{body['id']}")).json()
+    orders = next(t for t in view["tables"] if t["name"] == "orders")
+    # New York: 1 Mar 12:00Z is 07:00 EST; the edge 31 Dec 07:00; the first whole day 1 Jan
+    assert orders["cut_by"] == "vendor_window" and orders["cut_from"] == "2027-01-01", orders
 
 
 def test_shopifys_pinned_api_version_has_ninety_days_left():

@@ -172,8 +172,11 @@ def row_kinds(df: pd.DataFrame, roles: dict[str, str], pack: Pack) -> pd.Series:
         col = roles.get(pack.kind_flags.get(k, ""))
         if col in df.columns:   # a date set, or a yes: the order's every line (first-line fields)
             s = df[col]
-            hit = s.notna() if pack.roles[pack.kind_flags[k]].kind == "date" \
-                else words(s.astype("string")).isin({"true", "yes"})
+            if pack.roles[pack.kind_flags[k]].kind == "date":   # a date written, never spaces (R8)
+                from connectors.base import as_times
+                hit = as_times(s).notna()
+            else:
+                hit = words(s.astype("string")).isin({"true", "yes"})
             if key in df.columns:
                 hit |= df[key].isin(df.loc[hit, key].dropna())
             kind[hit] = k

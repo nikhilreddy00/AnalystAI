@@ -135,6 +135,8 @@ def main() -> None:
                        lineItems(first: 5) { edges { node { id } } } } } } }""")
     seeded = {int(t.rsplit("-", 1)[1]): e["node"] for e in state["orders"]["edges"]
               for t in e["node"]["tags"] if t.startswith("seed-5.8c-")}
+    if missing := sorted({10, 11, 12} - set(seeded)):   # search lags creation: never skip a step
+        sys.exit(f"orders {missing} not searchable yet: run the seed again in a minute (6b R10)")
     if (o := seeded.get(10)) and not o["refunds"]:
         # one bottle back with the shipping, no money paid back: Shopify still reverses the goods
         got = gql(f"""mutation($input: RefundInput!) {{ refundCreate(input: $input)

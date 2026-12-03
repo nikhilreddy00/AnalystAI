@@ -223,6 +223,47 @@ async def test_the_store_failing_mid_refresh_is_said_as_ours_never_slow_or_the_v
     assert {s["error"]["code"] for s in ends[-1]["status"].values()} == {"store"}, ends
 
 
+async def test_a_note_that_fails_never_marks_a_filed_table_failed(client, monkeypatch):
+    """6b R7 (silent-failure #6): the note was read after the table was filed; its failure then
+    marked the new copy failed and stale. Read before filing: a table either files whole, said
+    with its note, or doesn't file."""
+    filed = []
+    from api.routes import imports as route
+    real = route._file_table
+
+    def counting(store):
+        inner = real(store)
+
+        async def file_table(*a):
+            filed.append(a[1])
+            return await inner(*a)
+        return file_table
+    monkeypatch.setattr(route, "_file_table", counting)
+
+    def broken(_records):
+        raise ImportFailure("schema", "presentmentCurrencyCode")
+    monkeypatch.setattr(imp.STRIPE_INVOICES, "note", broken)
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    body = (await _connect(client)).json()
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["invoices"]["error"]["code"] == "schema"
+    assert body["tables"][1]["dataset_id"] not in filed   # never filed, then called failed
+
+
+async def test_a_cancelled_refresh_is_never_said_as_a_store_failure():
+    """6b R11: `_filed` lets a cancellation (the deadline, a shutdown) through, never 'store'."""
+    import asyncio
+
+    import pandas as pd
+
+    async def file_table(*_a):
+        raise asyncio.CancelledError
+    rec = type("R", (), {"user_id": "u", "tables": {"t": "d"}, "vendor": "stripe"})()
+    table = type("T", (), {"name": "t"})()
+    with pytest.raises(asyncio.CancelledError):
+        await imp._filed(file_table, rec, table, pd.DataFrame({"a": [1]}))
+
+
 async def test_an_answer_past_its_cap_is_too_large(monkeypatch):
     handler, _ = _answer(httpx.Response(200, content=b"x" * 100))
     serve(monkeypatch, handler)

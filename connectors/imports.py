@@ -360,12 +360,15 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                     try:
                         records, cut = await table.fetch(client, headers, window)
                         frame = table.frame(records)
+                        # read before filing: a note that fails never leaves a filed copy
+                        # called failed and stale (6b R7)
+                        note = table.note(records) if table.note else None
                         await save(progress={**progress, "rows": len(frame)})   # still ours?
                         filed = await _filed(file_table, rec, table, frame)
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
                                               "cut_from": cut and cut.from_,
                                               "cut_by": cut and cut.by, "filed": filed, "error": None,
-                                              "note": table.note(records) if table.note else None}
+                                              "note": note}
                     except ImportFailure as f:
                         fail([table.name], f)
                         if f.code in ACCOUNT_WIDE:
@@ -923,6 +926,8 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
             rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
                       "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))}
                      for i, ln in enumerate(own)]
+            # ponytail: the cap can slice its last order mid-lines (needs 100k lines); cut at the
+            # order boundary and say the next day if a shop that size appears (Phase 6 note)
             if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
                 return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
                                            .isoformat(), "row_limit")   # (in the shop's zone: S8)

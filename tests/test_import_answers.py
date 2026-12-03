@@ -671,6 +671,20 @@ def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatc
         domain_pack.Pack.model_validate(bad)
 
 
+def test_an_orders_flag_marks_its_every_line_test_first_and_a_blank_date_is_no_cancel():
+    """6b R11/R8: Shopify writes Test and Cancelled at on an order's first line only; the kind is
+    the order's, on every line. Test wins over cancel. A cancel date of spaces is no date."""
+    import pandas as pd
+
+    import domain_pack
+    df = pd.DataFrame({"Name": ["#1001", "#1001", "#1002", "#1002", "#1003", "#1003", "#1004"],
+                       "Test": [True, None, False, None, True, None, False],
+                       "Cancelled at": [None, None, "2026-01-02", None, "2026-01-03", None, " "]})
+    roles = {"order_id": "Name", "test_flag": "Test", "cancelled_at": "Cancelled at"}
+    kinds = domain_pack.row_kinds(df, roles, domain_pack.pack_for("retail")).tolist()
+    assert kinds == ["test", "test", "cancel", "cancel", "test", "test", "sale"], kinds
+
+
 def test_a_test_column_of_words_is_no_flag():
     """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
     header (a lab test's name, a variant) is never a flag, and no row is a test order."""
