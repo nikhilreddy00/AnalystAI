@@ -234,7 +234,7 @@ WARD = {
                    "where": [[{"role": "how_left", "not_in": ["died"]}]]}]]},
         {"name": "avg_stay", "label": "Average stay", "unit": "number",
          "num": [[{"sum": ["day_out", "days", "day_in"]}]], "den": [[{"nunique": "who"}]]}],
-    "caveats": {"read_as_domain_weak": "x"}}
+    "time_role": "day_out", "caveats": {"read_as_domain_weak": "x"}}
 
 STAYS = pd.DataFrame([
     # who, in, out, kind, left

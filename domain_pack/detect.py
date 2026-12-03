@@ -166,6 +166,16 @@ def row_kinds(df: pd.DataFrame, roles: dict[str, str], pack: Pack) -> pd.Series:
     if "status" in roles:
         kind[status.isin(set(words(pd.Series(pack.status_values.get("cancel", [])))))] = "cancel"
     kind = _versions(df, roles, pack, kind)
+    key = roles.get(pack.record_key(roles) or "")
+    for k in ("cancel", "test"):   # test wins, as below
+        col = roles.get(pack.kind_flags.get(k, ""))
+        if col in df.columns:   # a date set, or a yes: the order's every line (first-line fields)
+            s = df[col]
+            hit = s.notna() if pack.roles[pack.kind_flags[k]].kind == "date" \
+                else words(s.astype("string")).isin({"true", "yes"})
+            if key in df.columns:
+                hit |= df[key].isin(df.loc[hit, key].dropna())
+            kind[hit] = k
     if pack.test_marker:
         for role in pack.test_roles:
             if role in roles:   # short values only: a pack regex never runs on long text

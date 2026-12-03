@@ -481,3 +481,84 @@ def test_money_is_never_summed_across_currencies():
                             "segment_value": "true", "group_by": "Currency",
                             "aggregation": "sum"}})
     assert "3,915" not in answer and re.search(r"415\.2", answer), answer
+
+
+# ── Shopify (Part 6b): the recorded development store through the production fetcher ─────────
+
+def _shopify_frame(monkeypatch):
+    """The recorded store's orders as the import files them (12 lines, 8 orders: #1005 cancelled
+    but paid, #1006 a test order), read back as every upload is."""
+    import asyncio
+
+    from connectors import imports as imp
+    from connectors.csv_connector import _read_bytes
+    from tests.fake_network import serve
+    from tests.test_imports import SHOP, recorded
+    serve(monkeypatch, recorded("shopify"))
+
+    async def fetch():
+        async with imp.VENDORS["shopify"].client(SHOP) as client:
+            headers = await imp._shopify_auth(client, SHOP)
+            return (await imp._shopify_orders(client, headers, None))[0]
+    import io
+    buf = io.BytesIO()
+    imp.SHOPIFY_ORDERS.frame(asyncio.run(fetch())).to_parquet(buf, index=False)
+    return _read_bytes(buf.getvalue(), ".parquet")[0]
+
+
+def _shopify(monkeypatch):
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = _shopify_frame(monkeypatch)
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    s, clean, contract, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    return s, clean, contract
+
+
+def test_a_shopify_test_order_and_a_cancelled_order_are_left_out_of_every_figure(monkeypatch):
+    """6b S1/S2 (Shopify's own reports: test orders "aren't included in Sales reports"; sales
+    reversals "include … order cancellations"): #1006 (test, 20.00) and #1005 (cancelled, paid,
+    110.00) are no sales. Net sales 314.50 of 444.50 lines, 6 orders, in every place a figure is
+    read: the kinds, the tiles, a built-in answer, the model's row-kind column, the caveats."""
+    import domain_pack
+    from agents.visualization_agent import pack_kpis
+    from domain_pack.rows import with_row_kind
+    from domain_pack.story import pack_caveats
+    s, clean, contract = _shopify(monkeypatch)
+    assert contract.domain == "retail"
+    pack = domain_pack.pack_for("retail")
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    kinds = domain_pack.row_kinds(clean, roles, pack)
+    by_order = dict(zip(clean["Name"], kinds))
+    assert by_order["#1006"] == "test" and by_order["#1005"] == "cancel", by_order
+    assert (kinds[clean["Name"].isin(["#1005", "#1006"])].isin(["test", "cancel"])).all()
+    assert domain_pack.measure(clean, roles, pack, "net_sales").value == pytest.approx(314.5)
+    assert domain_pack.measure(clean, roles, pack, "orders").value == 6
+    tiles = {k.recipe.kpi: k.value for k in pack_kpis(clean, contract)}
+    assert tiles["net_sales"].replace(",", "").endswith("314.50") and tiles["orders"] == "6", tiles
+    units = _ask(clean, contract, "Lineitem quantity", "Lineitem sku", "sum")
+    # HOO-001: #1002's 1, not #1005's cancelled 2; the answer says what it left out
+    assert re.search(r"HOO-001 at 1\b", units) and "cancelled orders, test orders left out" in units
+    framed, col = with_row_kind(clean, contract)
+    assert set(framed.loc[framed["Name"].isin(["#1005", "#1006"]), col]) == {"test", "cancel"}
+    said = " ".join(pack_caveats(pack, s.cleaning_audit, roles))
+    assert "test-order" in said and "cancelled" in said, said
+
+
+def test_a_test_column_of_words_is_no_flag():
+    """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
+    header (a lab test's name, a variant) is never a flag, and no row is a test order."""
+    import pandas as pd
+
+    import domain_pack
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df = pd.DataFrame({"Order ID": ["1", "2", "3", "4"], "Order Date": pd.to_datetime(
+        ["2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"]), "SKU": list("ABCD"),
+        "Quantity": [1, 2, 3, 4], "Unit Price": [5.0, 6.0, 7.0, 8.0],
+        "Test": ["true blue", "A/B variant", "control", "true blue"]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert contract.domain == "retail" and "test_flag" not in contract.roles, contract.roles
+    pack = domain_pack.pack_for("retail")
+    assert not domain_pack.row_kinds(df, contract.roles, pack).eq("test").any()

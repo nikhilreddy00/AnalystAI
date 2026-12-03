@@ -24,6 +24,7 @@ exclude_headers: [[balance], [loan], [dpd], [policy, id], [policyholder], [premi
 abbreviations: {qty: quantity, appt: appointment, whse: warehouse, wh: warehouse, dt: date,
                 ts: timestamp, tstamp: timestamp, chg: charge, amt: amount, wt: weight}
 
+time_role: date
 roles:
   # The time role first: an order line's order date, else a shipment's ship date, else a dock
   # visit's appointment. A promise is never the time axis.

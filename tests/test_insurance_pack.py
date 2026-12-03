@@ -73,7 +73,7 @@ def _matured(**extra):
         "caveats": {"read_as_domain_weak": "x",
                     "developing_periods": "As of {as_of}, still developing: {periods}.",
                     "developing_periods_undated": "No valuation date; by {as_of}: {periods}."},
-        **extra})
+        **({} if "roles" in extra else {"time_role": "happened_on"}), **extra})
 
 
 def test_years_younger_than_the_maturity_are_named_with_their_age():

@@ -26,6 +26,7 @@ abbreviations: {pol: policy, clm: claim, wp: written_premium, ep: earned_premium
                 amt: amount, pd: paid, dt: date, eff: effective, exp: expiration,
                 expo: exposure, cat: cat, ss: salvage_subrogation, alae: alae}
 
+time_role: date
 roles:
   # The time role first: the loss (accident) date on a loss run, the policy's effective date on
   # a policy table (a policy-year view), a month on a policy-month file.

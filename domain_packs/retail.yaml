@@ -36,11 +36,16 @@ exclude_headers: [[patient], [mrn], [prescription], [prescriber], [rx], [cpt], [
 exclude_pairs: [[po, vendor], [po, supplier], [deal, stage], [opportunity, stage]]
 week_ends: SAT
 
+time_role: date   # the order's date: every period, trend and partial month (never cancelled_at)
 roles:
   revenue:       {kind: money, headers: [net_sales, net_revenue, revenue, sales, sales_amount,
                                           turnover, gmv, sales_value, total_sales, sales_usd,
                                           line_total, lineitem_total, extended_price, ext_price]}
   gross_revenue: {kind: money, headers: [gross_sales, gross_revenue, gross_amount]}
+  # yes/no only (allow list): a `Test` of words (a variant, a lab test) is no flag
+  test_flag:     {kind: category, level: order, pattern: '(?i:true|false|yes|no)', headers: [test, is_test, test_order]}
+  cancelled_at:  {kind: date, level: order, headers: [cancelled_at, canceled_at, cancelled_date,
+                                                       cancel_date, cancellation_date]}
   refunded_amount: {kind: money, level: order, headers: [refunded_amount, refund_amount,
                                                          amount_refunded, refunds]}
   order_total:   {kind: money, level: order, headers: [subtotal, order_total, total, total_price,
@@ -97,6 +102,9 @@ non_product: {sku: [POST, DOT, M, D, C2, B, BANK CHARGES, AMAZONFEE, CRUK, S, PA
 # "test@shop.dev", "TEST", "test-order": never a real customer like test.smith@gmail.com
 test_marker: '^test(?:@|\+|$|[-_ ]?(?:order|\d))|@test\.'
 test_roles: [email, customer_id, order_id]
+# An order's own field that says its kind (Shopify's API: `Test`, `Cancelled at`); Shopify's sales
+# reports leave test orders out and reverse cancellations (docs/research/2026-12-02-…).
+kind_flags: {cancel: cancelled_at, test: test_flag}
 # Codes an export writes for "unknown". Read as missing only where they stand apart from the real
 # values (Cleaning: at least twice the largest other value). 9,999 is no price code: a ₹9,999 TV
 # among groceries can't be told from one.

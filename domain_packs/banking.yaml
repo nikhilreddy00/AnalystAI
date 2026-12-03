@@ -32,6 +32,7 @@ abbreviations: {bal: balance, cur: current, curr: current, os: outstanding, prin
                 acct: account, amt: amount, txn: transaction, trans: transaction, tran: transaction,
                 orig: original, int: interest, lim: limit, dt: date, num: number, nbr: number}
 
+time_role: date
 roles:
   # The as-of date first: the domain's time role (statement cycles, snapshots, postings).
   date:          {kind: date, headers: [as_of_date, asof_date, as_of, snapshot_date, statement_date,

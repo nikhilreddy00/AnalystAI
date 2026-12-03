@@ -25,6 +25,7 @@ exclude_headers: [[sku], [order, id], [lineitem], [balance], [loan], [dpd], [pol
 abbreviations: {temp: temperature, vib: vibration, prod: production, qty: quantity,
                 wo: work_order, min: minutes, mins: minutes, tstamp: timestamp, dt: date}
 
+time_role: date
 roles:
   # The time role first: a shift report's production date (a night shift belongs to the day it
   # starts), else a reading's timestamp, else a work order's report date. Never a shift's end.

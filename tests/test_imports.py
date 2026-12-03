@@ -279,7 +279,8 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
     gd, groles, gs = detect(got, dates(got))
     wd, wroles, _ = detect(want, dates(want))
     assert (gd, gs) == ("retail", "strong") and wd == "retail"
-    assert groles == {r: c for r, c in wroles.items() if r != "email"}
+    # the export has no Test column (6b: the import's own, read as the test flag)
+    assert groles == {**{r: c for r, c in wroles.items() if r != "email"}, "test_flag": "Test"}
 
 
 async def test_a_store_that_is_always_throttled_is_said_never_waited_on_forever(client, monkeypatch):

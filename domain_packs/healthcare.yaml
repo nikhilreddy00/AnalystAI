@@ -29,6 +29,7 @@ abbreviations: {adm: admit, disch: discharge,
                 cd: code, dt: date, num: number, nbr: number, "no": number, freq: frequency,
                 seq: sequence, adj: adjustment, dispo: disposition, enc: encounter}
 
+time_role: date
 roles:
   # The time role first: discharge date for stays (ALOS and readmission are discharge-based),
   # date of service for claims (incurred month; paid month lags).
