@@ -141,7 +141,8 @@ async def test_a_list_at_its_cap_is_said_cut_from_its_last_kept_day(monkeypatch)
     more exist isn't asked (a request fewer)."""
     monkeypatch.setattr(imp, "ROW_CAP", 2)
     got, cut = await _fetch(monkeypatch, imp.STRIPE_INVOICES, Stripe(invoices=[_inv(1), _inv(30)]))
-    assert len(got) == 2 and cut == imp.instant(_inv(30)["created"]).date().isoformat()
+    assert len(got) == 2 and cut == imp.Cut(imp.instant(_inv(30)["created"]).date().isoformat(),
+                                            "row_limit")
     monkeypatch.setattr(imp, "ROW_CAP", 3)
     assert (await _fetch(monkeypatch, imp.STRIPE_INVOICES,
                          Stripe(invoices=[_inv(1), _inv(30)])))[1] is None
@@ -169,7 +170,7 @@ async def test_a_subscriptions_items_are_cut_at_the_rows_left(monkeypatch):
     rows, cut = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
                              StripeItems([first, second], items={"sub_0002": more}))
     assert [r["item"]["id"] for r in rows] == ["si_0001_0", "si_0001_1", "si_y0"]
-    assert cut == imp.instant(second["created"]).date().isoformat()
+    assert cut == imp.Cut(imp.instant(second["created"]).date().isoformat(), "row_limit")
 
 
 async def test_a_subscriptions_items_are_paged_no_further_than_the_rows_left(monkeypatch):
@@ -206,7 +207,7 @@ async def test_a_cut_subscription_list_is_said_cut_when_its_rows_fall_short(monk
     rows, cut = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
                              Stripe([_sub(1, items=0), _sub(2), _sub(3)]))
     assert [r["sub"]["id"] for r in rows] == ["sub_0002"]
-    assert cut == imp.instant(_sub(2)["created"]).date().isoformat()
+    assert cut == imp.Cut(imp.instant(_sub(2)["created"]).date().isoformat(), "row_limit")
 
 
 async def test_subscriptions_are_cut_by_their_own_count_too(monkeypatch):
@@ -214,7 +215,7 @@ async def test_subscriptions_are_cut_by_their_own_count_too(monkeypatch):
     rows, cut = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
                              Stripe([_sub(1), _sub(2), _sub(3)]))
     assert [r["sub"]["id"] for r in rows] == ["sub_0001", "sub_0002"]
-    assert cut == imp.instant(_sub(2)["created"]).date().isoformat()
+    assert cut == imp.Cut(imp.instant(_sub(2)["created"]).date().isoformat(), "row_limit")
 
 
 async def test_a_window_keeps_a_subscription_that_ended_on_its_first_moment(monkeypatch):

@@ -21,7 +21,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal, NamedTuple
 
 import httpx
 import pandas as pd
@@ -48,8 +48,7 @@ REASONS = {
     "vendor_down": "{vendor} didn't answer properly ({what}). Try again later.",
     "network": "Couldn't reach {vendor} from this server. Check its internet connection.",
     "deadline": "{vendor} was too slow: the refresh stopped after "
-                f"{REFRESH_DEADLINE_S // 60} minutes. Try again later, or import the last 12 "
-                "months only.",
+                f"{REFRESH_DEADLINE_S // 60} minutes. Try again later.",
     "interrupted": "The refresh was interrupted (the server restarted).",
     "schema": "{vendor}'s answer is missing {what}, so this table wasn't updated.",
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
@@ -81,8 +80,10 @@ class ImportFailure(Exception):
 def said(vendor: str, error: dict) -> str:
     """A stored failure in words, with the last good copy's fate (Q1: kept, said)."""
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
-    return REASONS.get(error.get("code"), REASONS["unexpected"]).format(
-        vendor=label, what=error.get("what") or "")
+    words = REASONS.get(error.get("code"), REASONS["unexpected"])
+    if error.get("code") == "deadline" and not (vendor in VENDORS and VENDORS[vendor].window_days):
+        words += " Or import the last 12 months only."   # (6b S9: a window vendor has no choice)
+    return words.format(vendor=label, what=error.get("what") or "")
 
 
 def table_state(rec, name: str, now: dt.datetime) -> dict:
@@ -110,7 +111,11 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     if empty:
         notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
                      f"so this is an earlier copy of rows {label} may no longer hold.")
-    if cut:
+    if cut and s.get("cut_by") == "vendor_window":   # (an old status has no cut_by: the limit)
+        days = VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
+        notes.append(f"Cut: {label} shares only the last {days} days of orders, so orders "
+                     f"before {cut} are not in this data.")
+    elif cut:
         notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
                      "earlier rows are not in this data.")
     if s.get("note"):   # what the table couldn't say in its rows (Table.note)
@@ -220,13 +225,24 @@ class Column:
     #                       export layout; red-team 2: a total on every line multiplied it)
 
 
+class Cut(NamedTuple):
+    """A table holding only rows from `from_` on, and why (6b, P58-62: its own field): the
+    import's row limit, or the vendor's own window (Shopify's 60 days of orders)."""
+    from_: str
+    by: Literal["row_limit", "vendor_window"]
+
+
+def _by_limit(day: str | None) -> Cut | None:
+    return Cut(day, "row_limit") if day else None
+
+
 @dataclass
 class Table:
     name: str                          # stable key (imports.tables)
     label: str                         # the dataset's name: "Stripe · Subscriptions"
     what: str                          # the permission it needs, in the vendor's words
     columns: list[Column]
-    fetch: Callable[..., Awaitable[tuple[list[dict], str | None]]]   # (records, cut_from)
+    fetch: Callable[..., Awaitable[tuple[list[dict], Cut | None]]]   # (records, its cut)
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
     # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state
     note: Callable[[list[dict]], str | None] | None = None
@@ -250,6 +266,7 @@ class Vendor:
     auth: Callable[..., Awaitable[dict]]                # request headers (a minted token too)
     tables: list[Table] = field(default_factory=list)
     limit: str = ""   # what the vendor itself withholds, said in the README's source list
+    window_days: int | None = None   # the vendor shares only this many days (no 12-month choice)
 
     def client(self, secrets: dict) -> httpx.AsyncClient:
         return vendor_client(self.hosts(secrets))
@@ -322,13 +339,14 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                                 "rows": 0, "started_at": started.isoformat()}
                     await save(progress=progress)
                     try:
-                        records, cut_from = await table.fetch(client, headers, window)
+                        records, cut = await table.fetch(client, headers, window)
                         frame = table.frame(records)
                         await save(progress={**progress, "rows": len(frame)})   # still ours?
                         filed = await file_table(rec.user_id, rec.tables[table.name], frame) \
                             if len(frame) else "empty"
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
-                                              "cut_from": cut_from, "filed": filed, "error": None,
+                                              "cut_from": cut and cut.from_,
+                                              "cut_by": cut and cut.by, "filed": filed, "error": None,
                                               "note": table.note(records) if table.note else None}
                     except ImportFailure as f:
                         fail([table.name], f)
@@ -480,10 +498,10 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
                                           cap=ROW_CAP - len(rows))
         rows += [{"sub": s, "item": it, "names": names} for it in items]
         if len(rows) >= ROW_CAP:   # the cap is on rows, never on subscriptions (review)
-            rows, cut_from = rows[:ROW_CAP], _cut_date([s], True)
+            rows, cut_from = rows[:ROW_CAP], _by_limit(_cut_date([s], True))
             break
     else:
-        cut_from = _cut_date(subs, cut)
+        cut_from = _by_limit(_cut_date(subs, cut))
     # a price billed in another currency than its own: that currency's amount, from the price's
     # currency_options (not returned by default; too deep to expand from the list: research)
     # ponytail: one request per such price, in sequence; a bounded gather if accounts with many
@@ -603,7 +621,7 @@ async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], st
     invoices, cut = await _stripe_list(
         client, headers, path, what=what,
         params={**params, **({"created[gte]": since} if since else {})})
-    return invoices, _cut_date(invoices, cut)
+    return invoices, _by_limit(_cut_date(invoices, cut))
 
 
 def _inv_money(i: dict, field_name: str):
@@ -693,6 +711,7 @@ VENDORS["stripe"] = Vendor(
 
 SHOPIFY_API = "2026-10"   # served to 2027-10; moved on with 90 days left (a test says when)
 ORDERS_PAGE, LINES_PAGE = 25, 50   # a page's requested cost stays under Shopify's 1,000
+SHOPIFY_DAYS = 60   # what `read_orders` shares (shopify.dev access scopes)
 THROTTLE_WAIT_S, THROTTLE_TRIES = 2.0, 30   # about a minute of Shopify's throttle, then said
 _SHOP = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -835,8 +854,16 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str
     line; the order's own fields on its first line only: red-team 2, a total on every line
     multiplied it). Paged on Shopify's cursors (only the cursor is read from an answer); an
     order's lines past the first page paged on their own (never the first page only)."""
-    tz = need(await _gql(client, headers, "{ shop { ianaTimezone } }", "Orders"),
-              "shop", "ianaTimezone")
+    shop = need(await _gql(client, headers, "{ shop { ianaTimezone createdAt } }", "Orders"),
+                "shop")
+    tz = need(shop, "ianaTimezone")
+    # Shopify shares an app without read_all_orders only "orders created within the last 60
+    # days" (access scopes): a shop older than that is cut by it, from its 60th day back, in its
+    # own zone (6b S4); a younger shop is whole
+    from zoneinfo import ZoneInfo
+    edge = _now() - dt.timedelta(days=SHOPIFY_DAYS)
+    window = Cut(edge.astimezone(ZoneInfo(tz)).date().isoformat(), "vendor_window") \
+        if dt.datetime.fromisoformat(need(shop, "createdAt")) < edge else None
     rows, after, seen = [], None, set()
     while True:
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,
@@ -855,10 +882,11 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str
             rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
                       "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))}
                      for i, ln in enumerate(own)]
-            if len(rows) >= ROW_CAP:   # newest kept; the first day kept said
-                return rows[:ROW_CAP], dt.datetime.fromisoformat(o["createdAt"]).date().isoformat()
+            if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
+                return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
+                                           .isoformat(), "row_limit")   # (in the shop's zone: S8)
         if not need(page, "pageInfo", "hasNextPage"):
-            return rows, None
+            return rows, window
         after = _cursor(page, seen)
 
 
@@ -962,4 +990,5 @@ VENDORS["shopify"] = Vendor(
     name="shopify", label="Shopify",
     hosts=lambda s: frozenset({shop_host(s.get("shop", ""))}),
     check=_shopify_check, test=_shopify_test, auth=_shopify_auth, tables=[SHOPIFY_ORDERS],
-    limit="orders of the last 60 days (Shopify's own limit for an app without `read_all_orders`)")
+    limit=f"orders of the last {SHOPIFY_DAYS} days (Shopify's own limit for an app without "
+          "`read_all_orders`)", window_days=SHOPIFY_DAYS)

@@ -269,6 +269,7 @@ export interface ImportView {
   account: string;
   test_mode: boolean;
   window_from: string | null;
+  window_days?: number | null; // the vendor's own window (Shopify: 60 days): no 12-month choice
   state: "idle" | "refreshing" | "failed";
   interrupted: boolean;
   said?: string;

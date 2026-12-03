@@ -157,7 +157,9 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
         {imp.test_mode && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Test data</span>}
       </div>
       <p role="status" className={`text-xs ${failed ? "text-warning" : "text-muted-foreground"}`}>{status}</p>
-      {imp.window_from && <p className="text-[11px] text-muted-foreground">Imports data from {imp.window_from} on (the last 12 months).</p>}
+      {imp.window_days
+        ? <p className="text-[11px] text-muted-foreground">{imp.label} shares only the last {imp.window_days} days of orders.</p>
+        : imp.window_from && <p className="text-[11px] text-muted-foreground">Imports data from {imp.window_from} on (the last 12 months).</p>}
       <ul className="space-y-1.5">
         {imp.tables.map((t) => (
           <li key={t.name} className="flex items-start justify-between gap-2 text-xs">
@@ -184,10 +186,12 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> Get latest data
         </button>
         <button type="button" onClick={() => setRekey(!rekey)} className="rounded-md border border-border px-2.5 py-1.5 text-xs text-foreground hover:bg-accent">Replace key</button>
-        <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <input type="checkbox" checked={!!imp.window_from} onChange={(e) => act(() => setImportWindow(imp.id, e.target.checked))} />
-          Last 12 months only
-        </label>
+        {!imp.window_days && (
+          <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <input type="checkbox" checked={!!imp.window_from} onChange={(e) => act(() => setImportWindow(imp.id, e.target.checked))} />
+            Last 12 months only
+          </label>
+        )}
         <button type="button" onClick={() => setConfirming(true)} className="ml-auto rounded-md px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/10">Delete</button>
       </div>
       {rekey && (

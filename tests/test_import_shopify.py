@@ -53,8 +53,10 @@ class Shop:
     order's lines past the first page paged on their own. `deny`: a query that answers
     ACCESS_DENIED; `errors`: GraphQL errors for every query."""
 
-    def __init__(self, orders=(), *, tz="Asia/Kolkata", deny=None, errors=None, dev=True):
+    def __init__(self, orders=(), *, tz="Asia/Kolkata", deny=None, errors=None, dev=True,
+                 created=None):
         self.orders, self.tz, self.deny, self.errors, self.dev = list(orders), tz, deny, errors, dev
+        self.created = created or imp._now().isoformat()   # a shop made today: never cut
         self.asked, self.minted = [], []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -75,7 +77,8 @@ class Shop:
         if kind == self.deny:
             return httpx.Response(200, json={"errors": [{"extensions": {"code": "ACCESS_DENIED"}}]})
         if kind == "zone":
-            return httpx.Response(200, json={"data": {"shop": {"ianaTimezone": self.tz}}})
+            return httpx.Response(200, json={"data": {"shop": {"ianaTimezone": self.tz,
+                                                               "createdAt": self.created}}})
         if kind == "test":
             return httpx.Response(200, json={"data": {"shop": {"name": "My Store", "plan": {
                 "partnerDevelopment": self.dev}}, "orders": {"edges": []}}})
@@ -303,7 +306,20 @@ async def test_orders_at_the_row_cap_are_said_cut_from_the_last_orders_day(monke
     shop = Shop([_order(3, 2, "2026-11-21T00:30:00Z"), _order(2, 2, "2026-11-20T23:30:00Z"),
                  _order(1, 2, "2026-11-19T10:00:00Z")])
     rows, cut = await _orders(monkeypatch, shop)
-    assert len(rows) == 4 and cut == "2026-11-20"
+    # the day the rows say (the shop's zone, Kolkata: 23:30Z is the 21st), never the UTC day (S8)
+    assert len(rows) == 4 and cut == imp.Cut("2026-11-21", "row_limit")
+
+
+@pytest.mark.parametrize("created, cut", [("2025-03-01T00:00:00Z", imp.Cut("2026-10-02", "vendor_window")),
+                                          ("2026-11-01T00:00:00Z", None)])
+async def test_a_shop_older_than_shopifys_sixty_days_is_cut_by_them(created, cut, monkeypatch):
+    """6b S4 (P58-51 for orders): an app without read_all_orders gets "orders created within the
+    last 60 days" (shopify.dev access scopes). A shop created before them is cut from the 60th
+    day back, in its own zone, and said as Shopify's limit; a younger shop is whole."""
+    import datetime as dt
+    monkeypatch.setattr(imp, "_now", lambda: dt.datetime(2026, 12, 1, 12, tzinfo=dt.timezone.utc))
+    rows, got = await _orders(monkeypatch, Shop([_order(1)], created=created))
+    assert len(rows) == 1 and got == cut
 
 
 # ── the columns ───────────────────────────────────────────────────────────────────────────────

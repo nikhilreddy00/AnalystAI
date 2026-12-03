@@ -284,6 +284,22 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
                       "refunded_line": "Lineitem refunded"}
 
 
+async def test_a_vendor_with_its_own_shorter_window_offers_no_twelve_months(client, monkeypatch):
+    """6b S4/S9: Shopify shares 60 days of orders, so "the last 12 months only" changes nothing:
+    the card says the vendor's window instead, a 12-month window is refused in words, and a slow
+    refresh never advises importing 12 months."""
+    import connectors.imports as imp
+    serve(monkeypatch, recorded("shopify"))
+    body = (await client.post("/api/imports", json=SHOP)).json()
+    await _settle(client)
+    view = (await client.get(f"/api/imports/{body['id']}")).json()
+    assert view["window_days"] == 60 and view["window_from"] is None
+    r = await client.put(f"/api/imports/{body['id']}/window", json={"last_12_months": True})
+    assert r.status_code == 409 and "60 days" in r.json()["detail"], r.text
+    assert "12 months" not in imp.said("shopify", {"code": "deadline"})
+    assert "12 months" in imp.said("stripe", {"code": "deadline"})
+
+
 async def test_a_store_that_is_always_throttled_is_said_never_waited_on_forever(client, monkeypatch):
     """Security review: Shopify's throttle was waited out without end, and a key's test runs in
     the request under no refresh's deadline."""

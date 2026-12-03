@@ -86,6 +86,8 @@ def _public(rec, request: Request) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     out = rec.public(now)
     out["label"] = imp.VENDORS[rec.vendor].label if rec.vendor in imp.VENDORS else rec.vendor
+    # the vendor's own window, shorter than 12 months (Shopify's 60 days): the card says it
+    out["window_days"] = imp.VENDORS[rec.vendor].window_days if rec.vendor in imp.VENDORS else None
     out["tables"] = [{"name": t.name, "label": t.label, "dataset_id": rec.tables.get(t.name),
                       **out["status"].get(t.name, {}),
                       "said": imp.said(rec.vendor, out["status"][t.name]["error"])
@@ -218,7 +220,11 @@ async def replace_key(import_id: str, request: Request, body: ImportKey,
 @router.put("/{import_id}/window")
 async def set_window(import_id: str, body: Window, request: Request,
                      current_user: UserProfile = Depends(get_current_user)) -> dict:
-    await _own(request, import_id, current_user.uid)
+    rec = await _own(request, import_id, current_user.uid)
+    days = imp.VENDORS[rec.vendor].window_days if rec.vendor in imp.VENDORS else None
+    if days and body.last_12_months:   # 6b S9: a choice that changes nothing is never offered
+        raise HTTPException(status_code=409, detail=f"{imp.VENDORS[rec.vendor].label} shares only "
+                            f"the last {days} days of orders, so there is no 12-month choice.")
     since = imp.year_back() if body.last_12_months else None
     await request.app.state.session_store.set_import_window(import_id, current_user.uid, since)
     return _public(await _own(request, import_id, current_user.uid), request)

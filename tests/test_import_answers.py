@@ -134,6 +134,9 @@ _STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}Thi
     ({"as_of": "+1m", "cut_from": "2026-01-01"}, "idle", "stripe",
      (False, "2026-01-01", False, ["Cut: only rows from 2026-01-01 on were imported (the import's row "
                                    "limit); earlier rows are not in this data."])),
+    ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "shopify",
+     (False, "2026-10-02", False, ["Cut: Shopify shares only the last 60 days of orders, so orders "
+                                   "before 2026-10-02 are not in this data."])),
     ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",
      (False, None, False, ["3 items can't be valued."])),
     ({"as_of": "-1d"}, "idle", "acme",   # a vendor no longer known: its own name
