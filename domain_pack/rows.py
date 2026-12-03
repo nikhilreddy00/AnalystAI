@@ -2,6 +2,8 @@
 added to the frame analysis code gets."""
 from __future__ import annotations
 
+import functools
+
 import pandas as pd
 
 from .pack import Pack, ROW_KIND_COLUMN, _day, _snapshot_column, defaults_pack, pack_for
@@ -11,6 +13,21 @@ from .kpi import counted, stock_rows
 
 
 _CURRENCY_HEADERS = {"currency", "currency_code", "ccy", "curr", "iso_currency"}
+
+
+@functools.lru_cache(maxsize=1)
+def _money_headers() -> frozenset[str]:
+    """Every header some pack names as money: the packs' own vocabulary (an allow list)."""
+    from .pack import load_packs
+    return frozenset(h for p in load_packs() for r in p.roles.values() if r.kind == "money"
+                     for h in r.headers)
+
+
+def money_header(column: str) -> bool:
+    """A column no role names is money when its header is one a pack names as money (6b R2:
+    a quantity, a count or a score beside a currency column keeps every row, P58-60)."""
+    from .pack import normalize_header
+    return normalize_header(str(column)) in _money_headers()
 
 
 def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame, str]:
@@ -30,7 +47,8 @@ def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame
         roles = {**roles, "currency": found}
     weak = pack_for(contract.domain) if contract is not None and contract.domain else None
     role = next((r for r, c in roles.items() if c == column), None)
-    if weak and role in weak.roles and weak.roles[role].kind != "money":
+    money = weak.roles[role].kind == "money" if weak and role in weak.roles else money_header(column)
+    if not money:
         return df, ""
     keep, currency, other = main_currency(df, roles)
     if not other:
@@ -143,7 +161,7 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     # (a pack's derived column, transit_days on the model's frame, is named after its role: no
     # currency of its own; P58-47's first draft cut it)
     if pack and role is None and column not in pack.roles and column in df.columns \
-            and pd.api.types.is_numeric_dtype(df[column]):
+            and pd.api.types.is_numeric_dtype(df[column]) and money_header(column):
         # a number no role names, beside a currency column: in the row's currency, never added
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
         keep, currency, other = main_currency(df, roles)

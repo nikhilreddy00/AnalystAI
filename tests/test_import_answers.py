@@ -604,6 +604,30 @@ def test_money_is_never_summed_across_currencies_without_a_pack():
     assert "currenc" not in _ask(df, contract, "Product", "Product", "count")
 
 
+def test_a_number_that_isnt_money_keeps_every_currency_with_or_without_a_pack():
+    """6b R2 (P58-60, my S15 cut too wide): beside two currencies, only money is read in one. A
+    column no role names is money when its header is one a pack names as money (the packs' own
+    vocabulary); a quantity or a count of attempts keeps every row and says nothing."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from domain_pack import rows_for
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    plain = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4"], "Currency": ["USD", "USD", "CAD", "CAD"],
+                          "Quantity": [1, 2, 3, 4], "Amount": [10.0, 20.0, 30.0, 40.0]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(plain)
+    assert contract.domain is None
+    kept, said = rows_for(plain, contract, "Quantity")
+    assert len(kept) == 4 and said == "", said
+    money, said = rows_for(plain, contract, "Amount")
+    assert len(money) == 2 and said.startswith("USD only:"), said
+    df, strong = _contract("export_invoices.csv")
+    df = df.assign(**{"Attempt Count": range(len(df))})
+    assert strong.domain_confidence == "strong"
+    kept, said = rows_for(df, strong, "Attempt Count")
+    assert len(kept) == len(df) and said == "", said
+
+
 def test_a_test_column_of_words_is_no_flag():
     """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
     header (a lab test's name, a variant) is never a flag, and no row is a test order."""
