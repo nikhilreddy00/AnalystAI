@@ -136,7 +136,7 @@ _STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}Thi
                                    "limit); earlier rows are not in this data."])),
     ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "shopify",
      (False, "2026-10-02", False, ["Cut: Shopify shares only the last 60 days of orders, so orders "
-                                   "before 2026-10-02 are not in this data."])),
+                                   "before 2026-10-02 are not all in this data."])),
     ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "acme",
      (False, "2026-10-02", False, ["Cut: only rows from 2026-10-02 on are in this data."])),   # R9
     ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",

@@ -120,7 +120,7 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     days = VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
     if cut_by == "vendor_window" and days:   # (a vendor gone since: the generic words, R9)
         notes.append(f"Cut: {label} shares only the last {days} days of orders, so orders "
-                     f"before {cut} are not in this data.")
+                     f"before {cut} are not all in this data.")
     elif cut_by == "vendor_window":
         notes.append(f"Cut: only rows from {cut} on are in this data.")
     elif cut:
@@ -795,7 +795,10 @@ async def _shopify_auth(client, secrets: dict) -> dict:
     if not isinstance(token, str) or not token:
         raise ImportFailure("bad_key")
     register_secrets(token)
-    return {"X-Shopify-Access-Token": token, "_shop": shop_host(secrets["shop"])}
+    # (the `_` keys stay ours, never sent: the store, and what the token may read, 6b R6)
+    scopes = body.get("scope") if isinstance(body.get("scope"), str) else ""
+    return {"X-Shopify-Access-Token": token, "_shop": shop_host(secrets["shop"]),
+            "_scopes": frozenset(s.strip() for s in scopes.split(",") if s.strip())}
 
 
 async def _gql(client, headers: dict, query: str, what: str, **variables) -> dict:
@@ -893,12 +896,15 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
                 "shop")
     tz = need(shop, "ianaTimezone")
     # Shopify shares an app without read_all_orders only "orders created within the last 60
-    # days" (access scopes): a shop older than that is cut by it, from its 60th day back, in its
-    # own zone (6b S4); a younger shop is whole
+    # days" (access scopes): a shop older than that is cut by it, in its own zone (6b S4), from
+    # the first whole day inside the window (R6: the edge's own day is only partly there); a
+    # younger shop, or a token holding read_all_orders (its own scope), is whole
     from zoneinfo import ZoneInfo
     edge = _now() - dt.timedelta(days=SHOPIFY_DAYS)
-    window = Cut(edge.astimezone(ZoneInfo(tz)).date().isoformat(), "vendor_window") \
-        if dt.datetime.fromisoformat(need(shop, "createdAt")) < edge else None
+    first = edge.astimezone(ZoneInfo(tz)).date() + dt.timedelta(days=1)
+    window = Cut(first.isoformat(), "vendor_window") \
+        if dt.datetime.fromisoformat(need(shop, "createdAt")) < edge \
+        and "read_all_orders" not in headers.get("_scopes", ()) else None
     rows, after, seen = [], None, set()
     while True:
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,

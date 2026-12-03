@@ -54,8 +54,9 @@ class Shop:
     ACCESS_DENIED; `errors`: GraphQL errors for every query."""
 
     def __init__(self, orders=(), *, tz="Asia/Kolkata", deny=None, errors=None, dev=True,
-                 created=None, fail_first=0):
+                 created=None, fail_first=0, scope="read_orders"):
         self.orders, self.tz, self.deny, self.errors, self.dev = list(orders), tz, deny, errors, dev
+        self.scope = scope   # what the minted token holds (the mint's own answer)
         self.fail_first = fail_first   # GraphQL asks answered INTERNAL_SERVER_ERROR, in a 200
         self.created = created or imp._now().isoformat()   # a shop made today: never cut
         self.asked, self.minted = [], []
@@ -64,7 +65,7 @@ class Shop:
         if request.url.path == "/admin/oauth/access_token":
             self.minted.append((request.method, {k: v[0] for k, v in
                                                  parse_qs(request.content.decode()).items()}))
-            return httpx.Response(200, json={"access_token": TOKEN})
+            return httpx.Response(200, json={"access_token": TOKEN, "scope": self.scope})
         assert request.url.path == f"/admin/api/{imp.SHOPIFY_API}/graphql.json"
         assert request.headers["x-shopify-access-token"] == TOKEN and "_shop" not in request.headers
         sent = json.loads(request.content)
@@ -156,7 +157,8 @@ async def test_a_token_is_minted_by_client_credentials_and_registered_a_secret(m
         assert TOKEN in base._registry().secrets[0]
     finally:
         base._SCOPE.reset(token)
-    assert headers == {"X-Shopify-Access-Token": TOKEN, "_shop": HOST}
+    assert headers == {"X-Shopify-Access-Token": TOKEN, "_shop": HOST,
+                       "_scopes": frozenset({"read_orders"})}   # the mint's own scope (6b R6)
     assert shop.minted == [("POST", {"grant_type": "client_credentials", "client_id": "cid-0000",
                                      "client_secret": "shpss_secret000000"})]
 
@@ -311,15 +313,27 @@ async def test_orders_at_the_row_cap_are_said_cut_from_the_last_orders_day(monke
     assert len(rows) == 4 and cut == imp.Cut("2026-11-21", "row_limit")
 
 
-@pytest.mark.parametrize("created, cut", [("2025-03-01T00:00:00Z", imp.Cut("2026-10-02", "vendor_window")),
-                                          ("2026-11-01T00:00:00Z", None)])
-async def test_a_shop_older_than_shopifys_sixty_days_is_cut_by_them(created, cut, monkeypatch):
+@pytest.mark.parametrize("created, tz, now, scope, cut", [
+    # Kolkata: 60 days before 1 Dec 17:30 is 2 Oct 17:30; 2 Oct is partly there, 3 Oct whole (R6)
+    ("2025-03-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z", "read_orders",
+     imp.Cut("2026-10-03", "vendor_window")),
+    # Los Angeles: 1 Dec 03:00Z is 30 Nov 19:00 PST; its edge 1 Oct 20:00 PDT; 2 Oct whole
+    ("2025-03-01T00:00:00Z", "America/Los_Angeles", "2026-12-01T03:00:00Z", "read_orders",
+     imp.Cut("2026-10-02", "vendor_window")),
+    ("2026-11-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z", "read_orders", None),
+    # an app granted read_all_orders gets every order: never cut (silent-failure #3)
+    ("2025-03-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z",
+     "read_orders,read_all_orders", None),
+])
+async def test_a_shop_older_than_shopifys_sixty_days_is_cut_by_them(created, tz, now, scope, cut,
+                                                                     monkeypatch):
     """6b S4 (P58-51 for orders): an app without read_all_orders gets "orders created within the
-    last 60 days" (shopify.dev access scopes). A shop created before them is cut from the 60th
-    day back, in its own zone, and said as Shopify's limit; a younger shop is whole."""
+    last 60 days" (shopify.dev access scopes). A shop created before them is cut from the first
+    whole day inside them, in its own zone, and said as Shopify's limit; a younger shop, or a
+    token holding read_all_orders (the token's own `scope`), is whole."""
     import datetime as dt
-    monkeypatch.setattr(imp, "_now", lambda: dt.datetime(2026, 12, 1, 12, tzinfo=dt.timezone.utc))
-    rows, got = await _orders(monkeypatch, Shop([_order(1)], created=created))
+    monkeypatch.setattr(imp, "_now", lambda: dt.datetime.fromisoformat(now))
+    rows, got = await _orders(monkeypatch, Shop([_order(1)], created=created, tz=tz, scope=scope))
     assert len(rows) == 1 and got == cut
 
 
