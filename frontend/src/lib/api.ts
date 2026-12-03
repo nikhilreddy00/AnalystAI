@@ -255,7 +255,8 @@ export interface ImportTable {
   dataset_id: string;
   rows?: number;
   as_of?: string;          // the last good copy's time
-  cut_from?: string | null; // the first day a capped table still holds
+  cut_from?: string | null; // the first day a cut table still holds
+  cut_by?: "row_limit" | "vendor_window" | null; // why: the import's row limit, or the vendor's own window
   filed?: "new_version" | "unchanged" | "empty";
   error?: { code: string; what: string } | null;
   said?: string | null;    // the error in words

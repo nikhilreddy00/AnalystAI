@@ -169,7 +169,8 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
                 {t.as_of ? `${(t.rows ?? 0).toLocaleString()} rows · as of ${when(t.as_of)}` : "No copy yet"}
                 {t.filed === "unchanged" && " · no changes since the last copy"}
                 {t.filed === "empty" && " · nothing to import"}
-                {t.cut_from && ` · rows before ${t.cut_from} not included`}
+                {t.cut_from && ` · rows before ${t.cut_from} not included (${t.cut_by === "vendor_window"
+                  ? `${imp.label} shares ${imp.window_days ?? "a limited number of"} days` : "the import's row limit"})`}
               </div>
               {t.said && <div className="text-[11px] text-warning">{t.said}{t.as_of ? ` Showing data from ${when(t.as_of)}.` : ""}</div>}
             </div>

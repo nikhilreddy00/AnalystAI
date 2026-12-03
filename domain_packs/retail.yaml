@@ -248,7 +248,7 @@ caveats:
   refunded_excluded: "{n} lines of refunded orders are left out of net sales."
   cancelled_excluded: "{n} lines of cancelled or voided orders are left out of sales."
   months_lt_13: "The data covers {months} months, so month-over-month changes may be seasonal; there is no same month last year to compare with."
-  mixed_currency: "{n} rows in currencies other than {currency} are left out of money totals."
+  mixed_currency: "{n} rows in currencies other than {currency}{none} are left out of money totals."
   test_excluded: "{n} test-order lines are left out."
   non_product_excluded: "{n} postage, fee or adjustment lines are left out of product and sales figures."
 

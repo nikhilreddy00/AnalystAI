@@ -697,12 +697,13 @@ def clean(ctx: CleanContext) -> tuple[pd.DataFrame, CleaningAudit]:
             what = ctx.pack.row_flags.get(kind, f"{ctx.pack.label(kind)}: left out of the figures")
             if n := int(kinds.get(kind, 0)):
                 log("*", "flag", kind, f"{n} {what}; kept in the data.", n)
-        keep, currency, other = main_currency(df, roles)
-        if other:   # (6b S14: a blank beside two currencies is unknown, said)
-            none = keep.attrs["unnamed"]
+        _, currency, other, unnamed = main_currency(df, roles)
+        if other:
             log(roles["currency"], "flag", "other_currency", f"{other} rows in other currencies "
-                f"than {currency}{f' or none ({none})' if none else ''}; kept, left out of money "
-                "totals.", other)
+                f"than {currency}; kept, left out of money totals.", other)
+        if unnamed:   # its own flag (6b R4): rows of no currency beside two, said as such
+            log(roles["currency"], "flag", "no_currency", f"{unnamed} of them have no currency "
+                f"written beside rows in two or more; kept, left out of money totals.", unnamed)
         # a derived role (repair hours) is checked on the same derivation every KPI reads
         view, vroles = derived_roles(df, roles, ctx.pack, signed=True)
         for role, bounds in ctx.pack.ranges.items():

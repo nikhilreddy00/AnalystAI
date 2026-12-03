@@ -33,7 +33,7 @@ def _amount(df: pd.DataFrame, roles: dict[str, str], kpi: KPI, v: float) -> str:
     count or number as before ('885')."""
     if kpi.unit == "money":
         from agents.visualization_agent import _format_currency
-        return _format_currency(v, main_currency(df, roles)[1])
+        return _format_currency(v, main_currency(df, roles).code)
     return f"{v:,.0f}"
 
 
@@ -603,7 +603,8 @@ def pack_caveats(pack: Pack, audit, roles: dict[str, str], confidence: str | Non
         facts.update(_developing(pack.maturity, span[0], span[1], valued[1] if valued else None))
     if "other_currency" in flags and audit and audit.main_currency:
         facts["mixed_currency"] = {"n": f"{flags['other_currency'].rows_affected:,}",
-                                   "currency": audit.main_currency}
+                                   "currency": audit.main_currency,   # 6b R4: blanks said too
+                                   "none": " or with no currency" if "no_currency" in flags else ""}
     spans = span_words(audit.window_span if audit else None)   # {window}: this data's (PR7-03)
     said = [pack.caveats[c].format(**spans, **facts[c]) for c in CONDITIONS if c in facts and c in pack.caveats]
     return said + [text for role, text in pack.role_caveats.items() if role in roles]

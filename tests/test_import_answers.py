@@ -137,6 +137,8 @@ _STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}Thi
     ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "shopify",
      (False, "2026-10-02", False, ["Cut: Shopify shares only the last 60 days of orders, so orders "
                                    "before 2026-10-02 are not in this data."])),
+    ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "acme",
+     (False, "2026-10-02", False, ["Cut: only rows from 2026-10-02 on are in this data."])),   # R9
     ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",
      (False, None, False, ["3 items can't be valued."])),
     ({"as_of": "-1d"}, "idle", "acme",   # a vendor no longer known: its own name
@@ -157,6 +159,8 @@ def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, w
                      progress=None, created_at=t0)
     got = table_state(r, "t", t0 + dt.timedelta(hours=2))
     assert (got["stale"], got["cut"], got["empty"], got["notes"]) == want
+    # 6b R5: why a table is cut, beside when (an old status, no cut_by: the import's row limit)
+    assert got["cut_by"] == ((status.get("cut_by") or "row_limit") if got["cut"] else None)
 
 
 async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now():
@@ -182,8 +186,8 @@ async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now
                     }.get(user_id, [])
     got = await dataset_state(Store(), "d2", "u1")
     assert got["stale"] and "interrupted" in got["notes"][0]
-    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "empty": False,
-                                                         "notes": []}
+    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "cut_by": None,
+                                                         "empty": False, "notes": []}
     assert await dataset_state(Store(), "d9", "u1") is None   # no import holds it
     assert await dataset_state(Store(), "d2", "u2") is None   # another user's import
 
@@ -569,20 +573,43 @@ def test_a_line_with_no_currency_beside_two_currencies_is_no_money_of_the_main_o
                        "Currency": ["USD", None, "USD", None, "CAD", None],
                        "Quantity": [1] * 6, "Unit Price": [10.0, 20.0] * 3})
     roles = {"currency": "Currency", "quantity": "Quantity", "unit_price": "Unit Price"}
-    keep, cur, other = main_currency(df, roles)
-    assert keep.tolist() == [True, False, True, False, False, False]
-    assert (cur, other, keep.attrs["unnamed"]) == ("USD", 4, 3)
-    assert domain_pack.currency_note(cur, other, 3) == \
+    got = main_currency(df, roles)   # (6b R4: a named result, never a count riding on attrs)
+    assert got.keep.tolist() == [True, False, True, False, False, False]
+    assert (got.code, got.other, got.unnamed) == ("USD", 4, 3)
+    assert domain_pack.currency_note(got.code, got.other, got.unnamed) == \
         "USD only: 4 rows in other currencies or none left out"
-    assert domain_pack.currency_note(cur, 1) == "USD only: 1 rows in other currencies left out"
+    assert domain_pack.currency_note("USD", 1) == "USD only: 1 rows in other currencies left out"
     one = df.assign(Currency=["USD", None] * 3)
-    assert main_currency(one, roles)[0].all() and main_currency(one, roles)[2] == 0
+    assert main_currency(one, roles).keep.all() and main_currency(one, roles).other == 0
+    # R8: a cell of no code ('', spaces) is no currency, as a blank: never "another currency"
+    odd = df.assign(Currency=["USD", "", "USD", "  ", "CAD", None])
+    assert (main_currency(odd, roles).other, main_currency(odd, roles).unnamed) == (4, 3)
+    assert main_currency(df.assign(Currency=["USD", "", "USD", " ", "USD", None]), roles).other == 0
     from connectors.csv_connector import CSVConnector
     from orchestrator.state import ConnectorConfig, ConnectorType
     contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
-    if contract.domain == "retail" and "unit_price" in contract.roles:
-        money, said = rows_for(df, contract, contract.roles["unit_price"])
-        assert len(money) == 2 and "or none" in said, said
+    money, said = rows_for(df, contract, "Unit Price")   # no pack: the header says money
+    assert len(money) == 2 and said == "USD only: 4 rows in other currencies or none left out.", said
+
+
+def test_the_reports_currency_caveat_says_rows_of_no_currency_too():
+    """6b R4 (silent-failure #5): the cleaning flag counted blank-currency rows as left out, and
+    the report's caveat called them all "currencies other than USD"."""
+    import domain_pack
+    from orchestrator.state import CleaningAudit, CleaningDecision
+    flag = lambda why, n: CleaningDecision(   # noqa: E731
+        column="Currency", operation="flag", strategy=why, reason="", rows_affected=n,
+        before_null_pct=0, after_null_pct=0)
+    audit = lambda unnamed: CleaningAudit(   # noqa: E731
+        decisions=[flag("other_currency", 4), *([flag("no_currency", unnamed)] if unnamed else [])],
+        rows_before=6, rows_after=6, columns_coerced=[], duplicates_removed=0,
+        outliers_flagged=[], high_null_columns=[], summary="", main_currency="USD")
+    retail = domain_pack.pack_for("retail")
+    roles = {"currency": "Currency"}
+    said = domain_pack.pack_caveats(retail, audit(3), roles)
+    assert "4 rows in currencies other than USD or with no currency are left out" in " ".join(said)
+    said = domain_pack.pack_caveats(retail, audit(0), roles)
+    assert "4 rows in currencies other than USD are left out" in " ".join(said)
 
 
 def test_money_is_never_summed_across_currencies_without_a_pack():

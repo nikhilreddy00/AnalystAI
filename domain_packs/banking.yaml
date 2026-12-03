@@ -268,7 +268,7 @@ caveats:
   refunded_excluded: "{n} reversed transactions are left out of money figures."
   cancelled_excluded: "{n} pending, declined or closed-account rows are left out of balances and money figures."
   months_lt_13: "The data covers {months} months, so month-over-month changes may be seasonal; there is no same month last year to compare with."
-  mixed_currency: "{n} rows in currencies other than {currency} are left out of money totals."
+  mixed_currency: "{n} rows in currencies other than {currency}{none} are left out of money totals."
   test_excluded: "{n} test-account rows are left out."
   non_product_excluded: "{n} reversal entries are left out of money figures."
   level_as_of: "Balances are as of {date}: each account's latest snapshot, added across accounts, never across dates."

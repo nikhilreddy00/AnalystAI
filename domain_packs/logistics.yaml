@@ -349,7 +349,7 @@ caveats:
   partial_last_period: "{label} is partial (data through the {through}) and is left out of period comparisons."
   cancelled_excluded: "{n} cancelled rows are left out of every count and rate."
   months_lt_13: "The data covers {months} months, so month-over-month changes may be seasonal (a peak season); there is no same month last year to compare with."
-  mixed_currency: "{n} rows in currencies other than {currency} are left out of every figure, counts and on-time rates too, so the figures side by side read the same shipments."
+  mixed_currency: "{n} rows in currencies other than {currency}{none} are left out of every figure, counts and on-time rates too, so the figures side by side read the same shipments."
 
 never_say:
   - {pattern: '\bcarriers?\b[^.]{0,60}\b(?:caus(?:e|es|ed|ing)|to blame|(?:is|are) at fault)\b',

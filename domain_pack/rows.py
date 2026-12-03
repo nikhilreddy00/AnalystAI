@@ -50,10 +50,10 @@ def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame
     money = weak.roles[role].kind == "money" if weak and role in weak.roles else money_header(column)
     if not money:
         return df, ""
-    keep, currency, other = main_currency(df, roles)
-    if not other:
+    cut = main_currency(df, roles)
+    if not cut.other:
         return df, ""
-    return df[keep], currency_note(currency, other, keep.attrs["unnamed"]) + "."
+    return df[cut.keep], currency_note(cut.code, cut.other, cut.unnamed) + "."
 
 
 def version_roles(pack: Pack | None) -> set[str]:
@@ -164,13 +164,13 @@ def rows_for(df: pd.DataFrame, contract, column: str,
             and pd.api.types.is_numeric_dtype(df[column]) and money_header(column):
         # a number no role names, beside a currency column: in the row's currency, never added
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
-        keep, currency, other = main_currency(df, roles)
-        if other:   # only the currency cut: never a pack's note naming filters it didn't apply
-            return df[keep], currency_note(currency, other, keep.attrs["unnamed"]) + "."
+        cut = main_currency(df, roles)
+        if cut.other:   # only the currency cut: never a pack's note naming filters it didn't apply
+            return df[cut.keep], currency_note(cut.code, cut.other, cut.unnamed) + "."
         return df, ""
     if not (role and counted(pack, role)):
         return df, ""
-    keep, currency, _ = main_currency(df, roles)
+    keep, currency = main_currency(df, roles)[:2]
     if pack.roles[role].kind != "money":   # a currency is money's unit: units, counts and weights
         keep, currency = pd.Series(True, index=df.index), None   # keep every currency (money_kpi)
     # `full`: the whole data when `df` is a filtered part of it (a row's kind can depend on rows
@@ -276,5 +276,5 @@ def entity_rows(df: pd.DataFrame, contract) -> pd.DataFrame:
     if pack is None:
         return rows
     roles = {r: c for r, c in contract.roles.items() if c in rows.columns}
-    keep, _, _ = main_currency(rows, roles)
+    keep = main_currency(rows, roles).keep
     return rows[keep & row_kinds(rows, roles, pack).isin(["sale", "return"])]

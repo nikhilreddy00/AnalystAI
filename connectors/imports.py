@@ -116,16 +116,19 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     if empty:
         notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
                      f"so this is an earlier copy of rows {label} may no longer hold.")
-    if cut and s.get("cut_by") == "vendor_window":   # (an old status has no cut_by: the limit)
-        days = VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
+    cut_by = (s.get("cut_by") or "row_limit") if cut else None   # (an old status: the limit)
+    days = VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
+    if cut_by == "vendor_window" and days:   # (a vendor gone since: the generic words, R9)
         notes.append(f"Cut: {label} shares only the last {days} days of orders, so orders "
                      f"before {cut} are not in this data.")
+    elif cut_by == "vendor_window":
+        notes.append(f"Cut: only rows from {cut} on are in this data.")
     elif cut:
         notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
                      "earlier rows are not in this data.")
     if s.get("note"):   # what the table couldn't say in its rows (Table.note)
         notes.append(s["note"])
-    return {"stale": stale, "cut": cut, "empty": empty, "notes": notes}
+    return {"stale": stale, "cut": cut, "cut_by": cut_by, "empty": empty, "notes": notes}
 
 
 async def dataset_state(store, dataset_id: str, user_id: str) -> dict | None:

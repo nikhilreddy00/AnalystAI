@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 import pandas as pd
 
@@ -222,31 +223,37 @@ def superseded(df: pd.DataFrame, contract) -> pd.Series:
     return (_versions(df, roles, pack, base) == "non_product") if pack else base.ne("sale")
 
 
-def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> tuple[pd.Series, str | None, int]:
-    """(rows in the main currency, that currency, rows left out). One currency: every row.
-    `keep.attrs["unnamed"]`: how many left out had no currency at all (currency_note's words)."""
-    every = pd.Series(True, index=df.index)
-    every.attrs["unnamed"] = 0
+class MainCurrency(NamedTuple):
+    """main_currency's answer (6b R4: every part named, never a count riding on `attrs`)."""
+    keep: pd.Series        # the rows in the main currency
+    code: str | None       # that currency
+    other: int             # rows left out
+    unnamed: int           # of those, rows with no currency at all (currency_note's "or none")
+
+
+def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> MainCurrency:
+    """The rows in the main currency, that currency and what was left out. One currency: every
+    row (a blank there is that currency)."""
     if "currency" not in roles:
-        return every, None, 0
-    cur = df[roles["currency"]].astype(str).str.strip().str.upper()
-    code = cur.str.fullmatch(r"[A-Z]{3}") & df[roles["currency"]].notna()
+        return MainCurrency(pd.Series(True, index=df.index), None, 0, 0)
+    raw = df[roles["currency"]]
+    cur = raw.astype(str).str.strip().str.upper()
+    code = cur.str.fullmatch(r"[A-Z]{3}") & raw.notna()
     counts = cur[code].value_counts()   # only real codes: a cell of text is never "the currency"
     if counts.empty:
-        return every, None, 0
+        return MainCurrency(pd.Series(True, index=df.index), None, 0, 0)
     main = str(counts.index[0])
-    blank = df[roles["currency"]].isna()
+    blank = raw.isna() | cur.eq("")   # no currency written ('' and spaces too: 6b R8)
     # beside two currencies a blank one is unknown (an export writing it on an order's first line
     # only, no order key to carry it down): never the main one's money (6b S14, P58-47 fail-closed)
     keep = cur.eq(main) | (blank & (len(counts) == 1))
-    keep.attrs["unnamed"] = int((blank & ~keep).sum())
-    return keep, main, int((~keep).sum())
+    return MainCurrency(keep, main, int((~keep).sum()), int((blank & ~keep).sum()))
 
 
 def currency_note(currency: str | None, other: int, unnamed: int = 0) -> str:
     """THE words for money read in the main currency: 'USD only: 102 rows in other currencies left
     out' ('' when none were), 'or none' when rows of no currency were among them (main_currency's
-    `keep.attrs["unnamed"]`). The caller decides whether its number is money (money_kpi, a money
+    `unnamed`). The caller decides whether its number is money (money_kpi, a money
     role): a count keeps every currency and says nothing (P58-60, user decision)."""
     none = " or none" if unnamed else ""
     return f"{currency} only: {other:,} rows in other currencies{none} left out" if other else ""
