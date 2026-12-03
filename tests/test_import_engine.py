@@ -150,7 +150,8 @@ async def test_a_5xx_is_asked_once_more_then_said_as_the_vendor(status, monkeypa
     assert len(seen) == 1
 
 
-async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(client, monkeypatch):
+async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(client, monkeypatch,
+                                                                              caplog):
     """6b S6 (6a m2): the vendor answered; this server couldn't file the copy. Said as ours, with
     the last good copy kept, never "Something went wrong reading Stripe"."""
     from api.routes import imports as route
@@ -161,7 +162,9 @@ async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(
             raise OSError("No space left on device")
         return file_table
     monkeypatch.setattr(route, "_file_table", broken)
-    body = (await _connect(client)).json()
+    with caplog.at_level(logging.ERROR, logger="connectors.imports"):
+        body = (await _connect(client)).json()
+    assert "import table not filed: stripe subscriptions" in [r.getMessage() for r in caplog.records]
     t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
     assert t["subscriptions"]["error"] == {"code": "store", "what": ""}
     assert t["subscriptions"]["said"] == ("This server couldn't save the Stripe table; the last good "
@@ -192,7 +195,7 @@ async def test_our_reader_refusing_our_file_or_a_vanished_dataset_is_said_as_our
 
 @pytest.mark.parametrize("raised", [OSError("connection reset"), TimeoutError()])
 async def test_the_store_failing_mid_refresh_is_said_as_ours_never_slow_or_the_vendor(
-        raised, monkeypatch):
+        raised, monkeypatch, caplog):
     """6b R1: a store error writing the refresh's progress was `unexpected` ("reading Stripe"), an
     asyncpg timeout (a TimeoutError) `deadline` ("Stripe was too slow")."""
     from memory.session_store import ImportRecord
@@ -219,8 +222,10 @@ async def test_the_store_failing_mid_refresh_is_said_as_ours_never_slow_or_the_v
 
     async def file_table(*_a):
         return "new_version"
-    await imp.refresh(Store(), rec, "t", file_table)
+    with caplog.at_level(logging.ERROR, logger="connectors.imports"):
+        await imp.refresh(Store(), rec, "t", file_table)
     assert {s["error"]["code"] for s in ends[-1]["status"].values()} == {"store"}, ends
+    assert "import refresh not saved: stripe" in [r.getMessage() for r in caplog.records]
 
 
 async def test_a_note_that_fails_never_marks_a_filed_table_failed(client, monkeypatch):

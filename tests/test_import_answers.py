@@ -163,6 +163,27 @@ def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, w
     assert got["cut_by"] == ((status.get("cut_by") or "row_limit") if got["cut"] else None)
 
 
+@pytest.mark.parametrize("window, advice", [({}, False), ({"window_days": None}, True)])
+def test_a_stale_tables_deadline_words_read_the_imports_own_window(window, advice):
+    """6b C3 (mutation gate): a Shopify table never refreshed with a window of its own reads
+    Shopify's 60 days, so no "12 months" advice; one whose token read every order (window_days
+    None, recorded) is advised it, as Stripe is."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    status = {"as_of": (t0 - dt.timedelta(days=1)).isoformat(), "error": {"code": "deadline"},
+              **window}
+    r = ImportRecord(id="i", user_id="u", vendor="shopify", account="a", test_mode=True,
+                     secrets={}, tables={"t": "d"}, window_from=None, state="idle", owner=None,
+                     started_at=t0, last_success_at=None, attempts=0, attempts_since=None,
+                     status={"t": status}, progress=None, created_at=t0)
+    words = " ".join(table_state(r, "t", t0 + dt.timedelta(hours=2))["notes"])
+    assert ("Try again later. Or import the last 12 months only. This is the last good copy"
+            in words) == advice, words
+    assert "Shopify was too slow" in words
+
+
 async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now():
     """6a mutation gate: dataset_state finds the one table that is this dataset, among the
     owner's imports only, and reads it at the real time (a refresh dead for a day is said)."""
@@ -660,6 +681,35 @@ def test_a_number_that_isnt_money_keeps_every_currency_with_or_without_a_pack():
             assert len(cut) < len(df) and said.startswith("USD only:"), (money_col, said)
 
 
+def test_without_a_strong_pack_a_weak_packs_role_decides_money_and_nothing_else_is_cut():
+    """6b mutation gate (rows._one_currency): a text column, a column the data lacks, or one
+    currency: every row, no words; no contract: the currency still found by its header; a weak
+    match: the currency is the contract's role (any header), and the pack's role says money,
+    never the header ('Fee Rate' priced as money is cut; 'Total' counted is kept)."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from domain_pack import rows_for
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    plain = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4"], "Currency": ["USD", "USD", "CAD", "CAD"],
+                          "Amount": [10.0, 20.0, 30.0, 40.0]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(plain)
+    for col in ("Ref", "Missing"):
+        kept, said = rows_for(plain, contract, col)
+        assert len(kept) == 4 and said == "", (col, said)
+    assert rows_for(plain.assign(Currency="USD"), contract, "Amount")[1] == ""
+    cut, said = rows_for(plain, None, "Amount")
+    assert len(cut) == 2 and said.startswith("USD only:"), said
+    df = pd.DataFrame({"Cur": ["USD", "USD", "CAD", "CAD"], "Total": [1, 2, 3, 4],
+                       "Fee Rate": [1.0, 2.0, 3.0, 4.0]})
+    weak = contract.model_copy(update={"domain": "retail", "domain_confidence": "weak", "roles": {
+        "currency": "Cur", "quantity": "Total", "unit_price": "Fee Rate"}})
+    kept, said = rows_for(df, weak, "Total")
+    assert len(kept) == 4 and said == "", said
+    cut, said = rows_for(df, weak, "Fee Rate")
+    assert cut["Fee Rate"].tolist() == [1.0, 2.0] and said.startswith("USD only:"), said
+
+
 def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatch):
     """6b R3 (D1-04's class): `Cancelled at` is blank on every order not cancelled, so the
     high-null gate offered to drop it, and "Drop those columns" took the cancel rule with it:
@@ -758,6 +808,31 @@ def test_a_question_naming_net_sales_and_the_order_count_is_answered_for_both(mo
     got = _kpi_answer(monkeypatch, "What were our total net sales, and how many orders was that?",
                       intent="segment_compare")   # the plan the paid run stored
     assert "378.50" in got.answer_text and re.search(r"\b9\b", got.answer_text), got.answer_text
+
+
+def test_a_figure_also_asked_and_a_story_amount_are_in_the_datas_own_currency(monkeypatch):
+    """6b mutation gate (_also_named, story._amount): the recorded store billed in EUR: net
+    sales asked beside the order count reads €378.50, never $; a story's money the same."""
+    import pandas as pd
+
+    import domain_pack
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from connectors.csv_connector import CSVConnector
+    from domain_pack.story import _amount
+    from orchestrator.state import AnalysisTask, ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = _shopify_frame(monkeypatch)
+    df["Currency"] = df["Currency"].replace("USD", "EUR")
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.task_plan = AnalysisTask(raw_query="How many orders did we have, and what were net sales?",
+                               question_intent="segment_compare", analysis_types=["eda"],
+                               target_metrics=[], targeted_params={"kpi": "orders"})
+    got = run_targeted_analysis(s).answer_text
+    assert "€378.50" in got and "$" not in got, got
+    net = domain_pack.pack_for("retail").kpi("net_sales")
+    assert _amount(pd.DataFrame({"Cur": ["EUR", "EUR"]}), {"currency": "Cur"}, net, 1000.0) == \
+        "€1,000.00"
 
 
 def test_a_refusal_on_a_cut_table_says_the_cut(monkeypatch):

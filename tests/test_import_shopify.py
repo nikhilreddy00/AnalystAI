@@ -57,7 +57,7 @@ class Shop:
     ACCESS_DENIED; `errors`: GraphQL errors for every query."""
 
     def __init__(self, orders=(), *, tz="Asia/Kolkata", deny=None, errors=None, dev=True,
-                 created=None, fail_first=0, scope="read_orders"):
+                 created=None, fail_first=0, scope: str | None = "read_orders"):
         self.orders, self.tz, self.deny, self.errors, self.dev = list(orders), tz, deny, errors, dev
         self.scope = scope   # what the minted token holds (the mint's own answer)
         self.fail_first = fail_first   # GraphQL asks answered INTERNAL_SERVER_ERROR, in a 200
@@ -164,6 +164,11 @@ async def test_a_token_is_minted_by_client_credentials_and_registered_a_secret(m
                        "_scopes": frozenset({"read_orders"})}   # the mint's own scope (6b R6)
     assert shop.minted == [("POST", {"grant_type": "client_credentials", "client_id": "cid-0000",
                                      "client_secret": "shpss_secret000000"})]
+    # a mint answering no scope: the token holds none we know of, so Shopify's 60 days
+    shop = Shop(scope=None)
+    headers = await _with(monkeypatch, shop, lambda c: imp._shopify_auth(c, SECRETS))
+    assert headers["_scopes"] == frozenset() and imp._shopify_window(headers) == imp.SHOPIFY_DAYS
+    assert imp._shopify_window({}) == imp.SHOPIFY_DAYS
 
 
 @pytest.mark.parametrize("status, code", [(400, "bad_key"), (401, "bad_key"), (403, "bad_key"),
@@ -222,9 +227,11 @@ async def test_a_refused_graphql_request_names_what_it_read(monkeypatch):
     assert got == {"code": "permission", "what": "Orders"}
 
 
-@pytest.mark.parametrize("deny", ["zone", "orders", "lines"])
+@pytest.mark.parametrize("deny", ["zone", "orders", "lines", "refund_lines"])
 async def test_every_query_the_orders_table_sends_names_orders_when_denied(monkeypatch, deny):
-    shop = Shop([_order(1, lines=60)], deny=deny)
+    order = _order(1, lines=60)
+    _refund(order, 1, (0, "1.00"))
+    shop = Shop([order], deny=deny)
     with pytest.raises(ImportFailure) as e:
         await _orders(monkeypatch, shop)
     assert e.value.public() == {"code": "permission", "what": "Orders"}
@@ -324,6 +331,11 @@ async def test_orders_at_the_row_cap_are_said_cut_from_the_last_orders_day(monke
     ("2025-03-01T00:00:00Z", "America/Los_Angeles", "2026-12-01T03:00:00Z", "read_orders",
      imp.Cut("2026-10-02", "vendor_window")),
     ("2026-11-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z", "read_orders", None),
+    # Kiritimati (UTC+14): the edge 2 Oct 12:00Z is 3 Oct there, never this machine's day
+    ("2025-03-01T00:00:00Z", "Pacific/Kiritimati", "2026-12-01T12:00:00Z", "read_orders",
+     imp.Cut("2026-10-04", "vendor_window")),
+    # a shop made at the very edge holds no order before it: whole
+    ("2026-10-02T12:00:00+00:00", "Asia/Kolkata", "2026-12-01T12:00:00+00:00", "read_orders", None),
     # an app granted read_all_orders gets every order: never cut (silent-failure #3)
     ("2025-03-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z",
      "read_orders,read_all_orders", None),
@@ -403,7 +415,7 @@ async def test_a_return_with_no_money_refunded_still_takes_its_line_off(monkeypa
     refund may record returned lines with no transaction (totalRefundedSet 0). Its lines are
     read all the same: asking for them only when money was refunded left the return in sales."""
     order = _sold(1, refunded="0.00")
-    _refund(order, 1, (0, "10.00"))
+    _refund(order, 1, (0, "10.00"), (1, "0.00"))   # a line of 0.00 back takes off 0.00
     rows, _ = await _orders(monkeypatch, Shop([order, _sold(2)]))
     assert imp.SHOPIFY_ORDERS.frame(rows)["Lineitem refunded"].astype(float).tolist() == \
         [0, 0, 10.0, 0]
@@ -444,6 +456,10 @@ async def test_orders_billed_in_another_currency_are_said_as_converted_by_shopif
     assert imp.SHOPIFY_ORDERS.note(rows) == (
         "1 order was paid in another currency (EUR); Shopify converted it to the shop's currency "
         "(USD) when it charged it, as its own reports do.")
+    moved = _sold(4)   # a shop that changed its currency: both shop currencies named
+    moved["currencyCode"], moved["presentmentCurrencyCode"] = "CAD", "EUR"
+    rows, _ = await _orders(monkeypatch, Shop([eur, moved]))
+    assert "converted them to the shop's currency (CAD, USD) when" in imp.SHOPIFY_ORDERS.note(rows)
     rows, _ = await _orders(monkeypatch, Shop([usd]))
     assert imp.SHOPIFY_ORDERS.note(rows) is None
 

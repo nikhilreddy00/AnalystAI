@@ -300,7 +300,8 @@ async def test_a_vendor_with_its_own_shorter_window_offers_no_twelve_months(clie
     r = await client.put(f"/api/imports/{body['id']}/window", json={"last_12_months": True})
     assert r.status_code == 409 and "60 days" in r.json()["detail"], r.text
     assert "12 months" not in imp.said("shopify", {"code": "deadline"})
-    assert "12 months" in imp.said("stripe", {"code": "deadline"})
+    assert imp.said("stripe", {"code": "deadline"}).endswith(
+        " Try again later. Or import the last 12 months only.")
 
 
 async def test_a_store_that_is_always_throttled_is_said_never_waited_on_forever(client, monkeypatch):
