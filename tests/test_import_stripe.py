@@ -369,7 +369,7 @@ async def test_a_refused_filing_is_logged_never_silent(monkeypatch, caplog):
     async def refuse(*a, **k):
         raise IngestionError("too wide", "x")
     monkeypatch.setattr(route, "readable_file", refuse)
-    with pytest.raises(ImportFailure, match="unexpected"):
+    with pytest.raises(ImportFailure, match="store"):   # ours, said so (6b R1)
         await route._file_table(None)("u1", "ds1", pd.DataFrame({"a": [1]}))
     assert "refused by the reader: dataset ds1" in caplog.text
 

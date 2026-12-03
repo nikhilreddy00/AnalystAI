@@ -327,8 +327,14 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
 
     async def save(**fields) -> None:
         """A write while the refresh holds the row; once it doesn't (the import deleted, a new
-        key, taken over as interrupted) the refresh stops: no request, no filing (audit 1)."""
-        if not await store.save_refresh(rec.id, token, **fields):
+        key, taken over as interrupted) the refresh stops: no request, no filing (audit 1). The
+        store failing is ours, said so, never the vendor's nor its slowness (6b R1)."""
+        try:
+            ours = await store.save_refresh(rec.id, token, **fields)
+        except Exception:   # (a driver's TimeoutError too: it isn't the refresh's deadline)
+            log.exception("import refresh not saved: %s", rec.vendor)
+            raise ImportFailure("store") from None
+        if not ours:
             raise _Lost
 
     try:

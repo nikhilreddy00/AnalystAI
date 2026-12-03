@@ -168,6 +168,61 @@ async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(
                                           "copy is kept. Try again later.")
 
 
+@pytest.mark.parametrize("how", ["reader", "gone"])
+async def test_our_reader_refusing_our_file_or_a_vanished_dataset_is_said_as_ours(how, client,
+                                                                                    monkeypatch):
+    """6b R1 (S6 incomplete): the route's own failures were `unexpected`, said "Something went
+    wrong reading Stripe". This server's, both: `store`."""
+    from api.routes import imports as route
+    from agents.errors import IngestionError
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    if how == "reader":
+        async def refuse(*_a):
+            raise IngestionError("not a table", "That file isn't a table.")
+        monkeypatch.setattr(route, "readable_file", refuse)
+    else:
+        async def gone(*_a, **_k):
+            return None
+        monkeypatch.setattr(type(client._transport.app.state.session_store), "add_import_version",
+                            gone)
+    body = (await _connect(client)).json()
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["subscriptions"]["error"] == {"code": "store", "what": ""}, t
+
+
+@pytest.mark.parametrize("raised", [OSError("connection reset"), TimeoutError()])
+async def test_the_store_failing_mid_refresh_is_said_as_ours_never_slow_or_the_vendor(
+        raised, monkeypatch):
+    """6b R1: a store error writing the refresh's progress was `unexpected` ("reading Stripe"), an
+    asyncpg timeout (a TimeoutError) `deadline` ("Stripe was too slow")."""
+    from memory.session_store import ImportRecord
+    import datetime as dt
+    t0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    rec = ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                       secrets={"key": "rk_test_x"}, tables={"subscriptions": "d1", "invoices": "d2"},
+                       window_from=None, state="refreshing", owner="t", started_at=t0,
+                       last_success_at=None, attempts=0, attempts_since=None, status={},
+                       progress=None, created_at=t0)
+    ends = []
+
+    class Store:
+        async def save_refresh(self, _id, _token, **fields):
+            if "state" in fields:
+                ends.append(fields)
+                return True
+            raise raised
+
+        async def set_import_window(self, *_a):
+            return True
+
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+
+    async def file_table(*_a):
+        return "new_version"
+    await imp.refresh(Store(), rec, "t", file_table)
+    assert {s["error"]["code"] for s in ends[-1]["status"].values()} == {"store"}, ends
+
+
 async def test_an_answer_past_its_cap_is_too_large(monkeypatch):
     handler, _ = _answer(httpx.Response(200, content=b"x" * 100))
     serve(monkeypatch, handler)
