@@ -158,6 +158,7 @@
           }
          },
          "name": "#1008",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -263,6 +264,7 @@
           }
          },
          "name": "#1007",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -346,6 +348,7 @@
           }
          },
          "name": "#1006",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -429,6 +432,7 @@
           }
          },
          "name": "#1005",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -512,6 +516,7 @@
           }
          },
          "name": "#1004",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -641,6 +646,7 @@
           }
          },
          "name": "#1003",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -724,6 +730,7 @@
           }
          },
          "name": "#1002",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -829,6 +836,7 @@
           }
          },
          "name": "#1001",
+         "presentmentCurrencyCode": "USD",
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -899,7 +907,7 @@
    "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
-    "query": "query($after: String, $q: String) {\n  orders(first: 25, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {\n    pageInfo { hasNextPage endCursor }\n    edges { node {\n      id name createdAt cancelledAt test currencyCode displayFinancialStatus\n      displayFulfillmentStatus subtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }\n      totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } }\n      totalRefundedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } }\n      discountCodes tags sourceName retailLocation { name }\n      lineItems(first: 50) { pageInfo { hasNextPage endCursor }\n                                         edges { node { id name sku quantity vendor requiresShipping taxable unfulfilledQuantity originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } } } } } } }",
+    "query": "query($after: String, $q: String) {\n  orders(first: 25, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {\n    pageInfo { hasNextPage endCursor }\n    edges { node {\n      id name createdAt cancelledAt test currencyCode presentmentCurrencyCode displayFinancialStatus\n      displayFulfillmentStatus subtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }\n      totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } }\n      totalRefundedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } }\n      discountCodes tags sourceName retailLocation { name }\n      lineItems(first: 50) { pageInfo { hasNextPage endCursor }\n                                         edges { node { id name sku quantity vendor requiresShipping taxable unfulfilledQuantity originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } } } } } } }",
     "variables": {
      "after": null,
      "q": null

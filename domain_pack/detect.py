@@ -223,21 +223,30 @@ def superseded(df: pd.DataFrame, contract) -> pd.Series:
 
 
 def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> tuple[pd.Series, str | None, int]:
-    """(rows in the main currency, that currency, rows left out). One currency: every row."""
+    """(rows in the main currency, that currency, rows left out). One currency: every row.
+    `keep.attrs["unnamed"]`: how many left out had no currency at all (currency_note's words)."""
+    every = pd.Series(True, index=df.index)
+    every.attrs["unnamed"] = 0
     if "currency" not in roles:
-        return pd.Series(True, index=df.index), None, 0
+        return every, None, 0
     cur = df[roles["currency"]].astype(str).str.strip().str.upper()
     code = cur.str.fullmatch(r"[A-Z]{3}") & df[roles["currency"]].notna()
     counts = cur[code].value_counts()   # only real codes: a cell of text is never "the currency"
     if counts.empty:
-        return pd.Series(True, index=df.index), None, 0
+        return every, None, 0
     main = str(counts.index[0])
-    keep = cur.eq(main) | df[roles["currency"]].isna()
+    blank = df[roles["currency"]].isna()
+    # beside two currencies a blank one is unknown (an export writing it on an order's first line
+    # only, no order key to carry it down): never the main one's money (6b S14, P58-47 fail-closed)
+    keep = cur.eq(main) | (blank & (len(counts) == 1))
+    keep.attrs["unnamed"] = int((blank & ~keep).sum())
     return keep, main, int((~keep).sum())
 
 
-def currency_note(currency: str | None, other: int) -> str:
+def currency_note(currency: str | None, other: int, unnamed: int = 0) -> str:
     """THE words for money read in the main currency: 'USD only: 102 rows in other currencies left
-    out' ('' when none were). The caller decides whether its number is money (money_kpi, a money
+    out' ('' when none were), 'or none' when rows of no currency were among them (main_currency's
+    `keep.attrs["unnamed"]`). The caller decides whether its number is money (money_kpi, a money
     role): a count keeps every currency and says nothing (P58-60, user decision)."""
-    return f"{currency} only: {other:,} rows in other currencies left out" if other else ""
+    none = " or none" if unnamed else ""
+    return f"{currency} only: {other:,} rows in other currencies{none} left out" if other else ""

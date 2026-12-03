@@ -31,6 +31,7 @@ def _order(o: int, lines: int = 1, created: str = "2026-11-20T10:00:00Z") -> dic
     money = {"shopMoney": {"amount": "10.00"}}
     return {"id": f"gid://shopify/Order/{o}", "name": f"#{o}", "createdAt": created,
             "cancelledAt": None, "test": False, "currencyCode": "USD",
+            "presentmentCurrencyCode": "USD",
             "displayFinancialStatus": "PAID", "displayFulfillmentStatus": "FULFILLED",
             **{k: money for k in ("subtotalPriceSet", "totalShippingPriceSet", "totalTaxSet",
                                   "totalPriceSet", "totalDiscountsSet", "totalRefundedSet",
@@ -320,7 +321,7 @@ async def test_an_orders_moments_are_in_the_shops_zone_and_its_own_fields_on_its
 
 def _sold(o: int, refunded: str = "0.00") -> dict:
     """An order of two lines (10.00 + 20.00), 5.00 shipping, 2.40 tax: 37.40."""
-    order = _order(o, lines=2, created=f"2026-11-{10 + o}T10:00:00Z")
+    order = _order(o, lines=2, created=f"2026-11-{10 + o % 100}T10:00:00Z")
     money = lambda a: {"shopMoney": {"amount": a}}   # noqa: E731
     order.update(subtotalPriceSet=money("30.00"), totalShippingPriceSet=money("5.00"),
                  totalTaxSet=money("2.40"), totalPriceSet=money("37.40"),
@@ -382,6 +383,61 @@ async def test_a_refunds_lines_are_paged_and_a_refund_of_shipping_only_takes_off
     plain = Shop([_sold(4)])   # nothing refunded: no refund is asked for
     await _orders(monkeypatch, plain)
     assert [k for k, _ in plain.asked] == ["zone", "orders"]
+
+
+async def test_orders_billed_in_another_currency_are_said_as_converted_by_shopify(monkeypatch):
+    """6b D1: money is the shop's currency, as every Shopify report and the export (shopMoney,
+    converted by Shopify when it charged the order); the table says how many orders a customer
+    paid in another currency, never silently."""
+    eur, usd, cad = _sold(1), _sold(2), _sold(3)
+    eur["presentmentCurrencyCode"], cad["presentmentCurrencyCode"] = "EUR", "CAD"
+    rows, _ = await _orders(monkeypatch, Shop([eur, usd, cad]))
+    assert imp.SHOPIFY_ORDERS.note(rows) == (
+        "2 orders were paid in another currency (CAD, EUR); Shopify converted them to the "
+        "shop's currency (USD) when it charged them, as its own reports do.")
+    rows, _ = await _orders(monkeypatch, Shop([usd]))
+    assert imp.SHOPIFY_ORDERS.note(rows) is None
+
+
+@pytest.mark.parametrize("first, unnamed", [(1001, False), (1, True)])
+async def test_a_shop_that_changed_its_currency_sums_money_in_one_and_counts_every_order(
+        first, unnamed, monkeypatch):
+    """P58-47/60 on Shopify's layout (the currency on an order's first line only): a shop that
+    moved from USD to CAD. Net sales in USD only, said; the order count keeps both. #1001: the
+    order's currency is carried down its lines. #1 (a name the pack reads as no order key, like
+    a store's own name format): S14, a line with no currency beside two is no USD money."""
+    import io
+
+    import domain_pack
+    from agents.visualization_agent import pack_kpis
+    from connectors.csv_connector import CSVConnector, _read_bytes
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    orders = [_sold(o) for o in range(first, first + 5)]
+    for o in orders[3:]:
+        o["currencyCode"] = o["presentmentCurrencyCode"] = "CAD"
+    rows, _ = await _orders(monkeypatch, Shop(orders))
+    buf = io.BytesIO()
+    imp.SHOPIFY_ORDERS.frame(rows).to_parquet(buf, index=False)
+    df = _read_bytes(buf.getvalue(), ".parquet")[0]
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    _, clean, contract, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    pack = domain_pack.pack_for("retail")
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    # no order key: even a USD order's second line states no currency, so only the 3 lines that
+    # say USD are USD money (fail-closed, said "or none"); never CAD's 40.00 read as USD
+    usd = 30.0 if unnamed else 90.0
+    assert domain_pack.measure(clean, roles, pack, "net_sales").value == pytest.approx(usd)
+    if unnamed:   # a weak match (no order key): no tiles; the money's words still say it
+        _, said = domain_pack.rows_for(clean, contract, "Lineitem price")
+        assert said.startswith("USD only:") and "or none" in said, said
+        return
+    # orders are counted by their key, every currency (P58-60)
+    assert domain_pack.measure(clean, roles, pack, "orders").value == 5
+    tiles = {k.recipe.kpi: k for k in pack_kpis(clean, contract)}
+    assert tiles["net_sales"].value.endswith("90.00") and tiles["orders"].value == "5", tiles
+    said = tiles["net_sales"].context
+    assert said.startswith("USD only:") and "or none" not in said, said
 
 
 @pytest.mark.parametrize("api, export", [("FULFILLMENT_NOT_REQUIRED", "unfulfilled"),

@@ -779,7 +779,7 @@ _ORDERS = f"""query($after: String, $q: String) {{
   orders(first: {ORDERS_PAGE}, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {{
     pageInfo {{ hasNextPage endCursor }}
     edges {{ node {{
-      id name createdAt cancelledAt test currencyCode displayFinancialStatus
+      id name createdAt cancelledAt test currencyCode presentmentCurrencyCode displayFinancialStatus
       displayFulfillmentStatus subtotalPriceSet {_MONEY} totalShippingPriceSet {_MONEY}
       totalTaxSet {_MONEY} totalPriceSet {_MONEY} totalDiscountsSet {_MONEY}
       totalRefundedSet {_MONEY} totalOutstandingSet {_MONEY}
@@ -879,6 +879,21 @@ _O = lambda r, *p: need(r["order"], *p)   # noqa: E731
 _L = lambda r, *p: need(r["line"], *p)    # noqa: E731
 
 
+def _converted(records: list[dict]) -> str | None:
+    """6b D1: money is the shop's currency, as every Shopify report (shopMoney, converted when
+    Shopify charged the order); how many orders a customer paid in another currency, said."""
+    pairs = [(need(r["order"], "presentmentCurrencyCode"), need(r["order"], "currencyCode"))
+             for r in records if r["first"]]
+    paid = [(p, s) for p, s in pairs if p and p != s]
+    if not paid:
+        return None
+    n = len(paid)
+    return (f"{n} order{'s were' if n != 1 else ' was'} paid in another currency "
+            f"({', '.join(sorted({p for p, _ in paid}))}); Shopify converted them to the shop's "
+            f"currency ({', '.join(sorted({s for _, s in paid}))}) when it charged them, as its own "
+            "reports do.")
+
+
 def _fulfillment(r: dict) -> str | None:
     """As the export writes it. 2026-10 says FULFILLMENT_NOT_REQUIRED for an order with nothing
     left to fulfil (cancelled, or refunded before fulfilment); it "previously returned UNFULFILLED"
@@ -893,7 +908,7 @@ def _fulfillment(r: dict) -> str | None:
 # answer reads it.
 SHOPIFY_ORDERS = Table(
     name="orders", label="Shopify · Orders", what="Orders",
-    fetch=_shopify_orders,
+    fetch=_shopify_orders, note=_converted,
     # newest first, as exported: an order made in the same second as another after it by its
     # id, which only grows (the first oracle run: #1005 before #1006)
     key=lambda r: (-dt.datetime.fromisoformat(r["order"]["createdAt"]).timestamp(),

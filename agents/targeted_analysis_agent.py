@@ -1286,7 +1286,7 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         win = (_bound(params.period_start, False) if params.period_start else None,
                _bound(params.period_end, True) if params.period_end else None)
         win = win if any(w is not None for w in win) else None
-    _, currency, other = main_currency(df, roles)
+    keep, currency, other = main_currency(df, roles)
     money = currency or next((c.unit for c in contract.columns if c.unit and c.name in
                               money_columns(pack, roles)), None)
     kind = {"money": "currency", "percent": "percent", "count": "count"}.get(kpi.unit, "number")
@@ -1329,7 +1329,7 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         if contract.domain_confidence == "weak" else []
     read = " " + lines[0] if lines else ""   # (a pack without that line says nothing)
     how = describe_kpi(pack, kpi.name, roles, present, parts=True) + read + (
-        f" {currency_note(currency, other)}."
+        f" {currency_note(currency, other, keep.attrs['unnamed'])}."
         if other and money_kpi(pack, kpi.name) else "")   # a count keeps every currency
     if spelled and (w := window(pack, all_rows, roles)) and (later := not_counted_yet(
             pack, all_rows, roles, w.as_of)):

@@ -10,6 +10,34 @@ from .spell import _ended, _ended_undated, _spell_events, has_spell, window
 from .kpi import counted, stock_rows
 
 
+_CURRENCY_HEADERS = {"currency", "currency_code", "ccy", "curr", "iso_currency"}
+
+
+def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame, str]:
+    """rows_for without a pack's conventions (6b S15: P58-47 sat behind the strong-pack gate, and
+    'B = 2,020.00' added 20 USD to 2,000 CAD). A currency is the data's unit, not a domain's: a
+    number beside a currency column of 2+ codes is read in the main one, said. The currency
+    column: the contract's role (a weak match has roles), else a header of this allow list. A
+    role the weakly matched pack names as no money (a count) keeps every row (P58-60)."""
+    if column not in df.columns or not pd.api.types.is_numeric_dtype(df[column]):
+        return df, ""
+    roles = {r: c for r, c in (contract.roles if contract else {}).items() if c in df.columns}
+    if "currency" not in roles:
+        from .pack import normalize_header
+        found = next((c for c in df.columns if normalize_header(str(c)) in _CURRENCY_HEADERS), None)
+        if found is None:
+            return df, ""
+        roles = {**roles, "currency": found}
+    weak = pack_for(contract.domain) if contract is not None and contract.domain else None
+    role = next((r for r, c in roles.items() if c == column), None)
+    if weak and role in weak.roles and weak.roles[role].kind != "money":
+        return df, ""
+    keep, currency, other = main_currency(df, roles)
+    if not other:
+        return df, ""
+    return df[keep], currency_note(currency, other, keep.attrs["unnamed"]) + "."
+
+
 def version_roles(pack: Pack | None) -> set[str]:
     """The roles of a version chain (a claim's line and adjustment number): labels, never measures."""
     return {*pack.version_key, *([pack.version_order] if pack.version_order else [])} if pack else set()
@@ -102,8 +130,8 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     where the row is left out, so `utils.aggregate` / `latest_rows` judge each entity's latest row
     first. A count of rows BY a column reads `count_rows`. Anything else: every row, no note."""
     pack = defaults_pack(contract)
-    if pack is None:   # no pack (or no contract): every row, no note
-        return df, ""
+    if pack is None:   # no pack, a weak match, no contract: every row, but money in one currency
+        return _one_currency(df, contract, column)
     role = next((r for r, c in contract.roles.items() if c == column), None)
     if role and pack.roles[role].over_time == "last" and (gone := ended_records(df, contract)).any():
         # a spell's snapshot row past its end (its exit record) holds no one: its level is
@@ -120,7 +148,7 @@ def rows_for(df: pd.DataFrame, contract, column: str,
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
         keep, currency, other = main_currency(df, roles)
         if other:   # only the currency cut: never a pack's note naming filters it didn't apply
-            return df[keep], currency_note(currency, other) + "."
+            return df[keep], currency_note(currency, other, keep.attrs["unnamed"]) + "."
         return df, ""
     if not (role and counted(pack, role)):
         return df, ""

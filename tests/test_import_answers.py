@@ -546,6 +546,55 @@ def test_a_shopify_test_order_and_a_cancelled_order_are_left_out_of_every_figure
     assert "test-order" in said and "cancelled" in said, said
 
 
+def test_a_line_with_no_currency_beside_two_currencies_is_no_money_of_the_main_one():
+    """6b S14 (P58-47 on another layout): an export writing the currency on an order's first line
+    only, with an order key the pack can't read, leaves its other lines blank. Beside two
+    currencies a blank one is unknown: left out of money and said, kept by counts (P58-60).
+    One currency: blanks are that currency, as before."""
+    import pandas as pd
+
+    import domain_pack
+    from domain_pack import rows_for
+    from domain_pack.detect import main_currency
+    df = pd.DataFrame({"Ref": ["X1", "X1", "X2", "X2", "X3", "X3"],
+                       "Currency": ["USD", None, "USD", None, "CAD", None],
+                       "Quantity": [1] * 6, "Unit Price": [10.0, 20.0] * 3})
+    roles = {"currency": "Currency", "quantity": "Quantity", "unit_price": "Unit Price"}
+    keep, cur, other = main_currency(df, roles)
+    assert keep.tolist() == [True, False, True, False, False, False]
+    assert (cur, other, keep.attrs["unnamed"]) == ("USD", 4, 3)
+    assert domain_pack.currency_note(cur, other, 3) == \
+        "USD only: 4 rows in other currencies or none left out"
+    assert domain_pack.currency_note(cur, 1) == "USD only: 1 rows in other currencies left out"
+    one = df.assign(Currency=["USD", None] * 3)
+    assert main_currency(one, roles)[0].all() and main_currency(one, roles)[2] == 0
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    if contract.domain == "retail" and "unit_price" in contract.roles:
+        money, said = rows_for(df, contract, contract.roles["unit_price"])
+        assert len(money) == 2 and "or none" in said, said
+
+
+def test_money_is_never_summed_across_currencies_without_a_pack():
+    """6b S15 (P58-47 behind the strong-pack gate): data no pack reads (or reads weakly) with a
+    Currency column of two codes. 'B = 2,020.00' added 20 USD to 2,000 CAD; the sum is in the
+    main currency and says so. A count keeps every row (P58-60)."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4", "X5", "X6"],
+                       "Currency": ["USD", "USD", "USD", "CAD", "CAD", "USD"],
+                       "Product": list("ABCABC"), "Amount": [10.0, 20, 30, 1000, 2000, 40]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert contract.domain is None
+    said = _ask(df, contract, "Amount", "Product", "sum")
+    assert "2,020" not in said and "Leader: C = 70.00" in said, said   # USD: A 10, B 20, C 70
+    assert "USD only: 2 rows in other currencies left out" in said, said
+    assert "currenc" not in _ask(df, contract, "Product", "Product", "count")
+
+
 def test_a_test_column_of_words_is_no_flag():
     """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
     header (a lab test's name, a variant) is never a flag, and no row is a test order."""

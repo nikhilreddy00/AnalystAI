@@ -1178,7 +1178,7 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
     if pack is None or df is None or df.empty:
         return []
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
-    _, currency, other = main_currency(df, roles)
+    keep, currency, other = main_currency(df, roles)
     present = set(row_kinds(df, roles, pack).unique())
     money = currency or next((c.unit for c in contract.columns if is_currency(c.unit) and c.name in
                               money_columns(pack, roles)), None)
@@ -1205,7 +1205,8 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
                              how=describe_kpi(pack, k.name, roles, present)))
             continue
         v = v.value
-        context = currency_note(currency, other) if money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
+        context = currency_note(currency, other, keep.attrs["unnamed"]) \
+            if money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
         # a headcount is as of a date, an attrition rate over 12 months to it: the tile says which
         context = "; ".join(x for x in (window_words(pack, df if full is None else full, roles, k.name,
                                                      window),
