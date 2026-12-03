@@ -117,7 +117,16 @@ from orchestrator.state import (
 # ── Public entry point ────────────────────────────────────────────────────────
 
 def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
-    """Dispatch to the right handler based on session.task_plan.question_intent."""
+    """Dispatch to the right handler based on session.task_plan.question_intent. A stale, cut or
+    empty import table's words (P58-51) end every reply, an answer or a refusal (6b E1: a
+    refusal out of the data's period never said the table was cut)."""
+    response = _answer(session)
+    if session.source_notes and response.answer_text:
+        response.answer_text += " " + " ".join(session.source_notes)
+    return response
+
+
+def _answer(session: AnalysisSession) -> TargetedResponse:
     if session.task_plan is None or session.data_contract is None:
         return _unanswerable(
             QuestionIntent.OVERVIEW,
@@ -216,8 +225,6 @@ def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
         response.answer_text += f" Period: {period}."
     if averaged and response.answer_text and not response.unanswerable_reason:
         response.answer_text += f" {params.metric_column} is a measured level: averaged, never summed."
-    if session.source_notes and response.answer_text:   # stale, cut or empty import table (P58-51)
-        response.answer_text += " " + " ".join(session.source_notes)
     response.chart_configs = finalize_charts(response.chart_configs, ctx)
     return response
 

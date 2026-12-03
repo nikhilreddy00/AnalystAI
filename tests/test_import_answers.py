@@ -738,3 +738,35 @@ def test_a_test_column_of_words_is_no_flag():
     assert contract.domain == "retail" and "test_flag" not in contract.roles, contract.roles
     pack = domain_pack.pack_for("retail")
     assert not domain_pack.row_kinds(df, contract.roles, pack).eq("test").any()
+
+
+def _kpi_answer(monkeypatch, question, notes=(), **params):
+    """run_targeted_analysis on the recorded store for one KPI plan, as intake writes it."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask
+    s, _, _ = _shopify(monkeypatch)
+    s.source_notes = list(notes)
+    s.task_plan = AnalysisTask(raw_query=question, question_intent=params.pop("intent", "overview"),
+                               analysis_types=["eda"], target_metrics=[],
+                               targeted_params={"kpi": "net_sales", **params})
+    return run_targeted_analysis(s)
+
+
+def test_a_question_naming_net_sales_and_the_order_count_is_answered_for_both(monkeypatch):
+    """6b E2 (e2e-109's paid run): 'how many orders' was dropped silently, the glossary named
+    no words for the orders KPI. Both figures, the recorded store's truth by hand: 378.50, 9."""
+    got = _kpi_answer(monkeypatch, "What were our total net sales, and how many orders was that?",
+                      intent="segment_compare")   # the plan the paid run stored
+    assert "378.50" in got.answer_text and re.search(r"\b9\b", got.answer_text), got.answer_text
+
+
+def test_a_refusal_on_a_cut_table_says_the_cut(monkeypatch):
+    """6b E1 (e2e-110's paid run, P58-51 rec 3): an out-of-period refusal said 'the data covers
+    23 Nov…' and never that Shopify shares only 60 days: every exit carries the table's words."""
+    cut = ("Cut: Shopify shares only the last 60 days of orders, so orders before 2026-11-01 are "
+           "not all in this data.")
+    got = _kpi_answer(monkeypatch, "What were our net sales in October 2026?", [cut],
+                      intent="time_series", date_column="Created at", frequency="M",
+                      aggregation="sum", period_start="2026-10-01", period_end="2026-10-31")
+    assert got.unanswerable_reason and got.answer_text.endswith(cut), got.answer_text
+    assert got.answer_text.count(cut) == 1

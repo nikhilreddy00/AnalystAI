@@ -213,6 +213,8 @@ kpis:
 glossary:
   net_sales: [net sales, revenue, turnover, takings, gmv, sales]
   gross_sales: [gross sales, gross revenue]
+  # phrases only: the bare word "orders" is in most retail questions (6b E2)
+  orders: [number of orders, order count, how many orders, orders placed]
   aov: [average order value, avg order value, aov, basket size, basket value, atv,
         average transaction value, average ticket]
   upt: [units per transaction, units per order, upt, items per basket, basket depth,
