@@ -4,7 +4,7 @@
   {
    "body": {
     "access_token": "[token]",
-    "expires_in": 86391,
+    "expires_in": 86399,
     "scope": "read_products,read_locations,write_orders"
    },
    "headers": {
@@ -54,7 +54,7 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
     "query": "{ shop { name plan { partnerDevelopment } }\n        orders(first: 1) { edges { node { id } } } }",
@@ -66,7 +66,7 @@
   {
    "body": {
     "access_token": "[token]",
-    "expires_in": 86391,
+    "expires_in": 86398,
     "scope": "read_products,read_locations,write_orders"
    },
    "headers": {
@@ -104,7 +104,7 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
     "query": "{ shop { ianaTimezone } }",
@@ -396,7 +396,7 @@
          "currencyCode": "USD",
          "discountCodes": [],
          "displayFinancialStatus": "PAID",
-         "displayFulfillmentStatus": "UNFULFILLED",
+         "displayFulfillmentStatus": "FULFILLMENT_NOT_REQUIRED",
          "id": "gid://shopify/Order/19037067477311",
          "lineItems": {
           "edges": [
@@ -896,7 +896,7 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
     "query": "query($after: String, $q: String) {\n  orders(first: 25, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {\n    pageInfo { hasNextPage endCursor }\n    edges { node {\n      id name createdAt cancelledAt test currencyCode displayFinancialStatus\n      displayFulfillmentStatus subtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }\n      totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } }\n      totalRefundedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } }\n      discountCodes tags sourceName retailLocation { name }\n      lineItems(first: 50) { pageInfo { hasNextPage endCursor }\n                                         edges { node { id name sku quantity vendor requiresShipping taxable unfulfilledQuantity originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } } } } } } }",

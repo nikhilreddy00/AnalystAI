@@ -66,6 +66,13 @@ Shopify's limit, never the import's row limit. A younger shop is whole.
 - "Each stable version is supported for a minimum of 12 months"; 2026-01 is accessible until
   2027-01-16; a request naming a version no longer accessible "falls forward" to the oldest one that
   is (https://shopify.dev/docs/api/usage/versioning). Pinned 2026-10.
+- The move to 2026-10 changed one value we read, caught by the export oracle on the re-recorded
+  pages: "OrderDisplayFulfillmentStatus now returns FULFILLMENT_NOT_REQUIRED for orders with no items
+  to fulfill … an order that was fully cancelled or fully refunded before any items were fulfilled.
+  Previously, these orders returned `UNFULFILLED`." (Breaking, action required; 2026-07-03;
+  https://shopify.dev/changelog/orderdisplayfulfillmentstatus-now-returns-fulfillmentnotrequired).
+  The export still writes `unfulfilled`, so the import does too. The 2026-04/07/10 release notes list
+  no other change to a field we read (`created_at:>=` unchanged; only `>` now drops the whole second).
 - 5xx: "Most are transient, so retry the request"; GraphQL returns `INTERNAL_SERVER_ERROR` in the
   body "instead of 500 Internal Server Error in most circumstances"
   (https://shopify.dev/docs/api/usage/response-codes, https://shopify.dev/docs/api/admin-graphql).

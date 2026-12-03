@@ -691,7 +691,7 @@ VENDORS["stripe"] = Vendor(
 # inside the refresh's deadline. Orders need Shopify's protected customer data access (Level 1).
 # No customer's name, email or address is asked for.
 
-SHOPIFY_API = "2026-01"
+SHOPIFY_API = "2026-10"   # served to 2027-10; moved on with 90 days left (a test says when)
 ORDERS_PAGE, LINES_PAGE = 25, 50   # a page's requested cost stays under Shopify's 1,000
 THROTTLE_WAIT_S, THROTTLE_TRIES = 2.0, 30   # about a minute of Shopify's throttle, then said
 _SHOP = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -847,6 +847,14 @@ def _amount(obj: dict, field_name: str) -> decimal.Decimal | None:
 _O = lambda r, *p: need(r["order"], *p)   # noqa: E731
 _L = lambda r, *p: need(r["line"], *p)    # noqa: E731
 
+
+def _fulfillment(r: dict) -> str | None:
+    """As the export writes it. 2026-10 says FULFILLMENT_NOT_REQUIRED for an order with nothing
+    left to fulfil (cancelled, or refunded before fulfilment); it "previously returned UNFULFILLED"
+    and the export still writes `unfulfilled` (shopify.dev changelog 2026-07-03)."""
+    got = _O(r, "displayFulfillmentStatus")
+    return "unfulfilled" if got == "FULFILLMENT_NOT_REQUIRED" else (got or "").lower() or None
+
 # Shopify's Orders export (Orders → Export → All orders, CSV), its names and order
 # (tests/fixtures/imports/shopify/export_orders.csv); no customer's email, name or address, and
 # Test added (the export has no test column: a test order reads as a sale there). Outstanding
@@ -863,8 +871,7 @@ SHOPIFY_ORDERS = Table(
         Column("Name", lambda r: _O(r, "name")),
         Column("Financial Status",
                lambda r: (_O(r, "displayFinancialStatus") or "").lower() or None, first=True),
-        Column("Fulfillment Status",
-               lambda r: (_O(r, "displayFulfillmentStatus") or "").lower() or None, first=True),
+        Column("Fulfillment Status", _fulfillment, first=True),
         Column("Currency", lambda r: _O(r, "currencyCode"), first=True),
         Column("Subtotal", lambda r: _amount(r["order"], "subtotalPriceSet"), first=True),
         Column("Shipping", lambda r: _amount(r["order"], "totalShippingPriceSet"), first=True),

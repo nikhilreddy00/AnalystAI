@@ -307,3 +307,26 @@ async def test_an_orders_moments_are_in_the_shops_zone_and_its_own_fields_on_its
     assert frame["Created at"].astype(str).tolist() == ["2026-11-21 01:30:00+05:30"] * 2
     assert frame["Total"].isna().tolist() == [False, True]
     assert frame["Refunded Amount"].isna().all()   # a money field Shopify sends as null
+
+
+@pytest.mark.parametrize("api, export", [("FULFILLMENT_NOT_REQUIRED", "unfulfilled"),
+                                         ("UNFULFILLED", "unfulfilled"), ("FULFILLED", "fulfilled"),
+                                         ("PARTIALLY_FULFILLED", "partially_fulfilled"), (None, None)])
+def test_an_orders_fulfillment_status_reads_as_the_export_writes_it(api, export):
+    """2026-10 says FULFILLMENT_NOT_REQUIRED for an order with nothing left to fulfil (a cancelled
+    one); "Previously, these orders returned UNFULFILLED", and the export still writes
+    `unfulfilled` (shopify.dev changelog, 2026-07-03; the recorded export's #1005)."""
+    o = _order(1)
+    o["displayFulfillmentStatus"] = api
+    status = next(c for c in imp.SHOPIFY_ORDERS.columns if c.name == "Fulfillment Status")
+    assert status.get({"order": o, "line": o["_lines"][0], "first": True, "i": 0}) == export
+
+
+def test_shopifys_pinned_api_version_has_ninety_days_left():
+    """Shopify serves a stable version for 12 months, then silently "falls forward" to the oldest one
+    still served (shopify.dev/docs/api/usage/versioning): field shapes would change unseen. The pin
+    moves on with 90 days left to re-record (6b S5: 2026-01 ended 2027-01-16)."""
+    import datetime as dt
+    year, month = map(int, imp.SHOPIFY_API.split("-"))
+    left = (dt.date(year + 1, month, 1) - dt.date.today()).days
+    assert left >= 90, f"move SHOPIFY_API on from {imp.SHOPIFY_API}: {left} days left"
