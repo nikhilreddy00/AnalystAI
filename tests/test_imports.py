@@ -266,7 +266,7 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
     got = await _recorded_shop(client, monkeypatch)
     want, _ = _read_bytes((FIXTURES / "shopify" / "export_orders.csv").read_bytes(), ".csv")
     shared = [c for c in got.columns if c in want.columns]
-    assert set(got.columns) - set(shared) == {"Test"}
+    assert set(got.columns) - set(shared) == {"Test", "Lineitem refunded"}   # the import's own
     # Source is text by Shopify's declaration ("web", "pos", an app's id): the CSV reads an app's
     # all-digit id as a number. The import keeps the declared type (5.8b root cause 2); the values
     # are the same as text
@@ -280,7 +280,8 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
     wd, wroles, _ = detect(want, dates(want))
     assert (gd, gs) == ("retail", "strong") and wd == "retail"
     # the export has no Test column (6b: the import's own, read as the test flag)
-    assert groles == {**{r: c for r, c in wroles.items() if r != "email"}, "test_flag": "Test"}
+    assert groles == {**{r: c for r, c in wroles.items() if r != "email"}, "test_flag": "Test",
+                      "refunded_line": "Lineitem refunded"}
 
 
 async def test_a_store_that_is_always_throttled_is_said_never_waited_on_forever(client, monkeypatch):

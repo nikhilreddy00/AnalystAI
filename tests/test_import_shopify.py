@@ -66,6 +66,7 @@ class Shop:
         sent = json.loads(request.content)
         q, v = sent["query"], sent["variables"]
         kind = ("zone" if "ianaTimezone" in q else "test" if "partnerDevelopment" in q
+                else "refunds" if "refunds" in q else "refund_lines" if "refund(id:" in q
                 else "lines" if "order(id:" in q else "orders")
         self.asked.append((kind, v))
         if self.errors:
@@ -77,13 +78,21 @@ class Shop:
         if kind == "test":
             return httpx.Response(200, json={"data": {"shop": {"name": "My Store", "plan": {
                 "partnerDevelopment": self.dev}}, "orders": {"edges": []}}})
+        if kind == "refunds":
+            o = next(x for x in self.orders if x["id"] == v["id"])
+            return httpx.Response(200, json={"data": {"order": {"refunds": [
+                {"id": r["id"]} for r in o.get("_refunds", [])]}}})
+        if kind == "refund_lines":
+            r = next(r for o in self.orders for r in o.get("_refunds", []) if r["id"] == v["id"])
+            return httpx.Response(200, json={"data": {"refund": {"refundLineItems": _page(
+                r["_lines"], v["after"], imp.LINES_PAGE, lambda x: x)}}})
         if kind == "lines":
             o = next(x for x in self.orders if x["id"] == v["id"])
             return httpx.Response(200, json={"data": {"order": {"lineItems": _page(
                 o["_lines"], v["after"], imp.LINES_PAGE, lambda x: x)}}})
         return httpx.Response(200, json={"data": {"orders": _page(
             self.orders, v["after"], imp.ORDERS_PAGE,
-            lambda o: {**{k: x for k, x in o.items() if k != "_lines"},
+            lambda o: {**{k: x for k, x in o.items() if k not in ("_lines", "_refunds")},
                        "lineItems": _page(o["_lines"], None, imp.LINES_PAGE, lambda x: x)})}})
 
 
@@ -307,6 +316,72 @@ async def test_an_orders_moments_are_in_the_shops_zone_and_its_own_fields_on_its
     assert frame["Created at"].astype(str).tolist() == ["2026-11-21 01:30:00+05:30"] * 2
     assert frame["Total"].isna().tolist() == [False, True]
     assert frame["Refunded Amount"].isna().all()   # a money field Shopify sends as null
+
+
+def _sold(o: int, refunded: str = "0.00") -> dict:
+    """An order of two lines (10.00 + 20.00), 5.00 shipping, 2.40 tax: 37.40."""
+    order = _order(o, lines=2, created=f"2026-11-{10 + o}T10:00:00Z")
+    money = lambda a: {"shopMoney": {"amount": a}}   # noqa: E731
+    order.update(subtotalPriceSet=money("30.00"), totalShippingPriceSet=money("5.00"),
+                 totalTaxSet=money("2.40"), totalPriceSet=money("37.40"),
+                 totalDiscountsSet=money("0.00"), totalRefundedSet=money(refunded),
+                 totalOutstandingSet=money("0.00"))
+    for n, (line, price) in enumerate(zip(order["_lines"], ("10.00", "20.00"))):
+        line.update(originalUnitPriceSet=money(price), totalDiscountSet=money("0.00"), sku=f"S{n}")
+    return order
+
+
+def _refund(order: dict, rid: int, *lines: tuple[int, str]) -> None:
+    order.setdefault("_refunds", []).append({"id": f"gid://shopify/Refund/{rid}", "_lines": [
+        {"lineItem": {"id": order["_lines"][i]["id"]}, "subtotalSet": {"shopMoney": {"amount": a}}}
+        for i, a in lines]})
+
+
+async def test_a_partial_refund_takes_off_its_lines_never_its_shipping_or_tax(monkeypatch):
+    """6b S3 (Shopify's finances report: "Refunded shipping charges and their taxes don't display
+    in the Sales reversals column"): a 10.00 line refunded with its 0.80 tax and the 5.00 shipping
+    (15.80 refunded) takes 10.00 off net sales, never 15.80. Three orders of 30.00: 80.00."""
+    import io
+
+    import domain_pack
+    from connectors.csv_connector import CSVConnector, _read_bytes
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    first = _sold(1, refunded="15.80")
+    first["displayFinancialStatus"] = "PARTIALLY_REFUNDED"
+    _refund(first, 1, (0, "10.00"))
+    rows, _ = await _orders(monkeypatch, Shop([first, _sold(2), _sold(3)]))
+    frame = imp.SHOPIFY_ORDERS.frame(rows)
+    assert frame["Lineitem refunded"].astype(float).tolist() == [0, 0, 0, 0, 10.0, 0]
+    assert frame["Refunded Amount"].astype(float).sum() == 15.80   # the export's column, as is
+    buf = io.BytesIO()
+    frame.to_parquet(buf, index=False)
+    df = _read_bytes(buf.getvalue(), ".parquet")[0]
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    pack = domain_pack.pack_for("retail")
+    assert contract.domain == "retail" and contract.roles.get("refunded_line") == "Lineitem refunded"
+    roles = {r: c for r, c in contract.roles.items() if c in df.columns}
+    assert domain_pack.measure(df, roles, pack, "net_sales").value == pytest.approx(80.0)
+
+
+async def test_a_refunds_lines_are_paged_and_a_refund_of_shipping_only_takes_off_nothing(monkeypatch):
+    """Every page of a refund's lines (never the first only), two refunds on one line summed, and
+    an order refunded only its shipping: no line refunded."""
+    big = _order(1, lines=60, created="2026-11-20T10:00:00Z")
+    big["totalRefundedSet"] = {"shopMoney": {"amount": "65.00"}}
+    _refund(big, 1, *((i, "1.00") for i in range(60)))
+    _refund(big, 2, (0, "5.00"))
+    shipping = _order(2, lines=1, created="2026-11-19T10:00:00Z")
+    shipping["totalRefundedSet"] = {"shopMoney": {"amount": "5.00"}}
+    _refund(shipping, 3)
+    shop = Shop([big, shipping])
+    rows, _ = await _orders(monkeypatch, shop)
+    got = imp.SHOPIFY_ORDERS.frame(rows)["Lineitem refunded"].astype(float).tolist()
+    assert got == [6.0] + [1.0] * 59 + [0.0]
+    asked = [v.get("after") for k, v in shop.asked if k == "refund_lines"]
+    assert asked == [None, str(imp.LINES_PAGE), None, None]   # refund 1 in two pages, 2, 3
+    plain = Shop([_sold(4)])   # nothing refunded: no refund is asked for
+    await _orders(monkeypatch, plain)
+    assert [k for k, _ in plain.asked] == ["zone", "orders"]
 
 
 @pytest.mark.parametrize("api, export", [("FULFILLMENT_NOT_REQUIRED", "unfulfilled"),

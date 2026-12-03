@@ -46,6 +46,8 @@ roles:
   test_flag:     {kind: category, level: order, pattern: '(?i:true|false|yes|no)', headers: [test, is_test, test_order]}
   cancelled_at:  {kind: date, level: order, headers: [cancelled_at, canceled_at, cancelled_date,
                                                        cancel_date, cancellation_date]}
+  # a line's refunded subtotal (no shipping, no tax): what net sales takes off (Shopify's reversals)
+  refunded_line: {kind: money, headers: [lineitem_refunded, refunded_subtotal, line_refunded]}
   refunded_amount: {kind: money, level: order, headers: [refunded_amount, refund_amount,
                                                          amount_refunded, refunds]}
   order_total:   {kind: money, level: order, headers: [subtotal, order_total, total, total_price,
@@ -154,6 +156,9 @@ kpis:
     num:
       - [{sum: revenue}]   # already net: a refunds column beside it is not taken off again
       - [{sum: [quantity, "*", unit_price], net_of: discount_rate}]
+      # each line's refund when the data has it; never the order's, which holds shipping and tax
+      - [{sum: [quantity, "*", unit_price]}, {sum: discount, sign: -1, optional: true},
+         {sum: refunded_line, sign: -1}]
       - [{sum: [quantity, "*", unit_price]}, {sum: discount, sign: -1, optional: true},
          {sum: refunded_amount, sign: -1, optional: true}]
       - [{sum: order_total}, {sum: refunded_amount, sign: -1, optional: true}]

@@ -791,6 +791,35 @@ _MORE_LINES = f"""query($id: ID!, $after: String) {{ order(id: $id) {{
                                                   edges {{ node {{ {_LINE} }} }} }} }} }}"""
 
 
+# A refund's lines, only for an order with money refunded (6b S3: net sales takes off what a line
+# refunded, never the refund's shipping or tax; Shopify's finances report).
+_REFUNDS = "query($id: ID!) { order(id: $id) { refunds { id } } }"
+_REFUND_LINES = f"""query($id: ID!, $after: String) {{ refund(id: $id) {{
+  refundLineItems(first: {LINES_PAGE}, after: $after) {{ pageInfo {{ hasNextPage endCursor }}
+    edges {{ node {{ lineItem {{ id }} subtotalSet {_MONEY} }} }} }} }} }}"""
+
+
+async def _refunded(client, headers, order: dict) -> dict[str, decimal.Decimal]:
+    """{line id: its refunded subtotal}, every refund and every page of its lines."""
+    out: dict[str, decimal.Decimal] = {}
+    if not _amount(order, "totalRefundedSet"):
+        return out
+    got = need(await _gql(client, headers, _REFUNDS, "Orders", id=order["id"]), "order", "refunds")
+    for refund in got or []:
+        after, seen = None, set()
+        while True:
+            page = need(await _gql(client, headers, _REFUND_LINES, "Orders",
+                                   id=need(refund, "id"), after=after), "refund", "refundLineItems")
+            for edge in need(page, "edges"):
+                node = need(edge, "node")
+                line = need(node, "lineItem", "id")
+                out[line] = out.get(line, decimal.Decimal(0)) + (_amount(node, "subtotalSet") or 0)
+            if not need(page, "pageInfo", "hasNextPage"):
+                break
+            after = _cursor(page, seen)
+    return out
+
+
 def _cursor(page: dict, seen: set) -> str:
     """The next page's cursor, which must be new: a missing or repeated one is a schema failure
     (a vendor bug re-asking one page forever; the lines loop had no other bound)."""
@@ -822,7 +851,9 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str
                 lines = need(await _gql(client, headers, _MORE_LINES, "Orders", id=o["id"],
                                         after=more), "order", "lineItems")
                 own += [need(e, "node") for e in need(lines, "edges")]
-            rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz}
+            refunded = await _refunded(client, headers, o)
+            rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
+                      "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))}
                      for i, ln in enumerate(own)]
             if len(rows) >= ROW_CAP:   # newest kept; the first day kept said
                 return rows[:ROW_CAP], dt.datetime.fromisoformat(o["createdAt"]).date().isoformat()
@@ -898,6 +929,8 @@ SHOPIFY_ORDERS = Table(
         Column("Source", lambda r: _O(r, "sourceName"), first=True),
         Column("Lineitem discount", lambda r: _amount(r["line"], "totalDiscountSet")),
         Column("Test", lambda r: _O(r, "test"), first=True),
+        # not in the export: each line's refunded subtotal (net sales takes it off, 6b S3)
+        Column("Lineitem refunded", lambda r: r["refunded"]),
     ])
 
 
