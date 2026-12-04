@@ -148,8 +148,7 @@ class APIConnector(DataConnector):
         async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
-            followed: set = set()
-            new_cursor(followed, url)
+            followed = {url}
 
             while next_url and page <= MAX_PAGES and len(records) < MAX_RECORDS:
                 _http_url(next_url)
@@ -177,10 +176,15 @@ class APIConnector(DataConnector):
                         or data.get("next_url")
                         or (data.get("links") or {}).get("next")
                     )
-                # a next link back to a page already read: its records read twice, up to the
-                # page cap (P58-75)
+                if next_url and not isinstance(next_url, str):   # a page number, a link object
+                    raise ValueError("The API's next page isn't a link (it's a number or an object).")
+                # a next link back to a page already read (P58-75): stop there; every page read
+                # once is kept and it's said (PR #40 review: refusing the load lost them all)
                 if next_url and not new_cursor(followed, next_url):
-                    raise ValueError("The API's next page points back at a page already read.")
+                    self.read_info = {"notes": [
+                        "The API's next link pointed back at a page already read; loading "
+                        "stopped there."]}
+                    return records, None
 
                 page += 1
         return records, next_url

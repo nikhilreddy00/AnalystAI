@@ -521,14 +521,27 @@ def test_a_cursor_is_new_only_as_text_never_followed(cursor, new):
     assert seen == ({"c1", "c2"} if new else {"c1"})   # only a new cursor is recorded
 
 
-async def test_a_next_page_back_to_one_already_read_is_refused_never_read_twice(api):
+@pytest.mark.parametrize("last_next", ["https://api.example.com/0", "https://api.example.com/1"])
+async def test_a_next_page_back_to_one_already_read_stops_there_with_every_page_once(api, last_next):
     """Retro 5.8c Part 6b (P58-75): a next link back to a page already read repeated it up to
-    MAX_PAGES, its records read as data, said only as "stops at N pages"."""
+    MAX_PAGES, its records read as data. PR #40 review: refusing the whole load threw away the
+    pages read correctly (an API whose last page links to itself). Each page once, kept, said."""
     api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/1"}
-    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": "https://api.example.com/0"}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": last_next}
+    df, conn = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0, 1]
+    assert conn.read_info["notes"] == [
+        "The API's next link pointed back at a page already read; loading stopped there."]
+
+
+@pytest.mark.parametrize("nxt", [2, {"href": "https://api.example.com/2"}, True])
+async def test_a_next_that_isnt_a_link_is_said_as_such(api, nxt):
+    """PR #40 review: a page number or a JSON:API link object was said "points back at a page
+    already read". It isn't a link we can follow."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": nxt}
     with pytest.raises(IngestionError) as e:
         await _api_load(url="https://api.example.com/0")
-    assert e.value.user_message == "The API's next page points back at a page already read."
+    assert e.value.user_message == "The API's next page isn't a link (it's a number or an object)."
 
 
 # ── 6. upload types ────────────────────────────────────────────────────────────────────────
