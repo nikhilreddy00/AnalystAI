@@ -156,9 +156,41 @@ SITES = "Readers: kpi, rows\nProducers: none\nRemovers: cleaning's drop gate\nDe
     ("fix(x): a typo in the note", ["docs/baselines/x.md"], "", []),     # no product code
     ("test(x): a guard", ["tests/test_x.py", "domain_pack/rows.py"], "", []),   # not a fix
     ("feat(x): a new source", ["connectors/x.py"], "", []),
+    # PR #40 review: the rule's own scope missed product at the root, a capital F, an empty line
+    ("Fix the decrypt fallback", ["memory/session_store.py"], "", list(ledger.SITES)),
+    ("fix(worker): a lease", ["worker/__main__.py"], "", list(ledger.SITES)),
+    ("fix(x): a prompt", ["prompts/insight.md"], "", list(ledger.SITES)),
+    ("hotfix: a tile", ["frontend/src/app/page.tsx"], "", list(ledger.SITES)),
+    ("fix(x): a new folder", ["newpkg/a.py"], "", list(ledger.SITES)),   # fail-safe: product
+    ("fix(x): a script", ["scripts/x.py", "docs/a.md", "uv.lock"], "", []),
+    ("fix(x): money", ["domain_pack/rows.py"],
+     "Readers:\nProducers: a\nRemovers: b\nDefault: c\n", ["Readers"]),   # an empty line
 ])
 def test_a_product_fix_names_its_readers_producers_removers_and_default(subject, files, body, missing):
     """Retro 5.8c Part 6b (D1-38 rec 13): the standard named readers only; 6b's repeats were the
     other three: a route's own raise and three more decrypt sites (producers), cleaning's drop
     gate (a remover), a money cut flipped to fail open (the default). The commit says all four."""
     assert ledger.missing_sites(subject, files, body) == missing
+
+
+SITES_SINCE = "4e02d5e"   # PR #40's merge: the rule holds for every commit after it
+
+
+def test_every_product_fix_since_the_rule_names_its_sites():
+    """The commit-msg hook is opt-in and --no-verify skips it (PR #40 review): the history
+    holds the rule too, as it does for retro commits."""
+    import os
+    import subprocess
+    git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True)  # noqa: E731
+    if git("cat-file", "-e", f"{SITES_SINCE}^{{commit}}").returncode:
+        if os.environ.get("CI"):
+            pytest.fail("CI checked out without history: set fetch-depth 0 (.github/workflows/ci.yml)")
+        pytest.skip("a shallow clone: no history to read")
+    log = git("log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", f"{SITES_SINCE}..HEAD").stdout
+    bad = []
+    for entry in filter(str.strip, log.split("\x1e")):
+        h, subject, body = (entry.strip("\n").split("\x1f") + ["", ""])[:3]
+        files = git("show", "--name-only", "--format=", h).stdout.split()
+        if ledger.missing_sites(subject, files, body):
+            bad.append(f"{h[:7]} {subject}")
+    assert bad == []
