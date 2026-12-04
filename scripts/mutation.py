@@ -334,10 +334,13 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
 
 
 COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
-# mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) × 15
-# (workers/isolation.py, ForkRunner); the fork's cold start (setup, untimed by the bound) runs
-# inside it too, so the bound's cap leaves that room or mutmut calls a hang a timeout first
-BOUND_CAP_S = COLD_START_S * 15 - COLD_START_S
+MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmut's default
+# mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) ×
+# timeout_multiplier (workers/isolation.py, ForkRunner). Outside the bound's timed call it also
+# holds the fork's cold import, the hung test's setup and teardown and pytest's start: the cap
+# leaves two cold starts for them (review round 3: one left ~10 s), or mutmut calls a hang a
+# timeout first
+BOUND_CAP_S = COLD_START_S * MUTMUT_MULTIPLIER - 2 * COLD_START_S
 HANG_LOG = ".hang_killed"   # the worktree file the conftest hook names bound-killed mutants in
 
 
@@ -391,7 +394,8 @@ def worktree_config(text: str, tests: list[str]) -> str:
     return text.replace(
         "[tool.mutmut]\n", "[tool.mutmut]\n"
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
-        f"timeout_constant = {COLD_START_S}\n").replace(
+        f"timeout_constant = {COLD_START_S}\n"
+        f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
         "[tool.pytest.ini_options]\n", "[tool.pytest.ini_options]\ntimeout_func_only = true\n")
 
 

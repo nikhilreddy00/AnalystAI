@@ -196,4 +196,9 @@ def test_every_product_fix_since_the_rule_names_its_sites():
         h, subject, body = (head.split("\x1f") + ["", ""])[:3]
         if ledger.missing_sites(subject, files.split(), body):
             bad.append(f"{h[:7]} {subject}")
-    assert log.count("\x1e") >= 1 and bad == []
+    assert bad == []
+    # the parse read real commits (review round 3: a broken format string made every commit
+    # "no fix, no files", and the test passed reading nothing): a known fix, its subject and files
+    known = next(e for e in log.split("\x1e") if e.startswith("d8760af"))
+    head, _, files = known.partition("\x1d")
+    assert head.split("\x1f")[1].startswith("fix(") and "connectors/api_connector.py" in files.split()

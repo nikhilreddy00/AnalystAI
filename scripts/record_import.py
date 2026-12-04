@@ -112,7 +112,7 @@ def mismatched(counts: dict[str, int], folder: Path) -> list[str]:
             try:
                 want = len(_read_bytes(export.read_bytes(), ".csv")[0])
             except IngestionError as exc:   # headers only: the reader's "no rows" (PR #40 review)
-                if str(exc) != "ingestion: no rows":   # anything else is no count at all
+                if exc.detail != "no rows":   # anything else is no count at all
                     raise
                 want = 0
             if n != want:

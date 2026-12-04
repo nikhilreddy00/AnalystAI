@@ -16,6 +16,7 @@ class AgentError(Exception):
     def __init__(self, agent: str, detail: str, user_message: str | None = None):
         super().__init__(f"{agent}: {detail}")
         self.agent = agent
+        self.detail = detail   # the reason as given, for code that tells reasons apart
         self.user_message = user_message or f"The {agent} step failed: {detail}"
 
 
