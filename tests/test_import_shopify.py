@@ -301,12 +301,50 @@ class Stuck(Shop):
         return httpx.Response(200, json=body)
 
 
-@pytest.mark.parametrize("where", ["orders", "lineItems"])
-@pytest.mark.parametrize("cursor", ["7", None])
-async def test_a_cursor_that_never_moves_on_is_a_schema_failure(monkeypatch, where, cursor):
+@pytest.mark.parametrize("where", ["orders", "lineItems", "refundLineItems"])
+@pytest.mark.parametrize("cursor, code", [("7", "repeated_page"), (None, "schema")])
+async def test_a_cursor_that_never_moves_on_is_refused_in_its_own_words(monkeypatch, where,
+                                                                        cursor, code):
+    """A repeated cursor is the same page sent twice (PR #40 review: it was said "missing
+    pageInfo.endCursor", and nothing was missing); a missing one stays a schema failure. Every
+    paging loop: orders, an order's lines, a refund's lines (6b's loop, untested until now)."""
+    order = _order(1)
+    _refund(order, 1, (0, "1.00"))
     with pytest.raises(ImportFailure) as e:
-        await _orders(monkeypatch, Stuck([_order(1)], where, cursor))
-    assert e.value.public() == {"code": "schema", "what": "pageInfo.endCursor"}
+        await _orders(monkeypatch, Stuck([order], where, cursor))
+    assert e.value.public() == {"code": code, "what": "pageInfo.endCursor"}
+    if code == "repeated_page":
+        assert imp.said("shopify", e.value.public()) == (
+            "Shopify sent the same page twice, so this table wasn't updated. Try again later.")
+
+
+class Again(Shop):
+    """Shopify answering the first orders page to every ask, with more to come under one
+    cursor: a repeat that lands on the page crossing the row cap."""
+
+    def __call__(self, request):
+        if request.url.path == "/admin/oauth/access_token":   # the mint: a form, not GraphQL
+            return super().__call__(request)
+        sent = json.loads(request.content)
+        if "orders(" in sent["query"] and "order(id:" not in sent["query"] \
+                and "refund(id:" not in sent["query"] and "partnerDevelopment" not in sent["query"]:
+            sent["variables"]["after"] = None
+            request = httpx.Request(request.method, request.url, json=sent, headers={
+                k: v for k, v in request.headers.items() if k.lower() != "content-length"})
+            body = super().__call__(request).json()
+            body["data"]["orders"]["pageInfo"] = {"hasNextPage": True, "endCursor": "1"}
+            return httpx.Response(200, json=body)
+        return super().__call__(request)
+
+
+async def test_a_page_sent_again_across_the_row_cap_is_refused_never_filed_with_copies(monkeypatch):
+    """PR #40 review (silent-failure m2): the cursor was checked after the page's orders were
+    added and the cap checked, so a repeat on the page crossing ROW_CAP was filed as "cut" with
+    its copies. A page is checked as it arrives."""
+    monkeypatch.setattr(imp, "ROW_CAP", 2)
+    with pytest.raises(ImportFailure) as e:
+        await _orders(monkeypatch, Again([_order(1)]))
+    assert e.value.public() == {"code": "repeated_page", "what": "pageInfo.endCursor"}
 
 
 @pytest.mark.parametrize("window, q", [("2025-11-24", "created_at:>=2025-11-24"), (None, None)])

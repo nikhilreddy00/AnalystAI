@@ -55,6 +55,9 @@ REASONS = {
                 f"{REFRESH_DEADLINE_S // 60} minutes. Try again later.",
     "interrupted": "The refresh was interrupted (the server restarted).",
     "schema": "{vendor}'s answer is missing {what}, so this table wasn't updated.",
+    # a cursor that doesn't move on: the vendor's bug, never copies kept (P58-75)
+    "repeated_page": "{vendor} sent the same page twice, so this table wasn't updated. Try "
+                     "again later.",
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
     "host": "{vendor} pointed us at another server, which isn't allowed.",
     "unexpected": "Something went wrong reading {vendor}.",
@@ -503,6 +506,10 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
                               params={**params, "limit": 100,
                                       **({"starting_after": after} if after else {})})
         data = need(page, "data")
+        # a page sent again is refused as it arrives, before its rows count toward the cap (a
+        # repeat on the page crossing ROW_CAP was filed "cut" with its copies: PR #40 review)
+        if data and not new_cursor(seen, need(data[-1], "id")):
+            raise ImportFailure("repeated_page", "starting_after")
         out.extend(o for o in data if keep(o))
         if len(out) >= cap:
             return out[:cap], True
@@ -510,9 +517,7 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
             return out, False
         if not data:   # "more follow" with nothing to page from: never the list's end (m5)
             raise ImportFailure("vendor_down", "an empty page")
-        after = need(data[-1], "id")
-        if not new_cursor(seen, after):   # a page sent again: copies to the cap (P58-75)
-            raise ImportFailure("schema", "starting_after")
+        after = data[-1]["id"]   # new: checked on arrival
 
 
 def _since(window_from: str | None) -> int | None:
@@ -917,8 +922,10 @@ def _cursor(page: dict, seen: set) -> str:
     """The next page's cursor, which must be new: a missing or repeated one is a schema failure
     (a vendor bug re-asking one page forever; the lines loop had no other bound)."""
     got = need(page, "pageInfo", "endCursor")
-    if not new_cursor(seen, got):
+    if not isinstance(got, str) or not got:
         raise ImportFailure("schema", "pageInfo.endCursor")
+    if not new_cursor(seen, got):   # the same page sent twice (PR #40 review: not "missing")
+        raise ImportFailure("repeated_page", "pageInfo.endCursor")
     return got
 
 
@@ -945,6 +952,11 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,
                                q=f"created_at:>={window_from}" if window_from else None),
                     "orders")
+        # the page's cursor checked as it arrives, before its orders count toward the cap (a
+        # repeat on the page crossing ROW_CAP was filed "cut" with its copies: PR #40 review)
+        more_orders = need(page, "pageInfo", "hasNextPage")
+        if more_orders or need(page, "pageInfo", "endCursor") is not None:
+            after = _cursor(page, seen)
         for edge in need(page, "edges"):
             o = need(edge, "node")
             lines, moved = need(o, "lineItems"), set()
@@ -963,9 +975,8 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
             if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
                 return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
                                            .isoformat(), "row_limit")   # (in the shop's zone: S8)
-        if not need(page, "pageInfo", "hasNextPage"):
+        if not more_orders:
             return rows, window
-        after = _cursor(page, seen)
 
 
 def _local(r: dict, iso: str | None) -> dt.datetime | None:
