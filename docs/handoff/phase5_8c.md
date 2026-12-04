@@ -144,8 +144,8 @@ the next starts.
 **The bar for each source (all must hold):**
 - 0 open findings at major or above from: a senior audit (normal inputs, real failure modes), `code-review`
   (high), `pr-review-toolkit:silent-failure-hunter`, `pr-test-analyzer`, `security-review`,
-  `type-design-analyzer` where it holds state; tools: semgrep, zizmor, actionlint, gitleaks 8.24.3 full
-  history, pip-audit (install the missing ones first; 5.8c's audit skipped them).
+  `type-design-analyzer` where it holds state; tools: semgrep, zizmor, actionlint, gitleaks 8.30.1 full
+  history (the pre-push hook scans each push's commits), pip-audit (install the missing ones first; 5.8c's audit skipped them).
 - Its rows of `tests/test_oracle.py` and `tests/test_connect_matrix.py` green; its own tests green.
 - Its paid E2E cases pass at k=1 (any failure: fix, then k=3 on that case); spend within the cap.
 - Mutation `--check main` passes on what the fix touched.

@@ -38,6 +38,10 @@ fi
 
 uv run ruff check .
 uv run lint-imports   # the domain_pack layers + the reference oracle's independence (pyproject)
+# CI's secret scan on the commits this push sends, with CI's version and the repo's config and
+# fingerprints (retro 5.8c Part 6b, P58-33 third time: a made-up test key failed CI after the push)
+command -v gitleaks > /dev/null || { echo "pre-push: install gitleaks (brew install gitleaks)"; exit 1; }
+gitleaks git --log-opts="$(git merge-base HEAD origin/main)..HEAD" --redact --no-banner .
 # the mutation gate (ROADMAP 5.7b-2 step 9): a changed spell / ledger / pack-column / scorer
 # function needs its clean gate recorded in docs/mutation/gate.json (mutmut is too slow here)
 uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"
