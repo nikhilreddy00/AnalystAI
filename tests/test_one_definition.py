@@ -677,8 +677,9 @@ def _unchecked_paging(src: str, name: str) -> list[str]:
     tree = ast.parse(src)
     defs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef,
                                                                  ast.AsyncFunctionDef))}
-    checks = {"new_cursor"} | {   # a wrapper counts only where it is defined and asks it
-        n for n, f in defs.items() if n != "new_cursor" and calls(ast.walk(f), {"new_cursor"})}
+    checks = {"new_cursor"}   # a wrapper counts only where it is defined and reaches it
+    while grown := {n for n, f in defs.items() if n not in checks and calls(ast.walk(f), checks)}:
+        checks |= grown
     return [f"{fname}:{loop.lineno}" for fname, f in defs.items()
             for loop in ast.walk(f) if isinstance(loop, loops) and asks_again(loop)
             and (name, fname) not in _NOT_PAGING and not calls(own(loop), checks)]
@@ -709,7 +710,6 @@ def test_the_paging_guard_sees_a_for_loop_and_a_nested_loops_check_is_its_own():
         "        await c.put(r)\n")
     assert _unchecked_paging(src, "x.py") == ["nested:2", "counted:9", "fake:14"]
     stripe = (ROOT / "connectors/imports.py").read_text()
-    planted = stripe.replace("if data and not new_cursor(seen, need(data[-1], \"id\")):",
-                             "if data and not need(data[-1], \"id\"):")
+    planted = stripe.replace("if not new_cursor(seen, last):", "if not last:")
     assert planted != stripe and [a for a in _unchecked_paging(planted, "imports.py")
                                   if a.startswith("_stripe_list:")]

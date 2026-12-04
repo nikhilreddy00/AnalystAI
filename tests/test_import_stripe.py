@@ -405,6 +405,26 @@ async def test_a_page_stripe_sends_again_is_a_schema_failure_never_duplicate_row
     assert e.value.code == "repeated_page"
 
 
+async def test_a_last_page_sent_again_is_refused_and_a_missing_id_is_missing(monkeypatch):
+    """PR #40 review round 2: a page sent again as the last one (has_more false) is still a
+    repeat; a last object with no id is Stripe's answer missing it, never "the same page twice"."""
+    pages = iter([True, False])
+
+    def last_again(request):
+        return httpx.Response(200, json={"object": "list", "data": [_inv(1)],
+                                         "has_more": next(pages)})
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, last_again)
+    assert e.value.code == "repeated_page"
+    for missing in (None, ""):
+        def no_id(request, missing=missing):
+            return httpx.Response(200, json={"object": "list", "data": [{**_inv(1), "id": missing}],
+                                             "has_more": True})
+        with pytest.raises(ImportFailure) as e:
+            await _fetch(monkeypatch, imp.STRIPE_INVOICES, no_id)
+        assert (e.value.code, e.value.what) == ("schema", "id")
+
+
 async def test_a_slow_answer_is_the_vendor_never_the_network():
     """Silent-failure m3: a read timeout (a TransportError) was said "Couldn't reach Stripe from
     this server" and, `network` being account-wide, failed every table after it."""
