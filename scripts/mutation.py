@@ -350,6 +350,24 @@ def mutant_env(stats: dict) -> dict:
     return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats))}
 
 
+COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
+
+
+def worktree_config(text: str, tests: list[str]) -> str:
+    """The throwaway worktree's pyproject: mutmut's test selection; its constant covering a
+    fork's cold start (its limit is (Σ calls + constant) × 15; at the default 1 a few fast tests
+    gave under the cold import, so a hang read as a timeout); pytest-timeout timing the call
+    only, the phase mutmut's stats measure (retro 5.8c Part 6b: a setup-timed bound failed every
+    fork's cold first test)."""
+    if "[tool.mutmut]\n" not in text or "[tool.pytest.ini_options]\n" not in text:
+        raise SystemExit("pyproject.toml needs its [tool.mutmut] and [tool.pytest.ini_options] tables")
+    return text.replace(
+        "[tool.mutmut]\n", "[tool.mutmut]\n"
+        f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
+        f"timeout_constant = {COLD_START_S}\n").replace(
+        "[tool.pytest.ini_options]\n", "[tool.pytest.ini_options]\ntimeout_func_only = true\n")
+
+
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
     and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
@@ -580,15 +598,11 @@ def main() -> int:
         return 2
     with worktree() as wt:
         cfg = wt / "pyproject.toml"
-        text = cfg.read_text()
-        if "[tool.mutmut]\n" not in text:
-            raise SystemExit("pyproject.toml has no [tool.mutmut] table")
         tests = [*args.tests, *(["-k", args.keyword] if args.keyword else [])]
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        selection = f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
-        cfg.write_text(text.replace("[tool.mutmut]\n", "[tool.mutmut]\n" + selection))
+        cfg.write_text(worktree_config(cfg.read_text(), tests))
         if red := preflight(tests, wt):   # minutes, not the stats phase's hour
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
