@@ -27,7 +27,7 @@ import httpx
 import pandas as pd
 
 from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, capped_body,
-                             credential_scope,
+                             credential_scope, new_cursor,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
 from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
@@ -497,7 +497,7 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
     """A Stripe list, newest first, page by page on `starting_after` (only the cursor is read):
     (objects, cut). Stops at `cap` objects kept (ROW_CAP, read when called)."""
     cap = ROW_CAP if cap is None else cap
-    out, after = [], None
+    out, after, seen = [], None, set()
     while True:
         page = await get_json(client, f"{STRIPE_API}{path}", what=what, headers=headers,
                               params={**params, "limit": 100,
@@ -511,6 +511,8 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
         if not data:   # "more follow" with nothing to page from: never the list's end (m5)
             raise ImportFailure("vendor_down", "an empty page")
         after = need(data[-1], "id")
+        if not new_cursor(seen, after):   # a page sent again: copies to the cap (P58-75)
+            raise ImportFailure("schema", "starting_after")
 
 
 def _since(window_from: str | None) -> int | None:
@@ -915,9 +917,8 @@ def _cursor(page: dict, seen: set) -> str:
     """The next page's cursor, which must be new: a missing or repeated one is a schema failure
     (a vendor bug re-asking one page forever; the lines loop had no other bound)."""
     got = need(page, "pageInfo", "endCursor")
-    if not isinstance(got, str) or got in seen:
+    if not new_cursor(seen, got):
         raise ImportFailure("schema", "pageInfo.endCursor")
-    seen.add(got)
     return got
 
 

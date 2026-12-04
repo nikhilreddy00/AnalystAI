@@ -190,6 +190,9 @@ checked on a sample log). New rows in PR #33: P58-39..58.
 
 ## Part 6a (2026-12-01): Stripe, senior review and retest
 
+Wall clock: 23.8 h (first commit 2026-12-01 10:55 → merge 2026-12-02 10:44, PR #37), against the
+10 h budget (added by the 6b retro: the Parts never said their hours).
+
 Branch `5.8c-review-stripe`, one session (first commit 10:55, last before close-out 15:20). Plan:
 `~/.claude/plans/pasted-content-id-bf0b-phase-lovely-crystal-of-0924ec9d-cf76-4c28-a271-0031f9fde289.md`
 (re-planned three times, each with the user, under the working rule "a recurring bug stops the work").
@@ -256,6 +259,9 @@ ins-49 report (as q-16, 14ff9fe), the same five defects: 0.8654, main's rate, 0 
 refresh can file a table before the delete lands); `test_big_uploads`' 5 s bound under full-suite load.
 
 ## Part 6b (2026-12-02 → 03): Shopify, senior review and retest
+
+Wall clock: 24.0 h (first commit 2026-12-02 19:19 → merge 2026-12-03 19:18, PR #39), against the
+10 h budget; about 9 h of work, seven context resets (added by the 6b retro).
 
 Branch `5.8c-review-shopify`, two sittings (first commit 12-02 19:19, last code commit 12-03 12:17;
 about 9 h of work). Plan: `~/.claude/plans/pasted-content-id-3a0c-phase-sleepy-cloud-of-1c5bfb2e-6ad2-4159-b79a-84d79dc940aa.md`,

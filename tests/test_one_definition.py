@@ -623,3 +623,25 @@ def test_no_reader_rebuilds_the_window_from_its_span():
         f"evals/{p.name}:{i}" for p in evals for i, line in enumerate(p.read_text().splitlines(), 1)
         if rx.search(line) and not line.lstrip().startswith("#")]
     assert rebuilt == [], rebuilt
+
+
+def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
+    """Retro 5.8c Part 6b (P58-75, D1-38): Part 2 made Shopify refuse a missing or repeated
+    cursor; Stripe's list and the REST connector never did (copies to the row cap, read as data).
+    A loop in connectors/ that awaits a page checks its cursor through `base.new_cursor`."""
+    import ast
+    checks = {"new_cursor", "_cursor"}
+    unchecked = []
+    for p in sorted((ROOT / "connectors").glob("*.py")):
+        tree = ast.parse(p.read_text())
+        for loop in (n for n in ast.walk(tree) if isinstance(n, ast.While)):
+            nodes = list(ast.walk(loop))
+            if any(isinstance(n, ast.Await) for n in nodes) and not any(
+                    isinstance(n, ast.Call) and getattr(n.func, "id", None) in checks for n in nodes):
+                unchecked.append(f"{p.name}:{loop.lineno}")
+        if p.name == "imports.py":   # Shopify's wrapper is the one rule, never a second copy
+            cursor = next(n for n in ast.walk(tree)
+                          if isinstance(n, ast.FunctionDef) and n.name == "_cursor")
+            assert any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "new_cursor"
+                       for n in ast.walk(cursor))
+    assert unchecked == []

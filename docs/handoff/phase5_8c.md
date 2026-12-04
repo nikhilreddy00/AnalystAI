@@ -144,12 +144,19 @@ the next starts.
 **The bar for each source (all must hold):**
 - 0 open findings at major or above from: a senior audit (normal inputs, real failure modes), `code-review`
   (high), `pr-review-toolkit:silent-failure-hunter`, `pr-test-analyzer`, `security-review`,
-  `type-design-analyzer` where it holds state; tools: semgrep, zizmor, actionlint, gitleaks 8.24.3 full
-  history, pip-audit (install the missing ones first; 5.8c's audit skipped them).
+  `type-design-analyzer` where it holds state; tools: semgrep, zizmor, actionlint, gitleaks 8.30.1 full
+  history (the pre-push hook scans each push's commits), pip-audit (install the missing ones first; 5.8c's audit skipped them).
 - Its rows of `tests/test_oracle.py` and `tests/test_connect_matrix.py` green; its own tests green.
 - Its paid E2E cases pass at k=1 (any failure: fix, then k=3 on that case); spend within the cap.
 - Mutation `--check main` passes on what the fix touched.
 - A live browser check of the source at 1440 px (the user watches, doesn't click).
+
+**Time budget (retro 6b: 6a and 6b each took about a day, first commit to merge; 6b had seven
+context resets):** ≤ 10 h first commit to merge. Say the hours at each step gate. ROADMAP 5.7's
+breaker applies (past 50% before the paid run, or a projection past 1.2×). **Findings breaker:**
+when the review's table holds more than 10 findings at major or above, commit the table, stop, and
+fix them in the next session as their own part (e.g. "6c-fixes"). The part's note section says its
+`Wall clock:` (`tests/test_plan_steps.py`).
 
 Order:
 - [x] **6a Stripe** (done 2026-12-02, branch `5.8c-review-stripe`; `docs/baselines/phase5_8c.md` → Part 6a), with the open rows it owns: P58-46 (subscription item rows counted as subscriptions),

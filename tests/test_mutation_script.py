@@ -418,6 +418,43 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     assert red is not None and "test_red.py::test_red" in red
 
 
+def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
+    """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
+    mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. The mutant run
+    bounds each test at 10× the slowest test mutmut itself measured (its stats: serial, over the
+    mutated copies, the cold first import included), at least 5 s, through pytest-timeout's
+    environment variable: never mutmut's config, which would re-run the stats hour and bound the
+    stats run too (the first bound, from the parallel preflight, failed its first cold test)."""
+    from scripts.mutation import ENV, hang_bound, mutant_env
+    stats = {"duration_by_test": {"tests/a.py::test_x": 21.3, "tests/b.py::test_y": 0.2}}
+    assert hang_bound(stats) == 213        # the cold first test, measured where mutants run
+    assert hang_bound({"duration_by_test": {"t.py::test_z": 0.01}}) == 5
+    assert hang_bound({}) == 5
+    env = mutant_env(stats)
+    assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
+    assert {k: v for k, v in env.items() if k != "PYTEST_TIMEOUT"} == ENV
+    src = (ROOT / "scripts/mutation.py").read_text()
+    assert "pytest_add_cli_args = " not in src    # the config would bound stats too
+    import pytest_timeout  # noqa: F401
+
+
+def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_cold_start():
+    """Retro 5.8c Part 6b, the bound's second failure: mutmut's stats time a test's call only,
+    and every mutant runs in a fresh fork, so its first test pays a cold import in fixture setup
+    (~20 s, the run_env fixture); a setup-timed bound failed the clean run at 5 s. pytest-timeout
+    times the call only (the phase mutmut measured), and mutmut's own limit gets the cold start
+    as its constant, or it calls a hang a timeout before the bound fires."""
+    from scripts.mutation import worktree_config
+    text = ('[tool.pytest.ini_options]\nasyncio_mode = "auto"\n\n'
+            '[tool.mutmut]\nsource_paths = ["x/"]\n')
+    got = worktree_config(text, ["tests/test_a.py", "-k", "b"])
+    assert got == ('[tool.pytest.ini_options]\ntimeout_func_only = true\nasyncio_mode = "auto"\n\n'
+                   '[tool.mutmut]\npytest_add_cli_args_test_selection = '
+                   '["tests/test_a.py", "-k", "b"]\ntimeout_constant = 30\nsource_paths = ["x/"]\n')
+    with pytest.raises(SystemExit):
+        worktree_config("[tool.mutmut]\n", [])   # no pytest table: the bound would time setup
+
+
 def test_a_run_short_of_disk_stops_before_it_starts(monkeypatch):
     """5.8c retro: a record died at 'No space left on device' after its hour. Measured: a
     --lines run on two functions took 17.5 GB (22.2 → 4.7 GB free), so it refuses under 20 GB."""

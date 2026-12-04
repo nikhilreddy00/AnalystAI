@@ -510,6 +510,27 @@ async def test_api_page_cap_is_disclosed(api, monkeypatch):
     assert any(n.startswith(TRUNCATED) for n in conn.read_info["notes"])
 
 
+@pytest.mark.parametrize("cursor, new", [("c2", True), ("c1", False), ("", False), (None, False),
+                                         (7, False), (["c3"], False)])
+def test_a_cursor_is_new_only_as_text_never_followed(cursor, new):
+    """The one paging rule (P58-75): a vendor's cursor is text; a number or a list is its bug,
+    refused like a repeat (the mutation gate: `or` → `and` let a truthy non-text cursor through)."""
+    from connectors.base import new_cursor
+    seen = {"c1"}
+    assert new_cursor(seen, cursor) is new
+    assert seen == ({"c1", "c2"} if new else {"c1"})   # only a new cursor is recorded
+
+
+async def test_a_next_page_back_to_one_already_read_is_refused_never_read_twice(api):
+    """Retro 5.8c Part 6b (P58-75): a next link back to a page already read repeated it up to
+    MAX_PAGES, its records read as data, said only as "stops at N pages"."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/1"}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": "https://api.example.com/0"}
+    with pytest.raises(IngestionError) as e:
+        await _api_load(url="https://api.example.com/0")
+    assert e.value.user_message == "The API's next page points back at a page already read."
+
+
 # ── 6. upload types ────────────────────────────────────────────────────────────────────────
 
 def test_jsonl_is_read_and_xls_is_refused_clearly():

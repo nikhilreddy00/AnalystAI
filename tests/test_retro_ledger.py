@@ -142,3 +142,23 @@ def test_a_retro_commit_without_a_ledger_row_is_refused_at_commit(subject, files
     assert ledger.unledgered_retro(subject, files) is refused
     hook = (ROOT / ".githooks" / "commit-msg").read_text()
     assert "scripts/ledger.py --commit-msg" in hook
+
+
+SITES = "Readers: kpi, rows\nProducers: none\nRemovers: cleaning's drop gate\nDefault: closed\n"
+
+
+@pytest.mark.parametrize("subject,files,body,missing", [
+    ("fix(x): money in one currency", ["domain_pack/rows.py"], "", ["Readers", "Producers",
+                                                                     "Removers", "Default"]),
+    ("fix(x): money in one currency", ["domain_pack/rows.py"], SITES, []),
+    ("fix(x): one decrypt", ["memory/session_store.py"], "Readers: all\nDefault: closed\n",
+     ["Producers", "Removers"]),
+    ("fix(x): a typo in the note", ["docs/baselines/x.md"], "", []),     # no product code
+    ("test(x): a guard", ["tests/test_x.py", "domain_pack/rows.py"], "", []),   # not a fix
+    ("feat(x): a new source", ["connectors/x.py"], "", []),
+])
+def test_a_product_fix_names_its_readers_producers_removers_and_default(subject, files, body, missing):
+    """Retro 5.8c Part 6b (D1-38 rec 13): the standard named readers only; 6b's repeats were the
+    other three: a route's own raise and three more decrypt sites (producers), cleaning's drop
+    gate (a remover), a money cut flipped to fail open (the default). The commit says all four."""
+    assert ledger.missing_sites(subject, files, body) == missing

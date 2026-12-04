@@ -443,6 +443,17 @@ def truncation_note(kept: int, total: int | None, limit: str) -> str:
     return f"{TRUNCATED}{kept:,}{of} rows were loaded ({limit}{more})."
 
 
+def new_cursor(seen: set, cursor: object) -> bool:
+    """THE paging rule (retro 5.8c Part 6b, P58-75): a next page's cursor is a non-empty string
+    this loop hasn't followed yet (then it is recorded). A missing or repeated one is the
+    source's bug: the caller refuses it, never reads a page twice (copies up to a row cap, read
+    as data) or loops. Every paging loop in connectors/ asks it (tests/test_one_definition.py)."""
+    if not isinstance(cursor, str) or not cursor or cursor in seen:
+        return False
+    seen.add(cursor)
+    return True
+
+
 _FLOAT_EXACT = 2**53   # past it a float64 can't hold every whole number: two ids would become one
 
 

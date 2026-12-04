@@ -9,6 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def test_a_recording_of_a_store_its_export_no_longer_matches_is_refused(tmp_path):
+    """Retro 5.8c Part 6b (P58-72): the pages were recorded from a store a failed seed had changed
+    (12 orders against the export's 8); the oracle found it only after the file was written."""
+    from scripts.record_import import mismatched
+    (tmp_path / "export_orders.csv").write_text("Name,Total\n#1,1\n#2,2\n#3,3\n")
+    assert mismatched({"orders": 3, "refunds": 7}, tmp_path) == []   # no export of refunds
+    assert mismatched({"orders": 5}, tmp_path) == [
+        "orders: the store has 5 rows, its export 3: export it again first"]
+
+
 def test_an_export_keeps_its_data_and_loses_its_people(tmp_path):
     from scripts.record_import import scrub_csv
     f = tmp_path / "orders.csv"

@@ -15,7 +15,7 @@ import pandas as pd
 
 from agents.errors import IngestionError
 from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, capped_body,
-                             public_client, truncation_note)
+                             new_cursor, public_client, truncation_note)
 
 MAX_PAGES = 20          # safety cap to prevent infinite pagination loops
 PAGE_SIZE = 1000
@@ -148,6 +148,8 @@ class APIConnector(DataConnector):
         async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
+            followed: set = set()
+            new_cursor(followed, url)
 
             while next_url and page <= MAX_PAGES and len(records) < MAX_RECORDS:
                 _http_url(next_url)
@@ -175,6 +177,10 @@ class APIConnector(DataConnector):
                         or data.get("next_url")
                         or (data.get("links") or {}).get("next")
                     )
+                # a next link back to a page already read: its records read twice, up to the
+                # page cap (P58-75)
+                if next_url and not new_cursor(followed, next_url):
+                    raise ValueError("The API's next page points back at a page already read.")
 
                 page += 1
         return records, next_url
