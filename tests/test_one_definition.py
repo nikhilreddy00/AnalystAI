@@ -204,7 +204,8 @@ def test_the_currency_note_is_written_in_one_place():
     answer's and the tile kept saying it left out rows it counted. One function owns the words;
     each site asks it (and decides, by its own rule, whether the note applies)."""
     import subprocess
-    files = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "in other currencies left out", "--",
+    # (6b: "… in other currencies or none left out": the prefix both forms share)
+    files = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", " only: {other:,} rows", "--",
                             "*.py", ":!tests/"], capture_output=True, text=True).stdout.split()
     assert files == ["domain_pack/detect.py"], files
 

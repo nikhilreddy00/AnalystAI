@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -60,12 +61,33 @@ def _enc_config(cfg: ConnectorConfig) -> ConnectorConfig:
     })
 
 
+def _decrypt(stored: str, what: str) -> str | None:
+    """THE read of a saved secret (`enc:…`), or None when this server can't read it (its
+    ENCRYPTION_KEY changed since it was saved; 6b L1, which first fixed one of four sites). Each
+    reader keeps its record listed and loaded and decides what an unreadable field does (never
+    used); logged by kind, never a value. ponytail: no rotation; add an old key (MultiFernet)
+    when an operator must rotate ENCRYPTION_KEY without users re-entering keys."""
+    from cryptography.fernet import InvalidToken
+    try:
+        return _fernet().decrypt(stored[len(_ENC_PREFIX):].encode()).decode()
+    except InvalidToken:
+        logging.getLogger(__name__).warning("a saved %s can't be read with this server's "
+                                            "ENCRYPTION_KEY; kept as stored, never used", what)
+        return None
+
+
+def still_encrypted(cfg: ConnectorConfig | None) -> bool:
+    """A saved connection this server can't read (`_decrypt`): never used to connect."""
+    return bool(cfg) and any((v := getattr(cfg, k)) and v.startswith(_ENC_PREFIX)
+                             for k in _SECRET_FIELDS)
+
+
 def _dec_config(cfg: ConnectorConfig) -> ConnectorConfig:
-    f = _fernet()
     for k in _SECRET_FIELDS:
         v = getattr(cfg, k)
-        if v and v.startswith(_ENC_PREFIX):  # rows written before encryption stay readable
-            setattr(cfg, k, f.decrypt(v[len(_ENC_PREFIX):].encode()).decode())
+        # rows written before encryption stay readable; one this key can't read stays as stored
+        if v and v.startswith(_ENC_PREFIX) and (plain := _decrypt(v, "connection")) is not None:
+            setattr(cfg, k, plain)
     return cfg
 
 
@@ -86,8 +108,15 @@ def _load(data: str) -> AnalysisSession:
     if s.connector_config is not None:
         _dec_config(s.connector_config)
     if len(s.prior_pii) == 1 and s.prior_pii[0].startswith(_ENC_PREFIX):
-        s.prior_pii = json.loads(_fernet().decrypt(s.prior_pii[0][len(_ENC_PREFIX):].encode()))
+        # unreadable: kept as stored, so the thread is never continued unguarded (chat route)
+        if (plain := _decrypt(s.prior_pii[0], "guard values")) is not None:
+            s.prior_pii = json.loads(plain)
     return s
+
+
+def guard_unreadable(session: AnalysisSession) -> bool:
+    """A thread whose saved PII guard values this server can't read (`_decrypt`)."""
+    return len(session.prior_pii) == 1 and session.prior_pii[0].startswith(_ENC_PREFIX)
 
 
 def _now() -> datetime:
@@ -257,7 +286,7 @@ def _claimed(rec: ImportRecord, token: str, now: datetime) -> dict:
             "attempts_since": rec.attempts_since if recent else now}
 
 
-_KEY_FAILURES = {"bad_key", "permission", "protected_data"}   # what a new key can mend
+_KEY_FAILURES = {"bad_key", "permission", "protected_data", "key_unreadable"}   # a new key mends
 
 
 def _rekeyed(rec: ImportRecord, secrets: dict) -> dict:
@@ -281,7 +310,21 @@ def _enc_secrets(secrets: dict) -> str:
 
 
 def _dec_secrets(stored: str) -> dict:
-    return json.loads(_fernet().decrypt(stored[len(_ENC_PREFIX):].encode()))
+    """An import's key, or {} when this server can't read it (`_decrypt`): the key is never used,
+    the record stays listed, said and removable (6b L1: one such record 500'd every import route
+    of its user)."""
+    plain = _decrypt(stored, "import key")
+    return json.loads(plain) if plain is not None else {}
+
+
+def _key_said(rec: ImportRecord) -> ImportRecord:
+    """A record whose key can't be read says so on every table (`key_unreadable`, a key failure
+    a new key mends); never refreshed with no key (connectors.imports.refresh)."""
+    if rec.secrets:
+        return rec
+    rec.status = {t: {**rec.status.get(t, {}), "error": {"code": "key_unreadable"}}
+                  for t in rec.tables}
+    return rec
 
 
 def _latest_is(versions: list[DatasetVersion], content_hash: str) -> bool:
@@ -410,12 +453,12 @@ class ImportRow(Base):
 
 
 def _import(r: ImportRow) -> ImportRecord:
-    return ImportRecord(
+    return _key_said(ImportRecord(
         id=r.id, user_id=r.user_id, vendor=r.vendor, account=r.account, test_mode=r.test_mode,
         secrets=_dec_secrets(r.secrets), tables=json.loads(r.tables), window_from=r.window_from,
         state=r.state, owner=r.owner, started_at=r.started_at, last_success_at=r.last_success_at,
         attempts=r.attempts, attempts_since=r.attempts_since, status=json.loads(r.status),
-        progress=json.loads(r.progress) if r.progress else None, created_at=r.created_at)
+        progress=json.loads(r.progress) if r.progress else None, created_at=r.created_at))
 
 
 def _summary(sid: str, m: dict) -> SessionSummary:
@@ -776,9 +819,9 @@ class InMemorySessionStore:
         if stored is None or stored["deleted_at"] or (user_id and stored["rec"].user_id != user_id):
             return None
         rec = stored["rec"]   # a copy out: a caller's changes never reach the store
-        return ImportRecord(**{**rec.__dict__, "secrets": _dec_secrets(stored["secrets"]),
-                               "tables": dict(rec.tables),
-                               "status": json.loads(json.dumps(rec.status))})
+        return _key_said(ImportRecord(**{**rec.__dict__, "secrets": _dec_secrets(stored["secrets"]),
+                                         "tables": dict(rec.tables),
+                                         "status": json.loads(json.dumps(rec.status))}))
 
     def _import_set(self, import_id: str, **fields) -> None:
         stored = self._imports[import_id]

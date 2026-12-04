@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 import pandas as pd
 
@@ -166,6 +167,18 @@ def row_kinds(df: pd.DataFrame, roles: dict[str, str], pack: Pack) -> pd.Series:
     if "status" in roles:
         kind[status.isin(set(words(pd.Series(pack.status_values.get("cancel", [])))))] = "cancel"
     kind = _versions(df, roles, pack, kind)
+    for k in ("cancel", "test"):   # test wins, as below; each line's own value (cleaning carries
+        col = roles.get(pack.kind_flags.get(k, ""))   # an order's down its lines: 6b C2)
+        if col in df.columns:   # a date set, or a yes
+            s = df[col]
+            if pack.roles[pack.kind_flags[k]].kind != "date":
+                hit = words(s.astype("string")).isin({"true", "yes"})
+            elif pd.api.types.is_datetime64_any_dtype(s):   # parsed by cleaning: read as is (C9)
+                hit = s.notna()
+            else:   # a date written, never spaces (R8)
+                from connectors.base import as_times
+                hit = as_times(s).notna()
+            kind[hit] = k
     if pack.test_marker:
         for role in pack.test_roles:
             if role in roles:   # short values only: a pack regex never runs on long text
@@ -212,22 +225,37 @@ def superseded(df: pd.DataFrame, contract) -> pd.Series:
     return (_versions(df, roles, pack, base) == "non_product") if pack else base.ne("sale")
 
 
-def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> tuple[pd.Series, str | None, int]:
-    """(rows in the main currency, that currency, rows left out). One currency: every row."""
+class MainCurrency(NamedTuple):
+    """main_currency's answer (6b R4: every part named, never a count riding on `attrs`)."""
+    keep: pd.Series        # the rows in the main currency
+    code: str | None       # that currency
+    other: int             # rows left out
+    unnamed: int           # of those, rows with no currency at all (currency_note's "or none")
+
+
+def main_currency(df: pd.DataFrame, roles: dict[str, str]) -> MainCurrency:
+    """The rows in the main currency, that currency and what was left out. One currency: every
+    row (a blank there is that currency)."""
     if "currency" not in roles:
-        return pd.Series(True, index=df.index), None, 0
-    cur = df[roles["currency"]].astype(str).str.strip().str.upper()
-    code = cur.str.fullmatch(r"[A-Z]{3}") & df[roles["currency"]].notna()
+        return MainCurrency(pd.Series(True, index=df.index), None, 0, 0)
+    raw = df[roles["currency"]]
+    cur = raw.astype(str).str.strip().str.upper()
+    code = cur.str.fullmatch(r"[A-Z]{3}") & raw.notna()
     counts = cur[code].value_counts()   # only real codes: a cell of text is never "the currency"
     if counts.empty:
-        return pd.Series(True, index=df.index), None, 0
+        return MainCurrency(pd.Series(True, index=df.index), None, 0, 0)
     main = str(counts.index[0])
-    keep = cur.eq(main) | df[roles["currency"]].isna()
-    return keep, main, int((~keep).sum())
+    blank = raw.isna() | cur.eq("")   # no currency written ('' and spaces too: 6b R8)
+    # beside two currencies a blank one is unknown (an export writing it on an order's first line
+    # only, no order key to carry it down): never the main one's money (6b S14, P58-47 fail-closed)
+    keep = cur.eq(main) | (blank & (len(counts) == 1))
+    return MainCurrency(keep, main, int((~keep).sum()), int((blank & ~keep).sum()))
 
 
-def currency_note(currency: str | None, other: int) -> str:
+def currency_note(currency: str | None, other: int, unnamed: int = 0) -> str:
     """THE words for money read in the main currency: 'USD only: 102 rows in other currencies left
-    out' ('' when none were). The caller decides whether its number is money (money_kpi, a money
+    out' ('' when none were), 'or none' when rows of no currency were among them (main_currency's
+    `unnamed`). The caller decides whether its number is money (money_kpi, a money
     role): a count keeps every currency and says nothing (P58-60, user decision)."""
-    return f"{currency} only: {other:,} rows in other currencies left out" if other else ""
+    none = " or none" if unnamed else ""
+    return f"{currency} only: {other:,} rows in other currencies{none} left out" if other else ""

@@ -25,6 +25,7 @@ exclude_headers: [[employee], [hire], [termination], [patient], [mrn], [admit], 
 abbreviations: {cus: customer, cust: customer, sub: subscription, subs: subscription,
                 acct: account, amt: amount, qty: quantity, inv: invoice, pct: percent}
 
+time_role: month
 roles:
   # The time role first: an MRR export's month (labelled on its 1st). A subscription list has
   # none (its created and ended dates are the spell's own); an invoice file dates by invoice.

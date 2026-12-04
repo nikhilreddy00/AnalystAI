@@ -117,7 +117,16 @@ from orchestrator.state import (
 # ── Public entry point ────────────────────────────────────────────────────────
 
 def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
-    """Dispatch to the right handler based on session.task_plan.question_intent."""
+    """Dispatch to the right handler based on session.task_plan.question_intent. A stale, cut or
+    empty import table's words (P58-51) end every reply, an answer or a refusal (6b E1: a
+    refusal out of the data's period never said the table was cut)."""
+    response = _answer(session)
+    if session.source_notes and response.answer_text:
+        response.answer_text += " " + " ".join(session.source_notes)
+    return response
+
+
+def _answer(session: AnalysisSession) -> TargetedResponse:
     if session.task_plan is None or session.data_contract is None:
         return _unanswerable(
             QuestionIntent.OVERVIEW,
@@ -216,8 +225,6 @@ def run_targeted_analysis(session: AnalysisSession) -> TargetedResponse:
         response.answer_text += f" Period: {period}."
     if averaged and response.answer_text and not response.unanswerable_reason:
         response.answer_text += f" {params.metric_column} is a measured level: averaged, never summed."
-    if session.source_notes and response.answer_text:   # stale, cut or empty import table (P58-51)
-        response.answer_text += " " + " ".join(session.source_notes)
     response.chart_configs = finalize_charts(response.chart_configs, ctx)
     return response
 
@@ -237,7 +244,7 @@ def _also_named(df: pd.DataFrame, params: TargetedParams, contract: DataContract
     if group and additive(pack, params.kpi) and _TOTAL_WORDS.search(question or "") and \
             isinstance(v := measure(df, roles, pack, params.kpi, full=whole, cut=cut), Measured):   # 'total billings, by type'
         k = pack.kpi(params.kpi)
-        _, currency, _ = main_currency(df, roles)
+        currency = main_currency(df, roles).code
         kind = {"money": "currency", "percent": "percent", "count": "count"}.get(k.unit, "number")
         when = window_words(pack, df, roles, params.kpi)   # billings: its invoice dates (PR1-02)
         out.append(f"{k.label} in total{f' ({when})' if when else ''}: "
@@ -251,7 +258,7 @@ def _also_named(df: pd.DataFrame, params: TargetedParams, contract: DataContract
             out.append(f"{k.label}: unavailable, {unavailable_words(v, pack, k)}.")
             continue
         v = v.value
-        _, currency, _ = main_currency(df, roles)
+        currency = main_currency(df, roles).code
         kind = {"money": "currency", "percent": "percent", "count": "count"}.get(k.unit, "number")
         when = window_words(pack, df, roles, name)
         out.append(f"{k.label}{f' ({when})' if when else ''}: "
@@ -1158,7 +1165,7 @@ def _summed_kpi(pack, contract: DataContract, params: TargetedParams, df: pd.Dat
         return None
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
     kinds = set(row_kinds(df, roles, pack).unique())
-    return kpi if kinds - {"sale"} or main_currency(df, roles)[2] else None
+    return kpi if kinds - {"sale"} or main_currency(df, roles).other else None
 
 
 def stores_note(contract: DataContract, df: pd.DataFrame, date: str | None,
@@ -1286,7 +1293,7 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         win = (_bound(params.period_start, False) if params.period_start else None,
                _bound(params.period_end, True) if params.period_end else None)
         win = win if any(w is not None for w in win) else None
-    _, currency, other = main_currency(df, roles)
+    _, currency, other, unnamed = main_currency(df, roles)
     money = currency or next((c.unit for c in contract.columns if c.unit and c.name in
                               money_columns(pack, roles)), None)
     kind = {"money": "currency", "percent": "percent", "count": "count"}.get(kpi.unit, "number")
@@ -1329,7 +1336,7 @@ def handle_kpi(df: pd.DataFrame, params: TargetedParams, contract: DataContract,
         if contract.domain_confidence == "weak" else []
     read = " " + lines[0] if lines else ""   # (a pack without that line says nothing)
     how = describe_kpi(pack, kpi.name, roles, present, parts=True) + read + (
-        f" {currency_note(currency, other)}."
+        f" {currency_note(currency, other, unnamed)}."
         if other and money_kpi(pack, kpi.name) else "")   # a count keeps every currency
     if spelled and (w := window(pack, all_rows, roles)) and (later := not_counted_yet(
             pack, all_rows, roles, w.as_of)):

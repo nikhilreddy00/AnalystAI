@@ -244,16 +244,19 @@ async def _recorded_shop(client, monkeypatch):
 
 
 async def test_every_recorded_shopify_page_imports(client, monkeypatch):
-    """A development store, recorded 2026-11-23 (scripts/seed_shopify_test.py): 8 orders of 1 to
-    3 lines, one cancelled, one pending, one test, one discounted. Each order's own fields on its
-    first line only (red-team 2: a total on every line multiplied it)."""
+    """A development store, recorded 2026-11-23 and 2026-12-02 (scripts/seed_shopify_test.py): 12
+    orders of 1 to 3 lines, two cancelled, one pending, one test, one discounted, one paid in EUR,
+    one returned with no money back, one archived. Each order's own fields on its first line only
+    (red-team 2: a total on every line multiplied it)."""
     orders = await _recorded_shop(client, monkeypatch)
-    assert len(orders) == 12 and orders["Name"].nunique() == 8
-    assert orders["Total"].sum() == pytest.approx(444.5)   # each order counted once
-    assert orders["Total"].notna().sum() == 8
+    assert len(orders) == 16 and orders["Name"].nunique() == 12
+    assert orders["Total"].sum() == pytest.approx(550.1)   # each order counted once
+    assert orders["Total"].notna().sum() == 12
     assert orders["Test"].dropna().tolist().count(True) == 1
-    assert orders["Cancelled at"].notna().sum() == 1
+    assert orders["Cancelled at"].notna().sum() == 2
     assert set(orders["Financial Status"].dropna()) == {"paid", "pending"}
+    # the return with no money back (#1010): its line says so; the export's Refunded Amount can't
+    assert orders.loc[orders["Name"] == "#1010", "Lineitem refunded"].tolist() == [10.0]
 
 
 async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypatch):
@@ -266,7 +269,7 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
     got = await _recorded_shop(client, monkeypatch)
     want, _ = _read_bytes((FIXTURES / "shopify" / "export_orders.csv").read_bytes(), ".csv")
     shared = [c for c in got.columns if c in want.columns]
-    assert set(got.columns) - set(shared) == {"Test"}
+    assert set(got.columns) - set(shared) == {"Test", "Lineitem refunded"}   # the import's own
     # Source is text by Shopify's declaration ("web", "pos", an app's id): the CSV reads an app's
     # all-digit id as a number. The import keeps the declared type (5.8b root cause 2); the values
     # are the same as text
@@ -279,7 +282,26 @@ async def test_the_shopify_import_reads_as_shopifys_own_export(client, monkeypat
     gd, groles, gs = detect(got, dates(got))
     wd, wroles, _ = detect(want, dates(want))
     assert (gd, gs) == ("retail", "strong") and wd == "retail"
-    assert groles == {r: c for r, c in wroles.items() if r != "email"}
+    # the export has no Test column (6b: the import's own, read as the test flag)
+    assert groles == {**{r: c for r, c in wroles.items() if r != "email"}, "test_flag": "Test",
+                      "refunded_line": "Lineitem refunded"}
+
+
+async def test_a_vendor_with_its_own_shorter_window_offers_no_twelve_months(client, monkeypatch):
+    """6b S4/S9: Shopify shares 60 days of orders, so "the last 12 months only" changes nothing:
+    the card says the vendor's window instead, a 12-month window is refused in words, and a slow
+    refresh never advises importing 12 months."""
+    import connectors.imports as imp
+    serve(monkeypatch, recorded("shopify"))
+    body = (await client.post("/api/imports", json=SHOP)).json()
+    await _settle(client)
+    view = (await client.get(f"/api/imports/{body['id']}")).json()
+    assert view["window_days"] == 60 and view["window_from"] is None
+    r = await client.put(f"/api/imports/{body['id']}/window", json={"last_12_months": True})
+    assert r.status_code == 409 and "60 days" in r.json()["detail"], r.text
+    assert "12 months" not in imp.said("shopify", {"code": "deadline"})
+    assert imp.said("stripe", {"code": "deadline"}).endswith(
+        " Try again later. Or import the last 12 months only.")
 
 
 async def test_a_store_that_is_always_throttled_is_said_never_waited_on_forever(client, monkeypatch):

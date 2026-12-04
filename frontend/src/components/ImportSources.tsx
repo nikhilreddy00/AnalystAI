@@ -157,7 +157,9 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
         {imp.test_mode && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Test data</span>}
       </div>
       <p role="status" className={`text-xs ${failed ? "text-warning" : "text-muted-foreground"}`}>{status}</p>
-      {imp.window_from && <p className="text-[11px] text-muted-foreground">Imports data from {imp.window_from} on (the last 12 months).</p>}
+      {imp.window_days
+        ? <p className="text-[11px] text-muted-foreground">{imp.label} shares only the last {imp.window_days} days of orders.</p>
+        : imp.window_from && <p className="text-[11px] text-muted-foreground">Imports data from {imp.window_from} on (the last 12 months).</p>}
       <ul className="space-y-1.5">
         {imp.tables.map((t) => (
           <li key={t.name} className="flex items-start justify-between gap-2 text-xs">
@@ -167,7 +169,8 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
                 {t.as_of ? `${(t.rows ?? 0).toLocaleString()} rows · as of ${when(t.as_of)}` : "No copy yet"}
                 {t.filed === "unchanged" && " · no changes since the last copy"}
                 {t.filed === "empty" && " · nothing to import"}
-                {t.cut_from && ` · rows before ${t.cut_from} not included`}
+                {t.cut_from && ` · rows before ${t.cut_from} not included (${t.cut_by === "vendor_window"
+                  ? `${imp.label} shares ${imp.window_days ?? "a limited number of"} days` : "the import's row limit"})`}
               </div>
               {t.said && <div className="text-[11px] text-warning">{t.said}{t.as_of ? ` Showing data from ${when(t.as_of)}.` : ""}</div>}
             </div>
@@ -184,10 +187,12 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> Get latest data
         </button>
         <button type="button" onClick={() => setRekey(!rekey)} className="rounded-md border border-border px-2.5 py-1.5 text-xs text-foreground hover:bg-accent">Replace key</button>
-        <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <input type="checkbox" checked={!!imp.window_from} onChange={(e) => act(() => setImportWindow(imp.id, e.target.checked))} />
-          Last 12 months only
-        </label>
+        {(!imp.window_days || imp.window_from) && (   /* a window set before stays clearable (6b C4) */
+          <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <input type="checkbox" checked={!!imp.window_from} onChange={(e) => act(() => setImportWindow(imp.id, e.target.checked))} />
+            Last 12 months only
+          </label>
+        )}
         <button type="button" onClick={() => setConfirming(true)} className="ml-auto rounded-md px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/10">Delete</button>
       </div>
       {rekey && (

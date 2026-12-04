@@ -1178,7 +1178,7 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
     if pack is None or df is None or df.empty:
         return []
     roles = {r: c for r, c in contract.roles.items() if c in df.columns}
-    _, currency, other = main_currency(df, roles)
+    _, currency, other, unnamed = main_currency(df, roles)
     present = set(row_kinds(df, roles, pack).unique())
     money = currency or next((c.unit for c in contract.columns if is_currency(c.unit) and c.name in
                               money_columns(pack, roles)), None)
@@ -1205,7 +1205,8 @@ def pack_kpis(df: pd.DataFrame, contract: DataContract | None,
                              how=describe_kpi(pack, k.name, roles, present)))
             continue
         v = v.value
-        context = currency_note(currency, other) if money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
+        context = currency_note(currency, other, unnamed) \
+            if money_kpi(pack, k.name) else ""   # a count keeps every currency (P58-60)
         # a headcount is as of a date, an attrition rate over 12 months to it: the tile says which
         context = "; ".join(x for x in (window_words(pack, df if full is None else full, roles, k.name,
                                                      window),
@@ -2849,7 +2850,7 @@ def bridge_chart(df: pd.DataFrame, ctx: VizContext) -> ChartConfig | None:
     if "expansion" not in b.moves:   # rises and falls of one entity, not split (as the story)
         steps.append((pack.spell.words.unsplit[:1].upper() + pack.spell.words.unsplit[1:], b.rest, 0))
         each = f"each bar but the last ({pack.spell.words.unsplit}: the rest) is its own tile"
-    money = main_currency(df, roles)[1]
+    money = main_currency(df, roles).code
     title = (f"{pack.spell.words.bridge.format(stock=b.stock.label)}, {span}: "
              f"{_format_currency(b.start, money)} → {_format_currency(b.now, money)}")
     chart = ChartConfig(

@@ -14,6 +14,7 @@ strong:
   - {cust: [customer_id], mrr: [mrr]}
 signals:
   - {cust: [customer_id], mrr: [mrr]}
+time_role: month
 roles:
   month:       {kind: date, headers: [month]}
   start_date:  {kind: date, headers: [start_date]}

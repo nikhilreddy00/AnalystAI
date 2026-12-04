@@ -430,6 +430,12 @@ class Pack(_Strict):
     non_product: dict[str, list[str]] = Field(default_factory=dict)   # role → values (POST)
     test_marker: str | None = None  # regex on the raw order / customer / email values
     test_roles: list[str] = Field(default_factory=list)
+    # A row kind an order's own field says (Shopify's `Test` true, its `Cancelled at` set): kind →
+    # role, read by row_kinds only. Set on any line marks the order's every line (the export
+    # writes an order's fields on its first line). A flag role's values are yes/no by its pattern.
+    kind_flags: dict[Literal["cancel", "test"], str] = Field(default_factory=dict)
+    # The date role every period, trend and partial month reads; needed when there are several
+    time_role: str | None = None
     sentinels: dict[str, list[float]] = Field(default_factory=dict)   # role → codes for "unknown"
     # flag role → the values marking its row's measures as no measurement (a historian's Bad):
     # Cleaning blanks those measures like a sentinel; `doubtful` values are kept and counted
@@ -557,8 +563,9 @@ class Pack(_Strict):
 
     @property
     def date_role(self) -> str:
-        """The domain's time role: the first role of kind date (the validator requires one)."""
-        return next(r for r, x in self.roles.items() if x.kind == "date")
+        """The domain's time role: `time_role`, or the pack's one date role (6b S13: never "the
+        first" of several, which a role written above it silently replaced)."""
+        return self.time_role or next(r for r, x in self.roles.items() if x.kind == "date")
 
     def code(self, kind: str) -> str:
         return self.kind_codes.get(kind, kind)
@@ -606,7 +613,7 @@ class Pack(_Strict):
         errors += [f"stuck_hours {r}: {'unknown role' if r not in self.roles else 'needs a series_key'}"
                    for r in self.stuck_hours if r not in self.roles or not self.series_key]
         refs = [*self.order_fields, *self.sentinels, *self.ranges, *self.credit_prefix, *self.non_product,
-                *self.test_roles, *self.negative_is_return, *self.item_roles, *self.cost_roles, *self.overview_groups,
+                *self.test_roles, *self.kind_flags.values(), *self.negative_is_return, *self.item_roles, *self.cost_roles, *self.overview_groups,
                 *self.order_key,
                 *(r for r in (self.location_role, self.snapshot_key, self.version_order) if r),
                 *self.version_key, *self.version_void, *self.conditional_fields, *self.marker_fields,
@@ -652,8 +659,19 @@ class Pack(_Strict):
             errors.append(f"kind_codes: distinct snake_case codes, never other_currency: {codes}")
         if self.conditional_fields and "status" not in self.roles:
             errors.append("conditional_fields: needs a status role")
-        if not any(r.kind == "date" for r in self.roles.values()):
+        # a flag's column is blank on every row the flag isn't set: a marker field, or the high-null
+        # gate can drop it and the kind with it (6b R3); a date (set) or a yes/no pattern (true)
+        errors += [f"kind_flags {k}: {r} must be a marker field" for k, r in self.kind_flags.items()
+                   if r in self.roles and r not in self.marker_fields]
+        errors += [f"kind_flags {k}: {r} must be a date or a yes/no category" for k, r in
+                   self.kind_flags.items() if r in self.roles and not (
+                       self.roles[r].kind == "date" or (self.roles[r].kind == "category"
+                                                        and self.roles[r].pattern))]
+        dates = [r for r, x in self.roles.items() if x.kind == "date"]
+        if not dates:
             errors.append("roles: one role of kind date is needed (periods, partial months)")
+        elif (len(dates) > 1 or self.time_role) and self.time_role not in dates:
+            errors.append(f"time_role: name the time axis among the date roles {dates}")
         if not self.signals or any(len(alt) < 2 for alt in [*self.signals, *self.strong]):
             errors.append("each signals alternative needs two groups (two independent signals)")
         for where, rx in [*((f"role {r}", x.pattern) for r, x in self.roles.items()),

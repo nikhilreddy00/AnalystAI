@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from connectors import imports
 from connectors.csv_connector import check_upload_owner
 from memory.run_store import RunConflict
-from memory.session_store import DatasetGone, make_title
+from memory.session_store import DatasetGone, guard_unreadable, make_title
 from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
 
 router = APIRouter()
@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 GATES =("clarification", "high_null")   # the gates a run waits at (interrupt())
 GATE_WAIT_POLLS = 30   # × 0.1 s
 BUSY = "An analysis is already running in this conversation. Wait for it to finish, or stop it."
+GUARD_UNREADABLE = ("This analysis's saved data can't be read by this server (its encryption key "
+                    "changed). Start a new analysis on the same data.")
 OTHER_DATA = ("This analysis is about another dataset. Start a new analysis to ask about this "
               "data.")
 
@@ -204,6 +206,10 @@ async def chat(
         # Multi-tenant privacy: another user's thread is a 404, like one that doesn't exist.
         if session.user_id != current_user.uid:
             raise HTTPException(status_code=404, detail="This conversation no longer exists.")
+        # 6b L1: its PII guard values were saved under another ENCRYPTION_KEY: a follow-up would
+        # send the thread's earlier personal values unguarded (fail closed, said)
+        if guard_unreadable(session):
+            raise HTTPException(status_code=409, detail=GUARD_UNREADABLE)
 
     new = session is None
     if new:

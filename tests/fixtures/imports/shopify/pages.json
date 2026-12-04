@@ -4,7 +4,7 @@
   {
    "body": {
     "access_token": "[token]",
-    "expires_in": 86391,
+    "expires_in": 86399,
     "scope": "read_products,read_locations,write_orders"
    },
    "headers": {
@@ -54,7 +54,7 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
     "query": "{ shop { name plan { partnerDevelopment } }\n        orders(first: 1) { edges { node { id } } } }",
@@ -66,7 +66,7 @@
   {
    "body": {
     "access_token": "[token]",
-    "expires_in": 86391,
+    "expires_in": 86398,
     "scope": "read_products,read_locations,write_orders"
    },
    "headers": {
@@ -84,6 +84,7 @@
    "body": {
     "data": {
      "shop": {
+      "createdAt": "2026-11-23T16:39:43Z",
       "ianaTimezone": "America/New_York"
      }
     },
@@ -104,10 +105,10 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
-    "query": "{ shop { ianaTimezone } }",
+    "query": "{ shop { ianaTimezone createdAt } }",
     "variables": {}
    },
    "signed": false,
@@ -118,6 +119,354 @@
     "data": {
      "orders": {
       "edges": [
+       {
+        "node": {
+         "cancelledAt": null,
+         "createdAt": "2026-12-03T02:02:04Z",
+         "currencyCode": "USD",
+         "discountCodes": [],
+         "displayFinancialStatus": "PAID",
+         "displayFulfillmentStatus": "UNFULFILLED",
+         "id": "gid://shopify/Order/19066213630271",
+         "lineItems": {
+          "edges": [
+           {
+            "node": {
+             "id": "gid://shopify/LineItem/51070019371327",
+             "name": "Socks",
+             "originalUnitPriceSet": {
+              "shopMoney": {
+               "amount": "8.0"
+              }
+             },
+             "quantity": 3,
+             "requiresShipping": false,
+             "sku": "SOK-001",
+             "taxable": true,
+             "totalDiscountSet": {
+              "shopMoney": {
+               "amount": "0.0"
+              }
+             },
+             "unfulfilledQuantity": 3,
+             "vendor": null
+            }
+           }
+          ],
+          "pageInfo": {
+           "endCursor": "eyJsYXN0X2lkIjo1MTA3MDAxOTM3MTMyNywibGFzdF92YWx1ZSI6NTEwNzAwMTkzNzEzMjd9",
+           "hasNextPage": false
+          }
+         },
+         "name": "#1012",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
+         "retailLocation": null,
+         "sourceName": "451107586049",
+         "subtotalPriceSet": {
+          "shopMoney": {
+           "amount": "24.0"
+          }
+         },
+         "tags": [
+          "seed-5.8c-12"
+         ],
+         "test": false,
+         "totalDiscountsSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalOutstandingSet": {
+          "shopMoney": {
+           "amount": "24.0"
+          }
+         },
+         "totalPriceSet": {
+          "shopMoney": {
+           "amount": "24.0"
+          }
+         },
+         "totalRefundedSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalShippingPriceSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalTaxSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         }
+        }
+       },
+       {
+        "node": {
+         "cancelledAt": "2026-12-03T02:08:33Z",
+         "createdAt": "2026-12-03T02:01:54Z",
+         "currencyCode": "USD",
+         "discountCodes": [],
+         "displayFinancialStatus": "PAID",
+         "displayFulfillmentStatus": "FULFILLMENT_NOT_REQUIRED",
+         "id": "gid://shopify/Order/19066213302591",
+         "lineItems": {
+          "edges": [
+           {
+            "node": {
+             "id": "gid://shopify/LineItem/51070018552127",
+             "name": "Gloves",
+             "originalUnitPriceSet": {
+              "shopMoney": {
+               "amount": "25.0"
+              }
+             },
+             "quantity": 1,
+             "requiresShipping": false,
+             "sku": "GLV-001",
+             "taxable": true,
+             "totalDiscountSet": {
+              "shopMoney": {
+               "amount": "0.0"
+              }
+             },
+             "unfulfilledQuantity": 1,
+             "vendor": null
+            }
+           }
+          ],
+          "pageInfo": {
+           "endCursor": "eyJsYXN0X2lkIjo1MTA3MDAxODU1MjEyNywibGFzdF92YWx1ZSI6NTEwNzAwMTg1NTIxMjd9",
+           "hasNextPage": false
+          }
+         },
+         "name": "#1011",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [
+          {
+           "id": "gid://shopify/Refund/1120838582591"
+          }
+         ],
+         "retailLocation": null,
+         "sourceName": "451107586049",
+         "subtotalPriceSet": {
+          "shopMoney": {
+           "amount": "25.0"
+          }
+         },
+         "tags": [
+          "seed-5.8c-11"
+         ],
+         "test": false,
+         "totalDiscountsSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalOutstandingSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalPriceSet": {
+          "shopMoney": {
+           "amount": "25.0"
+          }
+         },
+         "totalRefundedSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalShippingPriceSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalTaxSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         }
+        }
+       },
+       {
+        "node": {
+         "cancelledAt": null,
+         "createdAt": "2026-12-03T02:01:43Z",
+         "currencyCode": "USD",
+         "discountCodes": [],
+         "displayFinancialStatus": "PAID",
+         "displayFulfillmentStatus": "UNFULFILLED",
+         "id": "gid://shopify/Order/19066212909375",
+         "lineItems": {
+          "edges": [
+           {
+            "node": {
+             "id": "gid://shopify/LineItem/51070017569087",
+             "name": "Bottle",
+             "originalUnitPriceSet": {
+              "shopMoney": {
+               "amount": "10.0"
+              }
+             },
+             "quantity": 2,
+             "requiresShipping": false,
+             "sku": "BTL-001",
+             "taxable": true,
+             "totalDiscountSet": {
+              "shopMoney": {
+               "amount": "0.0"
+              }
+             },
+             "unfulfilledQuantity": 2,
+             "vendor": null
+            }
+           }
+          ],
+          "pageInfo": {
+           "endCursor": "eyJsYXN0X2lkIjo1MTA3MDAxNzU2OTA4NywibGFzdF92YWx1ZSI6NTEwNzAwMTc1NjkwODd9",
+           "hasNextPage": false
+          }
+         },
+         "name": "#1010",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [
+          {
+           "id": "gid://shopify/Refund/1120838549823"
+          }
+         ],
+         "retailLocation": null,
+         "sourceName": "451107586049",
+         "subtotalPriceSet": {
+          "shopMoney": {
+           "amount": "20.0"
+          }
+         },
+         "tags": [
+          "seed-5.8c-10"
+         ],
+         "test": false,
+         "totalDiscountsSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalOutstandingSet": {
+          "shopMoney": {
+           "amount": "10.8"
+          }
+         },
+         "totalPriceSet": {
+          "shopMoney": {
+           "amount": "26.6"
+          }
+         },
+         "totalRefundedSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalShippingPriceSet": {
+          "shopMoney": {
+           "amount": "5.0"
+          }
+         },
+         "totalTaxSet": {
+          "shopMoney": {
+           "amount": "1.6"
+          }
+         }
+        }
+       },
+       {
+        "node": {
+         "cancelledAt": null,
+         "createdAt": "2026-12-03T02:01:33Z",
+         "currencyCode": "USD",
+         "discountCodes": [],
+         "displayFinancialStatus": "PAID",
+         "displayFulfillmentStatus": "UNFULFILLED",
+         "id": "gid://shopify/Order/19066212614463",
+         "lineItems": {
+          "edges": [
+           {
+            "node": {
+             "id": "gid://shopify/LineItem/51070017044799",
+             "name": "Scarf",
+             "originalUnitPriceSet": {
+              "shopMoney": {
+               "amount": "30.0"
+              }
+             },
+             "quantity": 1,
+             "requiresShipping": false,
+             "sku": "SCF-001",
+             "taxable": true,
+             "totalDiscountSet": {
+              "shopMoney": {
+               "amount": "0.0"
+              }
+             },
+             "unfulfilledQuantity": 1,
+             "vendor": null
+            }
+           }
+          ],
+          "pageInfo": {
+           "endCursor": "eyJsYXN0X2lkIjo1MTA3MDAxNzA0NDc5OSwibGFzdF92YWx1ZSI6NTEwNzAwMTcwNDQ3OTl9",
+           "hasNextPage": false
+          }
+         },
+         "name": "#1009",
+         "presentmentCurrencyCode": "EUR",
+         "refunds": [],
+         "retailLocation": null,
+         "sourceName": "451107586049",
+         "subtotalPriceSet": {
+          "shopMoney": {
+           "amount": "30.0"
+          }
+         },
+         "tags": [
+          "seed-5.8c-9"
+         ],
+         "test": false,
+         "totalDiscountsSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalOutstandingSet": {
+          "shopMoney": {
+           "amount": "30.0"
+          }
+         },
+         "totalPriceSet": {
+          "shopMoney": {
+           "amount": "30.0"
+          }
+         },
+         "totalRefundedSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalShippingPriceSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         },
+         "totalTaxSet": {
+          "shopMoney": {
+           "amount": "0.0"
+          }
+         }
+        }
+       },
        {
         "node": {
          "cancelledAt": null,
@@ -158,6 +507,8 @@
           }
          },
          "name": "#1008",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -263,6 +614,8 @@
           }
          },
          "name": "#1007",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -346,6 +699,8 @@
           }
          },
          "name": "#1006",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -396,7 +751,7 @@
          "currencyCode": "USD",
          "discountCodes": [],
          "displayFinancialStatus": "PAID",
-         "displayFulfillmentStatus": "UNFULFILLED",
+         "displayFulfillmentStatus": "FULFILLMENT_NOT_REQUIRED",
          "id": "gid://shopify/Order/19037067477311",
          "lineItems": {
           "edges": [
@@ -429,6 +784,12 @@
           }
          },
          "name": "#1005",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [
+          {
+           "id": "gid://shopify/Refund/1119440404799"
+          }
+         ],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -512,6 +873,8 @@
           }
          },
          "name": "#1004",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -641,6 +1004,8 @@
           }
          },
          "name": "#1003",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -724,6 +1089,8 @@
           }
          },
          "name": "#1002",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -829,6 +1196,8 @@
           }
          },
          "name": "#1001",
+         "presentmentCurrencyCode": "USD",
+         "refunds": [],
          "retailLocation": null,
          "sourceName": "451107586049",
          "subtotalPriceSet": {
@@ -881,10 +1250,10 @@
     },
     "extensions": {
      "cost": {
-      "actualQueryCost": 10,
-      "requestedQueryCost": 68,
+      "actualQueryCost": 17,
+      "requestedQueryCost": 74,
       "throttleStatus": {
-       "currentlyAvailable": 1990,
+       "currentlyAvailable": 1983,
        "maximumAvailable": 2000.0,
        "restoreRate": 100.0
       }
@@ -896,13 +1265,178 @@
    },
    "host": "analystai-test.myshopify.com",
    "method": "POST",
-   "path": "/admin/api/2026-01/graphql.json",
+   "path": "/admin/api/2026-10/graphql.json",
    "query": [],
    "sent": {
-    "query": "query($after: String, $q: String) {\n  orders(first: 25, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {\n    pageInfo { hasNextPage endCursor }\n    edges { node {\n      id name createdAt cancelledAt test currencyCode displayFinancialStatus\n      displayFulfillmentStatus subtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }\n      totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } }\n      totalRefundedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } }\n      discountCodes tags sourceName retailLocation { name }\n      lineItems(first: 50) { pageInfo { hasNextPage endCursor }\n                                         edges { node { id name sku quantity vendor requiresShipping taxable unfulfilledQuantity originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } } } } } } }",
+    "query": "query($after: String, $q: String) {\n  orders(first: 25, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {\n    pageInfo { hasNextPage endCursor }\n    edges { node {\n      id name createdAt cancelledAt test currencyCode presentmentCurrencyCode displayFinancialStatus\n      displayFulfillmentStatus subtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }\n      totalTaxSet { shopMoney { amount } } totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } }\n      totalRefundedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } }\n      discountCodes tags sourceName retailLocation { name } refunds { id }\n      lineItems(first: 50) { pageInfo { hasNextPage endCursor }\n                                         edges { node { id name sku quantity vendor requiresShipping taxable unfulfilledQuantity originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } } } } } } }",
     "variables": {
      "after": null,
      "q": null
+    }
+   },
+   "signed": false,
+   "status": 200
+  },
+  {
+   "body": {
+    "data": {
+     "refund": {
+      "refundLineItems": {
+       "edges": [
+        {
+         "node": {
+          "lineItem": {
+           "id": "gid://shopify/LineItem/51070018552127"
+          },
+          "subtotalSet": {
+           "shopMoney": {
+            "amount": "25.0"
+           }
+          }
+         }
+        }
+       ],
+       "pageInfo": {
+        "endCursor": "eyJsYXN0X2lkIjo3NzE5NDQxODYxNzUsImxhc3RfdmFsdWUiOjc3MTk0NDE4NjE3NX0=",
+        "hasNextPage": false
+       }
+      }
+     }
+    },
+    "extensions": {
+     "cost": {
+      "actualQueryCost": 4,
+      "requestedQueryCost": 17,
+      "throttleStatus": {
+       "currentlyAvailable": 1996,
+       "maximumAvailable": 2000.0,
+       "restoreRate": 100.0
+      }
+     }
+    }
+   },
+   "headers": {
+    "content-type": "application/json; charset=utf-8"
+   },
+   "host": "analystai-test.myshopify.com",
+   "method": "POST",
+   "path": "/admin/api/2026-10/graphql.json",
+   "query": [],
+   "sent": {
+    "query": "query($id: ID!, $after: String) { refund(id: $id) {\n  refundLineItems(first: 50, after: $after) { pageInfo { hasNextPage endCursor }\n    edges { node { lineItem { id } subtotalSet { shopMoney { amount } } } } } } }",
+    "variables": {
+     "after": null,
+     "id": "gid://shopify/Refund/1120838582591"
+    }
+   },
+   "signed": false,
+   "status": 200
+  },
+  {
+   "body": {
+    "data": {
+     "refund": {
+      "refundLineItems": {
+       "edges": [
+        {
+         "node": {
+          "lineItem": {
+           "id": "gid://shopify/LineItem/51070017569087"
+          },
+          "subtotalSet": {
+           "shopMoney": {
+            "amount": "10.0"
+           }
+          }
+         }
+        }
+       ],
+       "pageInfo": {
+        "endCursor": "eyJsYXN0X2lkIjo3NzE5NDQxNTM0MDcsImxhc3RfdmFsdWUiOjc3MTk0NDE1MzQwN30=",
+        "hasNextPage": false
+       }
+      }
+     }
+    },
+    "extensions": {
+     "cost": {
+      "actualQueryCost": 4,
+      "requestedQueryCost": 17,
+      "throttleStatus": {
+       "currentlyAvailable": 1996,
+       "maximumAvailable": 2000.0,
+       "restoreRate": 100.0
+      }
+     }
+    }
+   },
+   "headers": {
+    "content-type": "application/json; charset=utf-8"
+   },
+   "host": "analystai-test.myshopify.com",
+   "method": "POST",
+   "path": "/admin/api/2026-10/graphql.json",
+   "query": [],
+   "sent": {
+    "query": "query($id: ID!, $after: String) { refund(id: $id) {\n  refundLineItems(first: 50, after: $after) { pageInfo { hasNextPage endCursor }\n    edges { node { lineItem { id } subtotalSet { shopMoney { amount } } } } } } }",
+    "variables": {
+     "after": null,
+     "id": "gid://shopify/Refund/1120838549823"
+    }
+   },
+   "signed": false,
+   "status": 200
+  },
+  {
+   "body": {
+    "data": {
+     "refund": {
+      "refundLineItems": {
+       "edges": [
+        {
+         "node": {
+          "lineItem": {
+           "id": "gid://shopify/LineItem/51006568137023"
+          },
+          "subtotalSet": {
+           "shopMoney": {
+            "amount": "110.0"
+           }
+          }
+         }
+        }
+       ],
+       "pageInfo": {
+        "endCursor": "eyJsYXN0X2lkIjo3NzAxNTg3ODg5MjcsImxhc3RfdmFsdWUiOjc3MDE1ODc4ODkyN30=",
+        "hasNextPage": false
+       }
+      }
+     }
+    },
+    "extensions": {
+     "cost": {
+      "actualQueryCost": 4,
+      "requestedQueryCost": 17,
+      "throttleStatus": {
+       "currentlyAvailable": 1996,
+       "maximumAvailable": 2000.0,
+       "restoreRate": 100.0
+      }
+     }
+    }
+   },
+   "headers": {
+    "content-type": "application/json; charset=utf-8"
+   },
+   "host": "analystai-test.myshopify.com",
+   "method": "POST",
+   "path": "/admin/api/2026-10/graphql.json",
+   "query": [],
+   "sent": {
+    "query": "query($id: ID!, $after: String) { refund(id: $id) {\n  refundLineItems(first: 50, after: $after) { pageInfo { hasNextPage endCursor }\n    edges { node { lineItem { id } subtotalSet { shopMoney { amount } } } } } } }",
+    "variables": {
+     "after": null,
+     "id": "gid://shopify/Refund/1119440404799"
     }
    },
    "signed": false,

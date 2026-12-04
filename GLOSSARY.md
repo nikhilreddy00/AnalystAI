@@ -161,8 +161,11 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
 - **Last good copy** — a table's newest version from a whole fetch; questions read it.
 - **Stale** — a table whose last refresh failed, timed out or was interrupted: shown with its last good
   time and the reason, never as fresh.
-- **Cut** — a table capped at its row limit: the newest rows kept, the first date kept said, and an
-  answer over earlier dates called incomplete. Never a fetch that ran out of time (that is stale).
+- **Cut** — a table holding only rows from a first date on, said with that date, and an answer over
+  earlier dates called incomplete. Two reasons, each its own words (`cut_by`): the import's row
+  limit (the newest rows kept), or the vendor's own window (Shopify shares an app only the last
+  60 days of orders: a shop older than that is cut by it). Never a fetch that ran out of time (that
+  is stale), and never the user's date window (that is chosen, said on the card).
 - **Date window** — a span the user chose for an import to fetch ("the last 12 months"), said on its
   card. A subscription is in it when it was in force at some time inside it, whenever it started.
 - **Minor units** — an amount in a currency's smallest unit (cents). Imports show the major unit, as the

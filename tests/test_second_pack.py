@@ -101,6 +101,19 @@ def test_two_strong_matches_are_no_match_and_traced(two_packs, monkeypatch):
     assert detect(both, {"txn_date"}) == (None, {}, None) and seen == ["domain_ambiguous"]
 
 
+def test_a_pack_with_several_date_roles_names_its_time_role():
+    """6b S13: the time role was "the first role of kind date", so a date role written above it
+    (retail's `cancelled_at`) became every period's axis. With more than one, the pack names it."""
+    two = BANK.replace("  quantity:", "  paid_on: {kind: date, headers: [paid_on]}\n  quantity:")
+    load = lambda text: Pack.model_validate(__import__("yaml").safe_load(text))   # noqa: E731
+    with pytest.raises(ValueError, match="time_role"):
+        load(two)
+    with pytest.raises(ValueError, match="time_role"):
+        load(two + "time_role: amount\n")   # a role that isn't a date
+    assert load(two.replace("  paid_on:", "  aaa:") + "time_role: txn_date\n").date_role == "txn_date"
+    assert load(BANK).date_role == "txn_date"   # one date role: it
+
+
 def test_the_validator_needs_nothing_retail():
     Pack.model_validate(__import__("yaml").safe_load(BANK))
     assert Path(domain_pack.PACKS / "retail.yaml").exists()
@@ -295,7 +308,7 @@ def test_a_small_protected_group_with_a_zero_base_is_hidden_not_said():
     assert set(got.hidden) == {"V", "L", "Z"} and list(got.values.index) == ["M"]
 
 
-SETTLE = BANK.replace("  quantity:", """  settled_at: {kind: date, headers: [settled_at]}
+SETTLE = (BANK + "time_role: txn_date\n").replace("  quantity:", """  settled_at: {kind: date, headers: [settled_at]}
   quantity:""").replace("kpis:\n", """kpis:
   - {name: settle_hours, label: Hours to settle, unit: number, unit_word: hours,
      num: [[{sum: [settled_at, hours, txn_date]}]], den: [[{nunique: account_id}]]}
@@ -317,7 +330,7 @@ def test_a_duration_in_hours_reads_the_load_times_and_never_a_negative():
         Pack.model_validate(__import__("yaml").safe_load(SETTLE.replace("hours, txn_date", "minutes, txn_date")))
 
 
-OVERDUE = BANK.replace("  quantity:", """  due_date: {kind: date, headers: [due_date]}
+OVERDUE = (BANK + "time_role: txn_date\n").replace("  quantity:", """  due_date: {kind: date, headers: [due_date]}
   days_overdue: {kind: number, additive: false, headers: [days_overdue]}
   quantity:""").replace("kpis:\n", """derived: {days_overdue: [as_of, days, due_date]}
 kpis:

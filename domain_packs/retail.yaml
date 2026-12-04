@@ -36,11 +36,18 @@ exclude_headers: [[patient], [mrn], [prescription], [prescriber], [rx], [cpt], [
 exclude_pairs: [[po, vendor], [po, supplier], [deal, stage], [opportunity, stage]]
 week_ends: SAT
 
+time_role: date   # the order's date: every period, trend and partial month (never cancelled_at)
 roles:
   revenue:       {kind: money, headers: [net_sales, net_revenue, revenue, sales, sales_amount,
                                           turnover, gmv, sales_value, total_sales, sales_usd,
                                           line_total, lineitem_total, extended_price, ext_price]}
   gross_revenue: {kind: money, headers: [gross_sales, gross_revenue, gross_amount]}
+  # yes/no only (allow list): a `Test` of words (a variant, a lab test) is no flag
+  test_flag:     {kind: category, level: order, pattern: '(?i:true|false|yes|no)', headers: [test, is_test, test_order]}
+  cancelled_at:  {kind: date, level: order, headers: [cancelled_at, canceled_at, cancelled_date,
+                                                       cancel_date, cancellation_date]}
+  # a line's refunded subtotal (no shipping, no tax): what net sales takes off (Shopify's reversals)
+  refunded_line: {kind: money, headers: [lineitem_refunded, refunded_subtotal, line_refunded]}
   refunded_amount: {kind: money, level: order, headers: [refunded_amount, refund_amount,
                                                          amount_refunded, refunds]}
   order_total:   {kind: money, level: order, headers: [subtotal, order_total, total, total_price,
@@ -97,6 +104,11 @@ non_product: {sku: [POST, DOT, M, D, C2, B, BANK CHARGES, AMAZONFEE, CRUK, S, PA
 # "test@shop.dev", "TEST", "test-order": never a real customer like test.smith@gmail.com
 test_marker: '^test(?:@|\+|$|[-_ ]?(?:order|\d))|@test\.'
 test_roles: [email, customer_id, order_id]
+# An order's own field that says its kind (Shopify's API: `Test`, `Cancelled at`); Shopify's sales
+# reports leave test orders out and reverse cancellations (docs/research/2026-12-02-…).
+kind_flags: {cancel: cancelled_at, test: test_flag}
+# a flag's blank means "no", never missing: never offered for dropping as mostly empty (6b R3)
+marker_fields: [cancelled_at, test_flag]
 # Codes an export writes for "unknown". Read as missing only where they stand apart from the real
 # values (Cleaning: at least twice the largest other value). 9,999 is no price code: a ₹9,999 TV
 # among groceries can't be told from one.
@@ -146,6 +158,9 @@ kpis:
     num:
       - [{sum: revenue}]   # already net: a refunds column beside it is not taken off again
       - [{sum: [quantity, "*", unit_price], net_of: discount_rate}]
+      # each line's refund when the data has it; never the order's, which holds shipping and tax
+      - [{sum: [quantity, "*", unit_price]}, {sum: discount, sign: -1, optional: true},
+         {sum: refunded_line, sign: -1}]
       - [{sum: [quantity, "*", unit_price]}, {sum: discount, sign: -1, optional: true},
          {sum: refunded_amount, sign: -1, optional: true}]
       - [{sum: order_total}, {sum: refunded_amount, sign: -1, optional: true}]
@@ -198,6 +213,8 @@ kpis:
 glossary:
   net_sales: [net sales, revenue, turnover, takings, gmv, sales]
   gross_sales: [gross sales, gross revenue]
+  # phrases only: the bare word "orders" is in most retail questions (6b E2)
+  orders: [number of orders, order count, how many orders, orders placed]
   aov: [average order value, avg order value, aov, basket size, basket value, atv,
         average transaction value, average ticket]
   upt: [units per transaction, units per order, upt, items per basket, basket depth,
@@ -233,7 +250,7 @@ caveats:
   refunded_excluded: "{n} lines of refunded orders are left out of net sales."
   cancelled_excluded: "{n} lines of cancelled or voided orders are left out of sales."
   months_lt_13: "The data covers {months} months, so month-over-month changes may be seasonal; there is no same month last year to compare with."
-  mixed_currency: "{n} rows in currencies other than {currency} are left out of money totals."
+  mixed_currency: "{n} rows in currencies other than {currency}{none} are left out of money totals."
   test_excluded: "{n} test-order lines are left out."
   non_product_excluded: "{n} postage, fee or adjustment lines are left out of product and sales figures."
 

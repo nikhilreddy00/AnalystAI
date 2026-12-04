@@ -2,12 +2,72 @@
 added to the frame analysis code gets."""
 from __future__ import annotations
 
+import functools
+
 import pandas as pd
 
 from .pack import Pack, ROW_KIND_COLUMN, _day, _snapshot_column, defaults_pack, pack_for
 from .detect import currency_note, main_currency, row_kinds, superseded
 from .spell import _ended, _ended_undated, _spell_events, has_spell, window
 from .kpi import counted, stock_rows
+
+
+@functools.lru_cache(maxsize=1)
+def _currency_headers() -> frozenset[str]:
+    """Every header some pack names as a currency (6b C8: the packs' own, never a hand copy)."""
+    from .pack import load_packs
+    return frozenset(h for p in load_packs() for r in p.roles.values() if r.kind == "currency"
+                     for h in r.headers)
+
+
+# ("unit" isn't one: a unit price, a unit cost are money)
+_NOT_MONEY_WORDS = frozenset("count counts qty quantity units number num score rate pct percent "
+                              "percentage ratio age days hours minutes tenure weight".split())
+
+
+@functools.lru_cache(maxsize=1)
+def _not_money_headers() -> frozenset[str]:
+    """Every header some pack names as a count, a rate or a number: never money."""
+    from .pack import load_packs
+    return frozenset(h for p in load_packs() for r in p.roles.values()
+                     if r.kind in ("count", "rate", "number") for h in r.headers)
+
+
+def money_header(column: str) -> bool:
+    """A column no role names, beside a currency column, is money (P58-47: fail-closed, a cut
+    is said; a sum across currencies is silent) unless its header says it isn't: one a pack
+    names as a count, rate or number, or a word of those (quantity, units, count, rate, score,
+    days …; 6b C1: R2 had it the other way round, and Stripe's Amount Due summed every currency)."""
+    from .pack import normalize_header
+    header = normalize_header(str(column))
+    return header not in _not_money_headers() and not set(header.split("_")) & _NOT_MONEY_WORDS
+
+
+def _one_currency(df: pd.DataFrame, contract, column: str) -> tuple[pd.DataFrame, str]:
+    """rows_for without a pack's conventions (6b S15: P58-47 sat behind the strong-pack gate, and
+    'B = 2,020.00' added 20 USD to 2,000 CAD). A currency is the data's unit, not a domain's: a
+    number beside a currency column of 2+ codes is read in the main one, said. The currency
+    column: the contract's role (a weak match has roles), else a header of this allow list. A
+    role the weakly matched pack names as no money (a count) keeps every row (P58-60)."""
+    if column not in df.columns or not pd.api.types.is_numeric_dtype(df[column]):
+        return df, ""
+    roles = {r: c for r, c in (contract.roles if contract else {}).items() if c in df.columns}
+    if "currency" not in roles:
+        from .pack import normalize_header
+        found = next((c for c in df.columns if normalize_header(str(c)) in _currency_headers()),
+                     None)
+        if found is None:
+            return df, ""
+        roles = {**roles, "currency": found}
+    weak = pack_for(contract.domain) if contract is not None and contract.domain else None
+    role = next((r for r, c in roles.items() if c == column), None)
+    money = weak.roles[role].kind == "money" if weak and role in weak.roles else money_header(column)
+    if not money:
+        return df, ""
+    cut = main_currency(df, roles)
+    if not cut.other:
+        return df, ""
+    return df[cut.keep], currency_note(cut.code, cut.other, cut.unnamed) + "."
 
 
 def version_roles(pack: Pack | None) -> set[str]:
@@ -102,8 +162,8 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     where the row is left out, so `utils.aggregate` / `latest_rows` judge each entity's latest row
     first. A count of rows BY a column reads `count_rows`. Anything else: every row, no note."""
     pack = defaults_pack(contract)
-    if pack is None:   # no pack (or no contract): every row, no note
-        return df, ""
+    if pack is None:   # no pack, a weak match, no contract: every row, but money in one currency
+        return _one_currency(df, contract, column)
     role = next((r for r, c in contract.roles.items() if c == column), None)
     if role and pack.roles[role].over_time == "last" and (gone := ended_records(df, contract)).any():
         # a spell's snapshot row past its end (its exit record) holds no one: its level is
@@ -115,16 +175,16 @@ def rows_for(df: pd.DataFrame, contract, column: str,
     # (a pack's derived column, transit_days on the model's frame, is named after its role: no
     # currency of its own; P58-47's first draft cut it)
     if pack and role is None and column not in pack.roles and column in df.columns \
-            and pd.api.types.is_numeric_dtype(df[column]):
+            and pd.api.types.is_numeric_dtype(df[column]) and money_header(column):
         # a number no role names, beside a currency column: in the row's currency, never added
         # across currencies (fail-closed: P58-47, Stripe's Total and Amount Paid beside Subtotal)
-        keep, currency, other = main_currency(df, roles)
-        if other:   # only the currency cut: never a pack's note naming filters it didn't apply
-            return df[keep], currency_note(currency, other) + "."
+        cut = main_currency(df, roles)
+        if cut.other:   # only the currency cut: never a pack's note naming filters it didn't apply
+            return df[cut.keep], currency_note(cut.code, cut.other, cut.unnamed) + "."
         return df, ""
     if not (role and counted(pack, role)):
         return df, ""
-    keep, currency, _ = main_currency(df, roles)
+    keep, currency = main_currency(df, roles)[:2]
     if pack.roles[role].kind != "money":   # a currency is money's unit: units, counts and weights
         keep, currency = pd.Series(True, index=df.index), None   # keep every currency (money_kpi)
     # `full`: the whole data when `df` is a filtered part of it (a row's kind can depend on rows
@@ -230,5 +290,5 @@ def entity_rows(df: pd.DataFrame, contract) -> pd.DataFrame:
     if pack is None:
         return rows
     roles = {r: c for r, c in contract.roles.items() if c in rows.columns}
-    keep, _, _ = main_currency(rows, roles)
+    keep = main_currency(rows, roles).keep
     return rows[keep & row_kinds(rows, roles, pack).isin(["sale", "return"])]

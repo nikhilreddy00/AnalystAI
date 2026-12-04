@@ -85,7 +85,7 @@ def money_rows(df: pd.DataFrame, roles: dict[str, str], pack: Pack,
     """`df` cut to the main currency when `role` is money; as it is otherwise (money_kpi's rule
     for a column: a currency is money's unit). A term's expression (a list): as it is."""
     if isinstance(role, str) and role in pack.roles and pack.roles[role].kind == "money":
-        return df[main_currency(df, roles)[0]]
+        return df[main_currency(df, roles).keep]
     return df
 
 
@@ -437,7 +437,7 @@ def measure(df: pd.DataFrame, roles: dict[str, str], pack: Pack, name: str,
         roles = now
     if mixes(df, roles, kpi, by):   # car-years and house-years never add up
         return Unavailable("mixed_units")
-    keep, _, _ = main_currency(df, roles)
+    keep = main_currency(df, roles).keep
     # another currency is a kind of row no KPI counts (tiles side by side read the same rows:
     # net sales / orders = AOV), unless the question splits BY currency: then each currency is its
     # own group, never added to another. A state's latest row is judged first either way.
@@ -450,7 +450,7 @@ def measure(df: pd.DataFrame, roles: dict[str, str], pack: Pack, name: str,
         kinds = kinds.where(keep, "other_currency")
         if whole is not None:   # the whole data's kinds too: a spell's entity is chosen on them
             # (Domain 6: a month's MRR counted the EUR subscriptions the tile leaves out)
-            whole = whole.where(main_currency(full, roles)[0], "other_currency")
+            whole = whole.where(main_currency(full, roles).keep, "other_currency")
     whole = kinds if whole is None else whole
     kinds.attrs["present"] = set(whole.unique())
     kinds.attrs["frame"] = df if full is None else full

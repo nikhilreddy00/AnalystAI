@@ -5,6 +5,12 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 mkdir -p .live
+# never a new key beside data the old one wrote (6b L1: a recreated key made every saved secret
+# unreadable); env.sh makes a key only for a new .pgdata
+if [ -d .pgdata ] && [ ! -f .live/enc.key ]; then
+  echo ".live/enc.key is missing but .pgdata holds data encrypted with it: restore the key, or move .pgdata aside" >&2
+  exit 1
+fi
 if ! pg_isready -q -h localhost -p 54329; then
   [ -d .pgdata ] || initdb -D .pgdata -U postgres -A trust > .live/initdb.log
   pg_ctl -D .pgdata -o "-p 54329 -c unix_socket_directories='' -c listen_addresses=localhost" \

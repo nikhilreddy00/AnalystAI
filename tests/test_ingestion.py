@@ -177,6 +177,20 @@ def test_a_us_thousand_in_a_semicolon_file_is_not_a_decimal_comma():
     assert info["decimal"] == "." and df["revenue"].tolist() == ["1,234", "2,500"]   # cleaning parses
 
 
+def test_a_saved_connection_this_server_cant_read_is_said_never_tried():
+    """6b L1 recurred: a connection saved under another ENCRYPTION_KEY stays as stored (`enc:`);
+    a run on it says so, never connects with the ciphertext."""
+    from agents.ingestion_agent import build_context
+    from orchestrator.state import AnalysisSession, ConnectorConfig
+    cfg = ConnectorConfig(type=ConnectorType.SQL, connection_string="enc:gAAAA-not-this-key",
+                          table_name="orders")
+    with pytest.raises(IngestionError) as err:
+        build_context(AnalysisSession(session_id="s", connector_config=cfg))
+    assert err.value.user_message == ("This server can't read the saved connection for this "
+                                      "data (its encryption key changed). Connect the source "
+                                      "again.")
+
+
 def test_corrupt_parquet_and_json_get_the_typed_error():
     for content, suffix in ((b"PAR1 broken", ".parquet"), (b"{not json", ".json")):
         with pytest.raises(IngestionError):

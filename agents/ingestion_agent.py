@@ -119,6 +119,11 @@ def build_context(session: AnalysisSession, question: str | None = None,
                   reuse_query: Evidence | None = None) -> IngestContext:
     if not session.connector_config:
         raise IngestionError("no connector config", "Connect a data source first.")
+    from memory.session_store import still_encrypted
+    if still_encrypted(session.connector_config):   # 6b L1: saved under another server key
+        raise IngestionError("saved connection unreadable",
+                             "This server can't read the saved connection for this data (its "
+                             "encryption key changed). Connect the source again.")
     return IngestContext(config=session.connector_config, question=question,
                          reuse_query=reuse_query, memory=conversation_context(session))
 

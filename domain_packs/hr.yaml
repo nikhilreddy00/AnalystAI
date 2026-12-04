@@ -26,6 +26,7 @@ abbreviations: {emp: employee, ee: employee, hc: headcount, term: termination, d
                 loa: leave_of_absence, pto: paid_time_off, dt: date, "no": number, num: number,
                 nbr: number, eid: employee_id, org: organization, sep: separation}
 
+time_role: snapshot_date
 roles:
   # The time role first: a snapshot's date. A roster has none (its hire and termination dates are
   # the spell's own): then no level hint and no time role, and spell KPIs keep their own axis.

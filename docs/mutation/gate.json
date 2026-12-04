@@ -165,7 +165,12 @@
     "old": "f\"{k.written(_format_value(v.value, kind, currency if kind == 'currency' else None))}.\")",
     "reason": "_format_value ignores the currency for percent and count, and no pack's additive KPI is a number"
    }
-  ]
+  ],
+  "hash": "b7406d624f57f6a0"
+ },
+ "agents/targeted_analysis_agent.py::_answer": {
+  "equivalents": [],
+  "hash": "677bb337fc8f24a0"
  },
  "agents/targeted_analysis_agent.py::_counted_noun": {
   "equivalents": [],
@@ -178,6 +183,10 @@
  "agents/targeted_analysis_agent.py::_num": {
   "equivalents": [],
   "hash": "1d59035efee179fa"
+ },
+ "agents/targeted_analysis_agent.py::_summed_kpi": {
+  "equivalents": [],
+  "hash": "f60735b09ea9ab46"
  },
  "agents/targeted_analysis_agent.py::handle_distribution": {
   "equivalents": [],
@@ -228,7 +237,7 @@
     "reason": "the series branch has a non-empty series built from dated rows, so t is never None or empty there"
    }
   ],
-  "hash": "2cbc44960e02ab9e"
+  "hash": "3ac9fd5194dc344f"
  },
  "agents/targeted_analysis_agent.py::handle_segment_compare": {
   "equivalents": [],
@@ -289,7 +298,7 @@
     "reason": "[:1] or [:2] then [0] take the same first column"
    }
   ],
-  "hash": "66d2b6aeda97eda5"
+  "hash": "6cb46b3b62ab22e5"
  },
  "agents/visualization_agent.py::_overview_asks": {
   "equivalents": [
@@ -642,6 +651,14 @@
   "equivalents": [],
   "hash": "effd4d9c819b5dd8"
  },
+ "connectors/imports.py::_by_limit": {
+  "equivalents": [],
+  "hash": "95ff7e52bcbd2372"
+ },
+ "connectors/imports.py::_converted": {
+  "equivalents": [],
+  "hash": "bfe1e1c8be90ee18"
+ },
  "connectors/imports.py::_coupon": {
   "equivalents": [],
   "hash": "046a5c2a73435e77"
@@ -662,8 +679,22 @@
   "equivalents": [],
   "hash": "64209dcbb3d8fff2"
  },
+ "connectors/imports.py::_filed": {
+  "equivalents": [],
+  "hash": "c9029a2e1ac58c3f"
+ },
+ "connectors/imports.py::_fulfillment": {
+  "equivalents": [],
+  "hash": "ae5d1e24a3584f8e"
+ },
  "connectors/imports.py::_gql": {
   "equivalents": [
+   {
+    "n": 1,
+    "new": "retried = None",
+    "old": "retried = False",
+    "reason": "retried is only read as `not retried`: None and False are both falsy"
+   },
    {
     "n": 1,
     "new": "method=\"post\", headers={k: v for k, v in headers.items() if not k.startswith(\"_\")},",
@@ -689,7 +720,7 @@
     "reason": "a missing documentation reads as 'XXXX', which holds no 'protected-customer-data': 'permission' as with ''"
    }
   ],
-  "hash": "05e397b516689da5"
+  "hash": "3d48a4a86b4ccb28"
  },
  "connectors/imports.py::_inv_money": {
   "equivalents": [],
@@ -707,6 +738,10 @@
   "equivalents": [],
   "hash": "9ee4a0eb2319afd4"
  },
+ "connectors/imports.py::_refunded": {
+  "equivalents": [],
+  "hash": "91d680d68e769720"
+ },
  "connectors/imports.py::_shopify_auth": {
   "equivalents": [
    {
@@ -716,19 +751,30 @@
     "reason": "httpx upper-cases a request's method"
    }
   ],
-  "hash": "2e1bb593970ae18f"
+  "hash": "cdc5d363f13ef453"
  },
  "connectors/imports.py::_shopify_check": {
   "equivalents": [],
   "hash": "ca59a6d0d51cb24b"
  },
  "connectors/imports.py::_shopify_orders": {
-  "equivalents": [],
-  "hash": "be9f8812fcc877cf"
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 2], o[\"createdAt\"]).date()",
+    "old": "return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o[\"createdAt\"]).date()",
+    "reason": "the row only lends its zone, and every row of one shop carries the shop's one zone; the moment is the order's own createdAt"
+   }
+  ],
+  "hash": "d1c0dd5298b69be4"
  },
  "connectors/imports.py::_shopify_test": {
   "equivalents": [],
   "hash": "6f641dcfe84992bc"
+ },
+ "connectors/imports.py::_shopify_window": {
+  "equivalents": [],
+  "hash": "2bcf3c1159d9486e"
  },
  "connectors/imports.py::_since": {
   "equivalents": [],
@@ -776,7 +822,7 @@
  },
  "connectors/imports.py::_stripe_invoices": {
   "equivalents": [],
-  "hash": "fae9d718effc741d"
+  "hash": "667e057fa1ed028a"
  },
  "connectors/imports.py::_stripe_list": {
   "equivalents": [],
@@ -809,7 +855,7 @@
     "reason": "as `what=None`: the 403 that reads it is caught here, never said"
    }
   ],
-  "hash": "63cea274f92de5a3"
+  "hash": "b811aca326a8fc42"
  },
  "connectors/imports.py::_stripe_test": {
   "equivalents": [
@@ -862,6 +908,12 @@
   "equivalents": [
    {
     "n": 1,
+    "new": "again = attempt == 1 and r.headers.get(\"STRIPE-SHOULD-RETRY\") != \"false\"",
+    "old": "again = attempt == 1 and r.headers.get(\"stripe-should-retry\") != \"false\"",
+    "reason": "httpx headers are case-insensitive, sent and read"
+   },
+   {
+    "n": 1,
     "new": "if attempt == 2 or r.headers.get(\"STRIPE-SHOULD-RETRY\") == \"false\":",
     "old": "if attempt == 2 or r.headers.get(\"stripe-should-retry\") == \"false\":",
     "reason": "httpx headers are case-insensitive, sent and read"
@@ -879,7 +931,7 @@
     "reason": "'XXXX' isn't digits, so a missing Retry-After waits RETRY_WAIT_S as '' does"
    }
   ],
-  "hash": "66943f02762b060c"
+  "hash": "ac9158442abd4946"
  },
  "connectors/imports.py::get_json": {
   "equivalents": [
@@ -891,6 +943,10 @@
    }
   ],
   "hash": "3399c6a084cf1f66"
+ },
+ "connectors/imports.py::import_window": {
+  "equivalents": [],
+  "hash": "c85a674902c0274d"
  },
  "connectors/imports.py::instant": {
   "equivalents": [],
@@ -919,11 +975,11 @@
     "reason": "`lost` is read only as `not lost`: None and False alike"
    }
   ],
-  "hash": "5eaa6dca69a492fe"
+  "hash": "d72782df5fa55e05"
  },
  "connectors/imports.py::said": {
   "equivalents": [],
-  "hash": "3acd61a159640af1"
+  "hash": "e673033951cb8a15"
  },
  "connectors/imports.py::secret_values": {
   "equivalents": [],
@@ -946,7 +1002,7 @@
  },
  "connectors/imports.py::table_state": {
   "equivalents": [],
-  "hash": "b662f68d11278f32"
+  "hash": "7d5849c9272c9394"
  },
  "connectors/imports.py::vendor_client": {
   "equivalents": [],
@@ -1372,7 +1428,7 @@
     "reason": "astype(None) gives float64 as astype(float) does (checked)"
    }
   ],
-  "hash": "751b30f791681133"
+  "hash": "2d2fbe0681cd75b8"
  },
  "domain_pack/kpi.py::money_kpi": {
   "equivalents": [],
@@ -1380,7 +1436,7 @@
  },
  "domain_pack/kpi.py::money_rows": {
   "equivalents": [],
-  "hash": "956b5bf7d7e06116"
+  "hash": "2e539a2f16face39"
  },
  "domain_pack/kpi.py::stock_rows": {
   "equivalents": [],
@@ -1422,17 +1478,29 @@
    }
   ]
  },
+ "domain_pack/rows.py::_one_currency": {
+  "equivalents": [],
+  "hash": "acb687896b218ca6"
+ },
  "domain_pack/rows.py::count_rows": {
   "equivalents": [],
   "hash": "ae1054591847d064"
+ },
+ "domain_pack/rows.py::entity_rows": {
+  "equivalents": [],
+  "hash": "0a1654914a8faa38"
  },
  "domain_pack/rows.py::kind_labels": {
   "equivalents": [],
   "hash": "6a3a0ed64d1ee8e7"
  },
+ "domain_pack/rows.py::money_header": {
+  "equivalents": [],
+  "hash": "927e6dd134df8869"
+ },
  "domain_pack/rows.py::rows_for": {
   "equivalents": [],
-  "hash": "d935175eadda6243"
+  "hash": "5ec21d5134e7d531"
  },
  "domain_pack/rows.py::with_row_kind": {
   "equivalents": [],
@@ -1449,6 +1517,10 @@
  "domain_pack/spell.py::window_words": {
   "equivalents": [],
   "hash": "3a96e0d6c123e360"
+ },
+ "domain_pack/story.py::_amount": {
+  "equivalents": [],
+  "hash": "b3659980216629a8"
  },
  "domain_pack/story.py::_expr_words": {
   "equivalents": [],
@@ -1517,6 +1589,10 @@
  "domain_pack/story.py::pack_brief": {
   "equivalents": [],
   "hash": "b774b8b38a2946eb"
+ },
+ "domain_pack/story.py::pack_caveats": {
+  "equivalents": [],
+  "hash": "d8dc6cb1343e001b"
  },
  "domain_pack/story.py::unit_clashes": {
   "equivalents": [],

@@ -126,6 +126,149 @@ async def test_a_second_429_or_one_stripe_says_not_to_retry_is_said_as_rate_limi
     assert (waits, len(seen)) == ([], 1)
 
 
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_a_5xx_is_asked_once_more_then_said_as_the_vendor(status, monkeypatch, waits):
+    """6b S7 (6a m4): "Most are transient, so retry the request" (Shopify response codes); a Stripe
+    GET is idempotent. Once, after SERVER_WAIT_S; a second 5xx is the vendor down; never when
+    Stripe says not to retry; never a 4xx."""
+    down, ok = httpx.Response(status, json={}), httpx.Response(200, json={"a": 1})
+    got, seen = await _get(monkeypatch, down, ok)
+    assert (got, len(seen), waits) == ({"a": 1}, 2, [imp.SERVER_WAIT_S])
+    waits.clear()
+    assert await _fail(_get(monkeypatch, down, down)) == {"code": "vendor_down",
+                                                          "what": f"HTTP {status}"}
+    never = httpx.Response(status, headers={"Stripe-Should-Retry": "false"})
+    handler, seen = _answer(never, ok)
+    serve(monkeypatch, handler)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        assert (await _fail(imp.get_json(c, URL, what="x")))["code"] == "vendor_down"
+    assert len(seen) == 1
+    handler, seen = _answer(httpx.Response(404, json={}), ok)
+    serve(monkeypatch, handler)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        assert (await _fail(imp.get_json(c, URL, what="x")))["code"] == "vendor_down"
+    assert len(seen) == 1
+
+
+async def test_a_store_failure_filing_a_table_is_said_as_ours_never_the_vendors(client, monkeypatch,
+                                                                              caplog):
+    """6b S6 (6a m2): the vendor answered; this server couldn't file the copy. Said as ours, with
+    the last good copy kept, never "Something went wrong reading Stripe"."""
+    from api.routes import imports as route
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+
+    def broken(store):
+        async def file_table(*_a):
+            raise OSError("No space left on device")
+        return file_table
+    monkeypatch.setattr(route, "_file_table", broken)
+    with caplog.at_level(logging.ERROR, logger="connectors.imports"):
+        body = (await _connect(client)).json()
+    assert "import table not filed: stripe subscriptions" in [r.getMessage() for r in caplog.records]
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["subscriptions"]["error"] == {"code": "store", "what": ""}
+    assert t["subscriptions"]["said"] == ("This server couldn't save the Stripe table; the last good "
+                                          "copy is kept. Try again later.")
+
+
+@pytest.mark.parametrize("how", ["reader", "gone"])
+async def test_our_reader_refusing_our_file_or_a_vanished_dataset_is_said_as_ours(how, client,
+                                                                                    monkeypatch):
+    """6b R1 (S6 incomplete): the route's own failures were `unexpected`, said "Something went
+    wrong reading Stripe". This server's, both: `store`."""
+    from api.routes import imports as route
+    from agents.errors import IngestionError
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    if how == "reader":
+        async def refuse(*_a):
+            raise IngestionError("not a table", "That file isn't a table.")
+        monkeypatch.setattr(route, "readable_file", refuse)
+    else:
+        async def gone(*_a, **_k):
+            return None
+        monkeypatch.setattr(type(client._transport.app.state.session_store), "add_import_version",
+                            gone)
+    body = (await _connect(client)).json()
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["subscriptions"]["error"] == {"code": "store", "what": ""}, t
+
+
+@pytest.mark.parametrize("raised", [OSError("connection reset"), TimeoutError()])
+async def test_the_store_failing_mid_refresh_is_said_as_ours_never_slow_or_the_vendor(
+        raised, monkeypatch, caplog):
+    """6b R1: a store error writing the refresh's progress was `unexpected` ("reading Stripe"), an
+    asyncpg timeout (a TimeoutError) `deadline` ("Stripe was too slow")."""
+    from memory.session_store import ImportRecord
+    import datetime as dt
+    t0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    rec = ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                       secrets={"key": "rk_test_x"}, tables={"subscriptions": "d1", "invoices": "d2"},
+                       window_from=None, state="refreshing", owner="t", started_at=t0,
+                       last_success_at=None, attempts=0, attempts_since=None, status={},
+                       progress=None, created_at=t0)
+    ends = []
+
+    class Store:
+        async def save_refresh(self, _id, _token, **fields):
+            if "state" in fields:
+                ends.append(fields)
+                return True
+            raise raised
+
+        async def set_import_window(self, *_a):
+            return True
+
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+
+    async def file_table(*_a):
+        return "new_version"
+    with caplog.at_level(logging.ERROR, logger="connectors.imports"):
+        await imp.refresh(Store(), rec, "t", file_table)
+    assert {s["error"]["code"] for s in ends[-1]["status"].values()} == {"store"}, ends
+    assert "import refresh not saved: stripe" in [r.getMessage() for r in caplog.records]
+
+
+async def test_a_note_that_fails_never_marks_a_filed_table_failed(client, monkeypatch):
+    """6b R7 (silent-failure #6): the note was read after the table was filed; its failure then
+    marked the new copy failed and stale. Read before filing: a table either files whole, said
+    with its note, or doesn't file."""
+    filed = []
+    from api.routes import imports as route
+    real = route._file_table
+
+    def counting(store):
+        inner = real(store)
+
+        async def file_table(*a):
+            filed.append(a[1])
+            return await inner(*a)
+        return file_table
+    monkeypatch.setattr(route, "_file_table", counting)
+
+    def broken(_records):
+        raise ImportFailure("schema", "presentmentCurrencyCode")
+    monkeypatch.setattr(imp.STRIPE_INVOICES, "note", broken)
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    body = (await _connect(client)).json()
+    t = _tables((await client.get(f"/api/imports/{body['id']}")).json())
+    assert t["invoices"]["error"]["code"] == "schema"
+    assert body["tables"][1]["dataset_id"] not in filed   # never filed, then called failed
+
+
+async def test_a_cancelled_refresh_is_never_said_as_a_store_failure():
+    """6b R11: `_filed` lets a cancellation (the deadline, a shutdown) through, never 'store'."""
+    import asyncio
+
+    import pandas as pd
+
+    async def file_table(*_a):
+        raise asyncio.CancelledError
+    rec = type("R", (), {"user_id": "u", "tables": {"t": "d"}, "vendor": "stripe"})()
+    table = type("T", (), {"name": "t"})()
+    with pytest.raises(asyncio.CancelledError):
+        await imp._filed(file_table, rec, table, pd.DataFrame({"a": [1]}))
+
+
 async def test_an_answer_past_its_cap_is_too_large(monkeypatch):
     handler, _ = _answer(httpx.Response(200, content=b"x" * 100))
     serve(monkeypatch, handler)

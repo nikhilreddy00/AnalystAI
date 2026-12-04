@@ -248,6 +248,50 @@ async def test_the_hourly_attempts_start_again_after_the_hour(store):
     assert await store.claim_refresh(imp.id, "u1", "x", T0 + timedelta(minutes=64)) == "too_many"
 
 
+async def test_an_import_whose_key_this_server_cant_read_is_said_never_fails_the_rest(
+        store, monkeypatch):
+    """6b L1 (the live check): the server's ENCRYPTION_KEY changed under a saved import; every
+    reader 500'd (InvalidToken), so the user couldn't list, connect, replace or delete. The record
+    stays: listed, said, mended by a new key, removable; its key is never used."""
+    from connectors import imports as imp
+    lost = await _stripe(store)
+    first, second = settings.encryption_key, Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "encryption_key", second)
+    good = await _stripe(store)
+    got = {i.id: i for i in await store.list_imports("u1")}
+    assert set(got) == {lost.id, good.id} and got[good.id].secrets == {"key": KEY}
+    assert got[lost.id].secrets == {}
+    assert {s["error"]["code"] for s in got[lost.id].status.values()} == {"key_unreadable"}
+    assert set(got[lost.id].status) == set(lost.tables)
+    assert imp.said("stripe", {"code": "key_unreadable"}) == (
+        "This server can't read the saved Stripe key (its encryption key changed). Replace the "
+        "key to continue.")
+    # a refresh refuses at once, naming why, and never calls Stripe with no key
+    assert await store.claim_refresh(lost.id, "u1", "t", T0) == "claimed"
+
+    def no_vendor(*_):
+        raise AssertionError("the vendor was called with no key")
+    monkeypatch.setattr(imp.VENDORS["stripe"], "client", no_vendor)
+    await imp.refresh(store, await store.get_import(lost.id, "u1"), "t", None)
+    after = await store.get_import(lost.id, "u1")
+    assert {s["error"]["code"] for s in after.status.values()} == {"key_unreadable"}
+    # the old key restored: the refresh's own word was stored (the read no longer adds it)
+    monkeypatch.setattr(settings, "encryption_key", first)
+    back = await store.get_import(lost.id, "u1")
+    assert back.secrets == {"key": KEY}
+    assert {s["error"]["code"] for s in back.status.values()} == {"key_unreadable"}
+    monkeypatch.setattr(settings, "encryption_key", second)
+    # a new key mends it; delete removes the other
+    assert await store.replace_import_key(lost.id, "u1", secrets={"key": "rk_test_NEWKEY123"},
+                                          account="Acme", test_mode=True)
+    mended = await store.get_import(lost.id, "u1")
+    assert mended.secrets == {"key": "rk_test_NEWKEY123"}
+    assert not any(s.get("error") for s in mended.status.values())
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    assert await store.delete_import(good.id, "u1", with_tables=True)
+    assert await store.get_import(good.id, "u1") is None
+
+
 async def test_the_window_is_the_users_choice(store):
     imp = await _stripe(store)
     assert await store.set_import_window(imp.id, "u1", "2025-11-22")

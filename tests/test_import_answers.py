@@ -134,6 +134,11 @@ _STALE = "Stale: this {v} table's last refresh didn't bring a new copy. {why}Thi
     ({"as_of": "+1m", "cut_from": "2026-01-01"}, "idle", "stripe",
      (False, "2026-01-01", False, ["Cut: only rows from 2026-01-01 on were imported (the import's row "
                                    "limit); earlier rows are not in this data."])),
+    ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "shopify",
+     (False, "2026-10-02", False, ["Cut: Shopify shares only the last 60 days of orders, so orders "
+                                   "before 2026-10-02 are not all in this data."])),
+    ({"as_of": "+1m", "cut_from": "2026-10-02", "cut_by": "vendor_window"}, "idle", "acme",
+     (False, "2026-10-02", False, ["Cut: only rows from 2026-10-02 on are in this data."])),   # R9
     ({"as_of": "+1m", "note": "3 items can't be valued."}, "idle", "stripe",
      (False, None, False, ["3 items can't be valued."])),
     ({"as_of": "-1d"}, "idle", "acme",   # a vendor no longer known: its own name
@@ -154,6 +159,29 @@ def test_a_tables_state_says_each_case_in_its_own_words(status, state, vendor, w
                      progress=None, created_at=t0)
     got = table_state(r, "t", t0 + dt.timedelta(hours=2))
     assert (got["stale"], got["cut"], got["empty"], got["notes"]) == want
+    # 6b R5: why a table is cut, beside when (an old status, no cut_by: the import's row limit)
+    assert got["cut_by"] == ((status.get("cut_by") or "row_limit") if got["cut"] else None)
+
+
+@pytest.mark.parametrize("window, advice", [({}, False), ({"window_days": None}, True)])
+def test_a_stale_tables_deadline_words_read_the_imports_own_window(window, advice):
+    """6b C3 (mutation gate): a Shopify table never refreshed with a window of its own reads
+    Shopify's 60 days, so no "12 months" advice; one whose token read every order (window_days
+    None, recorded) is advised it, as Stripe is."""
+    import datetime as dt
+    from connectors.imports import table_state
+    from memory.session_store import ImportRecord
+    t0 = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+    status = {"as_of": (t0 - dt.timedelta(days=1)).isoformat(), "error": {"code": "deadline"},
+              **window}
+    r = ImportRecord(id="i", user_id="u", vendor="shopify", account="a", test_mode=True,
+                     secrets={}, tables={"t": "d"}, window_from=None, state="idle", owner=None,
+                     started_at=t0, last_success_at=None, attempts=0, attempts_since=None,
+                     status={"t": status}, progress=None, created_at=t0)
+    words = " ".join(table_state(r, "t", t0 + dt.timedelta(hours=2))["notes"])
+    assert ("Try again later. Or import the last 12 months only. This is the last good copy"
+            in words) == advice, words
+    assert "Shopify was too slow" in words
 
 
 async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now():
@@ -179,8 +207,8 @@ async def test_a_datasets_state_is_its_own_tables_in_its_owners_imports_read_now
                     }.get(user_id, [])
     got = await dataset_state(Store(), "d2", "u1")
     assert got["stale"] and "interrupted" in got["notes"][0]
-    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "empty": False,
-                                                         "notes": []}
+    assert await dataset_state(Store(), "d1", "u1") == {"stale": False, "cut": None, "cut_by": None,
+                                                         "empty": False, "notes": []}
     assert await dataset_state(Store(), "d9", "u1") is None   # no import holds it
     assert await dataset_state(Store(), "d2", "u2") is None   # another user's import
 
@@ -481,3 +509,339 @@ def test_money_is_never_summed_across_currencies():
                             "segment_value": "true", "group_by": "Currency",
                             "aggregation": "sum"}})
     assert "3,915" not in answer and re.search(r"415\.2", answer), answer
+
+
+# ── Shopify (Part 6b): the recorded development store through the production fetcher ─────────
+
+def _shopify_frame(monkeypatch):
+    """The recorded store's orders as the import files them (16 lines, 12 orders: #1005 cancelled
+    but paid, #1006 a test order), read back as every upload is."""
+    import asyncio
+
+    from connectors import imports as imp
+    from connectors.csv_connector import _read_bytes
+    from tests.fake_network import serve
+    from tests.test_imports import SHOP, recorded
+    serve(monkeypatch, recorded("shopify"))
+
+    async def fetch():
+        async with imp.VENDORS["shopify"].client(SHOP) as client:
+            headers = await imp._shopify_auth(client, SHOP)
+            return (await imp._shopify_orders(client, headers, None))[0]
+    import io
+    buf = io.BytesIO()
+    imp.SHOPIFY_ORDERS.frame(asyncio.run(fetch())).to_parquet(buf, index=False)
+    return _read_bytes(buf.getvalue(), ".parquet")[0]
+
+
+def _shopify(monkeypatch):
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = _shopify_frame(monkeypatch)
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    s, clean, contract, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    return s, clean, contract
+
+
+def test_a_shopify_test_order_and_a_cancelled_order_are_left_out_of_every_figure(monkeypatch):
+    """6b S1/S2 (Shopify's own reports: test orders "aren't included in Sales reports"; sales
+    reversals "include … order cancellations"): #1006 (test, 20.00), #1005 (cancelled, paid,
+    110.00) and #1011 (cancelled, 25.00) are no sales; #1010's returned bottle (10.00, no money
+    back) is taken off (S16). Net sales 378.50 (by hand from Shopify's export: 314.50 + 30.00 +
+    20.00 − 10.00 + 24.00), 9 orders, in every place a figure is read: the kinds, the tiles, a
+    built-in answer, the model's row-kind column, the caveats."""
+    import domain_pack
+    from agents.visualization_agent import pack_kpis
+    from domain_pack.rows import with_row_kind
+    from domain_pack.story import pack_caveats
+    s, clean, contract = _shopify(monkeypatch)
+    assert contract.domain == "retail"
+    pack = domain_pack.pack_for("retail")
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    kinds = domain_pack.row_kinds(clean, roles, pack)
+    by_order = dict(zip(clean["Name"], kinds))
+    assert (by_order["#1006"], by_order["#1005"], by_order["#1011"]) == ("test", "cancel", "cancel")
+    out = ["#1005", "#1006", "#1011"]
+    assert (kinds[clean["Name"].isin(out)].isin(["test", "cancel"])).all()
+    assert domain_pack.measure(clean, roles, pack, "net_sales").value == pytest.approx(378.5)
+    assert domain_pack.measure(clean, roles, pack, "orders").value == 9
+    tiles = {k.recipe.kpi: k.value for k in pack_kpis(clean, contract)}
+    assert tiles["net_sales"].replace(",", "").endswith("378.50") and tiles["orders"] == "9", tiles
+    units = _ask(clean, contract, "Lineitem quantity", "Lineitem sku", "sum")
+    # e2e-106's truth leads; the answer says what it left out; HOO-001 sold #1002's 1, never
+    # #1005's cancelled 2
+    assert "STK-001 leads at 15" in units and "cancelled orders, test orders left out" in units
+    sold = clean[kinds.eq("sale")]
+    assert sold.loc[sold["Lineitem sku"] == "HOO-001", "Lineitem quantity"].sum() == 1
+    framed, col = with_row_kind(clean, contract)
+    assert set(framed.loc[framed["Name"].isin(out), col]) == {"test", "cancel"}
+    said = " ".join(pack_caveats(pack, s.cleaning_audit, roles))
+    assert "test-order" in said and "cancelled" in said, said
+
+
+def test_a_line_with_no_currency_beside_two_currencies_is_no_money_of_the_main_one():
+    """6b S14 (P58-47 on another layout): an export writing the currency on an order's first line
+    only, with an order key the pack can't read, leaves its other lines blank. Beside two
+    currencies a blank one is unknown: left out of money and said, kept by counts (P58-60).
+    One currency: blanks are that currency, as before."""
+    import pandas as pd
+
+    import domain_pack
+    from domain_pack import rows_for
+    from domain_pack.detect import main_currency
+    df = pd.DataFrame({"Ref": ["X1", "X1", "X2", "X2", "X3", "X3"],
+                       "Currency": ["USD", None, "USD", None, "CAD", None],
+                       "Quantity": [1] * 6, "Unit Price": [10.0, 20.0] * 3})
+    roles = {"currency": "Currency", "quantity": "Quantity", "unit_price": "Unit Price"}
+    got = main_currency(df, roles)   # (6b R4: a named result, never a count riding on attrs)
+    assert got.keep.tolist() == [True, False, True, False, False, False]
+    assert (got.code, got.other, got.unnamed) == ("USD", 4, 3)
+    assert domain_pack.currency_note(got.code, got.other, got.unnamed) == \
+        "USD only: 4 rows in other currencies or none left out"
+    assert domain_pack.currency_note("USD", 1) == "USD only: 1 rows in other currencies left out"
+    one = df.assign(Currency=["USD", None] * 3)
+    assert main_currency(one, roles).keep.all() and main_currency(one, roles).other == 0
+    # R8: a cell of no code ('', spaces) is no currency, as a blank: never "another currency"
+    odd = df.assign(Currency=["USD", "", "USD", "  ", "CAD", None])
+    assert (main_currency(odd, roles).other, main_currency(odd, roles).unnamed) == (4, 3)
+    assert main_currency(df.assign(Currency=["USD", "", "USD", " ", "USD", None]), roles).other == 0
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    money, said = rows_for(df, contract, "Unit Price")   # no pack: the header says money
+    assert len(money) == 2 and said == "USD only: 4 rows in other currencies or none left out.", said
+
+
+def test_the_reports_currency_caveat_says_rows_of_no_currency_too():
+    """6b R4 (silent-failure #5): the cleaning flag counted blank-currency rows as left out, and
+    the report's caveat called them all "currencies other than USD"."""
+    import domain_pack
+    from orchestrator.state import CleaningAudit, CleaningDecision
+    flag = lambda why, n: CleaningDecision(   # noqa: E731
+        column="Currency", operation="flag", strategy=why, reason="", rows_affected=n,
+        before_null_pct=0, after_null_pct=0)
+    audit = lambda unnamed: CleaningAudit(   # noqa: E731
+        decisions=[flag("other_currency", 4), *([flag("no_currency", unnamed)] if unnamed else [])],
+        rows_before=6, rows_after=6, columns_coerced=[], duplicates_removed=0,
+        outliers_flagged=[], high_null_columns=[], summary="", main_currency="USD")
+    retail = domain_pack.pack_for("retail")
+    roles = {"currency": "Currency"}
+    said = domain_pack.pack_caveats(retail, audit(3), roles)
+    assert "4 rows in currencies other than USD or with no currency are left out" in " ".join(said)
+    said = domain_pack.pack_caveats(retail, audit(0), roles)
+    assert "4 rows in currencies other than USD are left out" in " ".join(said)
+
+
+def test_money_is_never_summed_across_currencies_without_a_pack():
+    """6b S15 (P58-47 behind the strong-pack gate): data no pack reads (or reads weakly) with a
+    Currency column of two codes. 'B = 2,020.00' added 20 USD to 2,000 CAD; the sum is in the
+    main currency and says so. A count keeps every row (P58-60)."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4", "X5", "X6"],
+                       "Currency": ["USD", "USD", "USD", "CAD", "CAD", "USD"],
+                       "Product": list("ABCABC"), "Amount": [10.0, 20, 30, 1000, 2000, 40]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert contract.domain is None
+    said = _ask(df, contract, "Amount", "Product", "sum")
+    assert "2,020" not in said and "Leader: C = 70.00" in said, said   # USD: A 10, B 20, C 70
+    assert "USD only: 2 rows in other currencies left out" in said, said
+    assert "currenc" not in _ask(df, contract, "Product", "Product", "count")
+
+
+def test_a_number_that_isnt_money_keeps_every_currency_with_or_without_a_pack():
+    """6b R2 (P58-60, my S15 cut too wide): beside two currencies, only money is read in one. A
+    column no role names is money when its header is one a pack names as money (the packs' own
+    vocabulary); a quantity or a count of attempts keeps every row and says nothing."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from domain_pack import rows_for
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    plain = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4"], "Currency": ["USD", "USD", "CAD", "CAD"],
+                          "Quantity": [1, 2, 3, 4], "Amount": [10.0, 20.0, 30.0, 40.0]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(plain)
+    assert contract.domain is None
+    kept, said = rows_for(plain, contract, "Quantity")
+    assert len(kept) == 4 and said == "", said
+    money, said = rows_for(plain, contract, "Amount")
+    assert len(money) == 2 and said.startswith("USD only:"), said
+    df, strong = _contract("export_invoices.csv")
+    df = df.assign(**{"Attempt Count": range(len(df))})
+    assert strong.domain_confidence == "strong"
+    kept, said = rows_for(df, strong, "Attempt Count")
+    assert len(kept) == len(df) and said == "", said
+    # 6b C1 (P58-47 fail-closed): money no pack names is still money: Stripe's Amount Due
+    for money_col in ("Amount Due", "Amount Remaining", "Ending Balance"):
+        if money_col in df.columns and money_col not in strong.roles.values():
+            cut, said = rows_for(df, strong, money_col)
+            assert len(cut) < len(df) and said.startswith("USD only:"), (money_col, said)
+
+
+def test_without_a_strong_pack_a_weak_packs_role_decides_money_and_nothing_else_is_cut():
+    """6b mutation gate (rows._one_currency): a text column, a column the data lacks, or one
+    currency: every row, no words; no contract: the currency still found by its header; a weak
+    match: the currency is the contract's role (any header), and the pack's role says money,
+    never the header ('Fee Rate' priced as money is cut; 'Total' counted is kept)."""
+    import pandas as pd
+
+    from connectors.csv_connector import CSVConnector
+    from domain_pack import rows_for
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    plain = pd.DataFrame({"Ref": ["X1", "X2", "X3", "X4"], "Currency": ["USD", "USD", "CAD", "CAD"],
+                          "Amount": [10.0, 20.0, 30.0, 40.0]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(plain)
+    for col in ("Ref", "Missing"):
+        kept, said = rows_for(plain, contract, col)
+        assert len(kept) == 4 and said == "", (col, said)
+    assert rows_for(plain.assign(Currency="USD"), contract, "Amount")[1] == ""
+    cut, said = rows_for(plain, None, "Amount")
+    assert len(cut) == 2 and said.startswith("USD only:"), said
+    df = pd.DataFrame({"Cur": ["USD", "USD", "CAD", "CAD"], "Total": [1, 2, 3, 4],
+                       "Fee Rate": [1.0, 2.0, 3.0, 4.0]})
+    weak = contract.model_copy(update={"domain": "retail", "domain_confidence": "weak", "roles": {
+        "currency": "Cur", "quantity": "Total", "unit_price": "Fee Rate"}})
+    kept, said = rows_for(df, weak, "Total")
+    assert len(kept) == 4 and said == "", said
+    cut, said = rows_for(df, weak, "Fee Rate")
+    assert cut["Fee Rate"].tolist() == [1.0, 2.0] and said.startswith("USD only:"), said
+
+
+def test_a_flags_column_is_never_offered_for_dropping_as_mostly_empty(monkeypatch):
+    """6b R3 (D1-04's class): `Cancelled at` is blank on every order not cancelled, so the
+    high-null gate offered to drop it, and "Drop those columns" took the cancel rule with it:
+    cancelled orders back in sales. A flag's blank means "no" (a marker field), never missing."""
+    s, _, _ = _shopify(monkeypatch)
+    assert not {"Cancelled at", "Test"} & set(s.cleaning_audit.high_null_columns), \
+        s.cleaning_audit.high_null_columns
+    import domain_pack
+    retail = domain_pack.pack_for("retail")
+    assert set(retail.kind_flags.values()) <= set(retail.marker_fields)
+    bad = retail.model_dump()
+    bad["marker_fields"] = [r for r in bad["marker_fields"] if r != "cancelled_at"]
+    with pytest.raises(ValueError, match="kind_flags"):
+        domain_pack.Pack.model_validate(bad)
+
+
+def test_an_orders_flag_is_on_its_every_line_even_in_a_part_of_the_data():
+    """6b R11/R8/C2: Shopify writes Test and Cancelled at on an order's first line only. Cleaning
+    carries them down the order, so any part of the data (a top N filtered to one SKU, a
+    drill-down) still sees them: a cancelled order's second line is no sale. Test wins over
+    cancel. A cancel date of spaces is no date."""
+    import pandas as pd
+
+    import domain_pack
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = pd.DataFrame({
+        "Name": ["#1001", "#1001", "#1002", "#1002", "#1003", "#1003", "#1004", "#1005"],
+        "Created at": pd.to_datetime(["2026-01-02"] * 8),
+        "Lineitem sku": ["TEE-001", "MUG-001", "TEE-001", "MUG-001", "TEE-001", "MUG-001",
+                         "MUG-001", "TEE-001"],
+        "Lineitem quantity": [1] * 8, "Lineitem price": [10.0] * 8,
+        "Financial Status": ["paid", None, "paid", None, "paid", None, "paid", "paid"],
+        "Test": [True, None, False, None, True, None, False, False],
+        "Cancelled at": pd.to_datetime([None, None, "2026-01-02", None, "2026-01-03", None, None,
+                                        None])})   # (a datetime column, as the import files it)
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    _, clean, contract, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    roles = {r: c for r, c in contract.roles.items() if c in clean.columns}
+    assert {"test_flag", "cancelled_at", "order_id"} <= set(roles), roles
+    retail = domain_pack.pack_for("retail")
+    assert domain_pack.row_kinds(clean, roles, retail).tolist() == \
+        ["test", "test", "cancel", "cancel", "test", "test", "sale", "sale"]
+    part = clean[clean["Lineitem sku"] == "MUG-001"]   # second lines only, but #1004's
+    assert domain_pack.row_kinds(part, roles, retail).tolist() == ["test", "cancel", "test", "sale"]
+
+
+def test_an_e2e_import_case_carries_its_tables_words_as_the_chat_route_does():
+    """6b: the paid harness dropped the fetch's cut and note, so no paid case could test that an
+    answer says them (P58-51). The case's run reads `table_state`'s notes, from the fetch's own
+    status or the case's `import_state` (an older shop's cut, which the young dev store can't be)."""
+    from evals.run import import_notes
+    case = {"source": "shopify", "dataset": {"table": "orders"}}
+    status = {"note": "1 order was paid in another currency (EUR); Shopify converted it."}
+    assert import_notes(case, status) == [status["note"]]
+    cut = {**case, "import_state": {"cut_from": "2026-11-01", "cut_by": "vendor_window"}}
+    assert import_notes(cut, {}) == ["Cut: Shopify shares only the last 60 days of orders, so "
+                                     "orders before 2026-11-01 are not all in this data."]
+    assert import_notes(case, {}) == []
+
+
+def test_a_test_column_of_words_is_no_flag():
+    """6b S1, allow list: only a yes/no `Test` marks test orders. A column of words under that
+    header (a lab test's name, a variant) is never a flag, and no row is a test order."""
+    import pandas as pd
+
+    import domain_pack
+    from connectors.csv_connector import CSVConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    df = pd.DataFrame({"Order ID": ["1", "2", "3", "4"], "Order Date": pd.to_datetime(
+        ["2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"]), "SKU": list("ABCD"),
+        "Quantity": [1, 2, 3, 4], "Unit Price": [5.0, 6.0, 7.0, 8.0],
+        "Test": ["true blue", "A/B variant", "control", "true blue"]})
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert contract.domain == "retail" and "test_flag" not in contract.roles, contract.roles
+    pack = domain_pack.pack_for("retail")
+    assert not domain_pack.row_kinds(df, contract.roles, pack).eq("test").any()
+
+
+def _kpi_answer(monkeypatch, question, notes=(), **params):
+    """run_targeted_analysis on the recorded store for one KPI plan, as intake writes it."""
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from orchestrator.state import AnalysisTask
+    s, _, _ = _shopify(monkeypatch)
+    s.source_notes = list(notes)
+    s.task_plan = AnalysisTask(raw_query=question, question_intent=params.pop("intent", "overview"),
+                               analysis_types=["eda"], target_metrics=[],
+                               targeted_params={"kpi": "net_sales", **params})
+    return run_targeted_analysis(s)
+
+
+def test_a_question_naming_net_sales_and_the_order_count_is_answered_for_both(monkeypatch):
+    """6b E2 (e2e-109's paid run): 'how many orders' was dropped silently, the glossary named
+    no words for the orders KPI. Both figures, the recorded store's truth by hand: 378.50, 9."""
+    got = _kpi_answer(monkeypatch, "What were our total net sales, and how many orders was that?",
+                      intent="segment_compare")   # the plan the paid run stored
+    assert "378.50" in got.answer_text and re.search(r"\b9\b", got.answer_text), got.answer_text
+
+
+def test_a_figure_also_asked_and_a_story_amount_are_in_the_datas_own_currency(monkeypatch):
+    """6b mutation gate (_also_named, story._amount): the recorded store billed in EUR: net
+    sales asked beside the order count reads €378.50, never $; a story's money the same."""
+    import pandas as pd
+
+    import domain_pack
+    from agents.targeted_analysis_agent import run_targeted_analysis
+    from connectors.csv_connector import CSVConnector
+    from domain_pack.story import _amount
+    from orchestrator.state import AnalysisTask, ConnectorConfig, ConnectorType
+    from tests.test_oracle import _prepared
+    df = _shopify_frame(monkeypatch)
+    df["Currency"] = df["Currency"].replace("USD", "EUR")
+    contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    s, _, _, _ = _prepared(df, contract, ConnectorType.CSV, {})
+    s.task_plan = AnalysisTask(raw_query="How many orders did we have, and what were net sales?",
+                               question_intent="segment_compare", analysis_types=["eda"],
+                               target_metrics=[], targeted_params={"kpi": "orders"})
+    got = run_targeted_analysis(s).answer_text
+    assert "€378.50" in got and "$" not in got, got
+    net = domain_pack.pack_for("retail").kpi("net_sales")
+    assert _amount(pd.DataFrame({"Cur": ["EUR", "EUR"]}), {"currency": "Cur"}, net, 1000.0) == \
+        "€1,000.00"
+
+
+def test_a_refusal_on_a_cut_table_says_the_cut(monkeypatch):
+    """6b E1 (e2e-110's paid run, P58-51 rec 3): an out-of-period refusal said 'the data covers
+    23 Nov…' and never that Shopify shares only 60 days: every exit carries the table's words."""
+    cut = ("Cut: Shopify shares only the last 60 days of orders, so orders before 2026-11-01 are "
+           "not all in this data.")
+    got = _kpi_answer(monkeypatch, "What were our net sales in October 2026?", [cut],
+                      intent="time_series", date_column="Created at", frequency="M",
+                      aggregation="sum", period_start="2026-10-01", period_end="2026-10-31")
+    assert got.unanswerable_reason and got.answer_text.endswith(cut), got.answer_text
+    assert got.answer_text.count(cut) == 1

@@ -586,10 +586,11 @@ def clean(ctx: CleanContext) -> tuple[pd.DataFrame, CleaningAudit]:
     if ctx.pack and order:
         by = df[order]
         layout = layout_columns(df, ctx.pack, ctx.roles)
-        for role in ctx.pack.order_fields:
-            col = ctx.roles.get(role)
-            if col is None or col == order or layout.get(col) != "order":
-                continue
+        flags = set(ctx.pack.kind_flags.values())   # an order's kind, on its every line (6b C2):
+        for role in [*ctx.pack.order_fields, *flags]:   # any part of the data keeps it (a marker
+            col = ctx.roles.get(role)                    # field, blank on unflagged orders, is
+            if col is None or col == order or (layout.get(col) != "order" and role not in flags):
+                continue                                 # never "order" layout: no gate for it)
             values = df[col].groupby(by).transform("nunique")
             gap = df[col].isna() & by.notna() & values.eq(1)
             if n := int(gap.sum()):
@@ -697,10 +698,13 @@ def clean(ctx: CleanContext) -> tuple[pd.DataFrame, CleaningAudit]:
             what = ctx.pack.row_flags.get(kind, f"{ctx.pack.label(kind)}: left out of the figures")
             if n := int(kinds.get(kind, 0)):
                 log("*", "flag", kind, f"{n} {what}; kept in the data.", n)
-        _, currency, other = main_currency(df, roles)
+        _, currency, other, unnamed = main_currency(df, roles)
         if other:
             log(roles["currency"], "flag", "other_currency", f"{other} rows in other currencies "
                 f"than {currency}; kept, left out of money totals.", other)
+        if unnamed:   # its own flag (6b R4): rows of no currency beside two, said as such
+            log(roles["currency"], "flag", "no_currency", f"{unnamed} of them have no currency "
+                f"written beside rows in two or more; kept, left out of money totals.", unnamed)
         # a derived role (repair hours) is checked on the same derivation every KPI reads
         view, vroles = derived_roles(df, roles, ctx.pack, signed=True)
         for role, bounds in ctx.pack.ranges.items():

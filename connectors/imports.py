@@ -21,7 +21,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal, NamedTuple
 
 import httpx
 import pandas as pd
@@ -37,24 +37,30 @@ log = logging.getLogger(__name__)
 ROW_CAP = 100_000             # per table, newest kept; sized from measured seconds a page (WP3)
 PAGE_BYTES = 20 * 2**20       # one answer
 RETRY_WAIT_S = 20             # a 429's wait when it names none (neither vendor sends Retry-After)
+SERVER_WAIT_S = 1             # before a 5xx's one retry ("most are transient": Shopify; 6b S7)
+_TRANSIENT = frozenset({500, 502, 503, 504})
 
 
 # ── Failures, in our words ─────────────────────────────────────────────────────────────────────
 
 REASONS = {
     "bad_key": "{vendor} rejected the key: was it deleted or rotated? Replace the key to continue.",
+    "key_unreadable": "This server can't read the saved {vendor} key (its encryption key "
+                      "changed). Replace the key to continue.",
     "permission": "The key can't read {what}. Give it Read access to {what} and try again.",
     "rate_limited": "{vendor} asked us to slow down. Try again in a few minutes.",
     "vendor_down": "{vendor} didn't answer properly ({what}). Try again later.",
     "network": "Couldn't reach {vendor} from this server. Check its internet connection.",
     "deadline": "{vendor} was too slow: the refresh stopped after "
-                f"{REFRESH_DEADLINE_S // 60} minutes. Try again later, or import the last 12 "
-                "months only.",
+                f"{REFRESH_DEADLINE_S // 60} minutes. Try again later.",
     "interrupted": "The refresh was interrupted (the server restarted).",
     "schema": "{vendor}'s answer is missing {what}, so this table wasn't updated.",
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
     "host": "{vendor} pointed us at another server, which isn't allowed.",
     "unexpected": "Something went wrong reading {vendor}.",
+    # the vendor answered; this server couldn't file the copy (6b S6): ours, never the vendor's
+    "store": "This server couldn't save the {vendor} table; the last good copy is kept. Try "
+             "again later.",
     "slow_test": "{vendor} didn't answer the key's test within a minute. Try again in a moment.",
     # the key's form, before any request (Stripe)
     "live_secret_key": "That's a live secret key, which can also move money. Create a restricted "
@@ -78,11 +84,19 @@ class ImportFailure(Exception):
         return {"code": self.code, "what": self.what}
 
 
-def said(vendor: str, error: dict) -> str:
-    """A stored failure in words, with the last good copy's fate (Q1: kept, said)."""
+_DEFAULT = object()
+
+
+def said(vendor: str, error: dict, window=_DEFAULT) -> str:
+    """A stored failure in words, with the last good copy's fate (Q1: kept, said). `window`:
+    the import's own (import_window); unknown, the vendor's default."""
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
-    return REASONS.get(error.get("code"), REASONS["unexpected"]).format(
-        vendor=label, what=error.get("what") or "")
+    words = REASONS.get(error.get("code"), REASONS["unexpected"])
+    if window is _DEFAULT:
+        window = VENDORS[vendor].window_days if vendor in VENDORS else None
+    if error.get("code") == "deadline" and not window:   # (6b S9/C3: no choice with a window)
+        words += " Or import the last 12 months only."
+    return words.format(vendor=label, what=error.get("what") or "")
 
 
 def table_state(rec, name: str, now: dt.datetime) -> dict:
@@ -104,18 +118,25 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []
     if stale:
-        why = f"{said(rec.vendor, error)} " if error else ""
+        why = f"{said(rec.vendor, error, import_window(rec))} " if error else ""
         notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
                      "is the last good copy, not today's data.")
     if empty:
         notes.append(f"Empty at the source: the last {label} refresh found no rows for this table, "
                      f"so this is an earlier copy of rows {label} may no longer hold.")
-    if cut:
+    cut_by = (s.get("cut_by") or "row_limit") if cut else None   # (an old status: the limit)
+    days = import_window(rec)
+    if cut_by == "vendor_window" and days:   # (a vendor gone since: the generic words, R9)
+        notes.append(f"Cut: {label} shares only the last {days} days of orders, so orders "
+                     f"before {cut} are not all in this data.")
+    elif cut_by == "vendor_window":
+        notes.append(f"Cut: only rows from {cut} on are in this data.")
+    elif cut:
         notes.append(f"Cut: only rows from {cut} on were imported (the import's row limit); "
                      "earlier rows are not in this data.")
     if s.get("note"):   # what the table couldn't say in its rows (Table.note)
         notes.append(s["note"])
-    return {"stale": stale, "cut": cut, "empty": empty, "notes": notes}
+    return {"stale": stale, "cut": cut, "cut_by": cut_by, "empty": empty, "notes": notes}
 
 
 async def dataset_state(store, dataset_id: str, user_id: str) -> dict | None:
@@ -159,15 +180,20 @@ async def get_json(client: httpx.AsyncClient, url: str, *, what: str, method: st
 async def fetch(client: httpx.AsyncClient, url: str, *, what: str, method: str,
                 cap: int = PAGE_BYTES, **kw) -> bytes:
     """One answer's body (at most `cap` bytes), its failure as a reason code. A 429 is waited out
-    once (its Retry-After if any, else RETRY_WAIT_S), never when the vendor says not to retry."""
+    once (its Retry-After if any, else RETRY_WAIT_S), a 5xx asked once more after SERVER_WAIT_S
+    (6b S7), never when the vendor says not to retry."""
     for attempt in (1, 2):
         try:
             async with client.stream(method, url, **kw) as r:
+                again = attempt == 1 and r.headers.get("stripe-should-retry") != "false"
                 if r.status_code == 429:
-                    if attempt == 2 or r.headers.get("stripe-should-retry") == "false":
+                    if not again:
                         break
                     wait = r.headers.get("retry-after", "")
                     await asyncio.sleep(min(float(wait) if wait.isdigit() else RETRY_WAIT_S, 60))
+                    continue
+                if r.status_code in _TRANSIENT and again:
+                    await asyncio.sleep(SERVER_WAIT_S)
                     continue
                 if r.status_code == 401:
                     raise ImportFailure("bad_key")
@@ -220,13 +246,24 @@ class Column:
     #                       export layout; red-team 2: a total on every line multiplied it)
 
 
+class Cut(NamedTuple):
+    """A table holding only rows from `from_` on, and why (6b, P58-62: its own field): the
+    import's row limit, or the vendor's own window (Shopify's 60 days of orders)."""
+    from_: str
+    by: Literal["row_limit", "vendor_window"]
+
+
+def _by_limit(day: str | None) -> Cut | None:
+    return Cut(day, "row_limit") if day else None
+
+
 @dataclass
 class Table:
     name: str                          # stable key (imports.tables)
     label: str                         # the dataset's name: "Stripe · Subscriptions"
     what: str                          # the permission it needs, in the vendor's words
     columns: list[Column]
-    fetch: Callable[..., Awaitable[tuple[list[dict], str | None]]]   # (records, cut_from)
+    fetch: Callable[..., Awaitable[tuple[list[dict], Cut | None]]]   # (records, its cut)
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
     # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state
     note: Callable[[list[dict]], str | None] | None = None
@@ -250,6 +287,10 @@ class Vendor:
     auth: Callable[..., Awaitable[dict]]                # request headers (a minted token too)
     tables: list[Table] = field(default_factory=list)
     limit: str = ""   # what the vendor itself withholds, said in the README's source list
+    # the days the vendor shares a key by default (no 12-month choice); a key may hold more, said
+    # by `window` from its own auth answer and recorded by each refresh (6b C3: import_window)
+    window_days: int | None = None
+    window: Callable[[dict], int | None] = lambda headers: None
 
     def client(self, secrets: dict) -> httpx.AsyncClient:
         return vendor_client(self.hosts(secrets))
@@ -276,6 +317,15 @@ def _now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
+def import_window(rec) -> int | None:
+    """THE days this import's key may read (6b C3): what its last refresh recorded from the key
+    itself, else the vendor's default (before any refresh). None: no window of its own."""
+    seen = [s["window_days"] for s in (rec.status or {}).values() if "window_days" in s]
+    if seen:
+        return seen[0]
+    return VENDORS[rec.vendor].window_days if rec.vendor in VENDORS else None
+
+
 def year_back() -> str:
     """The first day of "the last 12 months", by the UTC day (`_since` reads it as UTC midnight):
     the one rule for the route that turns it on and each refresh that moves it."""
@@ -300,11 +350,19 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
 
     async def save(**fields) -> None:
         """A write while the refresh holds the row; once it doesn't (the import deleted, a new
-        key, taken over as interrupted) the refresh stops: no request, no filing (audit 1)."""
-        if not await store.save_refresh(rec.id, token, **fields):
+        key, taken over as interrupted) the refresh stops: no request, no filing (audit 1). The
+        store failing is ours, said so, never the vendor's nor its slowness (6b R1)."""
+        try:
+            ours = await store.save_refresh(rec.id, token, **fields)
+        except Exception:   # (a driver's TimeoutError too: it isn't the refresh's deadline)
+            log.exception("import refresh not saved: %s", rec.vendor)
+            raise ImportFailure("store") from None
+        if not ours:
             raise _Lost
 
     try:
+        if not rec.secrets:   # this server can't read the saved key (6b L1): never asked with none
+            raise ImportFailure("key_unreadable")
         register_secrets(*secret_values(rec.secrets))
         # the one window there is, "the last 12 months", from this refresh's day: a date stored
         # once would hold two years a year on (senior audit m2); stored, so the card says it
@@ -317,19 +375,23 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                                      "name": vendor.tables[0].label,
                                      "started_at": started.isoformat()})
                 headers = await vendor.auth(client, rec.secrets)
+                days = vendor.window(headers)   # this key's own window, recorded (6b C3)
                 for i, table in enumerate(vendor.tables, 1):
                     progress = {"table": i, "of": len(vendor.tables), "name": table.label,
                                 "rows": 0, "started_at": started.isoformat()}
                     await save(progress=progress)
                     try:
-                        records, cut_from = await table.fetch(client, headers, window)
+                        records, cut = await table.fetch(client, headers, window)
                         frame = table.frame(records)
+                        # read before filing: a note that fails never leaves a filed copy
+                        # called failed and stale (6b R7)
+                        note = table.note(records) if table.note else None
                         await save(progress={**progress, "rows": len(frame)})   # still ours?
-                        filed = await file_table(rec.user_id, rec.tables[table.name], frame) \
-                            if len(frame) else "empty"
+                        filed = await _filed(file_table, rec, table, frame)
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
-                                              "cut_from": cut_from, "filed": filed, "error": None,
-                                              "note": table.note(records) if table.note else None}
+                                              "cut_from": cut and cut.from_,
+                                              "cut_by": cut and cut.by, "filed": filed, "error": None,
+                                              "note": note, "window_days": days}
                     except ImportFailure as f:
                         fail([table.name], f)
                         if f.code in ACCOUNT_WIDE:
@@ -359,6 +421,21 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
         if not lost and not asyncio.current_task().cancelling():
             await _end(store, rec, token, status)
         _SCOPE.reset(scope)
+
+
+async def _filed(file_table: FileTable, rec: ImportRecord, table: Table,
+                 frame: pd.DataFrame) -> str:
+    """The table filed as a new version ("empty": none to file). This server's failure to file it
+    (a full disk, the store) is said as ours, never as the vendor's (6b S6), and logged."""
+    if not len(frame):
+        return "empty"
+    try:
+        return await file_table(rec.user_id, rec.tables[table.name], frame)
+    except (ImportFailure, _Lost):   # (a cancellation is no Exception: it passes as it is)
+        raise
+    except Exception:
+        log.exception("import table not filed: %s %s", rec.vendor, table.name)
+        raise ImportFailure("store") from None
 
 
 class _Lost(Exception):
@@ -457,7 +534,7 @@ _STRIPE_FIRST = {
 }
 
 
-async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """One row per subscription item, as Stripe's own export (a subscription with two prices is
     two rows), every status (the API's default leaves canceled ones out: churn would read 0), the
     product by its name (the export's Product: its id is too deep to expand, so one product list).
@@ -480,10 +557,10 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
                                           cap=ROW_CAP - len(rows))
         rows += [{"sub": s, "item": it, "names": names} for it in items]
         if len(rows) >= ROW_CAP:   # the cap is on rows, never on subscriptions (review)
-            rows, cut_from = rows[:ROW_CAP], _cut_date([s], True)
+            rows, cut_from = rows[:ROW_CAP], _by_limit(_cut_date([s], True))
             break
     else:
-        cut_from = _cut_date(subs, cut)
+        cut_from = _by_limit(_cut_date(subs, cut))
     # a price billed in another currency than its own: that currency's amount, from the price's
     # currency_options (not returned by default; too deep to expand from the list: research)
     # ponytail: one request per such price, in sequence; a bounded gather if accounts with many
@@ -595,7 +672,7 @@ STRIPE_SUBSCRIPTIONS = Table(
     ])
 
 
-async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """One row per invoice, as Stripe's Invoices export: its totals are the invoice's own, so no
     line is fetched (an invoice's lines past the embedded handful never leave a total short)."""
     since = _since(window_from)
@@ -603,7 +680,7 @@ async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], st
     invoices, cut = await _stripe_list(
         client, headers, path, what=what,
         params={**params, **({"created[gte]": since} if since else {})})
-    return invoices, _cut_date(invoices, cut)
+    return invoices, _by_limit(_cut_date(invoices, cut))
 
 
 def _inv_money(i: dict, field_name: str):
@@ -691,8 +768,9 @@ VENDORS["stripe"] = Vendor(
 # inside the refresh's deadline. Orders need Shopify's protected customer data access (Level 1).
 # No customer's name, email or address is asked for.
 
-SHOPIFY_API = "2026-01"
+SHOPIFY_API = "2026-10"   # served to 2027-10; moved on with 90 days left (a test says when)
 ORDERS_PAGE, LINES_PAGE = 25, 50   # a page's requested cost stays under Shopify's 1,000
+SHOPIFY_DAYS = 60   # what `read_orders` shares (shopify.dev access scopes)
 THROTTLE_WAIT_S, THROTTLE_TRIES = 2.0, 30   # about a minute of Shopify's throttle, then said
 _SHOP = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -721,6 +799,12 @@ def shop_host(pasted: str) -> str:
     return f"{name}.myshopify.com"
 
 
+def _shopify_window(headers: dict) -> int | None:
+    """THE rule: 60 days, unless the token holds read_all_orders (its own scope, the mint's
+    answer). The cut and every reader of the window ask it (6b C3)."""
+    return None if "read_all_orders" in headers.get("_scopes", ()) else SHOPIFY_DAYS
+
+
 def _shopify_check(secrets: dict) -> None:
     shop_host(secrets.get("shop", ""))
     if not secrets.get("client_id") or not secrets.get("key"):
@@ -743,19 +827,27 @@ async def _shopify_auth(client, secrets: dict) -> dict:
     if not isinstance(token, str) or not token:
         raise ImportFailure("bad_key")
     register_secrets(token)
-    return {"X-Shopify-Access-Token": token, "_shop": shop_host(secrets["shop"])}
+    # (the `_` keys stay ours, never sent: the store, and what the token may read, 6b R6)
+    scopes = body.get("scope") if isinstance(body.get("scope"), str) else ""
+    return {"X-Shopify-Access-Token": token, "_shop": shop_host(secrets["shop"]),
+            "_scopes": frozenset(s.strip() for s in scopes.split(",") if s.strip())}
 
 
 async def _gql(client, headers: dict, query: str, what: str, **variables) -> dict:
     """A GraphQL answer's data. Its errors arrive inside a 200: each said as a reason code; a
     throttle is waited out (the refresh's deadline bounds the waiting)."""
     shop = headers["_shop"]
+    retried = False
     for _ in range(THROTTLE_TRIES):   # bounded on its own too (security review: a key test runs
         got = await get_json(          # in the request, under no refresh's deadline)
             client, f"https://{shop}/admin/api/{SHOPIFY_API}/graphql.json", what=what,
             method="POST", headers={k: v for k, v in headers.items() if not k.startswith("_")},
             json={"query": query, "variables": variables})
         codes = [(e.get("extensions") or {}).get("code") for e in got.get("errors") or []]
+        if codes == ["INTERNAL_SERVER_ERROR"] and not retried:   # a 500 in a 200: once more (S7)
+            retried = True
+            await asyncio.sleep(SERVER_WAIT_S)
+            continue
         if codes != ["THROTTLED"]:
             break
         await asyncio.sleep(THROTTLE_WAIT_S)
@@ -779,16 +871,44 @@ _ORDERS = f"""query($after: String, $q: String) {{
   orders(first: {ORDERS_PAGE}, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {{
     pageInfo {{ hasNextPage endCursor }}
     edges {{ node {{
-      id name createdAt cancelledAt test currencyCode displayFinancialStatus
+      id name createdAt cancelledAt test currencyCode presentmentCurrencyCode displayFinancialStatus
       displayFulfillmentStatus subtotalPriceSet {_MONEY} totalShippingPriceSet {_MONEY}
       totalTaxSet {_MONEY} totalPriceSet {_MONEY} totalDiscountsSet {_MONEY}
       totalRefundedSet {_MONEY} totalOutstandingSet {_MONEY}
-      discountCodes tags sourceName retailLocation {{ name }}
+      discountCodes tags sourceName retailLocation {{ name }} refunds {{ id }}
       lineItems(first: {LINES_PAGE}) {{ pageInfo {{ hasNextPage endCursor }}
                                          edges {{ node {{ {_LINE} }} }} }} }} }} }} }}"""
 _MORE_LINES = f"""query($id: ID!, $after: String) {{ order(id: $id) {{
   lineItems(first: {LINES_PAGE}, after: $after) {{ pageInfo {{ hasNextPage endCursor }}
                                                   edges {{ node {{ {_LINE} }} }} }} }} }}"""
+
+
+# A refund's lines (6b S3: net sales takes off what a line returned, never the refund's shipping
+# or tax; Shopify's finances report), asked only for an order with a refund (its ids come with
+# the order). Money or not (S16): a return with nothing paid back is a reversal all the same.
+_REFUND_LINES = f"""query($id: ID!, $after: String) {{ refund(id: $id) {{
+  refundLineItems(first: {LINES_PAGE}, after: $after) {{ pageInfo {{ hasNextPage endCursor }}
+    edges {{ node {{ lineItem {{ id }} subtotalSet {_MONEY} }} }} }} }} }}"""
+
+
+async def _refunded(client, headers, order: dict) -> dict[str, decimal.Decimal]:
+    """{line id: its refunded subtotal}, every refund and every page of its lines."""
+    # ponytail: one request per refund, in sequence (N+1); nest refundLineItems in the orders
+    # query (paged on hasNextPage) when a shop's refunds bring a refresh near its deadline
+    out: dict[str, decimal.Decimal] = {}
+    for refund in need(order, "refunds") or []:
+        after, seen = None, set()
+        while True:
+            page = need(await _gql(client, headers, _REFUND_LINES, "Orders",
+                                   id=need(refund, "id"), after=after), "refund", "refundLineItems")
+            for edge in need(page, "edges"):
+                node = need(edge, "node")
+                line = need(node, "lineItem", "id")
+                out[line] = out.get(line, decimal.Decimal(0)) + (_amount(node, "subtotalSet") or 0)
+            if not need(page, "pageInfo", "hasNextPage"):
+                break
+            after = _cursor(page, seen)
+    return out
 
 
 def _cursor(page: dict, seen: set) -> str:
@@ -801,13 +921,24 @@ def _cursor(page: dict, seen: set) -> str:
     return got
 
 
-async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str | None]:
+async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut | None]:
     """Every order's lines, newest order first, as the Orders export lays them out (one row a
     line; the order's own fields on its first line only: red-team 2, a total on every line
     multiplied it). Paged on Shopify's cursors (only the cursor is read from an answer); an
     order's lines past the first page paged on their own (never the first page only)."""
-    tz = need(await _gql(client, headers, "{ shop { ianaTimezone } }", "Orders"),
-              "shop", "ianaTimezone")
+    shop = need(await _gql(client, headers, "{ shop { ianaTimezone createdAt } }", "Orders"),
+                "shop")
+    tz = need(shop, "ianaTimezone")
+    # Shopify shares an app without read_all_orders only "orders created within the last 60
+    # days" (access scopes): a shop older than that is cut by it, in its own zone (6b S4), from
+    # the first whole day inside the window (R6: the edge's own day is only partly there); a
+    # younger shop, or a token holding read_all_orders (its own scope), is whole
+    from zoneinfo import ZoneInfo
+    edge = _now() - dt.timedelta(days=SHOPIFY_DAYS)
+    first = edge.astimezone(ZoneInfo(tz)).date() + dt.timedelta(days=1)
+    window = Cut(first.isoformat(), "vendor_window") \
+        if dt.datetime.fromisoformat(need(shop, "createdAt")) < edge \
+        and _shopify_window(headers) else None
     rows, after, seen = [], None, set()
     while True:
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,
@@ -822,12 +953,17 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], str
                 lines = need(await _gql(client, headers, _MORE_LINES, "Orders", id=o["id"],
                                         after=more), "order", "lineItems")
                 own += [need(e, "node") for e in need(lines, "edges")]
-            rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz}
+            refunded = await _refunded(client, headers, o)
+            rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
+                      "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))}
                      for i, ln in enumerate(own)]
-            if len(rows) >= ROW_CAP:   # newest kept; the first day kept said
-                return rows[:ROW_CAP], dt.datetime.fromisoformat(o["createdAt"]).date().isoformat()
+            # ponytail: the cap can slice its last order mid-lines (needs 100k lines); cut at the
+            # order boundary and say the next day if a shop that size appears (Phase 6 note)
+            if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
+                return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
+                                           .isoformat(), "row_limit")   # (in the shop's zone: S8)
         if not need(page, "pageInfo", "hasNextPage"):
-            return rows, None
+            return rows, window
         after = _cursor(page, seen)
 
 
@@ -847,6 +983,31 @@ def _amount(obj: dict, field_name: str) -> decimal.Decimal | None:
 _O = lambda r, *p: need(r["order"], *p)   # noqa: E731
 _L = lambda r, *p: need(r["line"], *p)    # noqa: E731
 
+
+def _converted(records: list[dict]) -> str | None:
+    """6b D1: money is the shop's currency, as every Shopify report (shopMoney, converted when
+    Shopify charged the order); how many orders a customer paid in another currency, said."""
+    pairs = [(need(r["order"], "presentmentCurrencyCode"), need(r["order"], "currencyCode"))
+             for r in records if r["first"]   # only orders the figures read (6b C7)
+             and not need(r["order"], "test") and not need(r["order"], "cancelledAt")]
+    paid = [(p, s) for p, s in pairs if p and p != s]
+    if not paid:
+        return None
+    n = len(paid)
+    it = "them" if n != 1 else "it"
+    return (f"{n} order{'s were' if n != 1 else ' was'} paid in another currency "
+            f"({', '.join(sorted({p for p, _ in paid}))}); Shopify converted {it} to the shop's "
+            f"currency ({', '.join(sorted({s for _, s in paid}))}) when it charged {it}, as its "
+            "own reports do.")
+
+
+def _fulfillment(r: dict) -> str | None:
+    """As the export writes it. 2026-10 says FULFILLMENT_NOT_REQUIRED for an order with nothing
+    left to fulfil (cancelled, or refunded before fulfilment); it "previously returned UNFULFILLED"
+    and the export still writes `unfulfilled` (shopify.dev changelog 2026-07-03)."""
+    got = _O(r, "displayFulfillmentStatus")
+    return "unfulfilled" if got == "FULFILLMENT_NOT_REQUIRED" else (got or "").lower() or None
+
 # Shopify's Orders export (Orders → Export → All orders, CSV), its names and order
 # (tests/fixtures/imports/shopify/export_orders.csv); no customer's email, name or address, and
 # Test added (the export has no test column: a test order reads as a sale there). Outstanding
@@ -854,7 +1015,7 @@ _L = lambda r, *p: need(r["line"], *p)    # noqa: E731
 # answer reads it.
 SHOPIFY_ORDERS = Table(
     name="orders", label="Shopify · Orders", what="Orders",
-    fetch=_shopify_orders,
+    fetch=_shopify_orders, note=_converted,
     # newest first, as exported: an order made in the same second as another after it by its
     # id, which only grows (the first oracle run: #1005 before #1006)
     key=lambda r: (-dt.datetime.fromisoformat(r["order"]["createdAt"]).timestamp(),
@@ -863,8 +1024,7 @@ SHOPIFY_ORDERS = Table(
         Column("Name", lambda r: _O(r, "name")),
         Column("Financial Status",
                lambda r: (_O(r, "displayFinancialStatus") or "").lower() or None, first=True),
-        Column("Fulfillment Status",
-               lambda r: (_O(r, "displayFulfillmentStatus") or "").lower() or None, first=True),
+        Column("Fulfillment Status", _fulfillment, first=True),
         Column("Currency", lambda r: _O(r, "currencyCode"), first=True),
         Column("Subtotal", lambda r: _amount(r["order"], "subtotalPriceSet"), first=True),
         Column("Shipping", lambda r: _amount(r["order"], "totalShippingPriceSet"), first=True),
@@ -891,6 +1051,8 @@ SHOPIFY_ORDERS = Table(
         Column("Source", lambda r: _O(r, "sourceName"), first=True),
         Column("Lineitem discount", lambda r: _amount(r["line"], "totalDiscountSet")),
         Column("Test", lambda r: _O(r, "test"), first=True),
+        # not in the export: each line's refunded subtotal (net sales takes it off, 6b S3)
+        Column("Lineitem refunded", lambda r: r["refunded"]),
     ])
 
 
@@ -907,4 +1069,5 @@ VENDORS["shopify"] = Vendor(
     name="shopify", label="Shopify",
     hosts=lambda s: frozenset({shop_host(s.get("shop", ""))}),
     check=_shopify_check, test=_shopify_test, auth=_shopify_auth, tables=[SHOPIFY_ORDERS],
-    limit="orders of the last 60 days (Shopify's own limit for an app without `read_all_orders`)")
+    limit=f"orders of the last {SHOPIFY_DAYS} days (Shopify's own limit for an app without "
+          "`read_all_orders`)", window_days=SHOPIFY_DAYS, window=_shopify_window)
