@@ -474,6 +474,11 @@ def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path,
     # the conftest hook, for real: the bound's failure under a mutant names it; a plain failure
     # and a run outside a mutant name nothing
     monkeypatch.undo()   # the real subprocess.run from here
+    # CI's shard and shuffle set on purpose (PR #41's CI: the inner run inherited CI_SHARD=1/4,
+    # was sharded too and lost the slow test): the inner run reads every selected test
+    monkeypatch.setenv("CI_SHARD", "1/4")
+    monkeypatch.setenv("TEST_ORDER_SEED", "7")
+    from scripts.mutation import SELECTION_ENV
     (tmp_path / "test_slow.py").write_text(
         "import time\ndef test_slow():\n    time.sleep(3)\ndef test_red():\n    assert False\n")
     def bounded(mutant):
@@ -482,11 +487,24 @@ def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path,
                         "-p", "no:cacheprovider", "--timeout", "1", "-o", "timeout_func_only=true",
                         "--rootdir", str(tmp_path), str(tmp_path / "test_slow.py")],
                        cwd=ROOT, capture_output=True, text=True,
-                       env={**os.environ, "ANALYSTAI_HANG_LOG": str(hang),
+                       env={**{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+                            "ANALYSTAI_HANG_LOG": str(hang),
                             "MUTANT_UNDER_TEST": mutant, "ENCRYPTION_KEY": "x"})
         return hang.read_text().split() if hang.is_file() else []
     assert bounded("connectors.x.x_f__mutmut_7") == ["connectors.x.x_f__mutmut_7"]
     assert bounded("") == []
+
+
+def test_a_mutation_run_reads_every_selected_test_never_a_shard(monkeypatch):
+    """PR #41's CI: a pytest started from code inherits the shard (CI_SHARD) or shuffle
+    (TEST_ORDER_SEED) of the run that started it; a mutation run under them would read a subset
+    of its tests and miss survivors. main() takes them out of the environment first."""
+    from scripts.mutation import SELECTION_ENV, whole_selection
+    monkeypatch.setenv("CI_SHARD", "1/4")
+    monkeypatch.delenv("TEST_ORDER_SEED", raising=False)
+    assert whole_selection() == ["CI_SHARD"]
+    assert not any(v in os.environ for v in SELECTION_ENV)
+    assert whole_selection() == []
 
 
 def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_cold_start():

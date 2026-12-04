@@ -57,6 +57,16 @@ PREFIX = "analystai-mutation-"   # --status finds running worktrees by it
 TOTAL = ".mutation-total"        # in the worktree: the mutants a --lines run will run
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ENV = {"ANALYSTAI_TODAY": "2026-11-01", "HYPOTHESIS_PROFILE": "mutation"}
+# what changes which tests pytest selects or their order (tests/conftest.py): CI's shard, the
+# nightly shuffle. A pytest started from code inherits them (PR #41's CI: a test's inner run was
+# sharded and lost its slow test); a mutation run under them would read a subset, survivors unseen
+SELECTION_ENV = ("CI_SHARD", "TEST_ORDER_SEED")
+
+
+def whole_selection() -> list[str]:
+    """Take SELECTION_ENV out of this process's environment (every pytest this run starts, and
+    mutmut's in-process ones, read it): the names it removed."""
+    return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
 SOURCE_GUARDS = {"tests/test_one_definition.py"}   # grep the sources: mutmut rewrites them
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
@@ -577,6 +587,8 @@ def main() -> int:
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
                     "GATED function whose left mutants are all named equivalents")
     args = ap.parse_args()
+    for name in whole_selection():   # before any pytest starts: preflight, plant, mutmut
+        print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
         return status()
     if args.check:
