@@ -102,14 +102,18 @@ class APIConnector(DataConnector):
 
         return headers
 
+    def _note(self, text: str) -> None:
+        """A note on how this load read the source, beside the others (never over one)."""
+        self.read_info.setdefault("notes", []).append(text)
+
     async def _read(self) -> pd.DataFrame:
+        self.read_info = {}   # this load's notes only, first: a refused URL keeps none (round 3)
         url = self.config.url
         if not url:
             raise ValueError("url is required for API connector")
         _http_url(url)
 
         headers = self._build_headers()
-        self.read_info = {}   # this load's notes only (the cap note now adds to the paging's)
 
         # Redirects aren't followed; a next-page URL from the body is a new connection, checked
         # by the client like the first. One deadline for every page (5.8b review: the timeout is
@@ -134,11 +138,9 @@ class APIConnector(DataConnector):
 
         if next_url or len(records) > MAX_RECORDS:   # stopped at a cap, not at the last page
             records = records[:MAX_RECORDS]
-            # added beside any note the paging left (a loop, another host), never over it
-            notes = (self.read_info or {}).get("notes", [])
-            self.read_info = {"notes": [*notes, truncation_note(
+            self._note(truncation_note(   # beside any note the paging left (a loop, a host)
                 len(records), None,
-                f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records")]}
+                f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records"))
 
         return pd.json_normalize(records)
 
@@ -158,9 +160,8 @@ class APIConnector(DataConnector):
                 if urlparse(next_url)[:2] != origin:
                     # a next page elsewhere, or on plain http, would be sent the API's key (5.8b
                     # audit pass 2): not followed, and said
-                    self.read_info = {"notes": [
-                        "A next page on another host (or not https) wasn't followed: the "
-                        "API's key is only sent to the address you gave."]}
+                    self._note("A next page on another host (or not https) wasn't followed: the "
+                               "API's key is only sent to the address you gave.")
                     return records, None
                 data, used = await _page(client, next_url, headers, budget)
                 budget -= used
@@ -186,9 +187,8 @@ class APIConnector(DataConnector):
                 if problem == "missing":
                     raise ValueError("The API's next page isn't a link (it's a number or an object).")
                 if problem == "repeated":
-                    self.read_info = {"notes": [
-                        "The API's next link pointed back at a page already read; loading "
-                        "stopped there."]}
+                    self._note("The API's next link pointed back at a page already read; "
+                               "loading stopped there.")
                     return records, None
 
                 page += 1

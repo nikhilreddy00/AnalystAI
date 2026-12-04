@@ -561,6 +561,26 @@ async def test_the_loop_note_survives_the_record_cap(api, monkeypatch):
     assert notes[1].startswith(TRUNCATED)
 
 
+async def test_a_loads_notes_are_its_own_never_the_last_loads(api):
+    """Review round 3: notes were reset after the URL checks and the paging's notes replaced
+    read_info: one connector loading twice, or failing its URL after a load, kept old notes. Each
+    load starts with none; every note is added."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/0"}
+    api[0]["https://api.example.com/x"] = [{"id": 1}]
+    conn = get_connector(ConnectorConfig(type=ConnectorType.API, url="https://api.example.com/0"))
+    await conn.load()
+    assert len(conn.read_info["notes"]) == 1
+    conn.config.url = "https://api.example.com/x"
+    await conn.load()
+    assert conn.read_info.get("notes", []) == []
+    conn.config.url = "https://api.example.com/0"
+    await conn.load()
+    conn.config.url = "ftp://api.example.com/0"   # refused before any page
+    with pytest.raises((ValueError, IngestionError), match="http"):
+        await conn.load()
+    assert conn.read_info.get("notes", []) == []
+
+
 @pytest.mark.parametrize("nxt", [2, {"href": "https://api.example.com/2"}, True])
 async def test_a_next_that_isnt_a_link_is_said_as_such(api, nxt):
     """PR #40 review: a page number or a JSON:API link object was said "points back at a page
