@@ -1,6 +1,7 @@
 """The pre-push hook's decisions, in one tested place (.githooks/pre-push calls these).
 
-    uv run python scripts/push_checks.py e2e <base>       # exit 0: the push needs Playwright
+    uv run python scripts/push_checks.py e2e <base>       # prints yes / no: the push needs Playwright
+    uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
@@ -13,11 +14,13 @@ from pathlib import Path
 
 # a push of only these never changes what the browser shows: every other path runs Playwright
 # (fail-safe: a new product folder runs it without anyone listing it)
+# (a different question from scripts/ledger.py NOT_PRODUCT, "does this change what the product
+# does": scripts/ moves the browser's fixtures here, and is no product change there)
 NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".githooks/")
 
 
-# Every CI step, by the start of its `run:` or `uses:` (the longest match wins): the text the
-# pre-push hook runs it with, or why only CI runs it. Retro 5.8c Part 6b (P58-33, third time):
+# Every CI step, by its whole `run:` or `uses:` text: the text the pre-push hook runs it with,
+# or why only CI runs it. Retro 5.8c Part 6b (P58-33, third time):
 # gitleaks ran only in CI, so a made-up key in a test failed CI after the push. A CI step added
 # without a line here fails tests/test_push_checks.py.
 SETUP = "CI only: setup"
@@ -114,7 +117,8 @@ def main(argv: list[str]) -> int:
     if cmd == "e2e":
         changed = subprocess.run(["git", "diff", "--name-only", arg, "HEAD"], capture_output=True,
                                  text=True, check=True).stdout.splitlines()
-        return 0 if needs_e2e(changed) else 1
+        print("yes" if needs_e2e(changed) else "no")   # an answer; any failure is a non-zero exit
+        return 0
     print("\n".join(failed(Path(arg))) or "  (no report named a failing case)")
     return 0
 

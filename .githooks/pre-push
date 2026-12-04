@@ -8,7 +8,10 @@ cd "$(git rev-parse --show-toplevel)"
 # (PR #40 review: the secret scan read HEAD's range while another branch was pushed)
 head=$(git rev-parse HEAD)
 while read -r _ local_sha _ _; do
-  if [ "$local_sha" != "$head" ] && [ "$local_sha" != 0000000000000000000000000000000000000000 ]; then
+  [ "$local_sha" = 0000000000000000000000000000000000000000 ] && continue   # a deletion sends nothing
+  # a tag is checked by the commit it names (an annotated tag's own sha is never HEAD's: PR #40
+  # review round 2 found the v0.1 tag refused)
+  if [ "$(git rev-parse "$local_sha^{commit}")" != "$head" ]; then
     echo "pre-push: push the checked-out branch (the checks read HEAD, not $local_sha)"; exit 1
   fi
 done
@@ -91,7 +94,10 @@ rm -rf "$out"
 # CI's Playwright e2e ($0, mock backend, ~1-2 min): on any push that can move what the browser
 # shows (scripts/push_checks.py; retro 5.8c Part 6a: a golden re-pin pushed without it, CI found
 # the stale tiles); PREPUSH_E2E=1 runs it on any push
-if [ "${PREPUSH_E2E:-0}" = 1 ] || uv run python scripts/push_checks.py e2e "$base"; then
+# the answer as its own assignment: a crash stops the push (set -e), never reads as "no" (PR #40
+# review round 2: `if … || push_checks.py e2e` took any exit 1, a crash too, as "skip Playwright")
+e2e=$(uv run python scripts/push_checks.py e2e "$base")
+if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then
   for port in 3100 8100 54321; do   # the live-check stack uses the same ports
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then
       echo "pre-push: port $port is in use (the live stack? scripts/live_check/down.sh)"; exit 1

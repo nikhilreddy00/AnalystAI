@@ -2,6 +2,7 @@
 Part 6a: a golden re-pin pushed without Playwright (CI found stale tiles and a tile's wrong
 currency note); a red $0 eval named no case."""
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,61 @@ def test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version():
     assert gitleaks_refusal("8.30.1", pin) is None
     assert gitleaks_refusal("v8.30.1", pin) is None   # `gitleaks version` may print a v
     assert "CI pins gitleaks 8.30.1" in gitleaks_refusal("8.31.0", pin)
+
+
+def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_nothing_else(tmp_path):
+    """PR #40 review round 2: the guard was proved only by its text, and it refused every tag
+    push (an annotated tag's sha is the tag's own, never HEAD's), the v0.1 release among them. The
+    guard block of the real hook, run in a scratch repo with git's own stdin shape."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    guard = hook[hook.index("head=$(git rev-parse HEAD)"):hook.index("done", hook.index(
+        "head=$(git rev-parse HEAD)")) + 4]
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a")
+    other = git("rev-parse", "HEAD")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "b")
+    head = git("rev-parse", "HEAD")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "tag", "-a", "v0.1.0", "-m", "v0.1.0")
+    tag = git("rev-parse", "v0.1.0")
+    zero = "0" * 40
+
+    def run(stdin):
+        return subprocess.run(["bash", "-c", f"set -euo pipefail\n{guard}"], cwd=tmp_path,
+                              input=stdin, capture_output=True, text=True)
+    assert tag != head
+    assert run(f"refs/heads/main {head} refs/heads/main {zero}\n").returncode == 0
+    assert run(f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n").returncode == 0
+    assert run(f"refs/heads/main {head} refs/heads/main {zero}\n"
+               f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n").returncode == 0   # --follow-tags
+    assert run(f"(delete) {zero} refs/heads/old {other}\n").returncode == 0
+    refused = run(f"refs/heads/other {other} refs/heads/other {zero}\n")
+    assert refused.returncode == 1 and "push the checked-out branch" in refused.stdout
+
+
+def test_the_hook_reads_the_e2e_and_gitleaks_answers_and_a_crash_stops_it(monkeypatch, capsys):
+    """PR #40 review round 2: `if … || push_checks.py e2e` read a crash (exit 1) as "no Playwright
+    needed"; now the answer is printed and captured as its own assignment (set -e stops on a
+    crash). And main's gitleaks branch, wired end to end."""
+    import scripts.push_checks as pc
+    out = {"diff": "agents/x.py\n", "version": "v8.30.1\n"}
+
+    def run(cmd, **kw):
+        text = out["version"] if cmd[0] == "gitleaks" else out["diff"]
+        return subprocess.CompletedProcess(cmd, 0, text, "")
+    monkeypatch.setattr(pc.subprocess, "run", run)
+    assert pc.main(["e2e", "abc"]) == 0 and capsys.readouterr().out.strip() == "yes"
+    out["diff"] = "docs/a.md\n"
+    assert pc.main(["e2e", "abc"]) == 0 and capsys.readouterr().out.strip() == "no"
+    assert pc.main(["gitleaks"]) == 0
+    out["version"] = "8.31.0\n"
+    assert pc.main(["gitleaks"]) == 1 and "CI pins gitleaks 8.30.1" in capsys.readouterr().out
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    assert 'e2e=$(uv run python scripts/push_checks.py e2e "$base")' in hook
+    assert '[ "$e2e" = yes ]' in hook
 
 
 def test_every_ci_check_runs_in_the_hook_or_says_why():

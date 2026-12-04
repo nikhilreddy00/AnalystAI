@@ -51,7 +51,8 @@ def unledgered_retro(subject: str, files: list[str]) -> bool:
 
 # what is not product: everything else is (fail-safe, as push_checks.NO_UI: a new top-level
 # folder is product without anyone listing it; PR #40 review: an allow list missed worker/,
-# sandbox/, prompts/, semantic_layer.py and frontend/)
+# sandbox/, prompts/, semantic_layer.py and frontend/). A different question from
+# push_checks.NO_UI ("can this move what the browser shows"), so a different list.
 NOT_PRODUCT = ("docs/", "tests/", "scripts/", "evals/cases/", "evals/reports/", ".claude/",
                ".githooks/", ".github/", "uv.lock", "pyproject.toml")
 SITES = ("Readers", "Producers", "Removers", "Default")
