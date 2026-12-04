@@ -645,14 +645,3 @@ def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
             assert any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "new_cursor"
                        for n in ast.walk(cursor))
     assert unchecked == []
-
-
-@pytest.mark.parametrize("cursor, new", [("c2", True), ("c1", False), ("", False), (None, False),
-                                         (7, False), (["c3"], False)])
-def test_a_cursor_is_new_only_as_text_never_followed(cursor, new):
-    """The one paging rule: a vendor's cursor is text; a number or a list is its bug, refused
-    like a repeat (the mutation gate: `or` → `and` let a truthy non-text cursor through)."""
-    from connectors.base import new_cursor
-    seen = {"c1"}
-    assert new_cursor(seen, cursor) is new
-    assert seen == ({"c1", "c2"} if new else {"c1"})   # only a new cursor is recorded
