@@ -199,6 +199,8 @@ def test_every_product_fix_since_the_rule_names_its_sites():
     assert bad == []
     # the parse read real commits (review round 3: a broken format string made every commit
     # "no fix, no files", and the test passed reading nothing): a known fix, its subject and files
-    known = next(e for e in log.split("\x1e") if e.startswith("d8760af"))
+    known = next((e for e in log.split("\x1e") if e.startswith("d8760af")), None)
+    assert known, ("d8760af (a known product fix) is not in the log: the parse read nothing, or "
+                   "the history was rewritten (squash or rebase): pin a commit still in it")
     head, _, files = known.partition("\x1d")
     assert head.split("\x1f")[1].startswith("fix(") and "connectors/api_connector.py" in files.split()

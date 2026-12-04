@@ -522,16 +522,49 @@ def test_the_one_cursor_rule_tells_new_missing_and_repeated_apart(cursor, proble
     assert seen == ({"c1", "c2"} if problem is None else {"c1"})   # only a new one is recorded
 
 
+def _cursor_judges(src: str) -> list[str]:
+    """`function:line` of each text test (`isinstance(x, str)`, `type(x) is str`) inside a
+    function that asks the cursor rule: the rule's own judgement, copied beside it."""
+    import ast
+    tree = ast.parse(src)
+    asks = {"cursor_problem", "_cursor", "_arrive"}
+    out = []
+    for f in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        nodes = list(ast.walk(f))
+        if f.name == "cursor_problem" or not any(
+                isinstance(n, ast.Call) and getattr(n.func, "id", None) in asks for n in nodes):
+            continue
+        for n in nodes:
+            text_test = (isinstance(n, ast.Call) and getattr(n.func, "id", None) == "isinstance"
+                         and len(n.args) == 2 and getattr(n.args[1], "id", None) == "str") or (
+                isinstance(n, ast.Compare) and isinstance(n.left, ast.Call)
+                and getattr(n.left.func, "id", None) == "type"
+                and any(getattr(c, "id", None) == "str" for c in n.comparators))
+            if text_test:
+                out.append(f"{f.name}:{n.lineno}")
+    return out
+
+
 def test_no_caller_judges_a_cursor_on_its_own():
     """Review round 3: the second and third copies of the rule were `isinstance(…, str)` splits
-    beside the shared call; a paging caller asks `cursor_problem` and words its answer only."""
-    import re
+    beside the shared call; a paging caller asks `cursor_problem` and words its answer only.
+    Round 4: by any variable name, in any connector (the first version listed names, and the
+    round renamed one): a text test in a function that asks the rule is a copy of it."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    for f in ("connectors/imports.py", "connectors/api_connector.py"):
-        src = (root / f).read_text()
-        assert not re.search(r"isinstance\((got|last|next_url|cursor|after), str\)", src), f
-        assert "new_cursor" not in src, f
+    copies = [f"{p.name}:{at}" for p in sorted((root / "connectors").glob("*.py"))
+              for at in _cursor_judges(p.read_text())]
+    assert copies == []
+    planted = ("def _cursor(end, seen):\n"
+               "    if not isinstance(end, str) or not end:\n"
+               "        raise X\n"
+               "    if problem := cursor_problem(seen, end):\n"
+               "        raise Y\n"
+               "def _stripe(data, seen):\n"
+               "    if type(data[-1]['id']) is not str:\n"
+               "        raise X\n"
+               "    return cursor_problem(seen, data[-1]['id'])\n")
+    assert _cursor_judges(planted) == ["_cursor:2", "_stripe:7"]
 
 
 @pytest.mark.parametrize("last_next", ["https://api.example.com/0", "https://api.example.com/1"])

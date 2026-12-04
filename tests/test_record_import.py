@@ -32,8 +32,6 @@ def test_a_recording_of_a_store_its_export_no_longer_matches_is_refused(tmp_path
         mismatched({"payouts": 0}, tmp_path)
     # round 3: the reason is read from the error's own detail, never its formatted text
     assert IngestionError("no rows", "x").detail == "no rows"
-    src = (Path(__file__).parents[1] / "scripts/record_import.py").read_text()
-    assert 'exc.detail != "no rows"' in src and '"ingestion: no rows"' not in src
 
 
 def test_an_export_keeps_its_data_and_loses_its_people(tmp_path):

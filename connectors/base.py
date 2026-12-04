@@ -505,10 +505,13 @@ def normalize_frame(df: pd.DataFrame) -> pd.DataFrame:
 
 
 class DataConnector(ABC):
-    read_info: dict = {}   # how the last load read the source (file connector); see source evidence
+    read_info: dict   # how the last load read the source (file connector); see source evidence
 
     def __init__(self, config: ConnectorConfig) -> None:
         self.config = config
+        # each connector's own: a class-level {} was one dict every connector shared, and a note
+        # added before a load reset it would have reached them all (PR #40 review round 4)
+        self.read_info = {}
 
     async def load(self) -> pd.DataFrame:
         """The source's table, read and then normalised by the one load rule."""

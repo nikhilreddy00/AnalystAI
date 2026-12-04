@@ -655,7 +655,10 @@ _CURSOR_CHECKS = {"cursor_problem", "_cursor", "_arrive"}   # the rule and its t
 
 def _unchecked_paging(src: str, name: str) -> list[str]:
     """`function:line` of each loop in `src` that can ask for another page and never asks
-    `base.cursor_problem` (or a named wrapper in the same file that asks it) in its own body."""
+    `base.cursor_problem` (or a named wrapper in the same file that asks it) in its own body.
+    Structure only: it sees the call, not what the loop does with the answer (round 4); that
+    each loop refuses a repeated page is held by its behaviour test (test_import_stripe,
+    test_import_shopify Resend over every loop, test_connectors_sources for REST)."""
     import ast
     loops = (ast.While, ast.For, ast.AsyncFor)
 

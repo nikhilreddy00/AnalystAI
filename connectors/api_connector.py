@@ -183,6 +183,8 @@ class APIConnector(DataConnector):
                 # the one cursor rule (P58-75): no next is the end; a next that isn't text is no
                 # link (a page number, a link object); a next back to a page already read stops
                 # there, every page read once kept and said (refusing the load lost them all)
+                # (an empty or absent next is the REST end of data, by convention; Stripe and
+                # Shopify say "more" apart from the cursor, so there a missing one is refused)
                 problem = cursor_problem(followed, next_url) if next_url else None
                 if problem == "missing":
                     raise ValueError("The API's next page isn't a link (it's a number or an object).")
