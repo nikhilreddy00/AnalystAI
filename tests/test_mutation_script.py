@@ -1,6 +1,8 @@
 """scripts/mutation.py turns mutmut's per-file .meta results into a score per function."""
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -430,15 +432,58 @@ def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_
     stats run too (the first bound, from the parallel preflight, failed its first cold test)."""
     from scripts.mutation import ENV, hang_bound, mutant_env
     stats = {"duration_by_test": {"tests/a.py::test_x": 21.3, "tests/b.py::test_y": 0.2}}
-    assert hang_bound(stats) == 213        # the cold first test, measured where mutants run
+    assert hang_bound(stats) == 213        # the slowest call, measured where mutants run
     assert hang_bound({"duration_by_test": {"t.py::test_z": 0.01}}) == 5
     assert hang_bound({}) == 5
-    env = mutant_env(stats)
+    # PR #40 review: never above mutmut's own smallest limit ((0 + COLD_START_S) × 15 wall), or
+    # mutmut calls the hang a timeout first; a test too slow for that bound is refused
+    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 450
+    with pytest.raises(SystemExit, match="slowest"):
+        hang_bound({"duration_by_test": {"t.py::slower": 300.0}})
+    env = mutant_env(stats, Path("/tmp/x/hang.log"))
     assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
-    assert {k: v for k, v in env.items() if k != "PYTEST_TIMEOUT"} == ENV
+    assert env["ANALYSTAI_HANG_LOG"] == "/tmp/x/hang.log"
+    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG")} == ENV
     src = (ROOT / "scripts/mutation.py").read_text()
     assert "pytest_add_cli_args = " not in src    # the config would bound stats too
     import pytest_timeout  # noqa: F401
+
+
+def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path, monkeypatch):
+    """PR #40 review: nothing checked that main() hands the bound to `mutmut run` (reverting that
+    one line left every test green), and a mutant killed only by the bound (a slow equivalent)
+    read as an ordinary kill. The run is one function; it reads the bound's kills back by name."""
+    import scripts.mutation as m
+    seen = {}
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw["env"])
+        (tmp_path / m.HANG_LOG).write_text("connectors.x.x_f__mutmut_3\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(m.subprocess, "run", run)
+    stats = {"duration_by_test": {"t.py::a": 1.0}}
+    _, bound_killed = m.run_mutants(tmp_path, ["*.x_f__mutmut_*"], stats, log=True)
+    assert seen["cmd"][-2:] == ["run", "*.x_f__mutmut_*"]
+    assert seen["env"]["PYTEST_TIMEOUT"] == "10"
+    assert seen["env"]["ANALYSTAI_HANG_LOG"] == str(tmp_path / m.HANG_LOG)
+    assert bound_killed == ["connectors.x.x_f__mutmut_3"]
+
+    # the conftest hook, for real: the bound's failure under a mutant names it; a plain failure
+    # and a run outside a mutant name nothing
+    monkeypatch.undo()   # the real subprocess.run from here
+    (tmp_path / "test_slow.py").write_text(
+        "import time\ndef test_slow():\n    time.sleep(3)\ndef test_red():\n    assert False\n")
+    def bounded(mutant):
+        hang = tmp_path / f"{mutant or 'none'}.log"
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "tests.conftest",
+                        "-p", "no:cacheprovider", "--timeout", "1", "-o", "timeout_func_only=true",
+                        "--rootdir", str(tmp_path), str(tmp_path / "test_slow.py")],
+                       cwd=ROOT, capture_output=True, text=True,
+                       env={**os.environ, "ANALYSTAI_HANG_LOG": str(hang),
+                            "MUTANT_UNDER_TEST": mutant, "ENCRYPTION_KEY": "x"})
+        return hang.read_text().split() if hang.is_file() else []
+    assert bounded("connectors.x.x_f__mutmut_7") == ["connectors.x.x_f__mutmut_7"]
+    assert bounded("") == []
 
 
 def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_cold_start():
