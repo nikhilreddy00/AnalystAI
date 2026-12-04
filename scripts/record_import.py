@@ -111,7 +111,9 @@ def mismatched(counts: dict[str, int], folder: Path) -> list[str]:
         if (export := folder / f"export_{name}.csv").is_file():
             try:
                 want = len(_read_bytes(export.read_bytes(), ".csv")[0])
-            except IngestionError:   # headers only: the reader refuses "no rows" (PR #40 review)
+            except IngestionError as exc:   # headers only: the reader's "no rows" (PR #40 review)
+                if str(exc) != "ingestion: no rows":   # anything else is no count at all
+                    raise
                 want = 0
             if n != want:
                 out.append(f"{name}: the store has {n} rows, its export {want}: export it again first")

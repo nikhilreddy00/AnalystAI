@@ -334,25 +334,28 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
 
 
 COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
-# mutmut's smallest wall limit for a mutant, (Σ its tests' calls + timeout_constant) × 15
-# (workers/isolation.py, ForkRunner): the bound stays under it or mutmut calls a hang a timeout
-MUTMUT_FLOOR_S = COLD_START_S * 15
+# mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) × 15
+# (workers/isolation.py, ForkRunner); the fork's cold start (setup, untimed by the bound) runs
+# inside it too, so the bound's cap leaves that room or mutmut calls a hang a timeout first
+BOUND_CAP_S = COLD_START_S * 15 - COLD_START_S
 HANG_LOG = ".hang_killed"   # the worktree file the conftest hook names bound-killed mutants in
 
 
 def hang_bound(stats: dict) -> int:
     """Seconds any one test's call may run under a mutant: 10× the slowest call mutmut itself
     measured (its stats time the call phase, over the mutated copies), at least 5, at most
-    mutmut's smallest limit. Retro 5.8c Part 6b (Part 2's class again): a mutant made a loop ask
-    a fake forever; mutmut counted a timeout, which can't be named, and a 2 h record was lost.
-    Past the bound the test fails: the hang is killed. A selection whose slowest call needs more
-    than half that limit is refused: its bound would be under 2× a real test (fake kills)."""
+    BOUND_CAP_S. Retro 5.8c Part 6b (Part 2's class again): a mutant made a loop ask a fake
+    forever; mutmut counted a timeout, which can't be named, and a 2 h record was lost. Past the
+    bound the test fails: the hang is killed. A selection whose slowest call needs more than half
+    the cap is refused: its bound would be under 2× a real test (fake kills)."""
+    # ponytail: refused after mutmut's stats hour (its timings are what the bound reads); check
+    # the preflight's --durations first if a slow selection ever costs that hour
     slowest = max(stats.get("duration_by_test", {}).values(), default=0)
-    if slowest * 2 > MUTMUT_FLOOR_S:
+    if slowest * 2 > BOUND_CAP_S:
         raise SystemExit(f"the slowest selected test's call takes {slowest:.0f} s: the hang bound "
-                         f"would sit under 2× it (mutmut's own limit is {MUTMUT_FLOOR_S} s); "
-                         f"narrow --tests or raise COLD_START_S")
-    return min(MUTMUT_FLOOR_S, max(5, math.ceil(10 * slowest)))
+                         f"would sit under 2× it (its cap is {BOUND_CAP_S} s); narrow --tests or "
+                         f"raise COLD_START_S")
+    return min(BOUND_CAP_S, max(5, math.ceil(10 * slowest)))
 
 
 def mutant_env(stats: dict, hang_log: Path) -> dict:

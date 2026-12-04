@@ -5,6 +5,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -22,6 +24,12 @@ def test_a_recording_of_a_store_its_export_no_longer_matches_is_refused(tmp_path
     assert mismatched({"refunds": 0}, tmp_path) == []
     assert mismatched({"refunds": 2}, tmp_path) == [
         "refunds: the store has 2 rows, its export 0: export it again first"]
+    # review round 2: only "no rows" is 0; an export the reader can't read at all is never 0
+    # rows beside an empty store (the half-seeded store P58-72 exists to catch)
+    (tmp_path / "export_payouts.csv").write_bytes(b"\x00\x01\x02\xff" * 100)
+    from agents.errors import IngestionError
+    with pytest.raises(IngestionError):
+        mismatched({"payouts": 0}, tmp_path)
 
 
 def test_an_export_keeps_its_data_and_loses_its_people(tmp_path):

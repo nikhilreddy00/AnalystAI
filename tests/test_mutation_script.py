@@ -437,9 +437,10 @@ def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_
     assert hang_bound({}) == 5
     # PR #40 review: never above mutmut's own smallest limit ((0 + COLD_START_S) × 15 wall), or
     # mutmut calls the hang a timeout first; a test too slow for that bound is refused
-    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 450
+    # round 2: the cap leaves the fork's cold start inside mutmut's limit: (0 + 30) × 15 − 30
+    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 420
     with pytest.raises(SystemExit, match="slowest"):
-        hang_bound({"duration_by_test": {"t.py::slower": 300.0}})
+        hang_bound({"duration_by_test": {"t.py::slower": 211.0}})
     env = mutant_env(stats, Path("/tmp/x/hang.log"))
     assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
     assert env["ANALYSTAI_HANG_LOG"] == "/tmp/x/hang.log"

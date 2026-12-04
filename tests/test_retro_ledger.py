@@ -186,11 +186,14 @@ def test_every_product_fix_since_the_rule_names_its_sites():
         if os.environ.get("CI"):
             pytest.fail("CI checked out without history: set fetch-depth 0 (.github/workflows/ci.yml)")
         pytest.skip("a shallow clone: no history to read")
-    log = git("log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", f"{SITES_SINCE}..HEAD").stdout
+    # one git call: each commit's hash, subject and body, then its files (review round 2: one
+    # `git show` per commit grew with the history)
+    log = git("log", "--no-merges", "--name-only", "--format=%x1e%H%x1f%s%x1f%b%x1d",
+              f"{SITES_SINCE}..HEAD").stdout
     bad = []
     for entry in filter(str.strip, log.split("\x1e")):
-        h, subject, body = (entry.strip("\n").split("\x1f") + ["", ""])[:3]
-        files = git("show", "--name-only", "--format=", h).stdout.split()
-        if ledger.missing_sites(subject, files, body):
+        head, _, files = entry.partition("\x1d")
+        h, subject, body = (head.split("\x1f") + ["", ""])[:3]
+        if ledger.missing_sites(subject, files.split(), body):
             bad.append(f"{h[:7]} {subject}")
-    assert bad == []
+    assert log.count("\x1e") >= 1 and bad == []
