@@ -42,11 +42,15 @@ def test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version():
 def test_every_ci_check_runs_in_the_hook_or_says_why():
     """Retro 5.8c Part 6b (P58-33, third time): gitleaks ran only in CI, so a made-up key in a
     test failed CI after the push. Each CI step runs in the pre-push hook or says why it can't."""
-    hook = (ROOT / ".githooks/pre-push").read_text()
+    hook = "\n".join(ln for ln in (ROOT / ".githooks/pre-push").read_text().splitlines()
+                     if not ln.lstrip().startswith("#"))   # a comment runs nothing
     assert [t for t in _ci_steps() if ci_step(t) is None] == []
     assert [v for v in CI_STEPS.values() if not v.startswith("CI only: ") and v not in hook] == []
-    assert ci_step("uv run pytest -q -n auto tests/test_deletion.py").endswith("tests/")
     assert ci_step("uv run semgrep --config p/python") is None   # a new CI check needs a line
+    # exact, never a prefix (PR #40 review): a new step that starts like a known one is new
+    assert ci_step("uv run pytest -q -n auto tests/test_new_gate.py") is None
+    assert ci_step("uv sync --frozen && uv run new-check") is None
+    assert ci_step("uv run pytest -q -n auto -m slow") is None
 
 
 @pytest.mark.parametrize("paths,want", [

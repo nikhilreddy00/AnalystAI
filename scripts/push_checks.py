@@ -21,26 +21,42 @@ NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".gith
 # gitleaks ran only in CI, so a made-up key in a test failed CI after the push. A CI step added
 # without a line here fails tests/test_push_checks.py.
 SETUP = "CI only: setup"
+# Keys are the whole step, exactly (PR #40 review: prefixes let a new step that starts like a
+# known one pass as known): a changed CI step fails the test until its line is written again.
+_ZERO = "uv run python -m evals.run {} --k 1 --max-usd 0.01 --fail-under 1.0"
+_HOOK_ZERO = 'uv run python -m evals.run "$suite" --k 1 --max-usd 0.01 --fail-under 1.0'
 CI_STEPS = {
     "actions/checkout": SETUP, "astral-sh/setup-uv": SETUP, "actions/setup-node": SETUP,
-    "odbcinst": SETUP, "uv sync": SETUP, "npm ci": SETUP, "npx playwright install": SETUP,
+    'odbcinst -q -d | grep -q "ODBC Driver 18" || (curl -sSL "https://packages.microsoft.com/'
+    'config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/ms.deb && sudo dpkg -i'
+    ' /tmp/ms.deb && sudo apt-get update -q && sudo ACCEPT_EULA=Y apt-get install -yq msodbcsql18'
+    ' unixodbc)': SETUP,
+    "uv sync --frozen --extra dev": SETUP, "uv sync --frozen": SETUP, "npm ci": SETUP,
+    "npx playwright install --with-deps chromium": SETUP,
     "actions/upload-artifact": "CI only: the manual eval's report",
     "gitleaks/gitleaks-action": "gitleaks git",
-    "uv export": "CI only: pip-audit's input",
-    "uvx pip-audit": "CI only: report-only (continue-on-error) until the dependency upgrade PR",
+    "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt":
+        "CI only: pip-audit's input",
+    "uvx pip-audit -r req.txt --disable-pip --no-deps":
+        "CI only: report-only (continue-on-error) until the dependency upgrade PR",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
     "uv run pytest -q -n auto": "uv run pytest -q -n 8",   # touched + gates; PREPUSH_FULL=1 all
-    "uv run pytest -q -n auto tests/": "CI only: the stores on asyncpg need CI's Postgres service",
-    "uv run python scripts/mutation.py --check": "uv run python scripts/mutation.py --check",
-    "uv run python -m evals.run visualization": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run cleaning": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run ingestion": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run quality --checks-only": "evals.run quality --checks-only",
-    'uv run python -m evals.run "$SUITE"': "CI only: the manual paid eval",
+    "uv run pytest -q -n auto tests/test_deletion.py tests/test_workspace_store.py "
+    "tests/test_run_store.py tests/test_durable_runs.py tests/test_workspace_perf.py":
+        "CI only: the stores on asyncpg need CI's Postgres service",
+    'uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"':
+        'uv run python scripts/mutation.py --check "$base"',
+    _ZERO.format("visualization"): _HOOK_ZERO,
+    _ZERO.format("cleaning"): _HOOK_ZERO,
+    _ZERO.format("ingestion"): _HOOK_ZERO,
+    "uv run python -m evals.run quality --checks-only --k 1 --max-usd 0.01 --fail-under 0.85":
+        "uv run python -m evals.run quality --checks-only --k 1 --max-usd 0.01 --fail-under 0.85",
+    'uv run python -m evals.run "$SUITE" --k "$K"': "CI only: the manual paid eval",
     "npx tsc --noEmit": "npx tsc --noEmit",
     "npm run lint": "npm run lint",
-    "node --experimental-strip-types --test": "node --experimental-strip-types --test",
+    "node --experimental-strip-types --test src/lib/*.test.ts":
+        "node --experimental-strip-types --test src/lib/*.test.ts",
     "npx playwright test": "npx playwright test",
 }
 
@@ -64,9 +80,8 @@ def gitleaks_refusal(found: str, pin: str) -> str | None:
 
 
 def ci_step(text: str) -> str | None:
-    """The CI_STEPS key a CI step's `run:`/`uses:` text starts with (the longest), or None."""
-    keys = [k for k in CI_STEPS if text.startswith(k)]
-    return max(keys, key=len) if keys else None
+    """The CI_STEPS key that is this CI step's `run:`/`uses:` text, exactly, or None."""
+    return text if text in CI_STEPS else None
 
 
 def needs_e2e(paths: list[str]) -> bool:
