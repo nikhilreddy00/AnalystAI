@@ -6,6 +6,7 @@
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,24 @@ CI_STEPS = {
 }
 
 
+def gitleaks_pin(ci_yml: str) -> str:
+    """The gitleaks version CI pins (one source: ci.yml's GITLEAKS_VERSION)."""
+    m = re.search(r"GITLEAKS_VERSION:\s*([0-9.]+)", ci_yml)
+    if not m:
+        raise SystemExit("ci.yml pins no GITLEAKS_VERSION")
+    return m[1]
+
+
+def gitleaks_refusal(found: str, pin: str) -> str | None:
+    """None when the local gitleaks is CI's; else why the push stops (PR #40 review: another
+    version reads other rules, so a scan can pass here and fail in CI, P58-33's class)."""
+    if found.strip().lstrip("v") == pin:
+        return None
+    return (f"pre-push: CI pins gitleaks {pin}, this machine has {found.strip() or 'none'}. "
+            f"Install {pin}, or move GITLEAKS_VERSION in .github/workflows/ci.yml after a "
+            "full-history scan with the new one (gitleaks git --redact .)")
+
+
 def ci_step(text: str) -> str | None:
     """The CI_STEPS key a CI step's `run:`/`uses:` text starts with (the longest), or None."""
     keys = [k for k in CI_STEPS if text.startswith(k)]
@@ -68,7 +87,15 @@ def failed(directory: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    cmd, arg = argv
+    cmd, arg = (*argv, "")[:2]
+    if cmd == "gitleaks":   # push_checks.py gitleaks: exit 1 when the local version isn't CI's
+        root = Path(__file__).resolve().parents[1]
+        found = subprocess.run(["gitleaks", "version"], capture_output=True, text=True).stdout
+        if why := gitleaks_refusal(found, gitleaks_pin(
+                (root / ".github/workflows/ci.yml").read_text())):
+            print(why)
+            return 1
+        return 0
     if cmd == "e2e":
         changed = subprocess.run(["git", "diff", "--name-only", arg, "HEAD"], capture_output=True,
                                  text=True, check=True).stdout.splitlines()

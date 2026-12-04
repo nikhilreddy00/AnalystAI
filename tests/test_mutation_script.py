@@ -367,7 +367,10 @@ def test_the_hook_and_ci_both_run_the_gate():
     hook = (ROOT / ".githooks/pre-push").read_text()
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     call = 'scripts/mutation.py --check "$(git merge-base HEAD origin/main)"'
-    assert call in hook
+    # the hook reads the base once, as its own assignment (PR #40 review: a failed merge-base
+    # inside an argument scanned nothing)
+    assert 'base=$(git merge-base HEAD origin/main)' in hook
+    assert 'scripts/mutation.py --check "$base"' in hook
     job = ci.split("\n  zero-suites:", 1)[1].split("\n  frontend:", 1)[0]
     assert call in job and "fetch-depth: 0" in job
 

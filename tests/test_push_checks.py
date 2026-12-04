@@ -19,6 +19,26 @@ def _ci_steps() -> list[str]:
             for job in jobs.values() for s in job["steps"]]
 
 
+def test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version():
+    """PR #40 review (P58-33's class again): the scan's range `$(git merge-base …)..HEAD` sat
+    inside an argument, so a failed merge-base (no origin/main) became `..HEAD`: 0 commits
+    scanned, "no leaks"; and any local gitleaks ran while CI pins one. The base is its own
+    assignment (set -e stops there), the local version must be CI's pin (read from ci.yml),
+    and a push of anything but the checked-out commit is refused (every check reads HEAD)."""
+    from scripts.push_checks import gitleaks_pin, gitleaks_refusal
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    code = [ln for ln in hook.splitlines() if not ln.lstrip().startswith("#")]
+    assert 'base=$(git merge-base HEAD origin/main)' in code
+    assert [ln for ln in code if "$(git merge-base" in ln and not ln.startswith("base=")] == []
+    assert 'gitleaks git --log-opts="$base..HEAD"' in hook
+    assert "scripts/push_checks.py gitleaks" in hook and "push the checked-out branch" in hook
+    pin = gitleaks_pin((ROOT / ".github/workflows/ci.yml").read_text())
+    assert pin == "8.30.1"
+    assert gitleaks_refusal("8.30.1", pin) is None
+    assert gitleaks_refusal("v8.30.1", pin) is None   # `gitleaks version` may print a v
+    assert "CI pins gitleaks 8.30.1" in gitleaks_refusal("8.31.0", pin)
+
+
 def test_every_ci_check_runs_in_the_hook_or_says_why():
     """Retro 5.8c Part 6b (P58-33, third time): gitleaks ran only in CI, so a made-up key in a
     test failed CI after the push. Each CI step runs in the pre-push hook or says why it can't."""
