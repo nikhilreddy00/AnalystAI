@@ -510,6 +510,16 @@ async def test_api_page_cap_is_disclosed(api, monkeypatch):
     assert any(n.startswith(TRUNCATED) for n in conn.read_info["notes"])
 
 
+async def test_a_next_page_back_to_one_already_read_is_refused_never_read_twice(api):
+    """Retro 5.8c Part 6b (P58-75): a next link back to a page already read repeated it up to
+    MAX_PAGES, its records read as data, said only as "stops at N pages"."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/1"}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": "https://api.example.com/0"}
+    with pytest.raises(IngestionError) as e:
+        await _api_load(url="https://api.example.com/0")
+    assert e.value.user_message == "The API's next page points back at a page already read."
+
+
 # ── 6. upload types ────────────────────────────────────────────────────────────────────────
 
 def test_jsonl_is_read_and_xls_is_refused_clearly():

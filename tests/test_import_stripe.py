@@ -383,6 +383,21 @@ async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_e
     assert (e.value.code, e.value.what) == ("vendor_down", "an empty page")
 
 
+async def test_a_page_stripe_sends_again_is_a_schema_failure_never_duplicate_rows(monkeypatch):
+    """Retro 5.8c Part 6b (P58-75): Part 2 refused a cursor that never moves on for Shopify only.
+    Stripe answering one page again with `has_more` filled the table with copies up to ROW_CAP,
+    said "cut", every sum inflated. Refused after the second ask; the last good copy stays."""
+    asked = []
+
+    def again(request):
+        asked.append(request.url.params.get("starting_after"))
+        return httpx.Response(200, json={"object": "list", "data": [_inv(1)], "has_more": True})
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, again)
+    assert (e.value.code, e.value.what) == ("schema", "starting_after")
+    assert asked == [None, "in_0001"]
+
+
 async def test_a_slow_answer_is_the_vendor_never_the_network():
     """Silent-failure m3: a read timeout (a TransportError) was said "Couldn't reach Stripe from
     this server" and, `network` being account-wide, failed every table after it."""
