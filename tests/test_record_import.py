@@ -17,6 +17,11 @@ def test_a_recording_of_a_store_its_export_no_longer_matches_is_refused(tmp_path
     assert mismatched({"orders": 3, "refunds": 7}, tmp_path) == []   # no export of refunds
     assert mismatched({"orders": 5}, tmp_path) == [
         "orders: the store has 5 rows, its export 3: export it again first"]
+    # PR #40 review: an export of headers only crashed the reader ("no rows"); it holds 0
+    (tmp_path / "export_refunds.csv").write_text("Name,Total\n")
+    assert mismatched({"refunds": 0}, tmp_path) == []
+    assert mismatched({"refunds": 2}, tmp_path) == [
+        "refunds: the store has 2 rows, its export 0: export it again first"]
 
 
 def test_an_export_keeps_its_data_and_loses_its_people(tmp_path):
