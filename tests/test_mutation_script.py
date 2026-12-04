@@ -413,9 +413,28 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     from scripts.mutation import preflight
     (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (tmp_path / "test_red.py").write_text("def test_red():\n    assert False\n")
-    assert preflight(["test_ok.py"], tmp_path) is None
-    red = preflight(["test_ok.py", "test_red.py"], tmp_path)
+    assert preflight(["test_ok.py"], tmp_path)[0] is None
+    red, _ = preflight(["test_ok.py", "test_red.py"], tmp_path)
     assert red is not None and "test_red.py::test_red" in red
+
+
+def test_a_mutant_that_loops_forever_fails_its_test_in_seconds_never_a_timeout(tmp_path):
+    """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
+    mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. Every mutation
+    run bounds each test at 10× the slowest selected test (at least 5 s): a hang fails, killed."""
+    from scripts.mutation import hang_bound, preflight
+    out = ("0.40s call     tests/a.py::test_x\n0.25s setup    tests/a.py::test_x\n"
+           "0.10s call     tests/b.py::test_y\n(3 durations < 0.005s hidden.)\n")
+    assert hang_bound(out) == 7            # test_x: 0.65 s with its setup → 6.5 → 7
+    assert hang_bound("0.01s call     t.py::test_z\n") == 5   # never below 5 s
+    assert hang_bound("") == 5
+    (tmp_path / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(0.6)\n")
+    red, bound = preflight(["test_slow.py"], tmp_path)
+    assert red is None and bound >= 6
+    # the bound reaches mutmut: pytest-timeout is installed and the run's config passes it
+    src = (ROOT / "scripts/mutation.py").read_text()
+    assert """f'pytest_add_cli_args = ["--timeout", "{bound}"]""" in src
+    import pytest_timeout  # noqa: F401
 
 
 def test_a_run_short_of_disk_stops_before_it_starts(monkeypatch):

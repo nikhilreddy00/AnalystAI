@@ -40,7 +40,9 @@ import copy
 import functools
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -332,15 +334,28 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
-def preflight(tests: list[str], cwd: Path) -> str | None:
+def hang_bound(durations: str) -> int:
+    """Seconds any one test may run under a mutant: 10× the slowest selected test (its setup,
+    call and teardown, from pytest's --durations), at least 5. Retro 5.8c Part 6b (Part 2's class
+    again): a mutant made a loop ask a fake forever; mutmut counted a timeout, which can't be
+    named, and a 2 h record was lost. Past the bound the test fails: the hang is killed."""
+    per: dict[str, float] = {}
+    for m in re.finditer(r"^(\d+\.\d+)s (?:setup|call|teardown)\s+(\S+)", durations, re.M):
+        per[m[2]] = per.get(m[2], 0.0) + float(m[1])
+    return max(5, math.ceil(10 * max(per.values(), default=0)))
+
+
+def preflight(tests: list[str], cwd: Path) -> tuple[str | None, int]:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
-    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h): (None when green, else the
+    failures; the hang bound from their durations)."""
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
-                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
-                         capture_output=True, text=True)
-    return None if run.returncode == 0 else "\n".join(
+                          "no:cacheprovider", "-rf", "--durations=0", "--durations-min=0", *tests],
+                         cwd=cwd, env={**os.environ, **ENV}, capture_output=True, text=True)
+    red = None if run.returncode == 0 else "\n".join(
         ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+    return red, hang_bound(run.stdout)
 
 
 MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
@@ -566,14 +581,18 @@ def main() -> int:
         if "[tool.mutmut]\n" not in text:
             raise SystemExit("pyproject.toml has no [tool.mutmut] table")
         tests = [*args.tests, *(["-k", args.keyword] if args.keyword else [])]
-        selection = f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
-        cfg.write_text(text.replace("[tool.mutmut]\n", "[tool.mutmut]\n" + selection))
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
+        red, bound = preflight(tests, wt)   # minutes, not the stats phase's hour
+        if red:
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
+        # each test bounded (pytest-timeout): a mutant's endless loop fails its test, killed
+        selection = (f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
+                     f'pytest_add_cli_args = ["--timeout", "{bound}"]\n')
+        cfg.write_text(text.replace("[tool.mutmut]\n", "[tool.mutmut]\n" + selection))
+        print(f"each test bounded at {bound} s (10× the slowest selected)")
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
