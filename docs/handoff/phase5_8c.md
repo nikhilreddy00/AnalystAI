@@ -151,6 +151,13 @@ the next starts.
 - Mutation `--check main` passes on what the fix touched.
 - A live browser check of the source at 1440 px (the user watches, doesn't click).
 
+**Time budget (retro 6b: 6a and 6b each took about a day, first commit to merge; 6b had seven
+context resets):** ≤ 10 h first commit to merge. Say the hours at each step gate. ROADMAP 5.7's
+breaker applies (past 50% before the paid run, or a projection past 1.2×). **Findings breaker:**
+when the review's table holds more than 10 findings at major or above, commit the table, stop, and
+fix them in the next session as their own part (e.g. "6c-fixes"). The part's note section says its
+`Wall clock:` (`tests/test_plan_steps.py`).
+
 Order:
 - [x] **6a Stripe** (done 2026-12-02, branch `5.8c-review-stripe`; `docs/baselines/phase5_8c.md` → Part 6a), with the open rows it owns: P58-46 (subscription item rows counted as subscriptions),
   P58-47 (money summed across currencies), P58-51 (a table's stale / cut / empty state never reaches the

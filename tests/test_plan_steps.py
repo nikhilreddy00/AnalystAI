@@ -44,6 +44,20 @@ def test_every_session_note_says_its_wall_clock():
     assert not WALL.search("Wall clock: about a day")
 
 
+def test_every_part_of_a_note_says_its_own_wall_clock():
+    """Retro 5.8c Part 6b (D1-59): the check above reads one line per note file, so 5.8c's Parts
+    6a and 6b (each about a day, first commit to merge, 6b over seven context resets) never said
+    their hours, and the time budget had nothing to trip on. Each `## Part` section from
+    2026-12-01 says its own."""
+    parts = {}
+    for p in sorted(BASELINES.glob("phase5_[78]*.md")):
+        for sec in re.split(r"(?m)^(?=## Part )", p.read_text())[1:]:
+            if (m := re.search(r"\d{4}-\d{2}-\d{2}", sec.splitlines()[0])) and m.group() >= "2026-12-01":
+                parts[sec.splitlines()[0]] = sec
+    assert any("Part 6b" in h for h in parts)   # no vacuous pass
+    assert sorted(h for h, s in parts.items() if not WALL.search(s)) == []
+
+
 # ROADMAP 5.7 "Domain regression contract": the gates a domain's end check runs.
 GATES = ("live browser at 1440 px", "finished domains' filter reads", "all-domain answer probe",
          "playwright specs")
