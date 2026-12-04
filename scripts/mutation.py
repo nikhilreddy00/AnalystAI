@@ -42,7 +42,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -334,28 +333,32 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
-def hang_bound(durations: str) -> int:
-    """Seconds any one test may run under a mutant: 10× the slowest selected test (its setup,
-    call and teardown, from pytest's --durations), at least 5. Retro 5.8c Part 6b (Part 2's class
-    again): a mutant made a loop ask a fake forever; mutmut counted a timeout, which can't be
-    named, and a 2 h record was lost. Past the bound the test fails: the hang is killed."""
-    per: dict[str, float] = {}
-    for m in re.finditer(r"^(\d+\.\d+)s (?:setup|call|teardown)\s+(\S+)", durations, re.M):
-        per[m[2]] = per.get(m[2], 0.0) + float(m[1])
-    return max(5, math.ceil(10 * max(per.values(), default=0)))
+def hang_bound(stats: dict) -> int:
+    """Seconds any one test may run under a mutant: 10× the slowest test mutmut itself measured
+    (its stats: serial, over the mutated copies, a cold first import included), at least 5.
+    Retro 5.8c Part 6b (Part 2's class again): a mutant made a loop ask a fake forever; mutmut
+    counted a timeout, which can't be named, and a 2 h record was lost. Past the bound the test
+    fails: the hang is killed. Below mutmut's own limit ((Σ + 1) × 30 CPU s), never below a
+    test's own time (no fake kill)."""
+    return max(5, math.ceil(10 * max(stats.get("duration_by_test", {}).values(), default=0)))
 
 
-def preflight(tests: list[str], cwd: Path) -> tuple[str | None, int]:
+def mutant_env(stats: dict) -> dict:
+    """The mutant run's environment: the bound through pytest-timeout's own variable, never
+    mutmut's config (it hashes `pytest_add_cli_args`: a change re-runs the stats hour, and the
+    config bounds the stats run too, where the first bound failed a cold first test)."""
+    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats))}
+
+
+def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
-    and dies on the first red one (5.8c Part 6a: twice, ~2 h): (None when green, else the
-    failures; the hang bound from their durations)."""
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
-                          "no:cacheprovider", "-rf", "--durations=0", "--durations-min=0", *tests],
-                         cwd=cwd, env={**os.environ, **ENV}, capture_output=True, text=True)
-    red = None if run.returncode == 0 else "\n".join(
+                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
+                         capture_output=True, text=True)
+    return None if run.returncode == 0 else "\n".join(
         ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
-    return red, hang_bound(run.stdout)
 
 
 MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
@@ -584,22 +587,19 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        red, bound = preflight(tests, wt)   # minutes, not the stats phase's hour
-        if red:
+        selection = f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
+        cfg.write_text(text.replace("[tool.mutmut]\n", "[tool.mutmut]\n" + selection))
+        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
-        # each test bounded (pytest-timeout): a mutant's endless loop fails its test, killed
-        selection = (f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
-                     f'pytest_add_cli_args = ["--timeout", "{bound}"]\n')
-        cfg.write_text(text.replace("[tool.mutmut]\n", "[tool.mutmut]\n" + selection))
-        print(f"each test bounded at {bound} s (10× the slowest selected)")
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                              env={**os.environ, **ENV}, capture_output=True, text=True)
         stats = wt / "mutants" / "mutmut-stats.json"
+        measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
-            lost = unreached(json.loads(stats.read_text()), args.functions)
+            lost = unreached(measured, args.functions)
         elif "could not find any test case for any mutant" in gen.stdout:   # it saves none then
             lost = args.functions
         else:
@@ -624,8 +624,11 @@ def main() -> int:
             (wt / TOTAL).write_text(str(len(placed)))   # --status: done N of this
         # into a log file, mutmut's spinner frames ('\r') are megabytes: keep its other lines
         log = not sys.stdout.isatty()
+        env = mutant_env(measured)   # each test bounded: a mutant's endless loop is killed
+        print(f"each test bounded at {env['PYTEST_TIMEOUT']} s (10× the slowest mutmut measured)",
+              flush=True)
         run = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", *globs], cwd=wt,
-                             env={**os.environ, **ENV}, capture_output=log, text=True)
+                             env={**os.environ, **env}, capture_output=log, text=True)
         if log:
             print(without_spinner(run.stdout + run.stderr), flush=True)
         metas = [json.loads(p.read_text()) for p in (wt / "mutants").rglob("*.meta")]
