@@ -510,15 +510,28 @@ async def test_api_page_cap_is_disclosed(api, monkeypatch):
     assert any(n.startswith(TRUNCATED) for n in conn.read_info["notes"])
 
 
-@pytest.mark.parametrize("cursor, new", [("c2", True), ("c1", False), ("", False), (None, False),
-                                         (7, False), (["c3"], False)])
-def test_a_cursor_is_new_only_as_text_never_followed(cursor, new):
-    """The one paging rule (P58-75): a vendor's cursor is text; a number or a list is its bug,
-    refused like a repeat (the mutation gate: `or` → `and` let a truthy non-text cursor through)."""
-    from connectors.base import new_cursor
+@pytest.mark.parametrize("cursor, problem", [("c2", None), ("c1", "repeated"), ("", "missing"),
+                                             (None, "missing"), (7, "missing"), (["c3"], "missing")])
+def test_the_one_cursor_rule_tells_new_missing_and_repeated_apart(cursor, problem):
+    """The one paging rule (P58-75): a vendor's cursor is non-empty text, new to this loop. Review
+    round 3: "is it text" was written three times (here, Stripe's split, Shopify's split); the rule
+    now answers which problem it is, and every caller words it from that."""
+    from connectors.base import cursor_problem
     seen = {"c1"}
-    assert new_cursor(seen, cursor) is new
-    assert seen == ({"c1", "c2"} if new else {"c1"})   # only a new cursor is recorded
+    assert cursor_problem(seen, cursor) == problem
+    assert seen == ({"c1", "c2"} if problem is None else {"c1"})   # only a new one is recorded
+
+
+def test_no_caller_judges_a_cursor_on_its_own():
+    """Review round 3: the second and third copies of the rule were `isinstance(…, str)` splits
+    beside the shared call; a paging caller asks `cursor_problem` and words its answer only."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for f in ("connectors/imports.py", "connectors/api_connector.py"):
+        src = (root / f).read_text()
+        assert not re.search(r"isinstance\((got|last|next_url|cursor|after), str\)", src), f
+        assert "new_cursor" not in src, f
 
 
 @pytest.mark.parametrize("last_next", ["https://api.example.com/0", "https://api.example.com/1"])

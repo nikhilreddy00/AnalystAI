@@ -151,7 +151,7 @@ class VectorStore:
         """Every thread that has a memory point (the orphan sweep).
         ponytail: scrolls the whole collection; page by user if it ever gets large. Its offset is
         trusted (our own Qdrant, a set: no copies); a vendor's cursor goes through
-        connectors.base.new_cursor (P58-75)."""
+        connectors.base.cursor_problem (P58-75)."""
         out, offset = set(), None
         while True:
             points, offset = await self._client.scroll(

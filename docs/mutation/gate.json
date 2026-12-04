@@ -432,10 +432,6 @@
   "equivalents": [],
   "hash": "6d3ac0b19c2f972f"
  },
- "connectors/base.py::new_cursor": {
-  "equivalents": [],
-  "hash": "8b764d2b5364ed9c"
- },
  "connectors/base.py::normalize_frame": {
   "equivalents": [
    {

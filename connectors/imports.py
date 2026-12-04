@@ -27,7 +27,7 @@ import httpx
 import pandas as pd
 
 from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, capped_body,
-                             credential_scope, new_cursor,
+                             credential_scope, cursor_problem,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
 from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
@@ -509,10 +509,10 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
         # a page sent again is refused as it arrives, before its rows count toward the cap (a
         # repeat on the page crossing ROW_CAP was filed "cut" with its copies: PR #40 review)
         if data:
-            last = need(data[-1], "id")
-            if not isinstance(last, str) or not last:   # missing, never "the same page twice"
+            problem = cursor_problem(seen, need(data[-1], "id"))
+            if problem == "missing":   # Stripe's answer lacks it, never "the same page twice"
                 raise ImportFailure("schema", "id")
-            if not new_cursor(seen, last):
+            if problem == "repeated":
                 raise ImportFailure("repeated_page", "starting_after")
         out.extend(o for o in data if keep(o))
         if len(out) >= cap:
@@ -929,20 +929,19 @@ def _arrive(page: dict, seen: set) -> str | None:
     it has one or more is promised, must be new, checked before any of its rows are used. The
     next page's cursor, or None when this page is the last."""
     more = need(page, "pageInfo", "hasNextPage")
-    if more or need(page, "pageInfo", "endCursor") is not None:
-        _cursor(page, seen)
-    return need(page, "pageInfo", "endCursor") if more else None
+    end = need(page, "pageInfo", "endCursor")
+    if more or end is not None:
+        end = _cursor(end, seen)
+    return end if more else None
 
 
-def _cursor(page: dict, seen: set) -> str:
-    """The page's cursor, which must be text (else `schema`: Shopify's answer is missing it) and
-    new (else `repeated_page`: the same page sent twice). Called through `_arrive`."""
-    got = need(page, "pageInfo", "endCursor")
-    if not isinstance(got, str) or not got:
-        raise ImportFailure("schema", "pageInfo.endCursor")
-    if not new_cursor(seen, got):   # the same page sent twice (PR #40 review: not "missing")
-        raise ImportFailure("repeated_page", "pageInfo.endCursor")
-    return got
+def _cursor(end: object, seen: set) -> str:
+    """A Shopify page's endCursor through the one rule, worded: missing → `schema` (Shopify's
+    answer lacks it), repeated → `repeated_page` (the same page sent twice)."""
+    if problem := cursor_problem(seen, end):
+        raise ImportFailure("schema" if problem == "missing" else "repeated_page",
+                            "pageInfo.endCursor")
+    return end   # text: the rule said so
 
 
 async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut | None]:

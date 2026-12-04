@@ -629,7 +629,7 @@ def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
     """Retro 5.8c Part 6b (P58-75, D1-38): Part 2 made Shopify refuse a missing or repeated
     cursor; Stripe's list and the REST connector never did (copies to the row cap, read as data).
     A loop in connectors/ that can ask for another page checks its cursor through
-    `base.new_cursor`, in its own body.
+    `base.cursor_problem`, in its own body.
 
     PR #40 review: the first guard read `while` loops only and counted a check in a nested loop
     for the outer one. A loop that can ask for more pages has no natural end (`while`, `async
@@ -650,9 +650,12 @@ _NOT_PAGING = {   # (file, function): why its loop asks again without a cursor
 }
 
 
+_CURSOR_CHECKS = {"cursor_problem", "_cursor", "_arrive"}   # the rule and its two wrappers
+
+
 def _unchecked_paging(src: str, name: str) -> list[str]:
     """`function:line` of each loop in `src` that can ask for another page and never asks
-    `new_cursor` (or a wrapper in the same file that asks it) in its own body."""
+    `base.cursor_problem` (or a named wrapper in the same file that asks it) in its own body."""
     import ast
     loops = (ast.While, ast.For, ast.AsyncFor)
 
@@ -679,8 +682,12 @@ def _unchecked_paging(src: str, name: str) -> list[str]:
     tree = ast.parse(src)
     defs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef,
                                                                  ast.AsyncFunctionDef))}
-    checks = {"new_cursor"}   # a wrapper counts only where it is defined and reaches it
-    while grown := {n for n, f in defs.items() if n not in checks and calls(ast.walk(f), checks)}:
+    # the rule and its named wrappers, an allow list (review round 3: counting every function
+    # that reaches the rule let a loop that called any fetcher pass); a wrapper counts only where
+    # it is defined and reaches the rule through the others
+    checks = {"cursor_problem"}
+    while grown := {n for n in _CURSOR_CHECKS & defs.keys() - checks
+                    if calls(ast.walk(defs[n]), checks)}:
         checks |= grown
     return [f"{fname}:{loop.lineno}" for fname, f in defs.items()
             for loop in ast.walk(f) if isinstance(loop, loops) and asks_again(loop)
@@ -696,7 +703,7 @@ def test_the_paging_guard_sees_a_for_loop_and_a_nested_loops_check_is_its_own():
         "    while True:\n"
         "        page = await c.get()\n"
         "        while page.more:\n"
-        "            if not new_cursor(seen, page.c):\n"
+        "            if cursor_problem(seen, page.c):\n"
         "                raise X\n"
         "            page = await c.get()\n"
         "async def counted(c):\n"
@@ -709,9 +716,18 @@ def test_the_paging_guard_sees_a_for_loop_and_a_nested_loops_check_is_its_own():
         "        after = _cursor(await c.get(), set())\n"
         "async def data(c, rows):\n"
         "    for r in rows:\n"
-        "        await c.put(r)\n")
-    assert _unchecked_paging(src, "x.py") == ["nested:2", "counted:9", "fake:14"]
+        "        await c.put(r)\n"
+        "async def _refunded(c):\n"   # a fetcher that pages properly inside...
+        "    while True:\n"
+        "        if cursor_problem(set(), (await c.get()).c):\n"
+        "            raise X\n"
+        "async def outer(c):\n"       # ...never checks the loop that calls it (review round 3)
+        "    while True:\n"
+        "        page = await c.get()\n"
+        "        await _refunded(c)\n")
+    assert _unchecked_paging(src, "x.py") == ["nested:2", "counted:9", "fake:14", "outer:24"]
     stripe = (ROOT / "connectors/imports.py").read_text()
-    planted = stripe.replace("if not new_cursor(seen, last):", "if not last:")
+    planted = stripe.replace("problem = cursor_problem(seen, need(data[-1], \"id\"))",
+                             "problem = None")
     assert planted != stripe and [a for a in _unchecked_paging(planted, "imports.py")
                                   if a.startswith("_stripe_list:")]

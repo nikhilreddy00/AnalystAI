@@ -15,7 +15,7 @@ import pandas as pd
 
 from agents.errors import IngestionError
 from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, capped_body,
-                             new_cursor, public_client, truncation_note)
+                             cursor_problem, public_client, truncation_note)
 
 MAX_PAGES = 20          # safety cap to prevent infinite pagination loops
 PAGE_SIZE = 1000
@@ -179,11 +179,13 @@ class APIConnector(DataConnector):
                         or data.get("next_url")
                         or (data.get("links") or {}).get("next")
                     )
-                if next_url and not isinstance(next_url, str):   # a page number, a link object
+                # the one cursor rule (P58-75): no next is the end; a next that isn't text is no
+                # link (a page number, a link object); a next back to a page already read stops
+                # there, every page read once kept and said (refusing the load lost them all)
+                problem = cursor_problem(followed, next_url) if next_url else None
+                if problem == "missing":
                     raise ValueError("The API's next page isn't a link (it's a number or an object).")
-                # a next link back to a page already read (P58-75): stop there; every page read
-                # once is kept and it's said (PR #40 review: refusing the load lost them all)
-                if next_url and not new_cursor(followed, next_url):
+                if problem == "repeated":
                     self.read_info = {"notes": [
                         "The API's next link pointed back at a page already read; loading "
                         "stopped there."]}
