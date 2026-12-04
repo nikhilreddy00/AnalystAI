@@ -100,6 +100,20 @@ def scrub_csv(path: Path) -> None:
     print(f"scrubbed {path}")
 
 
+def mismatched(counts: dict[str, int], folder: Path) -> list[str]:
+    """Each table whose vendor export (`export_<table>.csv`, the oracle's truth) holds another
+    number of rows than the store now gives: the recording would no longer be the export's store
+    (retro 5.8c Part 6b, P58-72: a failed seed had changed it, and the oracle said so only after)."""
+    from connectors.csv_connector import _read_bytes
+    out = []
+    for name, n in counts.items():
+        if (export := folder / f"export_{name}.csv").is_file():
+            want = len(_read_bytes(export.read_bytes(), ".csv")[0])
+            if n != want:
+                out.append(f"{name}: the store has {n} rows, its export {want}: export it again first")
+    return out
+
+
 async def record(vendor_name: str) -> Path:
     import httpx
     from connectors import imports as imp
@@ -150,6 +164,9 @@ async def record(vendor_name: str) -> Path:
             counts[table.name] = (len(records), cut)
     if not test_mode:
         sys.exit("refused: a live-mode account. Record a test account only.")
+    if wrong := mismatched({k: n for k, (n, _) in counts.items()},
+                           ROOT / "tests/fixtures/imports" / vendor_name):
+        sys.exit("refused, nothing written: " + "; ".join(wrong))
     for p in pages:   # a signed URL inside an answer (the bulk op's url) keeps its path only
         if isinstance(p["body"], dict):
             p["body"] = json.loads(re.sub(r'(https://storage\.googleapis\.com/[^"?]+)\?[^"]*',
