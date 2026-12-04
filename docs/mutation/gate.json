@@ -432,6 +432,9 @@
   "equivalents": [],
   "hash": "6d3ac0b19c2f972f"
  },
+ "connectors/base.py::new_cursor": {
+  "equivalents": []
+ },
  "connectors/base.py::normalize_frame": {
   "equivalents": [
    {
@@ -665,7 +668,7 @@
  },
  "connectors/imports.py::_cursor": {
   "equivalents": [],
-  "hash": "fa108a12a316a911"
+  "hash": "76a9ef0bcefb2d48"
  },
  "connectors/imports.py::_customer": {
   "equivalents": [],
@@ -826,7 +829,7 @@
  },
  "connectors/imports.py::_stripe_list": {
   "equivalents": [],
-  "hash": "eae44a089ec65cc8"
+  "hash": "b6073132e0957762"
  },
  "connectors/imports.py::_stripe_subscriptions": {
   "equivalents": [
