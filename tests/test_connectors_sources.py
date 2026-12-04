@@ -534,6 +534,20 @@ async def test_a_next_page_back_to_one_already_read_stops_there_with_every_page_
         "The API's next link pointed back at a page already read; loading stopped there."]
 
 
+async def test_the_loop_note_survives_the_record_cap(api, monkeypatch):
+    """PR #40 review round 2: the page crossing MAX_RECORDS that also links back set the loop note,
+    then _read replaced read_info with the cap note: the user never heard the API looped."""
+    import connectors.api_connector as ac
+    monkeypatch.setattr(ac, "MAX_RECORDS", 1)
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}, {"id": 1}],
+                                           "next": "https://api.example.com/0"}
+    df, conn = await _api_load(url="https://api.example.com/0")
+    notes = conn.read_info["notes"]
+    assert len(df) == 1 and len(notes) == 2
+    assert notes[0] == "The API's next link pointed back at a page already read; loading stopped there."
+    assert notes[1].startswith(TRUNCATED)
+
+
 @pytest.mark.parametrize("nxt", [2, {"href": "https://api.example.com/2"}, True])
 async def test_a_next_that_isnt_a_link_is_said_as_such(api, nxt):
     """PR #40 review: a page number or a JSON:API link object was said "points back at a page

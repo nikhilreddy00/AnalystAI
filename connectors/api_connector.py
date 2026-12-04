@@ -109,6 +109,7 @@ class APIConnector(DataConnector):
         _http_url(url)
 
         headers = self._build_headers()
+        self.read_info = {}   # this load's notes only (the cap note now adds to the paging's)
 
         # Redirects aren't followed; a next-page URL from the body is a new connection, checked
         # by the client like the first. One deadline for every page (5.8b review: the timeout is
@@ -133,7 +134,9 @@ class APIConnector(DataConnector):
 
         if next_url or len(records) > MAX_RECORDS:   # stopped at a cap, not at the last page
             records = records[:MAX_RECORDS]
-            self.read_info = {"notes": [truncation_note(
+            # added beside any note the paging left (a loop, another host), never over it
+            notes = (self.read_info or {}).get("notes", [])
+            self.read_info = {"notes": [*notes, truncation_note(
                 len(records), None,
                 f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records")]}
 
