@@ -49,18 +49,27 @@ def unledgered_retro(subject: str, files: list[str]) -> bool:
     return bool(re.search(r"\bretro\b", subject, re.I)) and "docs/retro-ledger.md" not in files
 
 
-PRODUCT = ("agents/", "api/", "connectors/", "domain_pack/", "domain_packs/", "memory/",
-           "orchestrator/", "llm/", "guardrails.py")
+# what is not product: everything else is (fail-safe, as push_checks.NO_UI: a new top-level
+# folder is product without anyone listing it; PR #40 review: an allow list missed worker/,
+# sandbox/, prompts/, semantic_layer.py and frontend/). A different question from
+# push_checks.NO_UI ("can this move what the browser shows"), so a different list.
+NOT_PRODUCT = ("docs/", "tests/", "scripts/", "evals/cases/", "evals/reports/", ".claude/",
+               ".githooks/", ".github/", "uv.lock", "pyproject.toml")
 SITES = ("Readers", "Producers", "Removers", "Default")
+
+
+def product(path: str) -> bool:
+    """A path whose change can move what the product does (a root-level .md is a doc)."""
+    return not (path.startswith(NOT_PRODUCT) or ("/" not in path and path.endswith(".md")))
 
 
 def missing_sites(subject: str, files: list[str], body: str) -> list[str]:
     """THE rule (retro 5.8c Part 6b, D1-38): a fix to product code names, in its body, who reads
     the rule, who else produces the state, what can remove or rewrite it, and which way it fails
     when it can't tell ('none' is an answer). The sites a fix leaves out are the next finding."""
-    if not re.match(r"fix\b", subject) or not any(f.startswith(PRODUCT) for f in files):
+    if not re.match(r"(hot)?fix\b", subject, re.I) or not any(map(product, files)):
         return []
-    return [s for s in SITES if not re.search(rf"^{s}:\s*\S", body, re.M)]
+    return [s for s in SITES if not re.search(rf"^{s}:[ \t]*\S", body, re.M)]
 
 
 def commit_msg(path: str) -> int:

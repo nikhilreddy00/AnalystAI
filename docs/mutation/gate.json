@@ -310,6 +310,10 @@
    }
   ]
  },
+ "connectors/base.py::DataConnector.__init__": {
+  "equivalents": [],
+  "hash": "a32bfe4b0cd058a0"
+ },
  "connectors/base.py::DataConnector.load": {
   "equivalents": [],
   "hash": "03ad5a55975922f5"
@@ -411,6 +415,10 @@
   "equivalents": [],
   "hash": "8c820e6fb31bf9f9"
  },
+ "connectors/base.py::cursor_problem": {
+  "equivalents": [],
+  "hash": "a350cee5cfd6e5dc"
+ },
  "connectors/base.py::exact_whole_numbers": {
   "equivalents": [
    {
@@ -431,10 +439,6 @@
  "connectors/base.py::get_connector": {
   "equivalents": [],
   "hash": "6d3ac0b19c2f972f"
- },
- "connectors/base.py::new_cursor": {
-  "equivalents": [],
-  "hash": "8b764d2b5364ed9c"
  },
  "connectors/base.py::normalize_frame": {
   "equivalents": [
@@ -655,6 +659,10 @@
   "equivalents": [],
   "hash": "effd4d9c819b5dd8"
  },
+ "connectors/imports.py::_arrive": {
+  "equivalents": [],
+  "hash": "3f3af24bc57bed98"
+ },
  "connectors/imports.py::_by_limit": {
   "equivalents": [],
   "hash": "95ff7e52bcbd2372"
@@ -669,7 +677,7 @@
  },
  "connectors/imports.py::_cursor": {
   "equivalents": [],
-  "hash": "76a9ef0bcefb2d48"
+  "hash": "eec7b93d09f2ff90"
  },
  "connectors/imports.py::_customer": {
   "equivalents": [],
@@ -744,7 +752,7 @@
  },
  "connectors/imports.py::_refunded": {
   "equivalents": [],
-  "hash": "91d680d68e769720"
+  "hash": "ac6e2a6563309c8c"
  },
  "connectors/imports.py::_shopify_auth": {
   "equivalents": [
@@ -770,7 +778,7 @@
     "reason": "the row only lends its zone, and every row of one shop carries the shop's one zone; the moment is the order's own createdAt"
    }
   ],
-  "hash": "d1c0dd5298b69be4"
+  "hash": "57a2ab25413a8334"
  },
  "connectors/imports.py::_shopify_test": {
   "equivalents": [],
@@ -830,7 +838,7 @@
  },
  "connectors/imports.py::_stripe_list": {
   "equivalents": [],
-  "hash": "b6073132e0957762"
+  "hash": "1e7f2d400a74ad43"
  },
  "connectors/imports.py::_stripe_subscriptions": {
   "equivalents": [

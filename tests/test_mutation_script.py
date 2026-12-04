@@ -1,6 +1,8 @@
 """scripts/mutation.py turns mutmut's per-file .meta results into a score per function."""
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -367,7 +369,10 @@ def test_the_hook_and_ci_both_run_the_gate():
     hook = (ROOT / ".githooks/pre-push").read_text()
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     call = 'scripts/mutation.py --check "$(git merge-base HEAD origin/main)"'
-    assert call in hook
+    # the hook reads the base once, as its own assignment (PR #40 review: a failed merge-base
+    # inside an argument scanned nothing)
+    assert 'base=$(git merge-base HEAD origin/main)' in hook
+    assert 'scripts/mutation.py --check "$base"' in hook
     job = ci.split("\n  zero-suites:", 1)[1].split("\n  frontend:", 1)[0]
     assert call in job and "fetch-depth: 0" in job
 
@@ -427,15 +432,79 @@ def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_
     stats run too (the first bound, from the parallel preflight, failed its first cold test)."""
     from scripts.mutation import ENV, hang_bound, mutant_env
     stats = {"duration_by_test": {"tests/a.py::test_x": 21.3, "tests/b.py::test_y": 0.2}}
-    assert hang_bound(stats) == 213        # the cold first test, measured where mutants run
+    assert hang_bound(stats) == 213        # the slowest call, measured where mutants run
     assert hang_bound({"duration_by_test": {"t.py::test_z": 0.01}}) == 5
     assert hang_bound({}) == 5
-    env = mutant_env(stats)
+    # PR #40 review: never above mutmut's own smallest limit ((0 + COLD_START_S) × 15 wall), or
+    # mutmut calls the hang a timeout first; a test too slow for that bound is refused
+    # round 3: the cap leaves the cold start AND the hung test's setup, teardown and pytest's
+    # start inside mutmut's limit: (0 + 30) × 15 − 2 × 30 (round 2's − 30 left ~10 s)
+    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 390
+    assert hang_bound({"duration_by_test": {"t.py::slow": 195.0}}) == 390   # 2× just fits
+    with pytest.raises(SystemExit, match="slowest"):
+        hang_bound({"duration_by_test": {"t.py::slower": 196.0}})
+    env = mutant_env(stats, Path("/tmp/x/hang.log"))
     assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
-    assert {k: v for k, v in env.items() if k != "PYTEST_TIMEOUT"} == ENV
+    assert env["ANALYSTAI_HANG_LOG"] == "/tmp/x/hang.log"
+    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG")} == ENV
     src = (ROOT / "scripts/mutation.py").read_text()
     assert "pytest_add_cli_args = " not in src    # the config would bound stats too
     import pytest_timeout  # noqa: F401
+
+
+def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path, monkeypatch):
+    """PR #40 review: nothing checked that main() hands the bound to `mutmut run` (reverting that
+    one line left every test green), and a mutant killed only by the bound (a slow equivalent)
+    read as an ordinary kill. The run is one function; it reads the bound's kills back by name."""
+    import scripts.mutation as m
+    seen = {}
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw["env"])
+        (tmp_path / m.HANG_LOG).write_text("connectors.x.x_f__mutmut_3\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(m.subprocess, "run", run)
+    stats = {"duration_by_test": {"t.py::a": 1.0}}
+    _, bound_killed = m.run_mutants(tmp_path, ["*.x_f__mutmut_*"], stats, log=True)
+    assert seen["cmd"][-2:] == ["run", "*.x_f__mutmut_*"]
+    assert seen["env"]["PYTEST_TIMEOUT"] == "10"
+    assert seen["env"]["ANALYSTAI_HANG_LOG"] == str(tmp_path / m.HANG_LOG)
+    assert bound_killed == ["connectors.x.x_f__mutmut_3"]
+
+    # the conftest hook, for real: the bound's failure under a mutant names it; a plain failure
+    # and a run outside a mutant name nothing
+    monkeypatch.undo()   # the real subprocess.run from here
+    # CI's shard and shuffle set on purpose (PR #41's CI: the inner run inherited CI_SHARD=1/4,
+    # was sharded too and lost the slow test): the inner run reads every selected test
+    monkeypatch.setenv("CI_SHARD", "1/4")
+    monkeypatch.setenv("TEST_ORDER_SEED", "7")
+    from scripts.mutation import SELECTION_ENV
+    (tmp_path / "test_slow.py").write_text(
+        "import time\ndef test_slow():\n    time.sleep(3)\ndef test_red():\n    assert False\n")
+    def bounded(mutant):
+        hang = tmp_path / f"{mutant or 'none'}.log"
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "tests.conftest",
+                        "-p", "no:cacheprovider", "--timeout", "1", "-o", "timeout_func_only=true",
+                        "--rootdir", str(tmp_path), str(tmp_path / "test_slow.py")],
+                       cwd=ROOT, capture_output=True, text=True,
+                       env={**{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+                            "ANALYSTAI_HANG_LOG": str(hang),
+                            "MUTANT_UNDER_TEST": mutant, "ENCRYPTION_KEY": "x"})
+        return hang.read_text().split() if hang.is_file() else []
+    assert bounded("connectors.x.x_f__mutmut_7") == ["connectors.x.x_f__mutmut_7"]
+    assert bounded("") == []
+
+
+def test_a_mutation_run_reads_every_selected_test_never_a_shard(monkeypatch):
+    """PR #41's CI: a pytest started from code inherits the shard (CI_SHARD) or shuffle
+    (TEST_ORDER_SEED) of the run that started it; a mutation run under them would read a subset
+    of its tests and miss survivors. main() takes them out of the environment first."""
+    from scripts.mutation import SELECTION_ENV, whole_selection
+    monkeypatch.setenv("CI_SHARD", "1/4")
+    monkeypatch.delenv("TEST_ORDER_SEED", raising=False)
+    assert whole_selection() == ["CI_SHARD"]
+    assert not any(v in os.environ for v in SELECTION_ENV)
+    assert whole_selection() == []
 
 
 def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_cold_start():
@@ -450,7 +519,8 @@ def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_col
     got = worktree_config(text, ["tests/test_a.py", "-k", "b"])
     assert got == ('[tool.pytest.ini_options]\ntimeout_func_only = true\nasyncio_mode = "auto"\n\n'
                    '[tool.mutmut]\npytest_add_cli_args_test_selection = '
-                   '["tests/test_a.py", "-k", "b"]\ntimeout_constant = 30\nsource_paths = ["x/"]\n')
+                   '["tests/test_a.py", "-k", "b"]\ntimeout_constant = 30\n'
+                   'timeout_multiplier = 15\nsource_paths = ["x/"]\n')   # ours, never a default
     with pytest.raises(SystemExit):
         worktree_config("[tool.mutmut]\n", [])   # no pytest table: the bound would time setup
 

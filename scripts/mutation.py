@@ -57,6 +57,16 @@ PREFIX = "analystai-mutation-"   # --status finds running worktrees by it
 TOTAL = ".mutation-total"        # in the worktree: the mutants a --lines run will run
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ENV = {"ANALYSTAI_TODAY": "2026-11-01", "HYPOTHESIS_PROFILE": "mutation"}
+# what changes which tests pytest selects or their order (tests/conftest.py): CI's shard, the
+# nightly shuffle. A pytest started from code inherits them (PR #41's CI: a test's inner run was
+# sharded and lost its slow test); a mutation run under them would read a subset, survivors unseen
+SELECTION_ENV = ("CI_SHARD", "TEST_ORDER_SEED")
+
+
+def whole_selection() -> list[str]:
+    """Take SELECTION_ENV out of this process's environment (every pytest this run starts, and
+    mutmut's in-process ones, read it): the names it removed."""
+    return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
 SOURCE_GUARDS = {"tests/test_one_definition.py"}   # grep the sources: mutmut rewrites them
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
@@ -333,24 +343,54 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
+COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
+MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmut's default
+# mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) ×
+# timeout_multiplier (workers/isolation.py, ForkRunner). Outside the bound's timed call it also
+# holds the fork's cold import, the hung test's setup and teardown and pytest's start: the cap
+# leaves two cold starts for them (review round 3: one left ~10 s), or mutmut calls a hang a
+# timeout first
+BOUND_CAP_S = COLD_START_S * MUTMUT_MULTIPLIER - 2 * COLD_START_S
+HANG_LOG = ".hang_killed"   # the worktree file the conftest hook names bound-killed mutants in
+
+
 def hang_bound(stats: dict) -> int:
-    """Seconds any one test may run under a mutant: 10× the slowest test mutmut itself measured
-    (its stats: serial, over the mutated copies, a cold first import included), at least 5.
-    Retro 5.8c Part 6b (Part 2's class again): a mutant made a loop ask a fake forever; mutmut
-    counted a timeout, which can't be named, and a 2 h record was lost. Past the bound the test
-    fails: the hang is killed. Below mutmut's own limit ((Σ + 1) × 30 CPU s), never below a
-    test's own time (no fake kill)."""
-    return max(5, math.ceil(10 * max(stats.get("duration_by_test", {}).values(), default=0)))
+    """Seconds any one test's call may run under a mutant: 10× the slowest call mutmut itself
+    measured (its stats time the call phase, over the mutated copies), at least 5, at most
+    BOUND_CAP_S. Retro 5.8c Part 6b (Part 2's class again): a mutant made a loop ask a fake
+    forever; mutmut counted a timeout, which can't be named, and a 2 h record was lost. Past the
+    bound the test fails: the hang is killed. A selection whose slowest call needs more than half
+    the cap is refused: its bound would be under 2× a real test (fake kills)."""
+    # ponytail: refused after mutmut's stats hour (its timings are what the bound reads); check
+    # the preflight's --durations first if a slow selection ever costs that hour
+    slowest = max(stats.get("duration_by_test", {}).values(), default=0)
+    if slowest * 2 > BOUND_CAP_S:
+        raise SystemExit(f"the slowest selected test's call takes {slowest:.0f} s: the hang bound "
+                         f"would sit under 2× it (its cap is {BOUND_CAP_S} s); narrow --tests or "
+                         f"raise COLD_START_S")
+    return min(BOUND_CAP_S, max(5, math.ceil(10 * slowest)))
 
 
-def mutant_env(stats: dict) -> dict:
+def mutant_env(stats: dict, hang_log: Path) -> dict:
     """The mutant run's environment: the bound through pytest-timeout's own variable, never
     mutmut's config (it hashes `pytest_add_cli_args`: a change re-runs the stats hour, and the
-    config bounds the stats run too, where the first bound failed a cold first test)."""
-    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats))}
+    config bounds the stats run too, where the first bound failed a cold first test); and the
+    file the conftest hook names each mutant the bound killed in (PR #40 review: a slow
+    equivalent killed by the bound read as an ordinary kill)."""
+    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats)), "ANALYSTAI_HANG_LOG": str(hang_log)}
 
 
-COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
+def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
+    """mutmut over the mutants, each test bounded: (its run, the mutants killed only by the
+    bound, by name, for a human to read before a record)."""
+    hang_log = wt / HANG_LOG
+    env = mutant_env(stats, hang_log)
+    print(f"each test bounded at {env['PYTEST_TIMEOUT']} s (10× the slowest call mutmut measured)",
+          flush=True)
+    run = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", *globs], cwd=wt,
+                         env={**os.environ, **env}, capture_output=log, text=True)
+    killed = sorted(set(hang_log.read_text().split())) if hang_log.is_file() else []
+    return run, killed
 
 
 def worktree_config(text: str, tests: list[str]) -> str:
@@ -364,7 +404,8 @@ def worktree_config(text: str, tests: list[str]) -> str:
     return text.replace(
         "[tool.mutmut]\n", "[tool.mutmut]\n"
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
-        f"timeout_constant = {COLD_START_S}\n").replace(
+        f"timeout_constant = {COLD_START_S}\n"
+        f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
         "[tool.pytest.ini_options]\n", "[tool.pytest.ini_options]\ntimeout_func_only = true\n")
 
 
@@ -546,6 +587,8 @@ def main() -> int:
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
                     "GATED function whose left mutants are all named equivalents")
     args = ap.parse_args()
+    for name in whole_selection():   # before any pytest starts: preflight, plant, mutmut
+        print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
         return status()
     if args.check:
@@ -638,13 +681,12 @@ def main() -> int:
             (wt / TOTAL).write_text(str(len(placed)))   # --status: done N of this
         # into a log file, mutmut's spinner frames ('\r') are megabytes: keep its other lines
         log = not sys.stdout.isatty()
-        env = mutant_env(measured)   # each test bounded: a mutant's endless loop is killed
-        print(f"each test bounded at {env['PYTEST_TIMEOUT']} s (10× the slowest mutmut measured)",
-              flush=True)
-        run = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", *globs], cwd=wt,
-                             env={**os.environ, **env}, capture_output=log, text=True)
+        run, bound_killed = run_mutants(wt, globs, measured, log)
         if log:
             print(without_spinner(run.stdout + run.stderr), flush=True)
+        if bound_killed:   # a hang, or a slow equivalent: read each before trusting the record
+            print(f"killed by the time bound ({len(bound_killed)}; check each is a hang, not a slow "
+                  f"equivalent): {' '.join(bound_killed)}", flush=True)
         metas = [json.loads(p.read_text()) for p in (wt / "mutants").rglob("*.meta")]
         got = scores(metas)
         if args.lines and run.returncode:   # never '0 survivors' from a run that never ran

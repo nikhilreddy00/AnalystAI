@@ -628,20 +628,109 @@ def test_no_reader_rebuilds_the_window_from_its_span():
 def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
     """Retro 5.8c Part 6b (P58-75, D1-38): Part 2 made Shopify refuse a missing or repeated
     cursor; Stripe's list and the REST connector never did (copies to the row cap, read as data).
-    A loop in connectors/ that awaits a page checks its cursor through `base.new_cursor`."""
-    import ast
-    checks = {"new_cursor", "_cursor"}
-    unchecked = []
-    for p in sorted((ROOT / "connectors").glob("*.py")):
-        tree = ast.parse(p.read_text())
-        for loop in (n for n in ast.walk(tree) if isinstance(n, ast.While)):
-            nodes = list(ast.walk(loop))
-            if any(isinstance(n, ast.Await) for n in nodes) and not any(
-                    isinstance(n, ast.Call) and getattr(n.func, "id", None) in checks for n in nodes):
-                unchecked.append(f"{p.name}:{loop.lineno}")
-        if p.name == "imports.py":   # Shopify's wrapper is the one rule, never a second copy
-            cursor = next(n for n in ast.walk(tree)
-                          if isinstance(n, ast.FunctionDef) and n.name == "_cursor")
-            assert any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "new_cursor"
-                       for n in ast.walk(cursor))
+    A loop in connectors/ that can ask for another page checks its cursor through
+    `base.cursor_problem`, in its own body.
+
+    PR #40 review: the first guard read `while` loops only and counted a check in a nested loop
+    for the outer one. A loop that can ask for more pages has no natural end (`while`, `async
+    for`) or counts its asks (`for … in range(…)` / a literal tuple); a `for` over data already
+    in hand isn't paging. The bounded loops that aren't paging are named, each with its reason."""
+    unchecked = [f"{p.name}:{at}" for p in sorted((ROOT / "connectors").glob("*.py"))
+                 for at in _unchecked_paging(p.read_text(), p.name)]
     assert unchecked == []
+
+
+# ponytail: keyed by function, so a paging loop added later inside one of these is exempt too;
+# key on the loop (its iterator's source) if a second loop ever lands in one
+_NOT_PAGING = {   # (file, function): why its loop asks again without a cursor
+    ("base.py", "capped_body"): "one response's body, chunk by chunk, capped by size",
+    ("imports.py", "fetch"): "one retry of a 5xx (for attempt in (1, 2))",
+    ("imports.py", "_gql"): "throttle retries, THROTTLE_TRIES",
+    ("link.py", "download"): "redirect hops, MAX_HOPS",
+}
+
+
+_CURSOR_CHECKS = {"cursor_problem", "_cursor", "_arrive"}   # the rule and its two wrappers
+
+
+def _unchecked_paging(src: str, name: str) -> list[str]:
+    """`function:line` of each loop in `src` that can ask for another page and never asks
+    `base.cursor_problem` (or a named wrapper in the same file that asks it) in its own body.
+    Structure only: it sees the call, not what the loop does with the answer (round 4); that
+    each loop refuses a repeated page is held by its behaviour test (test_import_stripe,
+    test_import_shopify Resend over every loop, test_connectors_sources for REST)."""
+    import ast
+    loops = (ast.While, ast.For, ast.AsyncFor)
+
+    def own(loop):   # the loop's own nodes: a nested loop is judged on its own
+        out, stack = [], list(ast.iter_child_nodes(loop))
+        while stack:
+            n = stack.pop()
+            out.append(n)
+            if not isinstance(n, loops):
+                stack.extend(ast.iter_child_nodes(n))
+        return out
+
+    def asks_again(loop):
+        if isinstance(loop, ast.For):
+            it = loop.iter
+            if not ((isinstance(it, ast.Call) and getattr(it.func, "id", None) == "range")
+                    or isinstance(it, (ast.Tuple, ast.List))):
+                return False   # a for over data in hand
+        return isinstance(loop, ast.AsyncFor) or any(isinstance(n, ast.Await) for n in own(loop))
+
+    def calls(nodes, names):
+        return any(isinstance(n, ast.Call) and getattr(n.func, "id", None) in names for n in nodes)
+
+    tree = ast.parse(src)
+    defs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef,
+                                                                 ast.AsyncFunctionDef))}
+    # the rule and its named wrappers, an allow list (review round 3: counting every function
+    # that reaches the rule let a loop that called any fetcher pass); a wrapper counts only where
+    # it is defined and reaches the rule through the others
+    checks = {"cursor_problem"}
+    while grown := {n for n in _CURSOR_CHECKS & defs.keys() - checks
+                    if calls(ast.walk(defs[n]), checks)}:
+        checks |= grown
+    return [f"{fname}:{loop.lineno}" for fname, f in defs.items()
+            for loop in ast.walk(f) if isinstance(loop, loops) and asks_again(loop)
+            and (name, fname) not in _NOT_PAGING and not calls(own(loop), checks)]
+
+
+def test_the_paging_guard_sees_a_for_loop_and_a_nested_loops_check_is_its_own():
+    """The guard's own holes (PR #40 review), planted: an outer loop whose only check is in an
+    inner loop, a `for … in range(…)` that pages, and a `_cursor` that isn't the rule's wrapper,
+    are all unchecked; Stripe's loop without its check is found in the real file."""
+    src = (
+        "async def nested(c):\n"
+        "    while True:\n"
+        "        page = await c.get()\n"
+        "        while page.more:\n"
+        "            if cursor_problem(seen, page.c):\n"
+        "                raise X\n"
+        "            page = await c.get()\n"
+        "async def counted(c):\n"
+        "    for _ in range(9):\n"
+        "        page = await c.get(page.next)\n"
+        "def _cursor(p, s):\n"
+        "    return p['next']\n"
+        "async def fake(c):\n"
+        "    while True:\n"
+        "        after = _cursor(await c.get(), set())\n"
+        "async def data(c, rows):\n"
+        "    for r in rows:\n"
+        "        await c.put(r)\n"
+        "async def _refunded(c):\n"   # a fetcher that pages properly inside...
+        "    while True:\n"
+        "        if cursor_problem(set(), (await c.get()).c):\n"
+        "            raise X\n"
+        "async def outer(c):\n"       # ...never checks the loop that calls it (review round 3)
+        "    while True:\n"
+        "        page = await c.get()\n"
+        "        await _refunded(c)\n")
+    assert _unchecked_paging(src, "x.py") == ["nested:2", "counted:9", "fake:14", "outer:24"]
+    stripe = (ROOT / "connectors/imports.py").read_text()
+    planted = stripe.replace("problem = cursor_problem(seen, need(data[-1], \"id\"))",
+                             "problem = None")
+    assert planted != stripe and [a for a in _unchecked_paging(planted, "imports.py")
+                                  if a.startswith("_stripe_list:")]

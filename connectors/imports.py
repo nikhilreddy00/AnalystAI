@@ -27,7 +27,7 @@ import httpx
 import pandas as pd
 
 from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, capped_body,
-                             credential_scope, new_cursor,
+                             credential_scope, cursor_problem,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
 from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
@@ -55,6 +55,9 @@ REASONS = {
                 f"{REFRESH_DEADLINE_S // 60} minutes. Try again later.",
     "interrupted": "The refresh was interrupted (the server restarted).",
     "schema": "{vendor}'s answer is missing {what}, so this table wasn't updated.",
+    # a cursor that doesn't move on: the vendor's bug, never copies kept (P58-75)
+    "repeated_page": "{vendor} sent the same page twice, so this table wasn't updated. Try "
+                     "again later.",
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
     "host": "{vendor} pointed us at another server, which isn't allowed.",
     "unexpected": "Something went wrong reading {vendor}.",
@@ -503,6 +506,14 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
                               params={**params, "limit": 100,
                                       **({"starting_after": after} if after else {})})
         data = need(page, "data")
+        # a page sent again is refused as it arrives, before its rows count toward the cap (a
+        # repeat on the page crossing ROW_CAP was filed "cut" with its copies: PR #40 review)
+        if data:
+            problem = cursor_problem(seen, need(data[-1], "id"))
+            if problem == "missing":   # Stripe's answer lacks it, never "the same page twice"
+                raise ImportFailure("schema", "id")
+            if problem == "repeated":
+                raise ImportFailure("repeated_page", "starting_after")
         out.extend(o for o in data if keep(o))
         if len(out) >= cap:
             return out[:cap], True
@@ -510,9 +521,7 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
             return out, False
         if not data:   # "more follow" with nothing to page from: never the list's end (m5)
             raise ImportFailure("vendor_down", "an empty page")
-        after = need(data[-1], "id")
-        if not new_cursor(seen, after):   # a page sent again: copies to the cap (P58-75)
-            raise ImportFailure("schema", "starting_after")
+        after = data[-1]["id"]   # new: checked on arrival
 
 
 def _since(window_from: str | None) -> int | None:
@@ -903,23 +912,36 @@ async def _refunded(client, headers, order: dict) -> dict[str, decimal.Decimal]:
         while True:
             page = need(await _gql(client, headers, _REFUND_LINES, "Orders",
                                    id=need(refund, "id"), after=after), "refund", "refundLineItems")
+            nxt = _arrive(page, seen)   # before its lines count: a re-sent page counts twice
             for edge in need(page, "edges"):
                 node = need(edge, "node")
                 line = need(node, "lineItem", "id")
                 out[line] = out.get(line, decimal.Decimal(0)) + (_amount(node, "subtotalSet") or 0)
-            if not need(page, "pageInfo", "hasNextPage"):
+            if nxt is None:
                 break
-            after = _cursor(page, seen)
+            after = nxt
     return out
 
 
-def _cursor(page: dict, seen: set) -> str:
-    """The next page's cursor, which must be new: a missing or repeated one is a schema failure
-    (a vendor bug re-asking one page forever; the lines loop had no other bound)."""
-    got = need(page, "pageInfo", "endCursor")
-    if not new_cursor(seen, got):
-        raise ImportFailure("schema", "pageInfo.endCursor")
-    return got
+def _arrive(page: dict, seen: set) -> str | None:
+    """THE arrival rule for every Shopify page (P58-75; PR #40 review round 2: written by hand
+    into 2 of the 5 loops, a refund's last page sent again counted twice): a page's cursor, when
+    it has one or more is promised, must be new, checked before any of its rows are used. The
+    next page's cursor, or None when this page is the last."""
+    more = need(page, "pageInfo", "hasNextPage")
+    end = need(page, "pageInfo", "endCursor")
+    if more or end is not None:
+        end = _cursor(end, seen)
+    return end if more else None
+
+
+def _cursor(end: object, seen: set) -> str:
+    """A Shopify page's endCursor through the one rule, worded: missing → `schema` (Shopify's
+    answer lacks it), repeated → `repeated_page` (the same page sent twice)."""
+    if problem := cursor_problem(seen, end):
+        raise ImportFailure("schema" if problem == "missing" else "repeated_page",
+                            "pageInfo.endCursor")
+    return end   # text: the rule said so
 
 
 async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut | None]:
@@ -945,14 +967,16 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
         page = need(await _gql(client, headers, _ORDERS, "Orders", after=after,
                                q=f"created_at:>={window_from}" if window_from else None),
                     "orders")
+        nxt = _arrive(page, seen)   # before its orders count toward the cap (PR #40 review)
         for edge in need(page, "edges"):
             o = need(edge, "node")
             lines, moved = need(o, "lineItems"), set()
+            more = _arrive(lines, moved)
             own = [need(e, "node") for e in need(lines, "edges")]
-            while need(lines, "pageInfo", "hasNextPage"):
-                more = _cursor(lines, moved)
+            while more is not None:
                 lines = need(await _gql(client, headers, _MORE_LINES, "Orders", id=o["id"],
                                         after=more), "order", "lineItems")
+                more = _arrive(lines, moved)
                 own += [need(e, "node") for e in need(lines, "edges")]
             refunded = await _refunded(client, headers, o)
             rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
@@ -963,9 +987,9 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
             if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
                 return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
                                            .isoformat(), "row_limit")   # (in the shop's zone: S8)
-        if not need(page, "pageInfo", "hasNextPage"):
+        if nxt is None:
             return rows, window
-        after = _cursor(page, seen)
+        after = nxt
 
 
 def _local(r: dict, iso: str | None) -> dt.datetime | None:

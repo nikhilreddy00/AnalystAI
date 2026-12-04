@@ -5,6 +5,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -17,6 +19,19 @@ def test_a_recording_of_a_store_its_export_no_longer_matches_is_refused(tmp_path
     assert mismatched({"orders": 3, "refunds": 7}, tmp_path) == []   # no export of refunds
     assert mismatched({"orders": 5}, tmp_path) == [
         "orders: the store has 5 rows, its export 3: export it again first"]
+    # PR #40 review: an export of headers only crashed the reader ("no rows"); it holds 0
+    (tmp_path / "export_refunds.csv").write_text("Name,Total\n")
+    assert mismatched({"refunds": 0}, tmp_path) == []
+    assert mismatched({"refunds": 2}, tmp_path) == [
+        "refunds: the store has 2 rows, its export 0: export it again first"]
+    # review round 2: only "no rows" is 0; an export the reader can't read at all is never 0
+    # rows beside an empty store (the half-seeded store P58-72 exists to catch)
+    (tmp_path / "export_payouts.csv").write_bytes(b"\x00\x01\x02\xff" * 100)
+    from agents.errors import IngestionError
+    with pytest.raises(IngestionError):
+        mismatched({"payouts": 0}, tmp_path)
+    # round 3: the reason is read from the error's own detail, never its formatted text
+    assert IngestionError("no rows", "x").detail == "no rows"
 
 
 def test_an_export_keeps_its_data_and_loses_its_people(tmp_path):

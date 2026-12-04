@@ -443,15 +443,19 @@ def truncation_note(kept: int, total: int | None, limit: str) -> str:
     return f"{TRUNCATED}{kept:,}{of} rows were loaded ({limit}{more})."
 
 
-def new_cursor(seen: set, cursor: object) -> bool:
-    """THE paging rule (retro 5.8c Part 6b, P58-75): a next page's cursor is a non-empty string
-    this loop hasn't followed yet (then it is recorded). A missing or repeated one is the
-    source's bug: the caller refuses it, never reads a page twice (copies up to a row cap, read
-    as data) or loops. Every paging loop in connectors/ asks it (tests/test_one_definition.py)."""
-    if not isinstance(cursor, str) or not cursor or cursor in seen:
-        return False
+def cursor_problem(seen: set, cursor: object) -> str | None:
+    """THE paging rule (retro 5.8c Part 6b, P58-75): a page's cursor is non-empty text this loop
+    hasn't followed yet; None, and it is recorded. Else which problem, for the caller to word:
+    "missing" (no text: the source's answer lacks it) or "repeated" (the same page sent again).
+    Never a page read twice (copies to a row cap, read as data) or a loop. The only place that
+    judges a cursor: every paging loop in connectors/ asks it (tests/test_one_definition.py;
+    review round 3 found the "is it text" test copied into two callers)."""
+    if not isinstance(cursor, str) or not cursor:
+        return "missing"
+    if cursor in seen:
+        return "repeated"
     seen.add(cursor)
-    return True
+    return None
 
 
 _FLOAT_EXACT = 2**53   # past it a float64 can't hold every whole number: two ids would become one
@@ -501,10 +505,13 @@ def normalize_frame(df: pd.DataFrame) -> pd.DataFrame:
 
 
 class DataConnector(ABC):
-    read_info: dict = {}   # how the last load read the source (file connector); see source evidence
+    read_info: dict   # how the last load read the source (file connector); see source evidence
 
     def __init__(self, config: ConnectorConfig) -> None:
         self.config = config
+        # each connector's own: a class-level {} was one dict every connector shared, and a note
+        # added before a load reset it would have reached them all (PR #40 review round 4)
+        self.read_info = {}
 
     async def load(self) -> pd.DataFrame:
         """The source's table, read and then normalised by the one load rule."""

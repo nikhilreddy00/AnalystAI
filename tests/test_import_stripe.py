@@ -394,8 +394,35 @@ async def test_a_page_stripe_sends_again_is_a_schema_failure_never_duplicate_row
         return httpx.Response(200, json={"object": "list", "data": [_inv(1)], "has_more": True})
     with pytest.raises(ImportFailure) as e:
         await _fetch(monkeypatch, imp.STRIPE_INVOICES, again)
-    assert (e.value.code, e.value.what) == ("schema", "starting_after")
+    assert (e.value.code, e.value.what) == ("repeated_page", "starting_after")
     assert asked == [None, "in_0001"]
+    assert imp.said("stripe", e.value.public()) == (   # never "missing starting_after"
+        "Stripe sent the same page twice, so this table wasn't updated. Try again later.")
+    # the repeat on the page that crosses the row cap: refused, never filed "cut" with copies
+    monkeypatch.setattr(imp, "ROW_CAP", 2)
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, again)
+    assert e.value.code == "repeated_page"
+
+
+async def test_a_last_page_sent_again_is_refused_and_a_missing_id_is_missing(monkeypatch):
+    """PR #40 review round 2: a page sent again as the last one (has_more false) is still a
+    repeat; a last object with no id is Stripe's answer missing it, never "the same page twice"."""
+    pages = iter([True, False])
+
+    def last_again(request):
+        return httpx.Response(200, json={"object": "list", "data": [_inv(1)],
+                                         "has_more": next(pages)})
+    with pytest.raises(ImportFailure) as e:
+        await _fetch(monkeypatch, imp.STRIPE_INVOICES, last_again)
+    assert e.value.code == "repeated_page"
+    for missing in (None, ""):
+        def no_id(request, missing=missing):
+            return httpx.Response(200, json={"object": "list", "data": [{**_inv(1), "id": missing}],
+                                             "has_more": True})
+        with pytest.raises(ImportFailure) as e:
+            await _fetch(monkeypatch, imp.STRIPE_INVOICES, no_id)
+        assert (e.value.code, e.value.what) == ("schema", "id")
 
 
 async def test_a_slow_answer_is_the_vendor_never_the_network():

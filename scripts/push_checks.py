@@ -1,53 +1,90 @@
 """The pre-push hook's decisions, in one tested place (.githooks/pre-push calls these).
 
-    uv run python scripts/push_checks.py e2e <base>       # exit 0: the push needs Playwright
+    uv run python scripts/push_checks.py e2e <base>       # prints yes / no: the push needs Playwright
+    uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 # a push of only these never changes what the browser shows: every other path runs Playwright
 # (fail-safe: a new product folder runs it without anyone listing it)
+# (a different question from scripts/ledger.py NOT_PRODUCT, "does this change what the product
+# does": scripts/ moves the browser's fixtures here, and is no product change there)
 NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".githooks/")
 
 
-# Every CI step, by the start of its `run:` or `uses:` (the longest match wins): the text the
-# pre-push hook runs it with, or why only CI runs it. Retro 5.8c Part 6b (P58-33, third time):
+# Every CI step, by its whole `run:` or `uses:` text: the text the pre-push hook runs it with,
+# or why only CI runs it. Retro 5.8c Part 6b (P58-33, third time):
 # gitleaks ran only in CI, so a made-up key in a test failed CI after the push. A CI step added
 # without a line here fails tests/test_push_checks.py.
 SETUP = "CI only: setup"
+# Keys are the whole step, exactly (PR #40 review: prefixes let a new step that starts like a
+# known one pass as known): a changed CI step fails the test until its line is written again.
+_ZERO = "uv run python -m evals.run {} --k 1 --max-usd 0.01 --fail-under 1.0"
+_HOOK_ZERO = 'uv run python -m evals.run "$suite" --k 1 --max-usd 0.01 --fail-under 1.0'
 CI_STEPS = {
     "actions/checkout": SETUP, "astral-sh/setup-uv": SETUP, "actions/setup-node": SETUP,
-    "odbcinst": SETUP, "uv sync": SETUP, "npm ci": SETUP, "npx playwright install": SETUP,
+    'odbcinst -q -d | grep -q "ODBC Driver 18" || (curl -sSL "https://packages.microsoft.com/'
+    'config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/ms.deb && sudo dpkg -i'
+    ' /tmp/ms.deb && sudo apt-get update -q && sudo ACCEPT_EULA=Y apt-get install -yq msodbcsql18'
+    ' unixodbc)': SETUP,
+    "uv sync --frozen --extra dev": SETUP, "uv sync --frozen": SETUP, "npm ci": SETUP,
+    "npx playwright install --with-deps chromium": SETUP,
     "actions/upload-artifact": "CI only: the manual eval's report",
     "gitleaks/gitleaks-action": "gitleaks git",
-    "uv export": "CI only: pip-audit's input",
-    "uvx pip-audit": "CI only: report-only (continue-on-error) until the dependency upgrade PR",
+    "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt":
+        "CI only: pip-audit's input",
+    "uvx pip-audit -r req.txt --disable-pip --no-deps":
+        "CI only: report-only (continue-on-error) until the dependency upgrade PR",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
     "uv run pytest -q -n auto": "uv run pytest -q -n 8",   # touched + gates; PREPUSH_FULL=1 all
-    "uv run pytest -q -n auto tests/": "CI only: the stores on asyncpg need CI's Postgres service",
-    "uv run python scripts/mutation.py --check": "uv run python scripts/mutation.py --check",
-    "uv run python -m evals.run visualization": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run cleaning": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run ingestion": "for suite in visualization cleaning ingestion",
-    "uv run python -m evals.run quality --checks-only": "evals.run quality --checks-only",
-    'uv run python -m evals.run "$SUITE"': "CI only: the manual paid eval",
+    "uv run pytest -q -n auto tests/test_deletion.py tests/test_workspace_store.py "
+    "tests/test_run_store.py tests/test_durable_runs.py tests/test_workspace_perf.py":
+        "CI only: the stores on asyncpg need CI's Postgres service",
+    'uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"':
+        'uv run python scripts/mutation.py --check "$base"',
+    _ZERO.format("visualization"): _HOOK_ZERO,
+    _ZERO.format("cleaning"): _HOOK_ZERO,
+    _ZERO.format("ingestion"): _HOOK_ZERO,
+    "uv run python -m evals.run quality --checks-only --k 1 --max-usd 0.01 --fail-under 0.85":
+        "uv run python -m evals.run quality --checks-only --k 1 --max-usd 0.01 --fail-under 0.85",
+    'uv run python -m evals.run "$SUITE" --k "$K"': "CI only: the manual paid eval",
     "npx tsc --noEmit": "npx tsc --noEmit",
     "npm run lint": "npm run lint",
-    "node --experimental-strip-types --test": "node --experimental-strip-types --test",
+    "node --experimental-strip-types --test src/lib/*.test.ts":
+        "node --experimental-strip-types --test src/lib/*.test.ts",
     "npx playwright test": "npx playwright test",
 }
 
 
+def gitleaks_pin(ci_yml: str) -> str:
+    """The gitleaks version CI pins (one source: ci.yml's GITLEAKS_VERSION)."""
+    m = re.search(r"GITLEAKS_VERSION:\s*([0-9.]+)", ci_yml)
+    if not m:
+        raise SystemExit("ci.yml pins no GITLEAKS_VERSION")
+    return m[1]
+
+
+def gitleaks_refusal(found: str, pin: str) -> str | None:
+    """None when the local gitleaks is CI's; else why the push stops (PR #40 review: another
+    version reads other rules, so a scan can pass here and fail in CI, P58-33's class)."""
+    if found.strip().lstrip("v") == pin:
+        return None
+    return (f"pre-push: CI pins gitleaks {pin}, this machine has {found.strip() or 'none'}. "
+            f"Install {pin}, or move GITLEAKS_VERSION in .github/workflows/ci.yml after a "
+            "full-history scan with the new one (gitleaks git --redact .)")
+
+
 def ci_step(text: str) -> str | None:
-    """The CI_STEPS key a CI step's `run:`/`uses:` text starts with (the longest), or None."""
-    keys = [k for k in CI_STEPS if text.startswith(k)]
-    return max(keys, key=len) if keys else None
+    """The CI_STEPS key that is this CI step's `run:`/`uses:` text, exactly, or None."""
+    return text if text in CI_STEPS else None
 
 
 def needs_e2e(paths: list[str]) -> bool:
@@ -68,11 +105,20 @@ def failed(directory: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    cmd, arg = argv
+    cmd, arg = (*argv, "")[:2]
+    if cmd == "gitleaks":   # push_checks.py gitleaks: exit 1 when the local version isn't CI's
+        root = Path(__file__).resolve().parents[1]
+        found = subprocess.run(["gitleaks", "version"], capture_output=True, text=True).stdout
+        if why := gitleaks_refusal(found, gitleaks_pin(
+                (root / ".github/workflows/ci.yml").read_text())):
+            print(why)
+            return 1
+        return 0
     if cmd == "e2e":
         changed = subprocess.run(["git", "diff", "--name-only", arg, "HEAD"], capture_output=True,
                                  text=True, check=True).stdout.splitlines()
-        return 0 if needs_e2e(changed) else 1
+        print("yes" if needs_e2e(changed) else "no")   # an answer; any failure is a non-zero exit
+        return 0
     print("\n".join(failed(Path(arg))) or "  (no report named a failing case)")
     return 0
 

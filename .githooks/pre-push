@@ -4,6 +4,21 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
+# every check below reads HEAD: a push of another commit would send what was never checked
+# (PR #40 review: the secret scan read HEAD's range while another branch was pushed)
+head=$(git rev-parse HEAD)
+while read -r _ local_sha _ _; do
+  [ "$local_sha" = 0000000000000000000000000000000000000000 ] && continue   # a deletion sends nothing
+  # a tag is checked by the commit it names (an annotated tag's own sha is never HEAD's: PR #40
+  # review round 2 found the v0.1 tag refused)
+  if [ "$(git rev-parse "$local_sha^{commit}")" != "$head" ]; then
+    echo "pre-push: push the checked-out branch (the checks read HEAD, not $local_sha)"; exit 1
+  fi
+done
+# the base every range reads, as its own assignment: a failed merge-base stops here (set -e)
+# rather than becoming '..HEAD' inside an argument, which scanned nothing (PR #40 review)
+base=$(git merge-base HEAD origin/main)
+
 # the hook checks the working tree and the push sends HEAD: they must be the same files, from
 # the first check to the last (retro Domain 5: a file edited while the hook ran was checked,
 # never pushed)
@@ -41,17 +56,18 @@ uv run lint-imports   # the domain_pack layers + the reference oracle's independ
 # CI's secret scan on the commits this push sends, with CI's version and the repo's config and
 # fingerprints (retro 5.8c Part 6b, P58-33 third time: a made-up test key failed CI after the push)
 command -v gitleaks > /dev/null || { echo "pre-push: install gitleaks (brew install gitleaks)"; exit 1; }
-gitleaks git --log-opts="$(git merge-base HEAD origin/main)..HEAD" --redact --no-banner .
+uv run python scripts/push_checks.py gitleaks   # CI's pinned version, or stop
+gitleaks git --log-opts="$base..HEAD" --redact --no-banner .
 # the mutation gate (ROADMAP 5.7b-2 step 9): a changed spell / ledger / pack-column / scorer
 # function needs its clean gate recorded in docs/mutation/gate.json (mutmut is too slow here)
-uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"
+uv run python scripts/mutation.py --check "$base"
 # CI (4 shards, ~8 min) is the merge gate; the hook catches the common failures fast: the tests
 # this branch touched and the cross-domain contract gates, ~2 min. The whole suite as CI runs
 # it: PREPUSH_FULL=1 git push (retro 2026-11-06: 8 min per push, most of it CI's own suite).
 if [ "${PREPUSH_FULL:-0}" = 1 ]; then
   uv run pytest -q -n 8 -rf
 else
-  touched=$(git diff --name-only --diff-filter=d "$(git merge-base HEAD origin/main)" -- 'tests/test_*.py')
+  touched=$(git diff --name-only --diff-filter=d "$base" -- 'tests/test_*.py')
   # shellcheck disable=SC2086
   uv run pytest -q -n 8 -rf $touched tests/test_one_definition.py tests/test_second_pack.py \
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py
@@ -78,7 +94,14 @@ rm -rf "$out"
 # CI's Playwright e2e ($0, mock backend, ~1-2 min): on any push that can move what the browser
 # shows (scripts/push_checks.py; retro 5.8c Part 6a: a golden re-pin pushed without it, CI found
 # the stale tiles); PREPUSH_E2E=1 runs it on any push
-if [ "${PREPUSH_E2E:-0}" = 1 ] || uv run python scripts/push_checks.py e2e "$(git merge-base HEAD origin/main)"; then
+# the answer as its own assignment: a crash stops the push (set -e), never reads as "no" (PR #40
+# review round 2: `if … || push_checks.py e2e` took any exit 1, a crash too, as "skip Playwright")
+e2e=$(uv run python scripts/push_checks.py e2e "$base")
+case "$e2e" in   # a bare yes or no, or the push stops (review round 3: any other output skipped it)
+  yes|no) ;;
+  *) echo "pre-push: push_checks.py e2e answered '$e2e', not yes or no"; exit 1;;
+esac
+if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then
   for port in 3100 8100 54321; do   # the live-check stack uses the same ports
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then
       echo "pre-push: port $port is in use (the live stack? scripts/live_check/down.sh)"; exit 1

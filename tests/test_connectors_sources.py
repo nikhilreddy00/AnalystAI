@@ -510,25 +510,118 @@ async def test_api_page_cap_is_disclosed(api, monkeypatch):
     assert any(n.startswith(TRUNCATED) for n in conn.read_info["notes"])
 
 
-@pytest.mark.parametrize("cursor, new", [("c2", True), ("c1", False), ("", False), (None, False),
-                                         (7, False), (["c3"], False)])
-def test_a_cursor_is_new_only_as_text_never_followed(cursor, new):
-    """The one paging rule (P58-75): a vendor's cursor is text; a number or a list is its bug,
-    refused like a repeat (the mutation gate: `or` → `and` let a truthy non-text cursor through)."""
-    from connectors.base import new_cursor
+@pytest.mark.parametrize("cursor, problem", [("c2", None), ("c1", "repeated"), ("", "missing"),
+                                             (None, "missing"), (7, "missing"), (["c3"], "missing")])
+def test_the_one_cursor_rule_tells_new_missing_and_repeated_apart(cursor, problem):
+    """The one paging rule (P58-75): a vendor's cursor is non-empty text, new to this loop. Review
+    round 3: "is it text" was written three times (here, Stripe's split, Shopify's split); the rule
+    now answers which problem it is, and every caller words it from that."""
+    from connectors.base import cursor_problem
     seen = {"c1"}
-    assert new_cursor(seen, cursor) is new
-    assert seen == ({"c1", "c2"} if new else {"c1"})   # only a new cursor is recorded
+    assert cursor_problem(seen, cursor) == problem
+    assert seen == ({"c1", "c2"} if problem is None else {"c1"})   # only a new one is recorded
 
 
-async def test_a_next_page_back_to_one_already_read_is_refused_never_read_twice(api):
+def _cursor_judges(src: str) -> list[str]:
+    """`function:line` of each text test (`isinstance(x, str)`, `type(x) is str`) inside a
+    function that asks the cursor rule: the rule's own judgement, copied beside it."""
+    import ast
+    tree = ast.parse(src)
+    asks = {"cursor_problem", "_cursor", "_arrive"}
+    out = []
+    for f in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        nodes = list(ast.walk(f))
+        if f.name == "cursor_problem" or not any(
+                isinstance(n, ast.Call) and getattr(n.func, "id", None) in asks for n in nodes):
+            continue
+        for n in nodes:
+            text_test = (isinstance(n, ast.Call) and getattr(n.func, "id", None) == "isinstance"
+                         and len(n.args) == 2 and getattr(n.args[1], "id", None) == "str") or (
+                isinstance(n, ast.Compare) and isinstance(n.left, ast.Call)
+                and getattr(n.left.func, "id", None) == "type"
+                and any(getattr(c, "id", None) == "str" for c in n.comparators))
+            if text_test:
+                out.append(f"{f.name}:{n.lineno}")
+    return out
+
+
+def test_no_caller_judges_a_cursor_on_its_own():
+    """Review round 3: the second and third copies of the rule were `isinstance(…, str)` splits
+    beside the shared call; a paging caller asks `cursor_problem` and words its answer only.
+    Round 4: by any variable name, in any connector (the first version listed names, and the
+    round renamed one): a text test in a function that asks the rule is a copy of it."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    copies = [f"{p.name}:{at}" for p in sorted((root / "connectors").glob("*.py"))
+              for at in _cursor_judges(p.read_text())]
+    assert copies == []
+    planted = ("def _cursor(end, seen):\n"
+               "    if not isinstance(end, str) or not end:\n"
+               "        raise X\n"
+               "    if problem := cursor_problem(seen, end):\n"
+               "        raise Y\n"
+               "def _stripe(data, seen):\n"
+               "    if type(data[-1]['id']) is not str:\n"
+               "        raise X\n"
+               "    return cursor_problem(seen, data[-1]['id'])\n")
+    assert _cursor_judges(planted) == ["_cursor:2", "_stripe:7"]
+
+
+@pytest.mark.parametrize("last_next", ["https://api.example.com/0", "https://api.example.com/1"])
+async def test_a_next_page_back_to_one_already_read_stops_there_with_every_page_once(api, last_next):
     """Retro 5.8c Part 6b (P58-75): a next link back to a page already read repeated it up to
-    MAX_PAGES, its records read as data, said only as "stops at N pages"."""
+    MAX_PAGES, its records read as data. PR #40 review: refusing the whole load threw away the
+    pages read correctly (an API whose last page links to itself). Each page once, kept, said."""
     api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/1"}
-    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": "https://api.example.com/0"}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}], "next": last_next}
+    df, conn = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0, 1]
+    assert conn.read_info["notes"] == [
+        "The API's next link pointed back at a page already read; loading stopped there."]
+
+
+async def test_the_loop_note_survives_the_record_cap(api, monkeypatch):
+    """PR #40 review round 2: the page crossing MAX_RECORDS that also links back set the loop note,
+    then _read replaced read_info with the cap note: the user never heard the API looped."""
+    import connectors.api_connector as ac
+    monkeypatch.setattr(ac, "MAX_RECORDS", 1)
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}, {"id": 1}],
+                                           "next": "https://api.example.com/0"}
+    df, conn = await _api_load(url="https://api.example.com/0")
+    notes = conn.read_info["notes"]
+    assert len(df) == 1 and len(notes) == 2
+    assert notes[0] == "The API's next link pointed back at a page already read; loading stopped there."
+    assert notes[1].startswith(TRUNCATED)
+
+
+async def test_a_loads_notes_are_its_own_never_the_last_loads(api):
+    """Review round 3: notes were reset after the URL checks and the paging's notes replaced
+    read_info: one connector loading twice, or failing its URL after a load, kept old notes. Each
+    load starts with none; every note is added."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": "https://api.example.com/0"}
+    api[0]["https://api.example.com/x"] = [{"id": 1}]
+    conn = get_connector(ConnectorConfig(type=ConnectorType.API, url="https://api.example.com/0"))
+    await conn.load()
+    assert len(conn.read_info["notes"]) == 1
+    conn.config.url = "https://api.example.com/x"
+    await conn.load()
+    assert conn.read_info.get("notes", []) == []
+    conn.config.url = "https://api.example.com/0"
+    await conn.load()
+    conn.config.url = "ftp://api.example.com/0"   # refused before any page
+    with pytest.raises((ValueError, IngestionError), match="http"):
+        await conn.load()
+    assert conn.read_info.get("notes", []) == []
+
+
+@pytest.mark.parametrize("nxt", [2, {"href": "https://api.example.com/2"}, True])
+async def test_a_next_that_isnt_a_link_is_said_as_such(api, nxt):
+    """PR #40 review: a page number or a JSON:API link object was said "points back at a page
+    already read". It isn't a link we can follow."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "next": nxt}
     with pytest.raises(IngestionError) as e:
         await _api_load(url="https://api.example.com/0")
-    assert e.value.user_message == "The API's next page points back at a page already read."
+    assert e.value.user_message == "The API's next page isn't a link (it's a number or an object)."
 
 
 # ── 6. upload types ────────────────────────────────────────────────────────────────────────

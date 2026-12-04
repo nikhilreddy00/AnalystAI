@@ -149,6 +149,16 @@ def _hypothesis_profiles() -> None:
 _hypothesis_profiles()
 
 
+def pytest_runtest_logreport(report):
+    """Under a mutation run's mutant (scripts/mutation.py run_mutants), a test the hang bound
+    stopped names its mutant in ANALYSTAI_HANG_LOG: a hang and a slow equivalent both read as a
+    kill to mutmut, so a human reads these before a record (PR #40 review). Inert elsewhere."""
+    log, mutant = os.environ.get("ANALYSTAI_HANG_LOG"), os.environ.get("MUTANT_UNDER_TEST", "")
+    if log and "__mutmut_" in mutant and report.failed and "Timeout (>" in str(report.longrepr):
+        with open(log, "a") as f:
+            f.write(mutant + "\n")
+
+
 def pytest_collection_modifyitems(config, items):
     """TEST_ORDER_SEED=<n>: the tests in a shuffled order (CI's nightly job): a test that passes
     only after another one created its state fails here first (retro 2026-11-06: the purge-table

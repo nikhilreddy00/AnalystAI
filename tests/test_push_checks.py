@@ -2,6 +2,7 @@
 Part 6a: a golden re-pin pushed without Playwright (CI found stale tiles and a tile's wrong
 currency note); a red $0 eval named no case."""
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,14 +20,118 @@ def _ci_steps() -> list[str]:
             for job in jobs.values() for s in job["steps"]]
 
 
+def test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version():
+    """PR #40 review (P58-33's class again): the scan's range `$(git merge-base …)..HEAD` sat
+    inside an argument, so a failed merge-base (no origin/main) became `..HEAD`: 0 commits
+    scanned, "no leaks"; and any local gitleaks ran while CI pins one. The base is its own
+    assignment (set -e stops there), the local version must be CI's pin (read from ci.yml),
+    and a push of anything but the checked-out commit is refused (every check reads HEAD)."""
+    from scripts.push_checks import gitleaks_pin, gitleaks_refusal
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    code = [ln for ln in hook.splitlines() if not ln.lstrip().startswith("#")]
+    assert 'base=$(git merge-base HEAD origin/main)' in code
+    assert [ln for ln in code if "$(git merge-base" in ln and not ln.startswith("base=")] == []
+    assert 'gitleaks git --log-opts="$base..HEAD"' in hook
+    assert "scripts/push_checks.py gitleaks" in hook and "push the checked-out branch" in hook
+    pin = gitleaks_pin((ROOT / ".github/workflows/ci.yml").read_text())
+    assert pin == "8.30.1"
+    assert gitleaks_refusal("8.30.1", pin) is None
+    assert gitleaks_refusal("v8.30.1", pin) is None   # `gitleaks version` may print a v
+    assert "CI pins gitleaks 8.30.1" in gitleaks_refusal("8.31.0", pin)
+
+
+def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_nothing_else(tmp_path):
+    """PR #40 review round 2: the guard was proved only by its text, and it refused every tag
+    push (an annotated tag's sha is the tag's own, never HEAD's), the v0.1 release among them. The
+    guard block of the real hook, run in a scratch repo with git's own stdin shape."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    start = hook.index("head=$(git rev-parse HEAD)")
+    guard = hook[start:hook.index("\ndone\n", start) + 6]   # the loop's own closing line
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a")
+    other = git("rev-parse", "HEAD")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "b")
+    head = git("rev-parse", "HEAD")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "tag", "-a", "v0.1.0", "-m", "v0.1.0")
+    tag = git("rev-parse", "v0.1.0")
+    zero = "0" * 40
+
+    def run(stdin):
+        return subprocess.run(["bash", "-c", f"set -euo pipefail\n{guard}"], cwd=tmp_path,
+                              input=stdin, capture_output=True, text=True)
+    assert tag != head
+    assert run(f"refs/heads/main {head} refs/heads/main {zero}\n").returncode == 0
+    assert run(f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n").returncode == 0
+    assert run(f"refs/heads/main {head} refs/heads/main {zero}\n"
+               f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n").returncode == 0   # --follow-tags
+    assert run(f"(delete) {zero} refs/heads/old {other}\n").returncode == 0
+    refused = run(f"refs/heads/other {other} refs/heads/other {zero}\n")
+    assert refused.returncode == 1 and "push the checked-out branch" in refused.stdout
+    # review round 3: a tag on an older commit sends a commit no check read
+    git("-c", "user.email=t@t", "-c", "user.name=t", "tag", "-a", "old", other, "-m", "old")
+    old = run(f"refs/tags/old {git('rev-parse', 'old')} refs/tags/old {zero}\n")
+    assert old.returncode == 1 and "push the checked-out branch" in old.stdout
+
+
+@pytest.mark.parametrize("out, rc, answer", [
+    ("yes", 0, "yes"), ("no", 0, "no"),
+    ("warning: x\\nyes", 0, None),   # anything but a bare yes/no stops the push (round 3)
+    ("", 1, None),                   # a crash stops it, never reads as "no"
+])
+def test_the_hooks_e2e_answer_is_yes_or_no_or_the_push_stops(out, rc, answer):
+    """Review round 3: the hook ran Playwright only on an exact "yes", so any other output (a
+    warning, a second line) skipped it; and the crash path was proved only by its text. The
+    real block of the hook, with `uv` stubbed."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    start = hook.index("e2e=$(uv run python scripts/push_checks.py e2e")
+    block = hook[start:hook.index("\nesac\n", start) + 6]
+    script = (f"set -euo pipefail\nbase=x\nuv() {{ printf '%b' \"{out}\"; return {rc}; }}\n"
+              f"{block}\necho \"ANSWER=$e2e\"\n")
+    got = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    if answer is None:
+        assert got.returncode != 0 and "ANSWER=" not in got.stdout
+    else:
+        assert got.returncode == 0 and f"ANSWER={answer}" in got.stdout
+
+
+def test_the_hook_reads_the_e2e_and_gitleaks_answers_and_a_crash_stops_it(monkeypatch, capsys):
+    """PR #40 review round 2: `if … || push_checks.py e2e` read a crash (exit 1) as "no Playwright
+    needed"; now the answer is printed and captured as its own assignment (set -e stops on a
+    crash). And main's gitleaks branch, wired end to end."""
+    import scripts.push_checks as pc
+    out = {"diff": "agents/x.py\n", "version": "v8.30.1\n"}
+
+    def run(cmd, **kw):
+        text = out["version"] if cmd[0] == "gitleaks" else out["diff"]
+        return subprocess.CompletedProcess(cmd, 0, text, "")
+    monkeypatch.setattr(pc.subprocess, "run", run)
+    assert pc.main(["e2e", "abc"]) == 0 and capsys.readouterr().out.strip() == "yes"
+    out["diff"] = "docs/a.md\n"
+    assert pc.main(["e2e", "abc"]) == 0 and capsys.readouterr().out.strip() == "no"
+    assert pc.main(["gitleaks"]) == 0
+    out["version"] = "8.31.0\n"
+    assert pc.main(["gitleaks"]) == 1 and "CI pins gitleaks 8.30.1" in capsys.readouterr().out
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    assert 'e2e=$(uv run python scripts/push_checks.py e2e "$base")' in hook
+    assert '[ "$e2e" = yes ]' in hook
+
+
 def test_every_ci_check_runs_in_the_hook_or_says_why():
     """Retro 5.8c Part 6b (P58-33, third time): gitleaks ran only in CI, so a made-up key in a
     test failed CI after the push. Each CI step runs in the pre-push hook or says why it can't."""
-    hook = (ROOT / ".githooks/pre-push").read_text()
+    hook = "\n".join(ln for ln in (ROOT / ".githooks/pre-push").read_text().splitlines()
+                     if not ln.lstrip().startswith("#"))   # a comment runs nothing
     assert [t for t in _ci_steps() if ci_step(t) is None] == []
     assert [v for v in CI_STEPS.values() if not v.startswith("CI only: ") and v not in hook] == []
-    assert ci_step("uv run pytest -q -n auto tests/test_deletion.py").endswith("tests/")
     assert ci_step("uv run semgrep --config p/python") is None   # a new CI check needs a line
+    # exact, never a prefix (PR #40 review): a new step that starts like a known one is new
+    assert ci_step("uv run pytest -q -n auto tests/test_new_gate.py") is None
+    assert ci_step("uv sync --frozen && uv run new-check") is None
+    assert ci_step("uv run pytest -q -n auto -m slow") is None
 
 
 @pytest.mark.parametrize("paths,want", [

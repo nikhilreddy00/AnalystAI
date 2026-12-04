@@ -15,7 +15,7 @@ import pandas as pd
 
 from agents.errors import IngestionError
 from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, capped_body,
-                             new_cursor, public_client, truncation_note)
+                             cursor_problem, public_client, truncation_note)
 
 MAX_PAGES = 20          # safety cap to prevent infinite pagination loops
 PAGE_SIZE = 1000
@@ -102,7 +102,12 @@ class APIConnector(DataConnector):
 
         return headers
 
+    def _note(self, text: str) -> None:
+        """A note on how this load read the source, beside the others (never over one)."""
+        self.read_info.setdefault("notes", []).append(text)
+
     async def _read(self) -> pd.DataFrame:
+        self.read_info = {}   # this load's notes only, first: a refused URL keeps none (round 3)
         url = self.config.url
         if not url:
             raise ValueError("url is required for API connector")
@@ -133,9 +138,9 @@ class APIConnector(DataConnector):
 
         if next_url or len(records) > MAX_RECORDS:   # stopped at a cap, not at the last page
             records = records[:MAX_RECORDS]
-            self.read_info = {"notes": [truncation_note(
+            self._note(truncation_note(   # beside any note the paging left (a loop, a host)
                 len(records), None,
-                f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records")]}
+                f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records"))
 
         return pd.json_normalize(records)
 
@@ -148,17 +153,15 @@ class APIConnector(DataConnector):
         async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
-            followed: set = set()
-            new_cursor(followed, url)
+            followed = {url}
 
             while next_url and page <= MAX_PAGES and len(records) < MAX_RECORDS:
                 _http_url(next_url)
                 if urlparse(next_url)[:2] != origin:
                     # a next page elsewhere, or on plain http, would be sent the API's key (5.8b
                     # audit pass 2): not followed, and said
-                    self.read_info = {"notes": [
-                        "A next page on another host (or not https) wasn't followed: the "
-                        "API's key is only sent to the address you gave."]}
+                    self._note("A next page on another host (or not https) wasn't followed: the "
+                               "API's key is only sent to the address you gave.")
                     return records, None
                 data, used = await _page(client, next_url, headers, budget)
                 budget -= used
@@ -177,10 +180,18 @@ class APIConnector(DataConnector):
                         or data.get("next_url")
                         or (data.get("links") or {}).get("next")
                     )
-                # a next link back to a page already read: its records read twice, up to the
-                # page cap (P58-75)
-                if next_url and not new_cursor(followed, next_url):
-                    raise ValueError("The API's next page points back at a page already read.")
+                # the one cursor rule (P58-75): no next is the end; a next that isn't text is no
+                # link (a page number, a link object); a next back to a page already read stops
+                # there, every page read once kept and said (refusing the load lost them all)
+                # (an empty or absent next is the REST end of data, by convention; Stripe and
+                # Shopify say "more" apart from the cursor, so there a missing one is refused)
+                problem = cursor_problem(followed, next_url) if next_url else None
+                if problem == "missing":
+                    raise ValueError("The API's next page isn't a link (it's a number or an object).")
+                if problem == "repeated":
+                    self._note("The API's next link pointed back at a page already read; "
+                               "loading stopped there.")
+                    return records, None
 
                 page += 1
         return records, next_url

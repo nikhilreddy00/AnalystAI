@@ -104,11 +104,17 @@ def mismatched(counts: dict[str, int], folder: Path) -> list[str]:
     """Each table whose vendor export (`export_<table>.csv`, the oracle's truth) holds another
     number of rows than the store now gives: the recording would no longer be the export's store
     (retro 5.8c Part 6b, P58-72: a failed seed had changed it, and the oracle said so only after)."""
+    from agents.errors import IngestionError
     from connectors.csv_connector import _read_bytes
     out = []
     for name, n in counts.items():
         if (export := folder / f"export_{name}.csv").is_file():
-            want = len(_read_bytes(export.read_bytes(), ".csv")[0])
+            try:
+                want = len(_read_bytes(export.read_bytes(), ".csv")[0])
+            except IngestionError as exc:   # headers only: the reader's "no rows" (PR #40 review)
+                if exc.detail != "no rows":   # anything else is no count at all
+                    raise
+                want = 0
             if n != want:
                 out.append(f"{name}: the store has {n} rows, its export {want}: export it again first")
     return out
