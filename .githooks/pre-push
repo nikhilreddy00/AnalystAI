@@ -97,6 +97,10 @@ rm -rf "$out"
 # the answer as its own assignment: a crash stops the push (set -e), never reads as "no" (PR #40
 # review round 2: `if … || push_checks.py e2e` took any exit 1, a crash too, as "skip Playwright")
 e2e=$(uv run python scripts/push_checks.py e2e "$base")
+case "$e2e" in   # a bare yes or no, or the push stops (review round 3: any other output skipped it)
+  yes|no) ;;
+  *) echo "pre-push: push_checks.py e2e answered '$e2e', not yes or no"; exit 1;;
+esac
 if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then
   for port in 3100 8100 54321; do   # the live-check stack uses the same ports
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then

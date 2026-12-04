@@ -45,8 +45,8 @@ def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_not
     push (an annotated tag's sha is the tag's own, never HEAD's), the v0.1 release among them. The
     guard block of the real hook, run in a scratch repo with git's own stdin shape."""
     hook = (ROOT / ".githooks/pre-push").read_text()
-    guard = hook[hook.index("head=$(git rev-parse HEAD)"):hook.index("done", hook.index(
-        "head=$(git rev-parse HEAD)")) + 4]
+    start = hook.index("head=$(git rev-parse HEAD)")
+    guard = hook[start:hook.index("\ndone\n", start) + 6]   # the loop's own closing line
 
     def git(*a):
         return subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True, text=True,
@@ -71,6 +71,31 @@ def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_not
     assert run(f"(delete) {zero} refs/heads/old {other}\n").returncode == 0
     refused = run(f"refs/heads/other {other} refs/heads/other {zero}\n")
     assert refused.returncode == 1 and "push the checked-out branch" in refused.stdout
+    # review round 3: a tag on an older commit sends a commit no check read
+    git("-c", "user.email=t@t", "-c", "user.name=t", "tag", "-a", "old", other, "-m", "old")
+    old = run(f"refs/tags/old {git('rev-parse', 'old')} refs/tags/old {zero}\n")
+    assert old.returncode == 1 and "push the checked-out branch" in old.stdout
+
+
+@pytest.mark.parametrize("out, rc, answer", [
+    ("yes", 0, "yes"), ("no", 0, "no"),
+    ("warning: x\\nyes", 0, None),   # anything but a bare yes/no stops the push (round 3)
+    ("", 1, None),                   # a crash stops it, never reads as "no"
+])
+def test_the_hooks_e2e_answer_is_yes_or_no_or_the_push_stops(out, rc, answer):
+    """Review round 3: the hook ran Playwright only on an exact "yes", so any other output (a
+    warning, a second line) skipped it; and the crash path was proved only by its text. The
+    real block of the hook, with `uv` stubbed."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    start = hook.index("e2e=$(uv run python scripts/push_checks.py e2e")
+    block = hook[start:hook.index("\nesac\n", start) + 6]
+    script = (f"set -euo pipefail\nbase=x\nuv() {{ printf '%b' \"{out}\"; return {rc}; }}\n"
+              f"{block}\necho \"ANSWER=$e2e\"\n")
+    got = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    if answer is None:
+        assert got.returncode != 0 and "ANSWER=" not in got.stdout
+    else:
+        assert got.returncode == 0 and f"ANSWER={answer}" in got.stdout
 
 
 def test_the_hook_reads_the_e2e_and_gitleaks_answers_and_a_crash_stops_it(monkeypatch, capsys):
