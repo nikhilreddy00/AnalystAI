@@ -34,16 +34,27 @@ the interaction and asserts the visible result changed. A first render proves no
 
 **Why:** dashboard filters changed nothing for three domains; every check looked at first renders.
 
-## A widened or narrowed rule lists its other readers
+## A fix lists its readers, producers, removers and default
 
 A commit that changes what a shared rule accepts (a regex, a role list, a row filter, a
-threshold, a pack field's meaning) names in its message who else reads that rule (other domains,
-other answer paths: tiles, by-group, time series, dashboard, quality checks) and probes them at $0
-in the same commit (`tests/test_answer_paths.py`, the golden, the oracle).
+threshold, a pack field's meaning, an error's reason) names in its message, one line each:
+- **Readers:** who else reads the rule or state (other domains, other answer paths: tiles,
+  by-group, time series, dashboard, quality checks, the refusals as well as the answers);
+- **Producers:** every other place that makes the same state or failure (`git grep` the call, not
+  the site the symptom named);
+- **Removers:** any step that can drop, overwrite or flatten it later (a cleaning gate, a public
+  view, a copy);
+- **Default:** which way it fails when it can't tell, and why that way.
+
+It probes the readers at $0 in the same commit (`tests/test_answer_paths.py`, the golden, the
+oracle). The commit-msg hook checks the four lines are there (`scripts/ledger.py missing_sites`);
+the reviewer checks they are true and complete.
 
 **Why:** in Domain 4 most late majors came from fixes that widened a rule for insurance and
-changed an answer path or domain no test was reading (a partial quarter headlined, a small cell's
-count shown).
+changed an answer path no test was reading. In 5.8c Part 6b the readers were listed and the
+repeats came from the other three: a route's own `raise` and three more decrypt sites
+(producers), the high-null gate that dropped the cancel rule's column (a remover), a money cut
+flipped to fail open (the default).
 
 ## One question, one rule
 

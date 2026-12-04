@@ -49,15 +49,35 @@ def unledgered_retro(subject: str, files: list[str]) -> bool:
     return bool(re.search(r"\bretro\b", subject, re.I)) and "docs/retro-ledger.md" not in files
 
 
+PRODUCT = ("agents/", "api/", "connectors/", "domain_pack/", "domain_packs/", "memory/",
+           "orchestrator/", "llm/", "guardrails.py")
+SITES = ("Readers", "Producers", "Removers", "Default")
+
+
+def missing_sites(subject: str, files: list[str], body: str) -> list[str]:
+    """THE rule (retro 5.8c Part 6b, D1-38): a fix to product code names, in its body, who reads
+    the rule, who else produces the state, what can remove or rewrite it, and which way it fails
+    when it can't tell ('none' is an answer). The sites a fix leaves out are the next finding."""
+    if not re.match(r"fix\b", subject) or not any(f.startswith(PRODUCT) for f in files):
+        return []
+    return [s for s in SITES if not re.search(rf"^{s}:\s*\S", body, re.M)]
+
+
 def commit_msg(path: str) -> int:
-    """The commit-msg hook: refuse a retro subject whose commit leaves the ledger untouched."""
+    """The commit-msg hook: refuse a retro subject whose commit leaves the ledger untouched, and a
+    product fix that doesn't name its sites."""
     import subprocess
-    subject = Path(path).read_text().splitlines()[0] if Path(path).read_text().strip() else ""
+    text = Path(path).read_text()
+    subject = text.splitlines()[0] if text.strip() else ""
     staged = subprocess.run(["git", "diff", "--cached", "--name-only"], capture_output=True,
                             text=True, check=True).stdout.split()
     if unledgered_retro(subject, staged):
         print("commit-msg: the subject names a retro: stage its docs/retro-ledger.md row (or reword "
               "the subject; tests/test_retro_ledger.py reads every commit since the ledger)")
+        return 1
+    if missing := missing_sites(subject, staged, text):
+        print(f"commit-msg: a product fix names its sites, one line each ('none' is an answer): "
+              f"{', '.join(f'{s}:' for s in missing)} (CODING_STANDARDS.md: a fix lists its readers, producers, removers and default)")
         return 1
     return 0
 
