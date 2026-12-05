@@ -442,6 +442,7 @@ the rest are the next session's:
 | R11 | major | ordinary workbooks refused: a hyperlink a row (100 k rows) or a fill a cell past the 200 k "outside" bound | open |
 | R12 | major | `<si>` nested inside `<si>` built as strings, counted as item elements: 786 KB → 3.9 M strings, 23 s | open |
 | R13 | major | the JSON separator pre-count counts characters inside strings: a 58 MB event log (timestamps, URLs) refused | open |
+| R14 | major | u1's premise fails: CPU time still grows on a shared machine. The full suite on 496f8cb (`suite.py`, test DBs up, 25.9 min, with reviewers running beside it): 1 failed, 5,295 passed, 3 skipped, 9 xfailed. The failure is the new at-bound xlsx read, 20.2 s CPU against 20 s (8 s alone; bare expat ran 2.75× slower under that load) | open: a time bound in a test needs its own headroom over the product bound, or a load-free measure |
 Minors: a chartsheet's PNG fed to the XML counter reads "not a table"; chat's dataset switch swallowed a
 MemoryError unlogged (fixed with R3); deep JSON nesting a RecursionError past "isn't JSON" (fixed with R3).
 
