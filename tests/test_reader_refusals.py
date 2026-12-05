@@ -52,7 +52,8 @@ def test_a_column_name_at_its_limit_reads_and_one_past_is_refused(monkeypatch):
 
 
 def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
-    """Before: each value follows a key's colon or a comma (+1); after: records × paths."""
+    """Before: each value follows a key's colon or a comma (+1); while: each object's keys and
+    itself (bounded_json); after: records × (paths + 1), a record's own dict a cell (U6)."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 2)
     _read_bytes(_json([{"a": 1}]), ".json")             # 1 colon + 1 = 2: at the bound
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 1)
@@ -60,10 +61,10 @@ def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
     assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
     e = _refused(b"[1, 2]", ".json")                    # commas count too
     assert str(e) == "ingestion: too many cells"
-    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 8)       # 4 records × 2 paths = 8: at the bound
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 12)      # 4 records × (2 paths + 1): at the bound
     _read_bytes(_json([{"a": 1}, {"b": 1}, {"a": 2}, {"b": 2}]), ".json")
-    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 9)       # 7 values pass the first count; the
-    e = _refused(_json([{"a": n} for n in range(5)] + [{"b": 1}]), ".json")   # parse: 6 × 2 > 9
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 17)      # 7 values and 12 built pass; the
+    e = _refused(_json([{"a": n} for n in range(5)] + [{"b": 1}]), ".json")   # frame: 6 × 3 > 17
     assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
 
 
@@ -239,3 +240,65 @@ def test_the_first_lines_end_on_every_size_of_text():
     worker.join(5)
     assert not worker.is_alive(), "_first_lines never returned"
     assert [got[i] for i in range(len(texts))] == [t.splitlines()[:n] for t, n in texts]
+
+
+# ── a damaged file is said as no table; anything else is never disguised as one (U19) ─────────
+
+def _damaged_workbooks() -> dict[str, bytes]:
+    import zipfile
+
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+    good = xlsx([("Data", _sheet(_table(3, 2)), "visible")])
+
+    def rezip(drop: str = "", replace: tuple[str, bytes] | None = None) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(good)) as src, zipfile.ZipFile(out, "w") as dst:
+            for name in src.namelist():
+                if name != drop:
+                    dst.writestr(name, replace[1] if replace and replace[0] == name
+                                 else src.read(name))
+        return out.getvalue()
+    deflated = bytearray(good)   # one byte of the first part's compressed data flipped
+    deflated[60] ^= 0xFF
+    return {"no workbook part": rezip(drop="xl/workbook.xml"),
+            "broken sheet XML": rezip(replace=("xl/worksheets/sheet1.xml", b"<worksheet><x")),
+            "truncated": good[: len(good) // 2],
+            "a bad deflate": bytes(deflated)}
+
+
+@pytest.mark.parametrize("damage", list(_damaged_workbooks()))
+def test_a_damaged_workbook_is_said_as_no_table(damage):
+    assert _refused(_damaged_workbooks()[damage], ".xlsx").user_message == cc._NOT_A_TABLE
+
+
+def test_a_bug_or_running_out_of_memory_is_never_said_as_no_table(monkeypatch):
+    """`except Exception` turned both into "can't be read as a table" (U19)."""
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+
+    def bug(*_a, **_k):
+        raise RuntimeError("ours")
+    monkeypatch.setattr(cc._BoundedReader, "get_sheet_data", bug)
+    with pytest.raises(RuntimeError):
+        _read_bytes(xlsx([("Data", _sheet(_table(3, 2)), "visible")]), ".xlsx")
+
+    def oom(*_a, **_k):
+        raise pa.ArrowMemoryError("out of memory")
+    buf = io.BytesIO()
+    pq.write_table(pa.table({"a": [1, 2]}), buf)
+    monkeypatch.setattr("memory.session_data.read_frame", oom)
+    with pytest.raises(MemoryError):
+        _read_bytes(buf.getvalue(), ".parquet")
+
+
+async def test_the_route_logs_each_refusals_reason(caplog):
+    """A refusal left no trace at the route (U19): its reason is logged, never its data."""
+    from fastapi import HTTPException
+
+    from api.routes.connectors import _register
+
+    class User:
+        uid = "u1"
+    with caplog.at_level("INFO", logger="api.routes.connectors"), pytest.raises(HTTPException):
+        await _register(None, User(), b"\x00secret\x00" * 100, "x.csv", ".csv", None)
+    assert "upload refused: binary content (.csv, 800 bytes)" in caplog.text
+    assert "secret" not in caplog.text

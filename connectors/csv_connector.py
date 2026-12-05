@@ -3,6 +3,11 @@ File connector: CSV, TSV, Excel (.xlsx), JSON and Parquet uploads.
 One reader for every format (`_read_bytes`): encoding, delimiter, report-title rows, decimal comma
 and total footers are detected, and how the file was read is kept on `read_info` for the source
 evidence. A file that can't be read as a table raises IngestionError, never loads silently wrong.
+
+The bound rule (P58-39, 6c-fixes-1a): each parser gets one bound on the objects it builds from
+this file, counted before it builds them, or as it builds them and stopped at the bound. Bytes and
+packing ratios bound only what zipfile unpacks; never the size of a read. A parser added without
+one fails `tests/test_parser_bounds.py`.
 """
 
 from __future__ import annotations
@@ -13,15 +18,20 @@ import io
 import json
 import re
 import sys
+import xml.parsers.expat
 import zipfile
+import zlib
 from collections import Counter
 from pathlib import Path
 
 import chardet
 import pandas as pd
+import pyarrow as pa
+from pandas.io.excel._openpyxl import OpenpyxlReader
 
 from agents.errors import IngestionError
-from connectors.base import DataConnector, exact_whole_numbers, normalize_frame
+from connectors.base import (_MAX_JSON_VALUES, DataConnector, JsonTooLarge, bounded_json,
+                             exact_whole_numbers, normalize_frame)
 
 # Path traversal guard: only files inside <repo>/uploads/ may be loaded.
 # Resolved once at import time so symlink games can't bypass the check at request time.
@@ -68,7 +78,7 @@ _MEASURE_HEADER_RE = re.compile(r"(?:^|[^a-z])(?:qty|quantity|units?|amount|coun
                                 r"score|weight|hours|days|minutes|sales|revenue)(?:$|[^a-z])", re.I)
 _CODE_HEADER_RE = re.compile(r"(?:^|[^a-z])(?:code|id|no|nr|ref|key)$", re.I)   # unit_code "007"
 _SAMPLE_LINES = 200
-_SAMPLE_LINE_CHARS = 1_000_000   # 10,000 columns of 100 characters
+_SAMPLE_CHARS = 1_000_000   # the whole sample: 10,000 columns of 100 characters
 
 
 def _decode(content: bytes) -> tuple[str, str]:
@@ -125,10 +135,15 @@ def _layout(text: str) -> tuple[str, int, str]:
     header is the first row unless it is narrower than 3/4 of the table: then report titles sit
     above it ("Acme, Inc." splits into 2 fields of 8). A decimal comma is assumed when the delimiter isn't a
     comma and unambiguous comma-decimals ("129,90", "1.249,00") outnumber dot-decimals."""
-    # each sampled line cut at a width no real table reaches: csv.reader builds every field of a
-    # row, five times (one per delimiter), so a 50 MB line was 25M strings before any check
-    # (automated security review of the hardening push)
-    sample = "\n".join(line[:_SAMPLE_LINE_CHARS] for line in _first_lines(text, _SAMPLE_LINES))
+    # the sample bounded as a whole, before any line is split: csv.reader builds every field of
+    # it, once per delimiter (a 50 MB line was 25M strings: hardening review; 200 lines each cut
+    # at 1 M characters still peaked at 3.6 GB: U4). A last line the cut split is left out unless
+    # it is the only one (an empty sample would fall back to a comma unsaid: debate)
+    head = text[:_SAMPLE_CHARS]
+    lines = _first_lines(head, _SAMPLE_LINES)
+    if len(head) < len(text) and len(lines) > 1 and len(lines) < _SAMPLE_LINES:
+        lines = lines[:-1]
+    sample = "\n".join(lines)
     best: tuple = (False, 0.0, 0)
     sep, rows = ",", []
     for d in _DELIMITERS:
@@ -339,8 +354,9 @@ _MAX_UNPACKED, _MAX_PARTS, _MAX_COLUMNS = 1000 * 2**20, 10_000, 10_000
 _MAX_CELLS = 25_000_000
 _TOO_MANY_CELLS = (f"The file has more than {_MAX_CELLS // 1_000_000} million cells (rows × "
                    "columns), past what can be read. Upload fewer rows or columns.")
-# JSON costs ~170 bytes a cell (a dict a record): 8M cells ≈ 1.35 GB (5.8c measured)
-_MAX_JSON_CELLS = 8_000_000
+# cells a JSON read builds: the bound every JSON the connectors parse shares (bounded_json, its
+# measurements)
+_MAX_JSON_CELLS = _MAX_JSON_VALUES
 _TOO_MANY_JSON_CELLS = _TOO_MANY_CELLS.replace(f"{_MAX_CELLS // 1_000_000} million",
                                                f"{_MAX_JSON_CELLS // 1_000_000} million")
 # a parquet file's decoded data (5.8c measured: its 4M-row, 8-column file decodes to ~280 MB and
@@ -349,6 +365,9 @@ _MAX_PARQUET_UNPACKED = 400 * 2**20
 _PARQUET_TOO_LARGE = (f"The file unpacks to more than {_MAX_PARQUET_UNPACKED // 2**20} MB, past "
                       "what can be read.")
 _MAX_NESTED_VALUES = 2_000_000   # values inside list or struct columns (3M read at 431 MB)
+# what pyarrow raises on a damaged file (ArrowInvalid, a corrupt page's OSError); anything else, a
+# MemoryError or a bug of ours, is not said as "not a table" (U19: `except Exception` said both)
+_PARQUET_ERRORS = (pa.ArrowException, OSError, ValueError)
 
 
 class _TooWide(Exception):
@@ -372,7 +391,7 @@ def _json_records(content: bytes) -> bool:
     paths: set[str] = set()
     interned: dict[frozenset, frozenset] = {}
 
-    def hook(pairs):
+    def hook(pairs):   # counted by bounded_json before it is called
         own = set()
         for k, v in pairs:
             for p in ([f"{k}_{c}" for c in v] if isinstance(v, frozenset) else [k]):
@@ -388,22 +407,31 @@ def _json_records(content: bytes) -> bool:
         own = frozenset(own)
         return interned.setdefault(own, own)
 
-    if max(content.count(b":"), content.count(b",")) + 1 > _MAX_JSON_CELLS:
-        # each value is a key's (:) or follows a comma: at least the values pandas builds, a
-        # dict a record (5.8c measured: 4M cells of tiny records peaked at 678 MB)
-        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
-    decoder = json.JSONDecoder(object_pairs_hook=hook)
     try:
-        try:
-            top, lines = decoder.decode(content.decode("utf-8")), False
+        text = content.decode("utf-8")
+        try:   # every object and value counted as the decoder builds it (bounded_json, U6)
+            top, lines = bounded_json(_MAX_JSON_CELLS, hook)(text), False
             if isinstance(top, frozenset):   # one object: a JSON Lines file of one record
                 top, lines = [top], True
             elif not isinstance(top, list):
                 raise IngestionError("json shape", _NOT_RECORDS)
-        except ValueError:   # JSON Lines: one record a line, read a line at a time
-            top = [decoder.decode(line.decode("utf-8")) for line in io.BytesIO(content)
-                   if line.strip()]
-            lines = True
+        except ValueError:   # JSON Lines: a record a line, each counted
+            paths.clear()   # the failed whole-text read counted its first record: start again
+            # a record a line, each at least its own dict: more lines than the bound can't read,
+            # said before 8 M lines are decoded one at a time (`{}` lines: 6.7 s CPU, measured)
+            if text.count("\n") > _MAX_JSON_CELLS:
+                raise JsonTooLarge(_MAX_JSON_CELLS)
+            decode, top, lines, pos = bounded_json(_MAX_JSON_CELLS, hook), [], True, 0
+            while pos < len(text):   # lines end at \n only (U+2028 is a character in JSON)
+                end = text.find("\n", pos)
+                end = len(text) if end < 0 else end
+                if (line := text[pos:end]).strip():
+                    top.append(decode(line))
+                    if not isinstance(top[-1], frozenset):   # never build the rest (debate)
+                        raise IngestionError("json shape", _NOT_RECORDS)
+                pos = end + 1
+    except JsonTooLarge:
+        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS) from None
     except _TooWide:
         raise IngestionError("too many columns", f"The file has more than {_MAX_COLUMNS:,} "
                              f"columns, or a column name over {_MAX_PATH:,} characters, past "
@@ -413,7 +441,8 @@ def _json_records(content: bytes) -> bool:
         raise IngestionError("json", _NOT_RECORDS) from exc
     if not top or any(not isinstance(r, frozenset) for r in top):
         raise IngestionError("json shape", _NOT_RECORDS)
-    if len(top) * len(paths) > _MAX_JSON_CELLS:
+    # a column a path, and a dict a record: `{"a":1}` costs 341 B a record, `{}` 172 B (U6)
+    if len(top) * (len(paths) + 1) > _MAX_JSON_CELLS:
         raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
     return lines
 
@@ -446,7 +475,9 @@ def _readable_size(content: bytes, suffix: str) -> None:
         from memory.session_data import parquet_file
         try:
             meta = parquet_file(content).metadata
-        except Exception as exc:   # pyarrow raises its own types for a corrupt file
+        except MemoryError:   # pyarrow's ArrowMemoryError is one: never "not a table" (U19)
+            raise
+        except _PARQUET_ERRORS as exc:   # pyarrow's own types for a corrupt file
             raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
         groups = [meta.row_group(i) for i in range(meta.num_row_groups)]
         # values: a list column's every element counts (security review of WP1: rows × columns
@@ -467,6 +498,194 @@ def _readable_size(content: bytes, suffix: str) -> None:
     # 5.8b's cheap per-line gate counted raw delimiters, quotes included, and refused a two-column
     # file with one long quoted cell (senior audit); without it a 5M-comma line is still refused
     # in 0.3 s (tests/test_share_links.py).
+
+
+# ── xlsx: what openpyxl builds, counted as it reads each part (P58-39, 6c-fixes-1a) ──────────
+# pandas opens a workbook read-only, and openpyxl still builds, before any cell: a tree of every
+# element of the manifest, the workbook part (its names), every rels part, docProps and styles,
+# each sheet's head; the whole shared-strings list; then, a row at a time, rows padded to the
+# widest column with the missing rows between filled in, and after the rows the sheet's tail (and
+# any element inside sheetData it doesn't know, never cleared). 5.8c counted bytes; a 4.6 KB file
+# built 5 M cells and a 1.2 MB one 470 MB of names (plan debate). Each is counted here instead,
+# from the bytes openpyxl reads, by the same kind of XML parser, as it reads them.
+# rows × widest column, every visible sheet read; distinct strings bounded the same (6c-fixes-1a,
+# each read in a fresh process, 125,000 × 16: Linux 8.0 s / 277 MB numbers, 15.8 s / 354 MB text,
+# 16.6 s / 505 MB with 2 M distinct shared strings; 2.5 M took 20.8 s, past the 20 s bound)
+_MAX_XLSX_CELLS = 2_000_000
+_MAX_XLSX_ELEMENTS = 200_000   # elements outside rows and strings, whole workbook (64 k formats
+                               # is Excel's own limit)
+_MAX_XLSX_ITEM = 8 * _MAX_COLUMNS   # elements in one row or one string (a cell is a few)
+_MAX_XLSX_TEXT = 150 * 2**20   # characters of text, whole workbook
+_XLSX_TOO_MANY_CELLS = (f"This workbook has more than {_MAX_XLSX_CELLS / 1e6:g} million cells "
+                        "(rows × columns, blanks up to the widest column), past what can be read "
+                        "from Excel. Save the sheet as CSV UTF-8 (File → Save As) and upload that: "
+                        "it reads in seconds.")
+_XLSX_TOO_LARGE = ("The workbook's formatting, names or text are larger than what can be read. "
+                   "Save the sheet as CSV UTF-8 (File → Save As) and upload that.")
+# what openpyxl, zipfile and the XML parsers raise on a damaged workbook (probed: a missing part,
+# a string index past the list, a bad attribute, broken XML, a truncated zip, a bad deflate)
+_XLSX_ERRORS = (zipfile.BadZipFile, zlib.error, KeyError, IndexError, ValueError, TypeError,
+                SyntaxError, EOFError, NotImplementedError, OSError)
+
+
+class _XlsxBudget:
+    """What openpyxl builds from one workbook, counted as it reads it."""
+
+    def __init__(self) -> None:
+        self.elements = self.strings = self.text = self.cells = 0
+
+    def parser(self):
+        """An expat parser counting one part's elements and text as its bytes are fed. A row
+        (in sheetData) or a string (in sst) is an item: its elements count against the item's
+        bound (openpyxl builds a row's, then clears it); every other element against the
+        workbook's. Lean on purpose: it runs once an element (3.1 s on a 167 MB sheet)."""
+        p = xml.parsers.expat.ParserCreate(namespace_separator=" ")
+        p.buffer_text = True
+        p.ordered_attributes = True   # a list, not a dict, an element: never read here
+        depth = item_at = in_item = 0   # open elements; the open item's depth (0: none); its elements
+        outside: list[str] = []   # local names of the open elements outside any item
+
+        def start(name, _attrs):
+            nonlocal depth, item_at, in_item
+            depth += 1
+            if item_at:
+                in_item += 1
+                if in_item > _MAX_XLSX_ITEM:
+                    raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
+                return
+            local = name[name.rfind(" ") + 1:]
+            parent = outside[-1] if outside else ""
+            if (local == "row" and parent == "sheetData") or (local == "si" and parent == "sst"):
+                item_at, in_item = depth, 0
+                if local == "si":
+                    self.strings += 1
+                    if self.strings > _MAX_XLSX_CELLS:
+                        raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
+                return
+            outside.append(local)
+            self.elements += 1
+            if self.elements > _MAX_XLSX_ELEMENTS:
+                raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
+
+        def end(_name):
+            nonlocal depth, item_at
+            if depth == item_at:
+                item_at = 0
+            elif not item_at:
+                outside.pop()
+            depth -= 1
+
+        def chars(data):   # whitespace too: over, never under
+            self.text += len(data)
+            if self.text > _MAX_XLSX_TEXT:
+                raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
+        p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, chars
+        return p
+
+
+class _CountedZip(zipfile.ZipFile):
+    """The workbook's zip: each part openpyxl opens is counted whole, a MiB at a time, before
+    openpyxl gets a byte of it (ZipFile.read opens it too), once: a sheet is opened for its size,
+    then for its rows (counting it twice cost 4.4 s on a 167 MB sheet, measured)."""
+
+    def __init__(self, file, budget: _XlsxBudget) -> None:
+        super().__init__(file)
+        self._budget, self._counted = budget, set()
+
+    def open(self, name, mode="r", pwd=None, **kw):
+        key = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        if mode == "r" and key not in self._counted:
+            self._counted.add(key)
+            parser = self._budget.parser()
+            with super().open(name, mode, pwd, **kw) as f:   # a damaged zip raises as it is
+                while chunk := f.read(2**20):
+                    _feed(parser, chunk, False)
+            _feed(parser, b"", True)
+        return super().open(name, mode, pwd, **kw)
+
+
+def _feed(parser, chunk: bytes, final: bool) -> None:
+    try:
+        parser.Parse(chunk, final)
+    except xml.parsers.expat.ExpatError as exc:   # openpyxl's parser would refuse it too
+        raise IngestionError("excel: xml", _NOT_A_TABLE) from exc
+    except IngestionError:   # a bound
+        raise
+    except Exception as exc:   # a bug in the counter: never said as "not a table"
+        raise RuntimeError("xlsx counter") from exc
+
+
+class _BoundedReader(OpenpyxlReader):
+    """pandas' own openpyxl reader, its workbook read through _CountedZip and each sheet's rows
+    counted as built: row index × widest row so far (openpyxl fills the rows between, pandas pads
+    each to the widest), all visible sheets read against one budget."""
+
+    def __init__(self, content: bytes, budget: _XlsxBudget) -> None:
+        self._budget = budget
+        super().__init__(io.BytesIO(content), engine_kwargs={})
+
+    def load_workbook(self, filepath_or_buffer, engine_kwargs):   # pandas' arguments, kept
+        from openpyxl.reader.excel import ExcelReader
+        reader = ExcelReader(filepath_or_buffer, read_only=True, data_only=True, keep_links=False)
+        reader.archive = _CountedZip(filepath_or_buffer, self._budget)
+        reader.read()
+        return reader.wb
+
+    def get_sheet_data(self, sheet, file_rows_needed=None):
+        sheet.reset_dimensions()
+        budget, built = self._budget, [0]
+
+        def counted():
+            width = 0
+            for i, row in enumerate(sheet.rows, 1):
+                width = max(width, len(row))   # a row is as long as its last cell's column
+                if width > _MAX_COLUMNS:
+                    raise IngestionError("too many columns", f"The file has more than "
+                                         f"{_MAX_COLUMNS:,} columns, past what can be read.")
+                built[0] = i * width
+                if budget.cells + built[0] > _MAX_XLSX_CELLS:
+                    raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
+                yield row
+
+        class Rows:   # what pandas' get_sheet_data reads of a sheet
+            rows = counted()
+
+            def reset_dimensions(self):
+                pass
+        data = super().get_sheet_data(Rows(), file_rows_needed)
+        budget.cells += built[0]
+        return data
+
+
+def _read_xlsx(content: bytes) -> tuple[pd.DataFrame, dict]:
+    """The largest visible sheet (hidden ones are lookups, never the data: U15)."""
+    budget = _XlsxBudget()
+    try:
+        reader = _BoundedReader(content, budget)
+    except _XLSX_ERRORS as exc:
+        raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+    try:
+        visible = [ws.title for ws in reader.book.worksheets if ws.sheet_state == "visible"]
+        sheets = {}
+        for name in visible:
+            try:
+                df = reader.parse(sheet_name=name)
+            except _XLSX_ERRORS as exc:
+                raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+            if not df.empty:
+                sheets[name] = df
+        hidden = len(reader.book.worksheets) - len(visible)
+    finally:
+        reader.close()
+    if not sheets:
+        raise IngestionError("no rows", "The workbook has no data.")
+    info = {"format": "xlsx", "sheets": len(sheets), "notes": []}
+    if len(sheets) > 1:
+        info["notes"].append(f"Loaded the largest of {len(sheets)} sheets; the others were "
+                             "ignored.")
+    if hidden:
+        info["notes"].append(f"{hidden} hidden sheet{'s' * (hidden != 1)} not read.")
+    return sheets[max(sheets, key=lambda k: sheets[k].size)], info
 
 
 def _read_parquet(content: bytes) -> pd.DataFrame:
@@ -497,9 +716,9 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
             if pa.types.is_nested(f.type):
                 df[f.name] = [None if v is None else json.dumps(v, default=str)
                               for v in read_arrow(content, [f.name]).column(0).to_pylist()]
-    except IngestionError:
+    except MemoryError:   # never "not a table" (U19)
         raise
-    except Exception as exc:   # pyarrow raises its own types for a corrupt file
+    except _PARQUET_ERRORS as exc:   # pyarrow raises its own types for a corrupt file
         raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
     return df
 
@@ -511,19 +730,7 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     if suffix in (".xlsx", ".xls"):
         if suffix == ".xls":
             raise IngestionError("xls needs xlrd", XLS_REFUSAL)
-        try:
-            sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, engine="openpyxl")
-        except Exception as exc:   # zip/openpyxl errors: not a workbook
-            raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
-        sheets = {k: v for k, v in sheets.items() if not v.empty}
-        if not sheets:
-            raise IngestionError("no rows", "The workbook has no data.")
-        name = max(sheets, key=lambda k: sheets[k].size)
-        info = {"format": "xlsx", "sheets": len(sheets), "notes": []}
-        if len(sheets) > 1:
-            info["notes"].append(f"Loaded the largest of {len(sheets)} sheets; the others were "
-                                 "ignored.")
-        df = sheets[name]
+        df, info = _read_xlsx(content)
     elif suffix == ".parquet":
         df = _read_parquet(content)
         info = {"format": "parquet", "notes": []}

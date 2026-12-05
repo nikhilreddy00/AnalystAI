@@ -191,13 +191,38 @@ while size < MAX_UPLOAD_MB * 2**20 - 200:
 content = ("order_id,order_date,store,sku,quantity,unit_price,customer_id,status\\n"
            + "".join(lines[:-1])).encode()
 del lines
-started = time.monotonic()
+started = time.process_time()
 df, _ = _read_bytes(content, ".csv")
-print(round(time.monotonic() - started, 1), round(peak_mb()), len(df))
+print(round(time.process_time() - started, 1), round(peak_mb()), len(df))
 """)
-    # memory is the gate (1.28 GB measured); time 5.2 s alone, 13 s under `-n 8`: the bound catches
-    # a pathological parse (an O(n²) scan), not a loaded machine
+    # memory is the gate (1.28 GB measured); time is the child's CPU (u1: wall time read 6.5 s
+    # against a 5 s bound under suite load): the bound catches an O(n²) parse, never a busy machine
     assert float(took) < 30 and float(peak) < 1500 and int(rows) > 1_500_000
+
+
+def test_a_workbook_at_its_cell_bound_reads_in_bounds_measured_as_the_process(tmp_path):
+    """6c-fixes-1a: 2 M cells measured 8.0 s / 277 MB (numbers) on Linux, 16.6 s / 505 MB with
+    2 M distinct strings; the bound is 20 s and 1.5 GB. Built in one child, read in another."""
+    path = tmp_path / "bound.xlsx"
+    _in_a_child(f"""
+from openpyxl import Workbook
+from connectors.csv_connector import _MAX_XLSX_CELLS
+wb = Workbook(write_only=True)
+ws = wb.create_sheet("Data")
+ws.append([f"c{{j}}" for j in range(16)])
+for i in range(_MAX_XLSX_CELLS // 16 - 1):
+    ws.append([i * 16 + j + 0.5 for j in range(16)])
+wb.save({str(path)!r})
+""")
+    took, peak, rows = _in_a_child(f"""
+import time
+from connectors.csv_connector import _read_bytes
+content = open({str(path)!r}, "rb").read()
+started = time.process_time()
+df, _ = _read_bytes(content, ".xlsx")
+print(round(time.process_time() - started, 1), round(peak_mb()), len(df))
+""")
+    assert float(took) < 20 and float(peak) < 1500 and int(rows) == 2_000_000 // 16 - 1
 
 
 _DENSE = {   # each under the byte cap, each past what a read may build
@@ -230,6 +255,34 @@ _DENSE = {   # each under the byte cap, each past what a read may build
     "json nested shared keys":('.json', '("[" + ",".join("{" + ",".join(f\'"p{i}":{{\' + '
                                 '",".join(f\'"k{j}":0\' for j in range(100)) + "}" '
                                 'for i in range(101)) + "}" for _ in range(300)) + "]").encode()'),
+    # 6c-fixes-1a (P58-39 recurrence): what each parser builds, not a proxy of it
+    # a record's own dict: `{}` lines have no `:` or `,` (29 MB peaked at 1.84 GB, U6)
+    "json empty records": ('.jsonl', 'b"{}\\n" * 10_000_000'),
+    "json one-key records": ('.jsonl', 'b\'{"a":1}\\n\' * 7_900_000'),   # 2.6 GB (U6)
+    "jsonl scalars": ('.jsonl', 'b\'{"a":1}\\n\' + b"100000\\n" * 4_700_000'),   # debate
+    # 100 lines of 1 M fields: the layout sample built them all, 4 times (3.6 GB, U4)
+    "csv long lines": ('.csv', '(b"x," * 475_000 + b"x\\n") * 100'),
+    # xlsx (U1-U3): rows filled between two, a cell in the last column, 500 k names, 1 M merged
+    # ranges after the rows, 3 M unknown elements in sheetData, 1 M formats, 8 M strings
+    "xlsx row gap": ('.xlsx', 'X([("D", S(\'<row r="1">\' + "".join(f\'<c r="{C(j)}1"><v>1</v></c>\' '
+                     'for j in range(1, 1001)) + \'</row><row r="1048576"><c r="A1048576"><v>1</v>'
+                     '</c></row>\'), "visible")])'),
+    "xlsx last column": ('.xlsx', 'X([("D", S("".join(f\'<row r="{i}"><c r="A{i}"><v>1</v></c><c '
+                         'r="XFD{i}"><v>1</v></c></row>\' for i in range(1, 2001))), "visible")])'),
+    "xlsx names": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], names="<definedNames>" + "".join('
+                   'f\'<definedName name="n{i}">D!$A${i}</definedName>\' for i in range(500_000)) '
+                   '+ "</definedNames>")'),
+    "xlsx merged tail": ('.xlsx', 'X([("D", S(T(3, 2), "<mergeCells>" + "".join(f\'<mergeCell '
+                         'ref="A{i}:B{i}"/>\' for i in range(1, 1_000_001)) + "</mergeCells>"), '
+                         '"visible")])'),
+    "xlsx unknown elements": ('.xlsx', 'X([("D", S(T(3, 2) + "".join(f\'<zz a="{i}"/>\' '
+                              'for i in range(3_000_000))), "visible")])'),
+    "xlsx formats": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], styles=\'<styleSheet xmlns='
+                     '"http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs>\' + '
+                     '"".join(f\'<xf numFmtId="{i % 164}" fontId="0"/>\' for i in range(1_000_000)) '
+                     '+ "</cellXfs></styleSheet>")'),
+    "xlsx strings": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], strings=[str(i) for i in '
+                     'range(8_000_000)])'),
 }
 
 
@@ -243,6 +296,7 @@ def test_a_file_past_the_cell_bound_is_refused_before_it_is_parsed(shape, tmp_pa
     _in_a_child(f"""
 import io
 import pyarrow as pa, pyarrow.parquet as pq
+from tests.test_parser_bounds import _col as C, _sheet as S, _table as T, xlsx as X
 def _pq(cols, **kw):
     buf = io.BytesIO()
     pq.write_table(pa.table(cols), buf, **kw)
@@ -254,16 +308,16 @@ import time
 from agents.errors import IngestionError
 from connectors.csv_connector import _read_bytes
 content = open({str(path)!r}, "rb").read()
-started = time.monotonic()
+started = time.process_time()
 try:
     _read_bytes(content, {suffix!r})
     said = "read"
 except IngestionError as e:
     said = "refused"   # in its own words (the cell bound, or rows that don't line up)
-print(round(time.monotonic() - started, 1), round(peak_mb()), said)
+print(round(time.process_time() - started, 1), round(peak_mb()), said)
 """)
     # a parse of any of these: 1 GB+; the file and the imports alone ~250 MB.
-    # time: 0.9 s alone, 2.0 s under `-n 8`; the bound catches a parse, not load
+    # time: the child's CPU (u1), so load can't flake it; the bound catches a parse
     assert said == "refused" and float(took) < 5 and float(peak) < 500
 
 

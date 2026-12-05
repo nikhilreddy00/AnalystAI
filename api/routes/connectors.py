@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import uuid
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from guardrails import mask_pii
 from orchestrator.state import ConnectorConfig, ConnectorType
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class TestConnectionResponse(BaseModel):
@@ -131,7 +133,8 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
     filename = safe_name
     try:   # the same reader ingestion uses: a file that isn't a table is refused now, not later
         file_hash, df, write_file = await readable_file(content, suffix, current_user.uid)
-    except IngestionError as exc:
+    except IngestionError as exc:   # its reason logged (U19: a refusal left no trace), never
+        logger.info("upload refused: %s (%s, %d bytes)", exc.detail, suffix, len(content))  # data
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
 
     placed = await request.app.state.session_store.register_upload(
