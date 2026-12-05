@@ -38,6 +38,11 @@ async def lifespan(app: FastAPI):
     from domain_pack import load_packs
     load_packs()    # Phase 5.7: the domain packs (domain_packs/*.yaml), same rule
 
+    # every upload is read in a child the OS bounds (P58-39): its forkserver starts now, not on
+    # the first upload
+    from connectors.csv_connector import start_reader
+    start_reader()
+
     # Bootstrap on-disk artifact dir for per-session parquet cache.
     from pathlib import Path
     Path(settings.session_data_dir).mkdir(parents=True, exist_ok=True)
