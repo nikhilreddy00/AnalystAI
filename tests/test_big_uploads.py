@@ -200,9 +200,44 @@ print(round(time.process_time() - started, 1), round(peak_mb()), len(df))
     assert float(took) < 30 and float(peak) < 1500 and int(rows) > 1_500_000
 
 
-def test_a_workbook_at_its_cell_bound_reads_in_bounds_measured_as_the_process(tmp_path):
+_HIGH_CARDINALITY = {   # ordinary files of mostly distinct text, at the cap (plan debate, r2a)
+    # pandas' C tokenizer segfaulted on it under a 1.5 GiB data limit (1,265 MB resident)
+    "csv 16 short code columns": ('.csv', lambda: ",".join(f"c{j}" for j in range(16)).encode()
+                                  + b"\n" + b"".join((",".join(f"x{(i * 16 + j) % 0xFFFFF:05x}" for j in
+                                                     range(16)) + "\n").encode()
+                                                    for i in range(889_000))),
+    # MemoryError at 1.75 GiB, read at 1.85 (1,500 MB resident)
+    "jsonl 8 distinct values": ('.jsonl', lambda: b"".join(
+        ('{' + ",".join(f'"k{j}":"v{i * 8 + j:09d}"' for j in range(8)) + "}\n").encode()
+        for i in range(660_000))),
+    "tsv 8 distinct 10-character columns": ('.tsv', lambda: b"".join(
+        ("\t".join(f"{i * 8 + j:010d}" for j in range(8)) + "\n").encode()
+        for i in range(1_150_000))),
+}
+
+
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+@pytest.mark.xdist_group("at_cap")
+@pytest.mark.parametrize("shape", list(_HIGH_CARDINALITY))
+def test_an_ordinary_file_of_distinct_values_at_the_cap_reads_inside_the_readers_limits(shape):
+    """The limit is set by ordinary files, not attacks: these needed up to ~1.8 GiB of data, so
+    the reader's child has 2.5 GiB (r2a's plan debate measured 1.5 and 2.0 too thin)."""
+    from connectors.csv_connector import MAX_UPLOAD_MB, read_untrusted
+    suffix, build = _HIGH_CARDINALITY[shape]
+    content = build()
+    assert 80 * 2**20 < len(content) < MAX_UPLOAD_MB * 2**20
+    (_, rows), _ = read_untrusted(content, suffix, frame=False)
+    assert rows > 500_000
+
+
+def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path):
     """6c-fixes-1a: 2 M cells measured 8.0 s / 277 MB (numbers) on Linux, 16.6 s / 505 MB with
-    2 M distinct strings; the bound is 20 s and 1.5 GB. Built in one child, read in another."""
+    2 M distinct strings. R14: this test's own 20 s bound failed under suite load (20.2 s CPU; 8 s
+    alone): a test's time bound needs headroom over the product's. The product's bound is the
+    reader's child (30 s CPU, 2.5 GiB on Linux), so the read must finish inside it; the 20 s
+    figure is measured, load-free, in the baseline table."""
+    from connectors.csv_connector import read_untrusted
     path = tmp_path / "bound.xlsx"
     _in_a_child(f"""
 from openpyxl import Workbook
@@ -214,15 +249,8 @@ for i in range(_MAX_XLSX_CELLS // 16 - 1):
     ws.append([i * 16 + j + 0.5 for j in range(16)])
 wb.save({str(path)!r})
 """)
-    took, peak, rows = _in_a_child(f"""
-import time
-from connectors.csv_connector import _read_bytes
-content = open({str(path)!r}, "rb").read()
-started = time.process_time()
-df, _ = _read_bytes(content, ".xlsx")
-print(round(time.process_time() - started, 1), round(peak_mb()), len(df))
-""")
-    assert float(took) < 20 and float(peak) < 1500 and int(rows) == 2_000_000 // 16 - 1
+    (columns, rows), _ = read_untrusted(path.read_bytes(), ".xlsx", frame=False)
+    assert (len(columns), rows) == (16, 2_000_000 // 16 - 1)
 
 
 _DENSE = {   # each under the byte cap, each past what a read may build
