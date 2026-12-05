@@ -110,7 +110,7 @@ def _file_table(store):
                                                                       uid)
         except IngestionError as exc:   # our reader refused our own file: logged, never silent
             log.warning("import table refused by the reader: dataset %s: %s", dataset_id,
-                        type(exc).__name__)   # (silent-failure m1; never the frame)
+                        exc.detail)   # the reader's reason, no data (r2a review; never the frame)
             raise imp.ImportFailure("store") from None   # ours, never the vendor's (6b R1)
         placed = await store.add_import_version(uid, dataset_id, content_hash=digest,
                                                 columns=[str(c) for c in columns],

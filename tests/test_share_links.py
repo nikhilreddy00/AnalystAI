@@ -58,6 +58,14 @@ async def test_a_user_imports_at_most_ten_links_a_minute(client, monkeypatch):
     assert codes[:10] == [200] * 10 and codes[10] == 429
 
 
+async def test_a_user_uploads_at_most_ten_files_a_minute(client):
+    """r2a: each upload is read in the reader's child, one at a time a process: without /link's
+    limit one user could keep the reader for everyone (test review: the new limit had no test)."""
+    codes = [(await client.post("/connectors/upload", files={"file": (
+        f"f{i}.csv", f"a,b\n{i},2\n".encode(), "text/csv")})).status_code for i in range(11)]
+    assert codes[:10] == [200] * 10 and codes[10] == 429
+
+
 async def _link(client, url: str, **extra):
     return await client.post("/connectors/link", json={"url": url, **extra})
 
