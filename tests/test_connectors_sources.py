@@ -675,7 +675,7 @@ def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_pa
 
     def oom(*_a, **_k):
         raise MemoryError
-    monkeypatch.setattr("connectors.csv_connector._read_bytes", oom)
+    monkeypatch.setattr("connectors.csv_connector.read_untrusted", oom)   # chat reads through it
     with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
         _last_turn_pii(s)
     assert e.value.status_code == 409

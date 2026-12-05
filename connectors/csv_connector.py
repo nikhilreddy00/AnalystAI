@@ -973,7 +973,8 @@ class CSVConnector(DataConnector):
         except FileNotFoundError as exc:   # purged, or the disk was replaced
             raise IngestionError("missing upload", "The file behind this dataset is no longer "
                                  "available. Upload it again to continue.") from exc
-        df, self.read_info = await asyncio.to_thread(_read_bytes, content, path.suffix.lower())
+        df, self.read_info = await asyncio.to_thread(read_untrusted, content, path.suffix.lower(),
+                                                     frame=True)
         return df
 
     async def test_connection(self) -> tuple[bool, str]:

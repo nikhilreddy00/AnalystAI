@@ -391,6 +391,8 @@ _BOUNDS = {
         "_MAX_PARQUET_UNPACKED, from the footer (_readable_size)",
     ("connectors/csv_connector.py", "_read_parquet", "read_frame"):
         "_MAX_PARQUET_UNPACKED measured on the dictionaries first",
+    ("connectors/csv_connector.py", "read_untrusted", "loads"):
+        "the reader's own child's result, ≤ _MAX_RESULT before it is read (recv_bytes maxlength)",
     ("memory/session_data.py", "parquet_file", "ParquetFile"): "the caller's bound",
     ("memory/session_data.py", "read_arrow", "parquet_file"): "the caller's bound",
     ("memory/session_data.py", "read_frame", "read_arrow"): "the caller's bound",

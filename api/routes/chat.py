@@ -157,12 +157,12 @@ def _last_turn_pii(session: AnalysisSession) -> set[str]:
     if session.data_contract.phi:   # the cached copy holds no names: read the raw upload
         from pathlib import Path
 
-        from connectors.csv_connector import _read_bytes
+        from connectors.csv_connector import read_untrusted
         path = session.connector_config.file_path if session.connector_config else None
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
                 return _reread_source_pii(session)
-            raw, _ = _read_bytes(Path(path).read_bytes(), Path(path).suffix.lower())
+            raw, _ = read_untrusted(Path(path).read_bytes(), Path(path).suffix.lower(), frame=True)
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
             # said to the user as one refusal; logged as what it was (silent-failure review: a
             # MemoryError or a bug left no trace)

@@ -202,6 +202,36 @@ def test_a_read_waits_for_the_slot_then_says_busy(monkeypatch):
     assert e.value.detail == "reader busy"
 
 
+# ── every caller reads through the child (R5 at each: before r2a it ended the process) ─────────
+
+ABORTS = Path(__file__).parent / "fixtures" / "parquet_abort.parquet"
+
+
+async def test_an_upload_that_crashes_the_parser_is_refused_and_the_api_lives(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from api.config import settings
+    from api.rate_limit import limiter
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _client
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    limiter.reset()
+    async with _client(in_memory_deps()) as client:
+        r = await client.post("/connectors/upload",
+                              files={"file": ("x.parquet", ABORTS.read_bytes(), "application/octet-stream")})
+    assert r.status_code == 400 and r.json()["detail"] == cc._NOT_A_TABLE
+
+
+async def test_a_runs_reread_that_crashes_the_parser_is_refused(tmp_path, monkeypatch):
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    (tmp_path / "x.parquet").write_bytes(ABORTS.read_bytes())
+    conn = cc.CSVConnector(ConnectorConfig(type=ConnectorType.CSV, file_path=str(tmp_path / "x.parquet")))
+    with pytest.raises(IngestionError) as e:
+        await conn._read()
+    assert e.value.user_message == cc._NOT_A_TABLE
+
+
 @LINUX
 @pytest.mark.xdist_group("at_cap")
 def test_memory_past_the_limit_is_refused_in_memory_words():

@@ -12,8 +12,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from agents.errors import AgentError, IngestionError
-from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSAL, _read_bytes,
-                                      check_upload_owner, user_upload_dir)
+from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSAL,
+                                      check_upload_owner, read_untrusted, user_upload_dir)
 from api.auth import get_current_user, UserProfile
 from api.rate_limit import limiter
 from pydantic import BaseModel, Field
@@ -54,6 +54,7 @@ async def test_connection(
 
 
 @router.post("/upload")
+@limiter.limit("10/minute")   # each holds the reader's slot for up to 120 s (debate: /link had one)
 async def upload_csv(
     request: Request,
     file: UploadFile = File(...),
@@ -106,10 +107,11 @@ async def link_file(
 
 
 async def readable_file(content: bytes, suffix: str, uid: str):
-    """(hash, frame, write_file): a file's bytes read as ingestion will read them (IngestionError
-    if they aren't a table), and how to store them, once a store says they are new. THE path
-    every file takes to a dataset version: an upload's, a link's, an import's table."""
-    df, _ = await asyncio.to_thread(_read_bytes, content, suffix)
+    """(hash, (columns, rows), write_file): a file's bytes read as ingestion will read them
+    (IngestionError if they aren't a table; in the reader's bounded child, so no frame comes
+    back), and how to store them, once a store says they are new. THE path every file takes to
+    a dataset version: an upload's, a link's, an import's table."""
+    shape, _ = await asyncio.to_thread(read_untrusted, content, suffix, frame=False)
 
     def write_file() -> str:
         # Use a stable absolute path anchored to the repo (not CWD) so all
@@ -120,7 +122,7 @@ async def readable_file(content: bytes, suffix: str, uid: str):
         save_path = upload_dir / f"{uuid.uuid4()}{suffix}"
         save_path.write_bytes(content)
         return str(save_path)
-    return hashlib.sha256(content).hexdigest(), df, write_file
+    return hashlib.sha256(content).hexdigest(), shape, write_file
 
 
 async def _register(request: Request, current_user: UserProfile, content: bytes, filename: str,
@@ -132,14 +134,15 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
     safe_name = Path(filename.replace("\\", "/")).name
     filename = safe_name
     try:   # the same reader ingestion uses: a file that isn't a table is refused now, not later
-        file_hash, df, write_file = await readable_file(content, suffix, current_user.uid)
+        file_hash, (columns, rows), write_file = await readable_file(content, suffix,
+                                                                     current_user.uid)
     except IngestionError as exc:   # its reason logged (U19: a refusal left no trace), never
         logger.info("upload refused: %s (%s, %d bytes)", exc.detail, suffix, len(content))  # data
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
 
     placed = await request.app.state.session_store.register_upload(
         current_user.uid, name=Path(safe_name).stem or "dataset", content_hash=file_hash,
-        columns=[str(c) for c in df.columns], rows=len(df), write_file=write_file,
+        columns=[str(c) for c in columns], rows=rows, write_file=write_file,
         dataset_id=dataset_id)
     if placed is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
