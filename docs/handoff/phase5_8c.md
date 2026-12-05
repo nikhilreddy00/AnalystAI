@@ -167,6 +167,10 @@ Order:
   P58-47 and P58-51 checked for orders (multi-currency shops; the 60-day window); the
   retail pack reading the `Test` column.
 - [ ] **6c Uploads at 100 MB** (CSV/TSV, xlsx, JSON, parquet; the must-read corpus; `peak_mb()` bounds).
+  6c-1 done 2026-12-04 (branch `5.8c-review-uploads`): 21 findings at major or above (U1–U21, 4 blockers)
+  tripped the findings breaker; table in `docs/baselines/phase5_8c.md` → Part 6c.
+  - [ ] **6c-fixes** (next session, plan mode first): U1–U21 at their causes, starting with the P58-39
+    recurrence (one bound per parser, on what it builds); then the plan's 6c-3 read receipt and 6c-4.
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,
   one k=1 each): share links, Postgres, MySQL, MariaDB, SQL Server, SQLite, REST API, Sheets.
 

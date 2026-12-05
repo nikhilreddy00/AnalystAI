@@ -339,3 +339,72 @@ Phase 6); the row cap may slice its last order (100k lines, `ponytail:`).
   its own asks, so a runaway loop fails the test at once (logged, no row).
 - The paid run found two answers right in what they said and incomplete in what they left: k=1 on new
   cases before the review closes is worth its $0.08.
+
+## Part 6c (2026-12-04): uploads at 100 MB, review stopped by the findings breaker
+
+Wall clock: 0.3 h (first commit 2026-12-04 19:10 → merge pending: stopped at 6c-1 by the findings breaker),
+plus about 1.5 h of plan mode (research, measurements, a red-team/advocate plan debate) before it.
+
+Branch `5.8c-review-uploads`. Plan: `~/.claude/plans/pasted-content-id-4010-phase-gleaming-hejlsberg-of-14c6321e-2a92-4861-83ec-bbcd7e9dd376.md`
+(sub-parts 6c-1 measure and audit, 6c-2 fixes, 6c-3 read receipt, 6c-4 end to end). 6c-1 ran; its table holds
+**21 findings at major or above (4 blockers)**, past the breaker's 10: the table is committed here and the fixes
+are the next part, **6c-fixes**, which starts in plan mode (P58-39 recurred: see the cause below).
+
+**Measured at the cap, each read in a fresh process (file built in another; Linux = colima, CI's OS):**
+| file | rows × cols | macOS time / peak | Linux time / peak |
+|---|---|---|---|
+| JSON array 95 MB, 8 fields | 561,733 × 8 | 2.8 s / 1,077 MB | 6.3 s / 1,066 MB |
+| JSONL 94 MB, same rows | 561,733 × 8 | 3.2 s / 1,395 MB | 4.0 s / 1,251 MB |
+| TSV 95 MB long-narrow | 1,536,967 × 8 | 5.0 s / 1,040 MB | 4.6 s / 635 MB |
+| CSV 95 MB, 40 mixed columns | 274,654 × 40 | 5.5 s / 920 MB | 4.9 s / 584 MB |
+| parquet 35 MB (24 M cells: the cell bound binds first) | 2,999,999 × 8 | 1.4 s / 1,047 MB | 1.9 s / 952 MB |
+| parquet 11 MB, 40 columns | 599,999 × 40 | 1.9 s / 891 MB | 2.1 s / 819 MB |
+| xlsx 84 MB, one full sheet | 1,048,575 × 16 | 85.7 s / 1,501 MB | 87.1 s / 1,433 MB |
+| the same xlsx, `engine="calamine"` | same | 11.6 s / 3,033 MB | — |
+| 4 at-cap TSV reads at once in one process | | 20.6 s / 2,393 MB | — |
+Every ordinary shape holds alone (JSONL's 2 % macOS headroom is 17 % on Linux); xlsx takes 87 s; overlap breaks
+the budget. 80 real local files (CSV and xlsx exports, not committed): 78 read, 2 refused (F10).
+
+**The must-read corpus (D1-38):** `tests/test_upload_corpus.py`, 17 ordinary files made the way real tools make
+them (Excel CSV UTF-8, cp1252, EU semicolons, a DB-dump TSV, Google Sheets' quoted thousands, a bank export, pandas
+and openpyxl workbooks, an API array, a JSONL log, a Spark-style parquet): 12 pass, 5 pinned xfail-strict to F10
+and F11.
+
+**Findings (each confirmed by a probe in this session; reviewers: senior audit, silent-failure-hunter,
+security-review, a red-team/advocate plan debate; tools below):**
+| # | sev | finding (probe) | cause |
+|---|---|---|---|
+| U1 | blocker | a 7 MB xlsx whose `styles.xml` is 91 MB reads at 3.2 GB peak, 22 s CPU | `_readable_size`: one unpacked total and a packing ratio sized on sheet XML; openpyxl builds styles at ~35 MB a MB |
+| U2 | blocker | a 26 MB xlsx with 8 M shared strings: 1.95 GB, 27 s | the same: `sharedStrings.xml` loaded whole, unbounded |
+| U3 | blocker | a 7 KB xlsx, cells only in A and XFD on 200 rows: pandas builds 200 × 16,384 = 3.3 M cells; a `<x:c>` prefixed sheet is counted by nothing | xlsx has no width or cell bound before the parse |
+| U4 | blocker | a 95 MB CSV of 100 long lines peaks at 3.6 GB before "too many columns" | `_layout` samples 200 lines × 1 M characters and `csv.reader` builds every field, once per delimiter, before the width checks |
+| U5 | major | xlsx at the cap: 87 s (Linux), 1.43 GB; nothing bounds its cells | no xlsx cell bound (calamine is 2× memory, measured) |
+| U6 | major | `{}` JSONL lines (29 MB) peak at 1.84 GB; `{"a":1}` × 7.9 M (60 MB) reads at 2.6 GB | the JSON bound counts `:` and `,`, never records; ~170 B a cell measured on one shape |
+| U7 | major | 4 at-cap reads in one process: 2.4 GB (`worker_concurrency = 4`) | no process-wide bound on large reads |
+| U8 | major | `/connectors/upload` has no rate limit (`/link` and imports: 10/min); each read holds ~1.3 GB | the limit was added route by route |
+| U9 | major | CSV text named `.xlsx` (2 of 80 real files), an xlsx or parquet named `.csv`: refused as "not a table"; JSON named `.csv`: "headers but no data rows" | the reader is chosen by the file's name, never its bytes |
+| U10 | major | an xlsx with a report title reads `Acme Inc…, Unnamed: 1, …`; its totals row is kept, so sums double | the title and total rules live in the text path only |
+| U11 | major | `item;qty` / `1.234`, `5.678`, `12.500` (thousands dots) read as 1.234 …: 1000× too small, silently | `_layout` counts `1.234` as a dot decimal with no ambiguity rule |
+| U12 | major | a header with blank cells (`id,name,,,`) is taken for a title: header and first record lost | the title test counts filled cells, not fields |
+| U13 | major | the total rule: drops a real record (`Total Wine & More,20,`), keeps a real total (`Total,22` in a 2-column file; a total before a note line; `East Total`) | one regex with `\b` on the last row's first cell, half blank |
+| U14 | major | cp1252 `Naïve` reads as `Naīve` (chardet: iso8859-4) at any length, silently | chardet's guess used whatever its confidence |
+| U15 | major | a hidden 50-row lookup sheet is loaded instead of the visible data sheet | the largest sheet wins, hidden or not |
+| U16 | major | Stripe's own `{"object":"list","data":[…]}` envelope reads as 1 row of JSON text; `{"a":[1,2]}` reads as 1 row though the docstring says it is refused | one top-level object is taken as one record |
+| U17 | major | parquet INT96 `9999-12-31` (Spark's open end) reads as 1816-03-29 | `parquet_file` reads INT96 as nanoseconds |
+| U18 | major | parquet int64 `9007199254740993` beside a null reads as float 9007199254740992 | `read_frame`'s plain `to_pandas`; the CSV path's `exact_whole_numbers` isn't shared |
+| U19 | major | `MemoryError` and our own bugs inside `read_excel`/parquet say "can't be read as a table"; the route logs no refusal | `except Exception` in the reader; `_register` re-raises without logging |
+| U20 | major | starlette 1.0.0 (10 advisories) and python-multipart 0.0.28 (6) parse every upload body | report-only since 6b; this part reviews that path |
+| U21 | major | re-uploading the same 95 MB parses all of it (5 s, ~1.3 GB) before dedup says "existing" | `readable_file` runs before `register_upload`'s hash check |
+| u1–u9 | minor | the 5 s refusal bound flakes under suite load (wall time); e2e-18 and e2e-108 write one eval file concurrently; no pre-send size check, `.jsonl` missing from the new-version picker, stale "50 MB" comments, a proxy's HTML 413 shown as "Upload failed"; the browser counts columns itself (wrong for `;`); a one-column file with a comma in its header refused; formulas without cached values blank with no note; `/connectors/test` names the server path; a failed second read keeps rounded ids silently | |
+
+**The cause behind U1, U2, U4, U5, U6 (P58-39 recurrence):** each bound counts a proxy measured on one shape
+(packed ratio, unpacked total, colons, `<c ` tags, a per-line cut), not what the parser builds from this file.
+6c-fixes starts there, in plan mode: one bound per parser, on what that parser builds, before it builds it.
+
+**Tools:** semgrep (p/python, p/secrets, p/owasp-top-ten) 0 on the upload files; zizmor 0 (12 suppressed);
+actionlint clean; gitleaks 8.30.1 full history: no leaks; pip-audit (lock, `--no-deps`): the reader's packages
+(pandas, openpyxl, pyarrow, chardet) clean, U20 on the upload path. Clean, with evidence: entity and XXE attacks
+(expat and lxml refuse them; defusedxml isn't installed), BodyLimit (chunked, a lying Content-Length), paths
+and filenames, tenant scoping of dedup and `/chat`, formula injection (no CSV export exists).
+
+**Spend:** $0 (no paid run: the breaker stops the part before 6c-4).
