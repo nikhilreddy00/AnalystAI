@@ -510,3 +510,65 @@ def test_every_format_is_refused_one_past_its_bound(monkeypatch, suffix):
     for name, value in bounds.items():
         monkeypatch.setattr(cc, name, value)
     assert _refused(build(), suffix).detail == reason
+
+
+# ── the guard: untrusted bytes are read only in the reader's child (r2a) ──────────────────────
+# Where the in-process reader may be named, each with why its bytes aren't untrusted. Any other
+# reference (a call, `to_thread(_read_bytes, …)`, an alias, getattr by name) fails here.
+_IN_PROCESS = {
+    ("connectors/csv_connector.py", "_child"): "the child itself: its default target",
+    ("evals/run.py", "working_frame"): "a dataset evals generate (datagen)",
+    ("evals/run.py", "_intake_data"): "a dataset evals generate (datagen)",
+    ("evals/run.py", "cleaning_pack_frame"): "a dataset evals generate (datagen)",
+    ("evals/snapshot.py", "deterministic"): "a dataset evals generate (datagen)",
+    ("scripts/record_import.py", "mismatched"):
+        "the vendor's own export a developer downloaded to record a fixture",
+}
+
+
+def _reader_references(planted: str = "") -> set[tuple[str, str]]:
+    """(file, innermost function) of every reference to `_read_bytes` outside tests/, by name,
+    by alias or by a getattr naming it; `planted` is code added to evals/run.py."""
+    import subprocess
+    files = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True,
+                           check=True).stdout.split()
+    found = set()
+    for rel in files:
+        if rel.startswith("tests/"):
+            continue
+        src = (ROOT / rel).read_text() + (planted if rel == "evals/run.py" else "")
+        if "_read_bytes" not in src:
+            continue
+        tree = ast.parse(src)
+        names = {"_read_bytes"} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                                   for a in n.names if a.name == "_read_bytes" and a.asname}
+
+        def visit(node, where):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                where = node.name
+            named = ((isinstance(node, ast.Name) and node.id in names)
+                     or (isinstance(node, ast.Attribute) and node.attr == "_read_bytes")
+                     or (isinstance(node, ast.Constant) and node.value == "_read_bytes"
+                         and where is not None))
+            if named and not (rel == "connectors/csv_connector.py" and where is None):
+                found.add((rel, where))
+            for child in ast.iter_child_nodes(node):
+                visit(child, where)
+        visit(tree, None)
+    return found
+
+
+def test_untrusted_bytes_are_read_only_in_the_child():
+    assert _reader_references() == set(_IN_PROCESS), \
+        "read untrusted bytes with read_untrusted; bytes we generate go on _IN_PROCESS with why"
+
+
+@pytest.mark.parametrize("planted", [
+    "def _planted(b):\n    return _read_bytes(b, '.csv')",
+    "def _planted(b):\n    import asyncio\n    return asyncio.to_thread(_read_bytes, b, '.csv')",
+    "def _planted(b):\n    from connectors.csv_connector import _read_bytes as rb\n    return rb(b, '.csv')",
+    "def _planted(b):\n    from connectors import csv_connector as m\n    return m._read_bytes(b, '.csv')",
+    "def _planted(b):\n    import connectors.csv_connector as m\n    return getattr(m, '_read_bytes')(b, '.csv')",
+])
+def test_the_guard_sees_every_way_to_name_the_reader(planted):
+    assert ("evals/run.py", "_planted") in _reader_references("\n\n" + planted + "\n")
