@@ -452,7 +452,7 @@ def _json_records(content: bytes) -> bool:
             # a record a line, each at least its own dict: more lines than the bound can't read,
             # said before 8 M lines are decoded one at a time (`{}` lines: 6.7 s CPU, measured)
             if text.count("\n") > _MAX_JSON_CELLS:
-                raise JsonTooLarge(_MAX_JSON_CELLS)
+                raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
             decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=False),
                                        [], True, 0)
             while pos < len(text):   # lines end at \n only (U+2028 is a character in JSON)

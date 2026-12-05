@@ -80,6 +80,39 @@ def test_anything_but_records_is_said_as_not_records(content, detail):
     assert (str(e), e.user_message) == (f"ingestion: {detail}", cc._NOT_RECORDS)
 
 
+@pytest.mark.parametrize("content, suffix, bound", [
+    # 6 built (3 objects, 3 keys); the frame: 1 record × (paths c, b_c, a_b_c + 1) = 4
+    (b'[{"a": {"b": {"c": 1}}}]', ".json", 5),
+    # 4 built a line, 8 in all; the frame: 2 × (b, a_b + 1) = 6. The whole-text try builds line 1
+    # only (4 ≤ 7), so only the line reader's own bound refuses
+    (b'{"a": {"b": 1}}\n{"a": {"b": 2}}\n', ".jsonl", 7),
+])
+def test_objects_built_past_the_bound_are_refused_though_the_frame_would_fit(monkeypatch, content,
+                                                                            suffix, bound):
+    """r2a mutation: the after-parse count hid the while-parse bound (each object's keys and
+    itself, counted as built): each decoder must get the bound, in both layouts."""
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", bound)
+    assert str(_refused(content, suffix)) == "ingestion: too many cells"
+
+
+@pytest.mark.parametrize("content, detail", [
+    (b"1\n1\n1\n1\n", "too many cells"),   # 4 lines past a bound of 3: refused before any decode
+    (b"1\n1\n1\n", "json shape"),          # 3 at the bound: decoded, then said by their shape
+])
+def test_json_lines_past_the_bound_are_refused_by_their_count(monkeypatch, content, detail):
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 3)
+    assert str(_refused(content, ".jsonl")) == f"ingestion: {detail}"
+
+
+def test_json_lines_after_a_blank_first_line_read():
+    assert _read_bytes(b'\n{"a": 1}\n{"a": 2}\n', ".jsonl")[0]["a"].tolist() == [1, 2]
+
+
+def test_a_json_line_that_isnt_a_record_is_said_as_not_records():
+    e = _refused(b'{"a": 1}\n2\n', ".jsonl")
+    assert (str(e), e.user_message) == ("ingestion: json shape", cc._NOT_RECORDS)
+
+
 # ── parquet: its decoded size measured from the footer and the dictionaries ────────────────────
 
 def _parquet(table: pa.Table) -> bytes:

@@ -321,8 +321,7 @@ _MAX_JSON_VALUES = 6_000_000
 class JsonTooLarge(Exception):
     """JSON past the values it may build. Not a ValueError: never said as "not JSON"."""
 
-    def __init__(self, limit: int) -> None:
-        super().__init__(limit)
+    def __init__(self, limit: int) -> None:   # Exception keeps the args itself
         self.limit = limit
 
 
