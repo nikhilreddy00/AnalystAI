@@ -67,7 +67,9 @@ def whole_selection() -> list[str]:
     """Take SELECTION_ENV out of this process's environment (every pytest this run starts, and
     mutmut's in-process ones, read it): the names it removed."""
     return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
-SOURCE_GUARDS = {"tests/test_one_definition.py"}   # grep the sources: mutmut rewrites them
+# grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
+# there; r2a: the reader guards failed a record's stats run before any mutant)
+SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)

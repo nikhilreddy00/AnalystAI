@@ -2,6 +2,7 @@
 parity). Each fails on commit 0ed5060, the code the reviewers read."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -226,7 +227,7 @@ def test_a_version_switch_keeps_guarding_the_old_patient_names(tmp_path, monkeyp
     _, c = prepare_frame(df, _contract(df), ConnectorType.CSV)
     s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
                         connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
-    assert df["patient_name"].iloc[0] in _last_turn_pii(s)
+    assert df["patient_name"].iloc[0] in asyncio.run(_last_turn_pii(s))
 
 
 async def test_a_legacy_patient_thread_is_reingested_not_read_from_its_raw_cache(monkeypatch, run_env):
@@ -756,7 +757,7 @@ def test_a_missing_earlier_patient_file_refuses_the_switch(tmp_path):
     s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c, connector_config=ConnectorConfig(
         type=ConnectorType.CSV, file_path=str(tmp_path / "purged.csv")))
     with pytest.raises(HTTPException) as err:
-        _last_turn_pii(s)
+        asyncio.run(_last_turn_pii(s))
     assert err.value.status_code == 409
 
 

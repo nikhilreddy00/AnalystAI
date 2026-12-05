@@ -26,8 +26,9 @@ import pickle  # nosec B403: only the reader's own child's results (read_untrust
 import re
 import signal
 import sys
-import threading
+import tempfile
 import time
+import weakref
 import zipfile
 import zlib
 from collections import Counter
@@ -151,9 +152,12 @@ def _layout(text: str) -> tuple[str, int, str]:
     # at 1 M characters still peaked at 3.6 GB: U4). A last line the cut split is left out unless
     # it is the only one (an empty sample would fall back to a comma unsaid: debate)
     head = text[:_SAMPLE_CHARS]
-    lines = _first_lines(head, _SAMPLE_LINES)
-    if len(head) < len(text) and len(lines) > 1 and len(lines) < _SAMPLE_LINES:
+    # one line more than sampled: if the head holds it, the first _SAMPLE_LINES are whole; if not,
+    # the head's last line is the one the cut split (r2a review: kept when it was the 200th)
+    lines = _first_lines(head, _SAMPLE_LINES + 1)
+    if len(lines) <= _SAMPLE_LINES and len(head) < len(text) and len(lines) > 1:
         lines = lines[:-1]
+    lines = lines[:_SAMPLE_LINES]
     sample = "\n".join(lines)
     best: tuple = (False, 0.0, 0)
     sep, rows = ",", []
@@ -711,57 +715,81 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
 _READ_DATA = int(2.5 * 2**30)   # RLIMIT_DATA, bytes
 _READ_CPU = 30                  # RLIMIT_CPU soft, seconds (SIGXCPU ends the child; hard +5)
 _READ_WALL = 120                # seconds from the child's start: a child stuck off the CPU
-_SLOT_WAIT = 30                 # seconds a read waits for the slot, then "busy"
-_MAX_RESULT = 512 * 2**20       # the pickled result (frames at the cap measured 52-143 MB)
+_MAX_RESULT = 512 * 2**20       # the pickled result (frames at the cap measured 52-239 MB)
 _MEMORY_SHARE = 0.8             # a refusal this close to the limit is said as memory (lxml says
                                 # a failed allocation as a syntax error: U1 at 91 %, debate)
-# ponytail: one child at a time per process (the API and the worker are two: 2 × 2.5 GiB); one
-# per host is 6c-fixes-1b's read gate (U7)
-_SLOT = threading.BoundedSemaphore(1)
 _CTX = multiprocessing.get_context("forkserver")
 _CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 s of imports
 # ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
 # preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
 # guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
-_BUSY = "Another file is being read right now. Try again in a minute."
+# ponytail: one read at a time an event loop (the API's, the worker's: 2 × 2.5 GiB), the others
+# queued in asyncio with no time bound (a thread waiting on a lock starved the API's executor, and
+# a "busy" refusal failed ordinary runs: r2a review); one per host, fair across users, is
+# 6c-fixes-1b's read gate (U7)
+_GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _limits() -> tuple[int, int]:
+    """The child's (data, CPU) limits: ours, clamped to the hard limits this process inherited
+    (a host can set them lower; the child can't raise them, and a failed setrlimit left it
+    unbounded: r2a review). The refusal words say these, the limits in force."""
+    import resource
+
+    def clamp(res: int, want: int) -> int:
+        hard = resource.getrlimit(res)[1]
+        return want if hard == resource.RLIM_INFINITY else min(want, hard)
+    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU)
 
 
 def start_reader() -> None:
-    """Start the forkserver before the first upload (its ~0.9 s once), and say where no limit
-    holds. Called by the API's lifespan and the worker's main."""
+    """Start the forkserver before the first upload (its ~0.9 s once), and say where the limits
+    don't hold as set. Called by the API's lifespan and the worker's main."""
     if sys.platform != "linux":
         logger.warning("file reads aren't memory- or CPU-bounded here: %s enforces no "
                        "RLIMIT_DATA or RLIMIT_CPU (Linux and Docker do)", sys.platform)
+    elif (limits := _limits()) != (_READ_DATA, _READ_CPU):
+        logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
+                       "%d s of CPU", limits[0] / 2**30, limits[1])
     multiprocessing.forkserver.ensure_running()
 
 
 def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
              limits: tuple[int, int]):
-    """How a child ended, as the caller hears it: (result, info), or the refusal in the words of
+    """How a child ended, as the caller hears it: (frame, info), or the refusal in the words of
     what ran out. Our own bug, or a child that ended without a word, is a bug, never the file's
     fault. payload: (kind, value, extra, peak bytes, CPU seconds) or None."""
     data, cpu = limits
+    advice = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
     memory = IngestionError("read memory", f"This file needs more memory to read than an upload "
-                            f"may use ({data / 2**30:g} GB). Upload fewer rows or columns, or save "
-                            "it as CSV UTF-8 and upload that.")
-    time_up = IngestionError("read time", f"This file took longer than {cpu} seconds to read. "
-                             "Upload fewer rows or columns, or save it as CSV UTF-8 and upload "
-                             "that.")
+                            f"may use ({data / 2**30:g} GB). {advice}")
     if payload is not None:
         kind, value, extra, peak, _ = payload
         if kind == "ok":
             return value, extra
+        if kind == "too large":   # the result's own size, past _MAX_RESULT
+            raise IngestionError("read result too large", memory.user_message)
         if kind == "memory" or (kind == "refused" and peak >= _MEMORY_SHARE * data):
             raise memory
         if kind == "refused":
             raise IngestionError(value, extra)
         raise RuntimeError(f"file reader: {value}")   # "bug": the child's traceback
-    if killed_by_us or exitcode == -signal.SIGXCPU:
-        raise time_up
+    if killed_by_us:   # the wall clock: a child off the CPU, never its own computing
+        raise IngestionError("read wall time", f"This file took longer than {_READ_WALL // 60} "
+                             f"minutes to read. {advice}")
+    if exitcode == -signal.SIGXCPU:
+        raise IngestionError("read time", f"This file took more than {cpu} seconds of computing "
+                             f"to read. {advice}")
     # a failed allocation in C ends as SIGSEGV/SIGBUS (pandas' tokenizer, measured); a SIGKILL we
     # didn't send is the OOM killer
     if exitcode in (-signal.SIGSEGV, -signal.SIGBUS, -signal.SIGKILL):
         raise memory
+    # a stop sent to the service (a deploy, Ctrl-C), never the file's fault: try again
+    if exitcode in (-signal.SIGTERM, -signal.SIGINT, -signal.SIGHUP):
+        stopped = IngestionError("read interrupted", "The server stopped while reading this file. "
+                                 "Try again in a minute.")
+        stopped.retryable = True
+        raise stopped
     if exitcode is not None and exitcode < 0:   # SIGABRT: pyarrow's C++ on a damaged file (R5)
         raise IngestionError(f"read signal {-exitcode}", _NOT_A_TABLE)
     raise RuntimeError(f"file reader ended ({exitcode}) without a result")
@@ -775,19 +803,22 @@ def _runs_in_child(fn):
 
 
 @_runs_in_child
-def _child(conn, content: bytes, suffix: str, frame: bool, data: int, cpu: int,
+def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int,
            target=None) -> None:
     import resource
+    signal.signal(signal.SIGINT, signal.SIG_DFL)   # Ctrl-C ends it as a signal, not our "bug"
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # a crash dumps nothing in the work dir
-    try:
-        resource.setrlimit(resource.RLIMIT_DATA, (data, data))
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 5))
-    except (ValueError, OSError):   # macOS: no limit (start_reader said so)
-        pass
+    for res, soft, hard in ((resource.RLIMIT_DATA, data, data),
+                            (resource.RLIMIT_CPU, cpu, cpu + 5)):   # each its own: one failing
+        cap = resource.getrlimit(res)[1]                           # never skips the other
+        try:
+            resource.setrlimit(res, (soft, hard if cap == resource.RLIM_INFINITY
+                                     else min(hard, cap)))
+        except (ValueError, OSError):   # macOS: no limit (start_reader said so)
+            pass
     pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
     try:
-        df, info = (target or _read_bytes)(content, suffix)
-        out = ("ok", df if frame else (list(df.columns), len(df)), info)
+        out = ("ok", *(target or _read_bytes)(content, suffix))
     except IngestionError as exc:   # plain values only: IngestionError doesn't unpickle
         out = ("refused", exc.detail, exc.user_message)
     except MemoryError:
@@ -795,58 +826,78 @@ def _child(conn, content: bytes, suffix: str, frame: bool, data: int, cpu: int,
     except BaseException:   # noqa: BLE001 — said to the parent as our bug, with its traceback
         import traceback
         out = ("bug", traceback.format_exc(), None)
+    del content
     usage = resource.getrusage(resource.RUSAGE_SELF)
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux
-    try:
-        conn.send_bytes(pickle.dumps((*out, peak, usage.ru_utime + usage.ru_stime)))
+    try:   # streamed to a file: pickle.dumps grew a second copy of the frame and failed a 99 MB
+        with open(out_path, "wb") as f:   # file of short codes at the limit (r2a review)
+            pickle.dump((*out, peak, usage.ru_utime + usage.ru_stime), f, protocol=5)
     except MemoryError:
-        conn.send_bytes(pickle.dumps(("memory", None, None, peak, 0.0)))
+        out = None
+        with open(out_path, "wb") as f:
+            pickle.dump(("memory", None, None, peak, None), f)
     os._exit(0)
 
 
-def read_untrusted(content: bytes, suffix: str, *, frame: bool, _target=None):
-    """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
-    ((columns, rows), info) when the caller needs only the shape. `_target` lets a test run a
-    crash in the child instead of the reader."""
-    if not _SLOT.acquire(timeout=_SLOT_WAIT):
-        raise IngestionError("reader busy", _BUSY)
+def _read_in_child(content: bytes, suffix: str, target, started: list) -> tuple:
+    """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
+    put on `started` as it starts, so a caller that leaves can kill it."""
+    limits = _limits()
+    fd, out = tempfile.mkstemp(prefix="analystai-read-")
+    os.close(fd)
+    began, payload = time.monotonic(), None
     try:
-        limits = (_READ_DATA, _READ_CPU)
-        recv, send = _CTX.Pipe(duplex=False)
-        child = _CTX.Process(target=_child, args=(send, content, suffix, frame, *limits, _target))
+        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, target))
         child.start()
-        send.close()
-        started, payload, killed = time.monotonic(), None, False
-        try:
-            if recv.poll(_READ_WALL):
-                raw = recv.recv_bytes(maxlength=_MAX_RESULT)
-                # the child is ours and sends only what _child builds; it is no privilege boundary
-                payload = pickle.loads(raw)  # noqa: S301
-            else:
-                killed = True
-        except EOFError:   # it ended without a word: a signal (its exit code says which)
-            pass
-        except OSError:   # past _MAX_RESULT ("bad message length"): never read into memory
-            payload = ("memory", None, None, limits[0], 0.0)
-        finally:
-            recv.close()   # a child still sending past the cap gets a broken pipe and ends
-            if killed:
-                child.kill()
-            child.join(5)
-            if child.is_alive():
-                child.kill()
-                child.join()
+        started.append(child)
+        child.join(_READ_WALL)
+        killed = child.is_alive()
+        if killed:
+            child.kill()
+            child.join()
+        size = os.path.getsize(out)
+        if child.exitcode == 0 and size > _MAX_RESULT:   # never read into memory
+            payload = ("too large", size, None, None, None)
+        elif child.exitcode == 0 and size:
+            with open(out, "rb") as f:   # our own child's, ≤ _MAX_RESULT: no privilege boundary
+                payload = pickle.load(f)  # noqa: S301
         try:
             return _outcome(child.exitcode, payload, killed, limits)
         except IngestionError as exc:
-            _, _, _, peak, cpu = payload or (None, None, None, None, None)
-            logger.info("file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s)",
-                        exc.detail, child.exitcode,
+            peak, cpu = payload[3:] if payload and payload[0] != "too large" else (None, None)
+            logger.info("file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s, result "
+                        "%d MB)", exc.detail, child.exitcode,
                         "unknown" if peak is None else peak // 2**20,
-                        "unknown" if cpu is None else f"{cpu:.1f}", time.monotonic() - started)
+                        "unknown" if cpu is None else f"{cpu:.1f}", time.monotonic() - began,
+                        size // 2**20)
             raise
     finally:
-        _SLOT.release()
+        os.unlink(out)
+
+
+def _gate() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    if (gate := _GATES.get(loop)) is None:
+        gate = _GATES[loop] = asyncio.Semaphore(1)
+    return gate
+
+
+async def read_untrusted(content: bytes, suffix: str, *, _target=None):
+    """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
+    IngestionError in the words of what ran out. One at a time an event loop, the rest queued in
+    asyncio (no thread waits); a caller that leaves kills its child. `_target` lets a test run a
+    crash in the child instead of the reader."""
+    async with _gate():
+        started: list = []
+        reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
+                                                          _target, started))
+        try:
+            return await asyncio.shield(reading)
+        except asyncio.CancelledError:   # the caller left: stop the read, then free the gate
+            for child in started:
+                child.kill()
+            await asyncio.wait([reading])
+            raise
 
 
 class CSVConnector(DataConnector):
@@ -860,8 +911,7 @@ class CSVConnector(DataConnector):
         except FileNotFoundError as exc:   # purged, or the disk was replaced
             raise IngestionError("missing upload", "The file behind this dataset is no longer "
                                  "available. Upload it again to continue.") from exc
-        df, self.read_info = await asyncio.to_thread(read_untrusted, content, path.suffix.lower(),
-                                                     frame=True)
+        df, self.read_info = await read_untrusted(content, path.suffix.lower())
         return df
 
     async def test_connection(self) -> tuple[bool, str]:

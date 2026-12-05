@@ -5,12 +5,12 @@ segfault, a hang, our own bug), so a fixed pyarrow can't hide a broken path. The
 hold only on Linux (macOS enforces no RLIMIT_DATA or RLIMIT_CPU: measured on Darwin 25)."""
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import os
 import pickle
 import signal
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -102,12 +102,50 @@ def test_a_refusal_well_under_the_limit_keeps_its_own_words():
     assert e.value.user_message == "Not a table."
 
 
-@pytest.mark.parametrize(("exitcode", "killed"), [(-signal.SIGXCPU, False), (-signal.SIGKILL, True)])
-def test_running_out_of_time_says_so_in_time_words(exitcode, killed):
+def test_running_out_of_cpu_says_so_in_its_own_words():
     with pytest.raises(IngestionError) as e:
-        cc._outcome(exitcode, None, killed, LIMITS)
+        cc._outcome(-signal.SIGXCPU, None, False, LIMITS)
     assert e.value.detail == "read time"
-    assert "took longer than 30 seconds" in _words(e.value)
+    assert "more than 30 seconds of computing" in _words(e.value)
+
+
+def test_our_wall_clock_kill_says_the_wall_clock_never_the_cpu_limit():
+    """r2a review: a child killed at 120 s of wall time was told as "30 seconds"."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-signal.SIGKILL, None, True, LIMITS)
+    assert e.value.detail == "read wall time"
+    assert "longer than 2 minutes" in _words(e.value)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_a_stop_sent_to_the_service_is_never_the_files_fault(sig):
+    """r2a review: a deploy's SIGTERM read as "can't be read as a table"; Ctrl-C as our bug."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-sig, None, False, LIMITS)
+    assert e.value.detail == "read interrupted" and e.value.retryable
+    assert "Try again" in _words(e.value)
+
+
+def test_a_result_past_its_cap_says_so_in_its_detail():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("too large", 600 * 2**20, None, None, None), False, LIMITS)
+    assert e.value.detail == "read result too large"
+    assert "more memory to read" in _words(e.value)
+
+
+def test_the_words_say_the_limit_in_force():
+    """r2a review: a host's lower hard limit was used while the words still said 2.5 GB."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("memory", None, None, 1, 0.1), False, (GIB, 20))
+    assert "(1 GB)" in _words(e.value)
+
+
+def test_the_limits_are_clamped_to_the_hard_limits_this_process_inherited(monkeypatch):
+    import resource
+    real = resource.getrlimit
+    monkeypatch.setattr(resource, "getrlimit", lambda r: (GIB, GIB) if r == resource.RLIMIT_DATA
+                        else real(r))
+    assert cc._limits()[0] == GIB
 
 
 def test_an_abort_is_a_file_that_cant_be_read():
@@ -140,66 +178,100 @@ def test_every_refusal_crosses_the_pipe_as_plain_values(exc):
 
 # ── the child, end to end ──────────────────────────────────────────────────────────────────────
 
-def test_a_file_reads_through_the_child():
-    df, info = cc.read_untrusted(b"a,b\n1,2\n3,4\n", ".csv", frame=True)
+async def test_a_file_reads_through_the_child():
+    df, info = await cc.read_untrusted(b"a,b\n1,2\n3,4\n", ".csv")
     assert df.to_dict("list") == {"a": [1, 3], "b": [2, 4]} and info["format"] == "csv"
 
 
-def test_a_versions_check_gets_columns_and_rows_never_the_frame():
-    (columns, rows), _ = cc.read_untrusted(b"a,b\n1,2\n3,4\n", ".csv", frame=False)
-    assert (columns, rows) == (["a", "b"], 2)
-
-
-def test_the_childs_refusal_reaches_the_caller():
+async def test_the_childs_refusal_reaches_the_caller():
     with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_refuse)
+        await cc.read_untrusted(b"x", ".csv", _target=_refuse)
     assert e.value.user_message == "The file has too many cells."
 
 
 @pytest.mark.parametrize("target", [_abort, _segfault])
-def test_a_crashing_parser_is_refused_and_the_caller_lives_without_a_core_file(target):
+async def test_a_crashing_parser_is_refused_and_the_caller_lives_without_a_core_file(target):
     before = set(Path.cwd().glob("core*"))
     with pytest.raises(IngestionError):
-        cc.read_untrusted(b"x", ".parquet", frame=True, _target=target)
+        await cc.read_untrusted(b"x", ".parquet", _target=target)
     assert set(Path.cwd().glob("core*")) == before
 
 
-def test_pyarrows_own_abort_on_a_crafted_parquet_is_refused():
+def _core_limit(content, suffix):   # the child's own core limit, as a one-cell frame
+    import resource
+    return pd.DataFrame({"core": [resource.getrlimit(resource.RLIMIT_CORE)[0]]}), {}
+
+
+async def test_a_crash_can_dump_no_core_whatever_the_hosts_core_pattern():
+    """The no-core-file test sees a core only where the host writes one to the work dir (test
+    review): the child's own limit is read here."""
+    df, _ = await cc.read_untrusted(b"x", ".csv", _target=_core_limit)
+    assert df["core"].iloc[0] == 0
+
+
+async def test_pyarrows_own_abort_on_a_crafted_parquet_is_refused():
     """R5: a byte-flipped parquet (fuzz seed 2) ended the API process in pyarrow's C++
     (`Definition level histogram size mismatch`, exit 134)."""
     content = (Path(__file__).parent / "fixtures" / "parquet_abort.parquet").read_bytes()
     with pytest.raises(IngestionError):
-        cc.read_untrusted(content, ".parquet", frame=True)
+        await cc.read_untrusted(content, ".parquet")
 
 
-def test_a_read_past_the_wall_clock_is_killed(monkeypatch):
+async def test_a_read_past_the_wall_clock_is_killed(monkeypatch):
     monkeypatch.setattr(cc, "_READ_WALL", 1)
     t = time.monotonic()
     with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_hang)
-    assert e.value.detail == "read time" and time.monotonic() - t < 30
+        await cc.read_untrusted(b"x", ".csv", _target=_hang)
+    assert e.value.detail == "read wall time" and time.monotonic() - t < 30
 
 
-def test_our_bug_in_the_child_is_raised_as_a_bug():
+async def test_our_bug_in_the_child_is_raised_as_a_bug():
     with pytest.raises(RuntimeError, match="a bug of ours"):
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_our_bug)
+        await cc.read_untrusted(b"x", ".csv", _target=_our_bug)
 
 
-def test_a_result_past_its_cap_is_refused_before_it_is_unpickled(monkeypatch):
+async def test_a_result_past_its_cap_is_refused_before_it_is_unpickled(monkeypatch):
     monkeypatch.setattr(cc, "_MAX_RESULT", 2**20)
     with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_wide)
-    assert e.value.detail == "read memory"
+        await cc.read_untrusted(b"x", ".csv", _target=_wide)
+    assert e.value.detail == "read result too large"
 
 
-def test_a_read_waits_for_the_slot_then_says_busy(monkeypatch):
-    slot = threading.BoundedSemaphore(1)
-    slot.acquire()
-    monkeypatch.setattr(cc, "_SLOT", slot)
-    monkeypatch.setattr(cc, "_SLOT_WAIT", 0.2)
-    with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"a\n1\n", ".csv", frame=True)
-    assert e.value.detail == "reader busy"
+def _slow(content, suffix):
+    time.sleep(1)
+    return pd.DataFrame({"a": [1]}), {}
+
+
+async def test_reads_queue_one_at_a_time_and_none_is_refused_as_busy():
+    """r2a review: a read waiting more than 30 s was refused "busy" (4 worker runs at once failed
+    ordinary reads), and its wait held a thread of the API's executor."""
+    t = time.monotonic()
+    got = await asyncio.gather(*(cc.read_untrusted(b"x", ".csv", _target=_slow) for _ in range(3)))
+    assert [len(df) for df, _ in got] == [1, 1, 1] and time.monotonic() - t >= 3   # one at a time
+
+
+async def test_a_queued_read_holds_no_executor_thread(monkeypatch):
+    """The queue is in asyncio: a read waiting its turn leaves the default executor free."""
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+    reads = [asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_slow))
+             for _ in range(4)]
+    await asyncio.sleep(0.3)
+    t = time.monotonic()
+    await asyncio.to_thread(lambda: None)   # one reading, three queued: a thread is free
+    assert time.monotonic() - t < 0.5
+    await asyncio.gather(*reads)
+
+
+async def test_a_caller_that_leaves_kills_its_child_and_frees_the_reader():
+    reading = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    await asyncio.sleep(1)
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    t = time.monotonic()
+    await cc.read_untrusted(b"a\n1\n", ".csv")   # the reader is free at once, never at 120 s
+    assert time.monotonic() - t < 10
 
 
 # ── every caller reads through the child (R5 at each: before r2a it ended the process) ─────────
@@ -234,15 +306,41 @@ async def test_a_runs_reread_that_crashes_the_parser_is_refused(tmp_path, monkey
 
 @LINUX
 @pytest.mark.xdist_group("at_cap")
-def test_memory_past_the_limit_is_refused_in_memory_words():
+async def test_memory_past_the_limit_is_refused_in_memory_words():
     with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_allocate)
+        await cc.read_untrusted(b"x", ".csv", _target=_allocate)
     assert e.value.detail == "read memory"
 
 
 @LINUX
-def test_cpu_past_the_limit_is_refused_in_time_words(monkeypatch):
+async def test_cpu_past_the_limit_is_refused_in_time_words(monkeypatch):
     monkeypatch.setattr(cc, "_READ_CPU", 1)
     with pytest.raises(IngestionError) as e:
-        cc.read_untrusted(b"x", ".csv", frame=True, _target=_spin)
+        await cc.read_untrusted(b"x", ".csv", _target=_spin)
     assert e.value.detail == "read time"
+
+
+_UNDER_A_LOWER_HARD_LIMIT = """
+import asyncio, resource, sys
+resource.setrlimit(resource.RLIMIT_DATA, (2**30, 2**30))   # the host's hard limit, below ours
+from connectors import csv_connector as cc
+from tests.test_read_child import _allocate, _spin
+cc._READ_CPU = 1
+for target in (_allocate, _spin):
+    try:
+        asyncio.run(cc.read_untrusted(b"x", ".csv", _target=target))
+    except cc.IngestionError as e:
+        print(e.detail, "|", e.user_message)
+"""
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+def test_a_hosts_lower_hard_limit_still_bounds_both_and_the_words_say_it():
+    """r2a review: one setrlimit past the inherited hard limit failed, and the CPU limit in the
+    same try was never set (a child ran unbounded); the words still said 2.5 GB."""
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", _UNDER_A_LOWER_HARD_LIMIT], capture_output=True,
+                         text=True, timeout=200, cwd=Path(__file__).parent.parent).stdout
+    assert "read memory | " in out and "(1 GB)" in out
+    assert "read time | " in out   # the CPU limit set although the data limit was clamped

@@ -4,7 +4,6 @@ Connector endpoints — test data source connections and handle CSV file uploads
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import uuid
@@ -54,7 +53,7 @@ async def test_connection(
 
 
 @router.post("/upload")
-@limiter.limit("10/minute")   # each holds the reader's slot for up to 120 s (debate: /link had one)
+@limiter.limit("10/minute")   # each holds the reader for up to 120 s, one read at a time (r2a)
 async def upload_csv(
     request: Request,
     file: UploadFile = File(...),
@@ -107,11 +106,14 @@ async def link_file(
 
 
 async def readable_file(content: bytes, suffix: str, uid: str):
-    """(hash, (columns, rows), write_file): a file's bytes read as ingestion will read them
-    (IngestionError if they aren't a table; in the reader's bounded child, so no frame comes
-    back), and how to store them, once a store says they are new. THE path every file takes to
-    a dataset version: an upload's, a link's, an import's table."""
-    shape, _ = await asyncio.to_thread(read_untrusted, content, suffix, frame=False)
+    """(hash, (columns, rows), write_file): a file's bytes read exactly as a run will read them
+    (IngestionError if they aren't a table: a file that passes here can be analysed; r2a review:
+    a shape-only check passed a file every run then refused), and how to store them, once a store
+    says they are new. THE path every file takes to a dataset version: an upload's, a link's, an
+    import's table."""
+    df, _ = await read_untrusted(content, suffix)
+    shape = (list(df.columns), len(df))
+    del df
 
     def write_file() -> str:
         # Use a stable absolute path anchored to the repo (not CWD) so all

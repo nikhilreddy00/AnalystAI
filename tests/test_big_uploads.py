@@ -4,6 +4,7 @@ The must-read corpus comes first (5.8b hardening, D1-38: every gate built from a
 the normal files the reader must still read the same, then the bounds."""
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 import subprocess
@@ -213,6 +214,12 @@ _HIGH_CARDINALITY = {   # ordinary files of mostly distinct text, at the cap (pl
     "tsv 8 distinct 10-character columns": ('.tsv', lambda: b"".join(
         ("\t".join(f"{i * 8 + j:010d}" for j in range(8)) + "\n").encode()
         for i in range(1_150_000))),
+    # r2a review: passed the upload's shape-only check, then every run refused it ("needs more
+    # memory": pickle.dumps grew a second copy of the 20.8 M-cell frame in the child)
+    "csv 8 columns of 4-character codes": ('.csv', lambda: ",".join(f"c{j}" for j in range(8))
+                                           .encode() + b"\n" + b"".join(
+        (",".join(f"{(i * 8 + j) % 1_679_616:04x}"[-4:] for j in range(8)) + "\n").encode()
+        for i in range(2_600_000))),
 }
 
 
@@ -227,8 +234,8 @@ def test_an_ordinary_file_of_distinct_values_at_the_cap_reads_inside_the_readers
     suffix, build = _HIGH_CARDINALITY[shape]
     content = build()
     assert 80 * 2**20 < len(content) < MAX_UPLOAD_MB * 2**20
-    (_, rows), _ = read_untrusted(content, suffix, frame=False)
-    assert rows > 500_000
+    df, _ = asyncio.run(read_untrusted(content, suffix))   # the frame, as every run reads it
+    assert len(df) > 500_000
 
 
 def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path):
@@ -249,8 +256,8 @@ for i in range(_MAX_XLSX_CELLS // 16 - 1):
     ws.append([i * 16 + j + 0.5 for j in range(16)])
 wb.save({str(path)!r})
 """)
-    (columns, rows), _ = read_untrusted(path.read_bytes(), ".xlsx", frame=False)
-    assert (len(columns), rows) == (16, 2_000_000 // 16 - 1)
+    df, _ = asyncio.run(read_untrusted(path.read_bytes(), ".xlsx"))
+    assert df.shape == (2_000_000 // 16 - 1, 16)
 
 
 _DENSE = {   # each under the byte cap, each past what a read may build

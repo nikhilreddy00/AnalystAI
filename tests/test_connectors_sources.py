@@ -3,6 +3,7 @@ production, Sheets survives pandas 3, common API shapes load, and the E2E harnes
 file format or a database through the same graph path. Offline: no network, no keys."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import ssl
@@ -492,6 +493,19 @@ async def test_common_api_shapes_load(api, body):
     assert df["id"].tolist() == [1, 2]
 
 
+async def test_a_loads_own_decoder_counts_the_lists_no_hook_sees(api, monkeypatch):
+    """R8 through the decoder an API load builds for its pages (test review: only _page's
+    default decoder was tested; turning this one's separator count off went unseen). In process
+    until 6c-fixes-1b reads it in the reader's child."""
+    from connectors import base
+    monkeypatch.setattr(base, "_MAX_JSON_VALUES", 100)
+    from agents.errors import IngestionError
+    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 60 built, 213 counted
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert "more than 100 values" in e.value.user_message
+
+
 async def test_api_key_header_name_is_configurable(api):
     api[0]["https://api.example.com/x"] = [{"id": 1}]
     await _api_load(auth_type="api_key", auth_value="k")
@@ -653,7 +667,7 @@ def test_a_phi_sql_switch_keeps_guarding_the_old_patient_names(tmp_path):
                         connector_config=ConnectorConfig(type=ConnectorType.SQL,
                                                          connection_string=url,
                                                          table_name="encounters"))
-    assert df["patient_name"].iloc[0] in _last_turn_pii(s)
+    assert df["patient_name"].iloc[0] in asyncio.run(_last_turn_pii(s))
 
 
 def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_path, monkeypatch,
@@ -677,7 +691,7 @@ def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_pa
         raise MemoryError
     monkeypatch.setattr("connectors.csv_connector.read_untrusted", oom)   # chat reads through it
     with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
-        _last_turn_pii(s)
+        asyncio.run(_last_turn_pii(s))
     assert e.value.status_code == 409
     assert "didn't read (MemoryError)" in caplog.text and "Traceback" in caplog.text
 

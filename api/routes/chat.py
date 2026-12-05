@@ -145,12 +145,12 @@ def _reread_source_pii(session: AnalysisSession) -> set[str]:
     return found
 
 
-def _last_turn_pii(session: AnalysisSession) -> set[str]:
+async def _last_turn_pii(session: AnalysisSession) -> set[str]:
     """The PII values of the session's previous data (its cached cleaned frame), so earlier
-    answers quoting that data stay guarded after the user switches datasets."""
+    answers quoting that data stay guarded after the user switches datasets. Its blocking parts
+    run in threads; the raw upload is read in the reader's child (queued in asyncio, r2a)."""
     if not (session.data_contract and session.cleaned_data_path):
         return set()
-
 
     from agents.ingestion_agent import build_contract, known_pii_values
     from memory.session_data import read_cleaned_parquet
@@ -161,19 +161,23 @@ def _last_turn_pii(session: AnalysisSession) -> set[str]:
         path = session.connector_config.file_path if session.connector_config else None
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
-                return _reread_source_pii(session)
-            raw, _ = read_untrusted(Path(path).read_bytes(), Path(path).suffix.lower(), frame=True)
+                return await asyncio.to_thread(_reread_source_pii, session)
+            raw, _ = await read_untrusted(await asyncio.to_thread(Path(path).read_bytes),
+                                          Path(path).suffix.lower())
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
             # said to the user as one refusal; logged as what it was (silent-failure review: a
-            # MemoryError or a bug left no trace)
-            log.warning("dataset switch: the earlier upload didn't read (%s)", type(exc).__name__,
+            # MemoryError or a bug left no trace; r2a: the reader's reason, never only its class)
+            log.warning("dataset switch: the earlier upload didn't read (%s)",
+                        exc.detail if isinstance(exc, IngestionError) else type(exc).__name__,
                         exc_info=not isinstance(exc, (IngestionError, FileNotFoundError)))
             raise HTTPException(status_code=409, detail="The earlier version of this dataset "
                                 "can't be read, so this conversation can't switch to a new one. "
                                 "Start a new analysis instead.") from exc
-        return known_pii_values(raw, build_contract(raw, session.connector_config.type, {}))
-    cached = read_cleaned_parquet(session.session_id)
-    return known_pii_values(read_frame(cached), session.data_contract) \
+        contract_type = session.connector_config.type
+        return await asyncio.to_thread(
+            lambda: known_pii_values(raw, build_contract(raw, contract_type, {})))
+    cached = await asyncio.to_thread(read_cleaned_parquet, session.session_id)
+    return await asyncio.to_thread(known_pii_values, read_frame(cached), session.data_contract) \
         if cached else set()
 
 
@@ -229,7 +233,7 @@ async def chat(
         if not (src.dataset_id and src.dataset_id == session.dataset_id):
             raise HTTPException(status_code=409, detail=OTHER_DATA)
         # The conversation still quotes the old data: its PII values guard every later run.
-        session.prior_pii = sorted(set(session.prior_pii) | await asyncio.to_thread(_last_turn_pii, session))
+        session.prior_pii = sorted(set(session.prior_pii) | await _last_turn_pii(session))
         session.connector_config = src.config
         session.dataset_version_id, session.file_hash = src.version_id, src.file_hash
         session.overview_done = False
