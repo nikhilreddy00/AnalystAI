@@ -290,6 +290,44 @@ def test_a_bug_or_running_out_of_memory_is_never_said_as_no_table(monkeypatch):
         _read_bytes(buf.getvalue(), ".parquet")
 
 
+@pytest.mark.parametrize("old, new", [(b'"numpy_type"', b'"numpy_typX"'),
+                                      (b'"pandas_type": "unicode"', b'"pandas_type": "unicodX"')])
+def test_damaged_pandas_metadata_in_a_parquet_footer_is_said_as_no_table(old, new):
+    """pyarrow's to_pandas raises KeyError/TypeError on it: a 500 once the list was narrowed
+    (silent-failure review)."""
+    buf = io.BytesIO()
+    import pandas as pd
+    pd.DataFrame({"a": [1, 2], "s": ["x", "y"]}).to_parquet(buf)
+    damaged = buf.getvalue().replace(old, new)
+    assert damaged != buf.getvalue()
+    assert _refused(damaged, ".parquet").user_message == cc._NOT_A_TABLE
+
+
+@pytest.mark.parametrize("where", ["_MAX_COLUMNS", "_MAX_XLSX_ITEM"])   # rows; the XML counter
+def test_our_own_bug_of_a_parsers_type_is_never_said_as_no_table(monkeypatch, where):
+    """The allow list names types openpyxl raises; the same type raised by this module's code
+    is a bug (silent-failure review: get_sheet_data's TypeError read as "not a table"). Planted
+    in the module's own frames: a bound of the wrong type makes its comparison raise TypeError."""
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+    monkeypatch.setattr(cc, where, "not a number")
+    with pytest.raises(RuntimeError, match="excel reader"):
+        _read_bytes(xlsx([("Data", _sheet(_table(3, 2)), "visible")]), ".xlsx")
+
+
+def test_json_nested_past_the_parsers_depth_is_said_as_not_json():
+    import asyncio
+
+    from connectors import api_connector, imports
+    from tests.test_parser_bounds import _served
+    deep = b"[" * 100_000 + b"]" * 100_000
+    with pytest.raises(json.JSONDecodeError):
+        asyncio.run(api_connector._page(_served(deep), "https://api.example.com/x", {},
+                                        api_connector.MAX_LOAD_BYTES))
+    with pytest.raises(imports.ImportFailure) as e:
+        asyncio.run(imports.get_json(_served(deep), "https://api.stripe.com/v1/x", what="x"))
+    assert e.value.code == "vendor_down"
+
+
 async def test_the_route_logs_each_refusals_reason(caplog):
     """A refusal left no trace at the route (U19): its reason is logged, never its data."""
     from fastapi import HTTPException

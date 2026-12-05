@@ -656,6 +656,32 @@ def test_a_phi_sql_switch_keeps_guarding_the_old_patient_names(tmp_path):
     assert df["patient_name"].iloc[0] in _last_turn_pii(s)
 
 
+def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_path, monkeypatch,
+                                                                         caplog):
+    """The user reads one refusal; the log keeps what it was (silent-failure review: a
+    MemoryError or a bug behind the 409 left no trace)."""
+    from fastapi import HTTPException
+
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes.chat import _last_turn_pii
+    from evals import datagen
+    df, _ = datagen.make("encounters", 1)
+    _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    path = tmp_path / "old.csv"
+    path.write_bytes(df.to_csv(index=False).encode())
+    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
+                        connector_config=ConnectorConfig(type=ConnectorType.CSV,
+                                                         file_path=str(path)))
+
+    def oom(*_a, **_k):
+        raise MemoryError
+    monkeypatch.setattr("connectors.csv_connector._read_bytes", oom)
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
+        _last_turn_pii(s)
+    assert e.value.status_code == 409
+    assert "didn't read (MemoryError)" in caplog.text and "Traceback" in caplog.text
+
+
 # ── 8. the E2E harness feeds any source through the same path ─────────────────────────────
 
 @pytest.mark.parametrize("source", ["csv", "xlsx", "json", "parquet", "sqlite"])

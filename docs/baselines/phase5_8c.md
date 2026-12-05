@@ -408,3 +408,46 @@ actionlint clean; gitleaks 8.30.1 full history: no leaks; pip-audit (lock, `--no
 and filenames, tenant scoping of dedup and `/chat`, formula injection (no CSV export exists).
 
 **Spend:** $0 (no paid run: the breaker stops the part before 6c-4).
+
+## Part 6c-fixes-1a (2026-12-04): one bound per parser, review stopped by the findings breaker
+
+Wall clock: 0.4 h (first commit 2026-12-04 20:33 → merge pending: stopped at review by the findings breaker),
+plus about 2.5 h of plan mode (grilling, a red-team/advocate debate in two rounds) and build before it.
+
+Plan: `~/.claude/plans/phase-5-8c-part-6c-fixes-mighty-clover-of-26c74d66-51e7-41a7-b92a-63c26ad45cc5.md`.
+6c-fixes was split twice by the budget breaker (user, plan mode): **1a** = group A (one bound per parser) + U19 +
+u1; **1b** = the read gate, rate limits, hash-first dedup, U20; **2** = layout, values, minors, the receipt, the
+paid run and the live check. 1a built 496f8cb: xlsx counted by expat before openpyxl reads each part and rows
+counted as built (≤ 2 M cells, approved: Linux 16.6 s / 505 MB worst at 2 M); one JSON rule
+(`base.bounded_json`, ≤ 6 M units, measured) shared with the REST API source and the vendor imports (U22, found
+building the guard); the CSV sample bounded as a whole; U19's allow lists; u1's CPU timer; the guard
+`tests/test_parser_bounds.py`. Golden and `domain_diff` unchanged; oracle, connect matrix, imports, corpus green.
+
+**The review of 496f8cb found 13 at major or above (4 blockers), past the breaker's 10.** Each confirmed by a
+probe in this session (reviewers: senior audit, silent-failure-hunter, security-review, the automated security
+plugin). The first four rows are fixed in the working tree, tested red then green, and committed with this table;
+the rest are the next session's:
+| # | sev | finding (probe) | state |
+|---|---|---|---|
+| R1 | major | an element's attributes uncounted: 1.5 M on one styles element, +388 MB before lxml refused it | fixed: attributes count as elements, their values as text; a tag open past 2 MiB refused |
+| R2 | major | rows in another namespace counted as rows, never cleared by openpyxl: 3 M read at +398 MB, 15 s | fixed: rows and strings matched by openpyxl's own namespace |
+| R3 | major | parquet narrowed to `(ArrowException, OSError, ValueError)`: damaged pandas metadata (KeyError, TypeError) became a 500 | fixed: both added; one rule (`_not_a_table`) says a parser's exception as no table and ours as a bug, by the frame that raised it |
+| R4 | major | the xlsx allow list caught our own bugs (a TypeError in `get_sheet_data` read "not a table") | fixed by the same rule |
+| R5 | blocker | a crafted parquet aborts the process (pyarrow C++ `ParquetException: Definition level histogram size mismatch`, exit 134; fuzz seeds 2, 9): through `asyncio.to_thread`, the API process | open (older than this part) |
+| R6 | blocker | xlsx gap rows with no cells cost nothing in the count (width 0): a 1 KB `<row r="25000000"/>` built 1.59 GB in 19.9 s | open |
+| R7 | blocker | one sheet part named by many sheets is counted once and built once a sheet: 10 sheets 1.2 GB | open |
+| R8 | blocker | JSON nested empty lists have no `,` or `:`: 20 MB of `{"a":[[[…]]]}` read at 1.19 GB, 50 MB 2.18 GB | open |
+| R9 | major | text counted in characters: one astral character widens a string to 4 bytes each: a 2 MB xlsx read at 1.84 GB | open |
+| R10 | major | JSON strings' length unbounded, read twice (ours, then pandas): 95 MB of one string 1.56 GB | open |
+| R11 | major | ordinary workbooks refused: a hyperlink a row (100 k rows) or a fill a cell past the 200 k "outside" bound | open |
+| R12 | major | `<si>` nested inside `<si>` built as strings, counted as item elements: 786 KB → 3.9 M strings, 23 s | open |
+| R13 | major | the JSON separator pre-count counts characters inside strings: a 58 MB event log (timestamps, URLs) refused | open |
+Minors: a chartsheet's PNG fed to the XML counter reads "not a table"; chat's dataset switch swallowed a
+MemoryError unlogged (fixed with R3); deep JSON nesting a RecursionError past "isn't JSON" (fixed with R3).
+
+**The cause (P58-39 recurs inside its own fix):** each bound still models a third-party parser (which elements
+openpyxl clears, which JSON values a separator precedes, characters for bytes). Every review round finds another
+thing the parser builds that the model leaves out, the same class each time (5.8c: seven rounds; 6c: U1–U6;
+here: R1, R2, R6–R13). The next session starts in plan mode on that cause, not on the rows one by one.
+
+**Spend:** $0.

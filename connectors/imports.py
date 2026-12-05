@@ -176,7 +176,7 @@ async def get_json(client: httpx.AsyncClient, url: str, *, what: str, method: st
         got = bounded_json()(body.decode(json.detect_encoding(body), "surrogatepass"))
     except JsonTooLarge:
         raise ImportFailure("too_large") from None
-    except ValueError:   # not JSON, or not in JSON's encodings
+    except (ValueError, RecursionError):   # not JSON, not in its encodings, nested past depth
         raise ImportFailure("vendor_down", "not JSON") from None
     if not isinstance(got, dict):   # every answer read is an object (silent-failure hunt 4)
         raise ImportFailure("vendor_down", "not JSON")

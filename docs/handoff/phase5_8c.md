@@ -171,6 +171,13 @@ Order:
   tripped the findings breaker; table in `docs/baselines/phase5_8c.md` → Part 6c.
   - [ ] **6c-fixes** (next session, plan mode first): U1–U21 at their causes, starting with the P58-39
     recurrence (one bound per parser, on what it builds); then the plan's 6c-3 read receipt and 6c-4.
+    Split by the budget breaker (user, 2026-12-04): **1a** (group A + U19 + u1), **1b** (read gate, rate
+    limits, hash-first dedup, U20), **2** (layout, values, minors, receipt, paid run, live check).
+    - [ ] **1a**: built (496f8cb, then R1–R4 fixed); its review found 13 at major or above: stopped by the
+      findings breaker, table in `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a. **Next session: plan
+      mode on the cause** (P58-39 recurs inside its own fix: every bound models a third-party parser and
+      each review finds what the model leaves out), research primary sources and the ledger, the user's
+      approval, then R5–R13.
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,
   one k=1 each): share links, Postgres, MySQL, MariaDB, SQL Server, SQLite, REST API, Sheets.
 

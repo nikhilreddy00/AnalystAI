@@ -65,8 +65,8 @@ async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int,
     except JsonTooLarge as exc:
         raise ValueError(f"The API's answers hold more than {exc.limit:,} values in all, past "
                          "what can be read.") from None
-    except UnicodeDecodeError:
-        raise json.JSONDecodeError("not JSON", "", 0) from None
+    except (UnicodeDecodeError, RecursionError):   # not JSON's encodings; nested past the
+        raise json.JSONDecodeError("not JSON", "", 0) from None   # parser's depth
     return data, len(body)
 
 

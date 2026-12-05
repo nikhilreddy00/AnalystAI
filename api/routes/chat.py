@@ -28,6 +28,7 @@ from memory.session_data import read_frame
 from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
+from agents.errors import IngestionError
 from connectors import imports
 from connectors.csv_connector import check_upload_owner
 from memory.run_store import RunConflict
@@ -163,6 +164,10 @@ def _last_turn_pii(session: AnalysisSession) -> set[str]:
                 return _reread_source_pii(session)
             raw, _ = _read_bytes(Path(path).read_bytes(), Path(path).suffix.lower())
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
+            # said to the user as one refusal; logged as what it was (silent-failure review: a
+            # MemoryError or a bug left no trace)
+            log.warning("dataset switch: the earlier upload didn't read (%s)", type(exc).__name__,
+                        exc_info=not isinstance(exc, (IngestionError, FileNotFoundError)))
             raise HTTPException(status_code=409, detail="The earlier version of this dataset "
                                 "can't be read, so this conversation can't switch to a new one. "
                                 "Start a new analysis instead.") from exc

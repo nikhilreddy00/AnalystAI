@@ -160,6 +160,54 @@ def test_elements_outside_the_cells_are_bounded_wherever_they_are(monkeypatch, w
     assert _read_bytes(content, ".xlsx")[0].shape == (2, 2)
 
 
+def test_attributes_count_as_elements_and_their_values_as_text(monkeypatch):
+    """An element's attributes are built with it (security review: 1.5 M on one element,
+    +388 MB before lxml refused it)."""
+    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 300)
+    attrs = " ".join(f'a{i}="{i}"' for i in range(400))
+    styles = (f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}><cellXfs><xf {attrs}/>'
+              "</cellXfs></styleSheet>")
+    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
+        .detail == "workbook too large"
+    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 3000)
+    monkeypatch.setattr(cc, "_MAX_XLSX_TEXT", 1000)
+    styles = styles.replace(attrs, f'a="{"x" * 1001}"')
+    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
+        .detail == "workbook too large"
+
+
+def test_a_row_in_another_namespace_counts_as_the_element_openpyxl_keeps():
+    """openpyxl clears only its own namespace's rows; a `<x:row>` of another stays built (security
+    review: 3 M read at +398 MB, counted as rows)."""
+    rows = _table(3, 2) + "".join(f'<x:row xmlns:x="urn:e" r="{i}"/>' for i in range(300))
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(cc, "_MAX_XLSX_ELEMENTS", 200)
+        assert _refused(xlsx([("Data", _sheet(rows), "visible")]), ".xlsx").detail == \
+            "workbook too large"
+
+
+def test_one_tag_of_megabytes_is_refused_before_expat_builds_it():
+    """expat builds a tag's attributes before any handler sees them: a tag open across two MiB of
+    the part is refused there."""
+    attrs = " ".join(f'a{i}="{i}"' for i in range(400_000))   # ~4.5 MB, one tag
+    styles = f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}><xf {attrs}/></styleSheet>'
+    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
+        .detail == "workbook too large"
+
+
+def test_two_entries_of_one_name_are_each_counted_as_read(monkeypatch):
+    """Two zip entries may share a name; the one openpyxl reads is the one counted."""
+    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 300)
+    content = xlsx([("Data", _sheet(_table(3, 2)), "visible")])
+    buf = io.BytesIO(content)
+    with zipfile.ZipFile(buf, "a") as z, pytest.warns(UserWarning):   # "Duplicate name"
+        z.writestr("xl/workbook.xml", f'<?xml version="1.0" encoding="UTF-8"?><workbook {NS} '
+                   f'xmlns:r="{_REL}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/>'
+                   "</sheets><definedNames>" + "<definedName name='n'>D!$A$1</definedName>" * 400
+                   + "</definedNames></workbook>")
+    assert _refused(buf.getvalue(), ".xlsx").detail == "workbook too large"
+
+
 def test_shared_strings_are_bounded_by_count_and_by_text(monkeypatch):
     monkeypatch.setattr(cc, "_MAX_XLSX_CELLS", 50)
     rows = _table(3, 2)

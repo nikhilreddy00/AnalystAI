@@ -367,7 +367,21 @@ _PARQUET_TOO_LARGE = (f"The file unpacks to more than {_MAX_PARQUET_UNPACKED // 
 _MAX_NESTED_VALUES = 2_000_000   # values inside list or struct columns (3M read at 431 MB)
 # what pyarrow raises on a damaged file (ArrowInvalid, a corrupt page's OSError); anything else, a
 # MemoryError or a bug of ours, is not said as "not a table" (U19: `except Exception` said both)
-_PARQUET_ERRORS = (pa.ArrowException, OSError, ValueError)
+# (KeyError, TypeError: pyarrow's to_pandas on the footer's pandas metadata, which the uploader
+# writes: silent-failure review, a 500 once narrowed without them)
+_PARQUET_ERRORS = (pa.ArrowException, OSError, ValueError, KeyError, TypeError)
+
+
+def _not_a_table(exc: Exception, kind: str) -> IngestionError:
+    """A parser's exception on a damaged file, said as no table; the same type raised by this
+    module's own code is a bug, re-raised as one (silent-failure review: an allow list of
+    KeyError and TypeError also caught ours). Decided by the frame that raised it."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is not None and tb.tb_frame.f_code.co_filename == __file__:
+        raise RuntimeError(f"{kind} reader") from exc
+    return IngestionError(f"{kind}: {type(exc).__name__}", _NOT_A_TABLE)
 
 
 class _TooWide(Exception):
@@ -457,7 +471,7 @@ def _readable_size(content: bytes, suffix: str) -> None:
         # a broken file's every way of failing to open (5.8b audit: a part's version raised
         # NotImplementedError past the check: a 500 for the user's file)
         except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError, EOFError) as exc:
-            raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+            raise _not_a_table(exc, "excel") from exc
         # the total sized to real workbooks, and the packing of each large part and of the whole
         # to real XML's (5-10x; a bomb packs ~1000x: 5.8b security review of the raised total;
         # the whole too: a bomb spread over parts under 10 MB each, automated review of the push)
@@ -473,26 +487,27 @@ def _readable_size(content: bytes, suffix: str) -> None:
                                  "workbook's. Save it again from Excel and upload that.")
     if suffix == ".parquet":   # its footer declares rows and columns: read before any data
         from memory.session_data import parquet_file
-        try:
-            meta = parquet_file(content).metadata
+        try:   # the footer's every field read here: a damaged one decodes as it is read
+            meta = parquet_file(content).metadata   # (a path's UTF-8: silent-failure review)
+            groups = [meta.row_group(i) for i in range(meta.num_row_groups)]
+            # values: a list column's every element counts (security review of WP1: rows ×
+            # columns missed a nested column). Its unpacked size is measured as it is read.
+            chunks = [g.column(j) for g in groups for j in range(g.num_columns)]
+            values = sum(c.num_values for c in chunks)
+            # under a list or struct: each value a Python object once read (security review 2)
+            nested = sum(c.num_values for c in chunks if "." in c.path_in_schema)
+            declared = sum(c.total_uncompressed_size for c in chunks)
         except MemoryError:   # pyarrow's ArrowMemoryError is one: never "not a table" (U19)
             raise
-        except _PARQUET_ERRORS as exc:   # pyarrow's own types for a corrupt file
-            raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
-        groups = [meta.row_group(i) for i in range(meta.num_row_groups)]
-        # values: a list column's every element counts (security review of WP1: rows × columns
-        # missed a nested column). Its unpacked size is measured as it is read (_read_parquet).
-        chunks = [g.column(j) for g in groups for j in range(g.num_columns)]
-        values = sum(c.num_values for c in chunks)
-        # under a list or struct: each value a Python object once read (security review 2)
-        nested = sum(c.num_values for c in chunks if "." in c.path_in_schema)
+        except (*_PARQUET_ERRORS, UnicodeDecodeError) as exc:   # a corrupt file
+            raise _not_a_table(exc, "parquet") from exc
         if max(values, meta.num_rows * meta.num_columns) > _MAX_CELLS or \
                 nested > _MAX_NESTED_VALUES:
             raise IngestionError("too many cells", _TOO_MANY_CELLS)
         # the footer's unpacked size, before any page is decoded (security review 2: plain,
         # compressed text decoded before _read_parquet measured it). ponytail: a page header
         # that disagrees with its footer isn't caught; pyarrow sizes a page by its header.
-        if sum(c.total_uncompressed_size for c in chunks) > _MAX_PARQUET_UNPACKED:
+        if declared > _MAX_PARQUET_UNPACKED:
             raise IngestionError("parquet too large", _PARQUET_TOO_LARGE)
     # A CSV's width is checked once, exactly, as the reader takes its header (_read_text_table).
     # 5.8b's cheap per-line gate counted raw delimiters, quotes included, and refused a two-column
@@ -514,7 +529,11 @@ def _readable_size(content: bytes, suffix: str) -> None:
 _MAX_XLSX_CELLS = 2_000_000
 _MAX_XLSX_ELEMENTS = 200_000   # elements outside rows and strings, whole workbook (64 k formats
                                # is Excel's own limit)
-_MAX_XLSX_ITEM = 8 * _MAX_COLUMNS   # elements in one row or one string (a cell is a few)
+_MAX_XLSX_ITEM = 8 * _MAX_COLUMNS   # elements and attributes in one row or one string
+_MAX_XLSX_ITEM_BYTES = 64 * 2**20   # one row's or string's XML (16,384 cells × 4 KB)
+# openpyxl's own names for a row and a shared string, by namespace (expat: "uri local")
+_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_ROW, _SHEET_DATA, _SI, _SST = (f"{_MAIN_NS} {t}" for t in ("row", "sheetData", "si", "sst"))
 _MAX_XLSX_TEXT = 150 * 2**20   # characters of text, whole workbook
 _XLSX_TOO_MANY_CELLS = (f"This workbook has more than {_MAX_XLSX_CELLS / 1e6:g} million cells "
                         "(rows × columns, blanks up to the widest column), past what can be read "
@@ -532,50 +551,58 @@ class _XlsxBudget:
     """What openpyxl builds from one workbook, counted as it reads it."""
 
     def __init__(self) -> None:
-        self.elements = self.strings = self.text = self.cells = 0
+        self.elements = self.strings = self.text = self.cells = self.events = 0
 
     def parser(self):
-        """An expat parser counting one part's elements and text as its bytes are fed. A row
-        (in sheetData) or a string (in sst) is an item: its elements count against the item's
-        bound (openpyxl builds a row's, then clears it); every other element against the
-        workbook's. Lean on purpose: it runs once an element (3.1 s on a 167 MB sheet)."""
+        """An expat parser counting one part's elements, attributes and text as its bytes are
+        fed (`self.events` moves with each). A row (in sheetData) or a string (in sst), by
+        openpyxl's own namespace, is an item: its elements and attributes count against the
+        item's bound and its bytes against _MAX_XLSX_ITEM_BYTES (openpyxl builds a row, then
+        clears it); every other element and attribute against the workbook's, its attributes'
+        values as text (a row in another namespace is never cleared: security review, 3 M of
+        them +398 MB). Lean on purpose: it runs once an element (3.1 s on a 167 MB sheet)."""
         p = xml.parsers.expat.ParserCreate(namespace_separator=" ")
         p.buffer_text = True
-        p.ordered_attributes = True   # a list, not a dict, an element: never read here
-        depth = item_at = in_item = 0   # open elements; the open item's depth (0: none); its elements
-        outside: list[str] = []   # local names of the open elements outside any item
+        p.ordered_attributes = True   # [name, value, name, value, ...]
+        depth = item_at = in_item = item_from = 0   # open elements; the open item's depth (0:
+        outside: list[str] = []   # none), its elements, its first byte; names outside any item
 
-        def start(name, _attrs):
-            nonlocal depth, item_at, in_item
+        def start(name, attrs):
+            nonlocal depth, item_at, in_item, item_from
             depth += 1
+            self.events += 1
             if item_at:
-                in_item += 1
+                in_item += 1 + (len(attrs) >> 1)
                 if in_item > _MAX_XLSX_ITEM:
                     raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
                 return
-            local = name[name.rfind(" ") + 1:]
             parent = outside[-1] if outside else ""
-            if (local == "row" and parent == "sheetData") or (local == "si" and parent == "sst"):
-                item_at, in_item = depth, 0
-                if local == "si":
+            if (name == _ROW and parent == _SHEET_DATA) or (name == _SI and parent == _SST):
+                item_at, in_item, item_from = depth, len(attrs) >> 1, p.CurrentByteIndex
+                if name == _SI:
                     self.strings += 1
                     if self.strings > _MAX_XLSX_CELLS:
                         raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
                 return
-            outside.append(local)
-            self.elements += 1
-            if self.elements > _MAX_XLSX_ELEMENTS:
+            outside.append(name)
+            self.elements += 1 + (len(attrs) >> 1)
+            self.text += sum(map(len, attrs[1::2]))
+            if self.elements > _MAX_XLSX_ELEMENTS or self.text > _MAX_XLSX_TEXT:
                 raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
 
         def end(_name):
             nonlocal depth, item_at
+            self.events += 1
             if depth == item_at:
                 item_at = 0
+                if p.CurrentByteIndex - item_from > _MAX_XLSX_ITEM_BYTES:
+                    raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
             elif not item_at:
                 outside.pop()
             depth -= 1
 
         def chars(data):   # whitespace too: over, never under
+            self.events += 1
             self.text += len(data)
             if self.text > _MAX_XLSX_TEXT:
                 raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
@@ -593,15 +620,21 @@ class _CountedZip(zipfile.ZipFile):
         self._budget, self._counted = budget, set()
 
     def open(self, name, mode="r", pwd=None, **kw):
-        key = name.filename if isinstance(name, zipfile.ZipInfo) else name
-        if mode == "r" and key not in self._counted:
-            self._counted.add(key)
-            parser = self._budget.parser()
-            with super().open(name, mode, pwd, **kw) as f:   # a damaged zip raises as it is
+        # the entry itself, never its name: two entries may share one (a duplicate name)
+        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
+        if mode == "r" and info.header_offset not in self._counted:
+            self._counted.add(info.header_offset)
+            budget, parser = self._budget, self._budget.parser()
+            quiet = 0   # MiB read without a parser event: one tag (or comment) still open
+            with super().open(info, mode, pwd, **kw) as f:   # a damaged zip raises as it is
                 while chunk := f.read(2**20):
+                    seen = budget.events
                     _feed(parser, chunk, False)
+                    quiet = quiet + 1 if budget.events == seen else 0
+                    if quiet >= 2:   # expat would build one tag of megabytes before a count
+                        raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
             _feed(parser, b"", True)
-        return super().open(name, mode, pwd, **kw)
+        return super().open(info, mode, pwd, **kw)
 
 
 def _feed(parser, chunk: bytes, final: bool) -> None:
@@ -609,10 +642,7 @@ def _feed(parser, chunk: bytes, final: bool) -> None:
         parser.Parse(chunk, final)
     except xml.parsers.expat.ExpatError as exc:   # openpyxl's parser would refuse it too
         raise IngestionError("excel: xml", _NOT_A_TABLE) from exc
-    except IngestionError:   # a bound
-        raise
-    except Exception as exc:   # a bug in the counter: never said as "not a table"
-        raise RuntimeError("xlsx counter") from exc
+    # a bug in a handler raises as itself, and _not_a_table never says it as "not a table"
 
 
 class _BoundedReader(OpenpyxlReader):
@@ -663,7 +693,7 @@ def _read_xlsx(content: bytes) -> tuple[pd.DataFrame, dict]:
     try:
         reader = _BoundedReader(content, budget)
     except _XLSX_ERRORS as exc:
-        raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+        raise _not_a_table(exc, "excel") from exc
     try:
         visible = [ws.title for ws in reader.book.worksheets if ws.sheet_state == "visible"]
         sheets = {}
@@ -671,7 +701,7 @@ def _read_xlsx(content: bytes) -> tuple[pd.DataFrame, dict]:
             try:
                 df = reader.parse(sheet_name=name)
             except _XLSX_ERRORS as exc:
-                raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+                raise _not_a_table(exc, "excel") from exc
             if not df.empty:
                 sheets[name] = df
         hidden = len(reader.book.worksheets) - len(visible)
@@ -719,7 +749,7 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
     except MemoryError:   # never "not a table" (U19)
         raise
     except _PARQUET_ERRORS as exc:   # pyarrow raises its own types for a corrupt file
-        raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
+        raise _not_a_table(exc, "parquet") from exc
     return df
 
 
