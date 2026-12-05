@@ -173,7 +173,8 @@ async def get_json(client: httpx.AsyncClient, url: str, *, what: str, method: st
     """One answer as JSON, its failure as a reason code."""
     body = await fetch(client, url, what=what, method=method, **kw)
     try:   # a page's values counted as they are built (U22: 20 MB of `{}` is ~400 MB)
-        got = bounded_json()(body.decode(json.detect_encoding(body), "surrogatepass"))
+        got = bounded_json(count_separators=True)(   # in process until 1b's child
+            body.decode(json.detect_encoding(body), "surrogatepass"))
     except JsonTooLarge:
         raise ImportFailure("too_large") from None
     except (ValueError, RecursionError):   # not JSON, not in its encodings, nested past depth

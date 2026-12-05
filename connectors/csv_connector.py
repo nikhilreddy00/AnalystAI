@@ -4,10 +4,12 @@ One reader for every format (`_read_bytes`): encoding, delimiter, report-title r
 and total footers are detected, and how the file was read is kept on `read_info` for the source
 evidence. A file that can't be read as a table raises IngestionError, never loads silently wrong.
 
-The bound rule (P58-39, 6c-fixes-1a): each parser gets one bound on the objects it builds from
-this file, counted before it builds them, or as it builds them and stopped at the bound. Bytes and
-packing ratios bound only what zipfile unpacks; never the size of a read. A parser added without
-one fails `tests/test_parser_bounds.py`.
+The bound rule (P58-39, 6c-fixes-1a-r2a): every read of untrusted bytes runs in a child process
+whose memory and CPU the OS bounds (`read_untrusted`); anything the child can't finish (a limit, an
+abort, a bug) is a refusal, said by what ran out. A counter only exists to refuse an ordinary but
+too-big file early, in words that say what to do. Linux only: macOS enforces neither limit. A
+resource boundary, not a privilege sandbox. A caller reading untrusted bytes any other way fails
+`tests/test_parser_bounds.py`.
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ import signal
 import sys
 import threading
 import time
-import xml.parsers.expat
 import zipfile
 import zlib
 from collections import Counter
@@ -117,7 +118,7 @@ def _decode(content: bytes) -> tuple[str, str]:
 
 UPLOAD_SUFFIXES = {".csv", ".xlsx", ".tsv", ".json", ".jsonl", ".parquet"}   # .xls: XLS_REFUSAL
 # 5.8c, measured as the process: a 100 MB long-narrow CSV peaks at 1.3 GB and reads in ~5 s;
-# 150 MB needs 1.8 GB. With _MAX_CELLS, every read stays under the 1.5 GB budget a 4 GB host allows.
+# 150 MB needs 1.8 GB. Each read is bounded by its child (read_untrusted: 2.5 GiB of data).
 MAX_UPLOAD_MB = 100
 XLS_REFUSAL = ("Old .xls workbooks aren't supported. Save the file as .xlsx (Excel → Save As) "
                "and upload it again.")
@@ -434,7 +435,8 @@ def _json_records(content: bytes) -> bool:
     try:
         text = content.decode("utf-8")
         try:   # every object and value counted as the decoder builds it (bounded_json, U6)
-            top, lines = bounded_json(_MAX_JSON_CELLS, hook)(text), False
+            # no separator count: it miscounted text inside strings (R13); the child bounds memory
+            top, lines = bounded_json(_MAX_JSON_CELLS, hook, count_separators=False)(text), False
             if isinstance(top, frozenset):   # one object: a JSON Lines file of one record
                 top, lines = [top], True
             elif not isinstance(top, list):
@@ -445,7 +447,8 @@ def _json_records(content: bytes) -> bool:
             # said before 8 M lines are decoded one at a time (`{}` lines: 6.7 s CPU, measured)
             if text.count("\n") > _MAX_JSON_CELLS:
                 raise JsonTooLarge(_MAX_JSON_CELLS)
-            decode, top, lines, pos = bounded_json(_MAX_JSON_CELLS, hook), [], True, 0
+            decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=False),
+                                       [], True, 0)
             while pos < len(text):   # lines end at \n only (U+2028 is a character in JSON)
                 end = text.find("\n", pos)
                 end = len(text) if end < 0 else end
@@ -525,155 +528,37 @@ def _readable_size(content: bytes, suffix: str) -> None:
     # in 0.3 s (tests/test_share_links.py).
 
 
-# ── xlsx: what openpyxl builds, counted as it reads each part (P58-39, 6c-fixes-1a) ──────────
-# pandas opens a workbook read-only, and openpyxl still builds, before any cell: a tree of every
-# element of the manifest, the workbook part (its names), every rels part, docProps and styles,
-# each sheet's head; the whole shared-strings list; then, a row at a time, rows padded to the
-# widest column with the missing rows between filled in, and after the rows the sheet's tail (and
-# any element inside sheetData it doesn't know, never cleared). 5.8c counted bytes; a 4.6 KB file
-# built 5 M cells and a 1.2 MB one 470 MB of names (plan debate). Each is counted here instead,
-# from the bytes openpyxl reads, by the same kind of XML parser, as it reads them.
-# rows × widest column, every visible sheet read; distinct strings bounded the same (6c-fixes-1a,
-# each read in a fresh process, 125,000 × 16: Linux 8.0 s / 277 MB numbers, 15.8 s / 354 MB text,
-# 16.6 s / 505 MB with 2 M distinct shared strings; 2.5 M took 20.8 s, past the 20 s bound)
+# ── xlsx: rows counted as pandas builds them (P58-39) ─────────────────────────────────────────
+# What openpyxl builds besides the rows (styles, names, shared strings, a sheet's tail, elements it
+# doesn't know) is bounded by the reader's child (read_untrusted), not counted: 1a's expat count of
+# it modelled openpyxl, and each review found what the model left out (R1, R2, R9, R11, R12). The
+# cells stay counted: a big ordinary workbook is refused early, in words that say what to do.
+# rows × widest column, every visible sheet read (6c-fixes-1a, each read in a fresh process,
+# 125,000 × 16: Linux 8.0 s / 277 MB numbers, 15.8 s / 354 MB text, 16.6 s / 505 MB with 2 M
+# distinct shared strings; 2.5 M took 20.8 s, past the 20 s bound)
 _MAX_XLSX_CELLS = 2_000_000
-_MAX_XLSX_ELEMENTS = 200_000   # elements outside rows and strings, whole workbook (64 k formats
-                               # is Excel's own limit)
-_MAX_XLSX_ITEM = 8 * _MAX_COLUMNS   # elements and attributes in one row or one string
-_MAX_XLSX_ITEM_BYTES = 64 * 2**20   # one row's or string's XML (16,384 cells × 4 KB)
-# openpyxl's own names for a row and a shared string, by namespace (expat: "uri local")
-_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_ROW, _SHEET_DATA, _SI, _SST = (f"{_MAIN_NS} {t}" for t in ("row", "sheetData", "si", "sst"))
-_MAX_XLSX_TEXT = 150 * 2**20   # characters of text, whole workbook
 _XLSX_TOO_MANY_CELLS = (f"This workbook has more than {_MAX_XLSX_CELLS / 1e6:g} million cells "
                         "(rows × columns, blanks up to the widest column), past what can be read "
                         "from Excel. Save the sheet as CSV UTF-8 (File → Save As) and upload that: "
                         "it reads in seconds.")
-_XLSX_TOO_LARGE = ("The workbook's formatting, names or text are larger than what can be read. "
-                   "Save the sheet as CSV UTF-8 (File → Save As) and upload that.")
 # what openpyxl, zipfile and the XML parsers raise on a damaged workbook (probed: a missing part,
 # a string index past the list, a bad attribute, broken XML, a truncated zip, a bad deflate)
 _XLSX_ERRORS = (zipfile.BadZipFile, zlib.error, KeyError, IndexError, ValueError, TypeError,
                 SyntaxError, EOFError, NotImplementedError, OSError)
 
 
-class _XlsxBudget:
-    """What openpyxl builds from one workbook, counted as it reads it."""
-
-    def __init__(self) -> None:
-        self.elements = self.strings = self.text = self.cells = self.events = 0
-
-    def parser(self):
-        """An expat parser counting one part's elements, attributes and text as its bytes are
-        fed (`self.events` moves with each). A row (in sheetData) or a string (in sst), by
-        openpyxl's own namespace, is an item: its elements and attributes count against the
-        item's bound and its bytes against _MAX_XLSX_ITEM_BYTES (openpyxl builds a row, then
-        clears it); every other element and attribute against the workbook's, its attributes'
-        values as text (a row in another namespace is never cleared: security review, 3 M of
-        them +398 MB). Lean on purpose: it runs once an element (3.1 s on a 167 MB sheet)."""
-        p = xml.parsers.expat.ParserCreate(namespace_separator=" ")
-        p.buffer_text = True
-        p.ordered_attributes = True   # [name, value, name, value, ...]
-        depth = item_at = in_item = item_from = 0   # open elements; the open item's depth (0:
-        outside: list[str] = []   # none), its elements, its first byte; names outside any item
-
-        def start(name, attrs):
-            nonlocal depth, item_at, in_item, item_from
-            depth += 1
-            self.events += 1
-            if item_at:
-                in_item += 1 + (len(attrs) >> 1)
-                if in_item > _MAX_XLSX_ITEM:
-                    raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
-                return
-            parent = outside[-1] if outside else ""
-            if (name == _ROW and parent == _SHEET_DATA) or (name == _SI and parent == _SST):
-                item_at, in_item, item_from = depth, len(attrs) >> 1, p.CurrentByteIndex
-                if name == _SI:
-                    self.strings += 1
-                    if self.strings > _MAX_XLSX_CELLS:
-                        raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
-                return
-            outside.append(name)
-            self.elements += 1 + (len(attrs) >> 1)
-            self.text += sum(map(len, attrs[1::2]))
-            if self.elements > _MAX_XLSX_ELEMENTS or self.text > _MAX_XLSX_TEXT:
-                raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
-
-        def end(_name):
-            nonlocal depth, item_at
-            self.events += 1
-            if depth == item_at:
-                item_at = 0
-                if p.CurrentByteIndex - item_from > _MAX_XLSX_ITEM_BYTES:
-                    raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
-            elif not item_at:
-                outside.pop()
-            depth -= 1
-
-        def chars(data):   # whitespace too: over, never under
-            self.events += 1
-            self.text += len(data)
-            if self.text > _MAX_XLSX_TEXT:
-                raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
-        p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, chars
-        return p
-
-
-class _CountedZip(zipfile.ZipFile):
-    """The workbook's zip: each part openpyxl opens is counted whole, a MiB at a time, before
-    openpyxl gets a byte of it (ZipFile.read opens it too), once: a sheet is opened for its size,
-    then for its rows (counting it twice cost 4.4 s on a 167 MB sheet, measured)."""
-
-    def __init__(self, file, budget: _XlsxBudget) -> None:
-        super().__init__(file)
-        self._budget, self._counted = budget, set()
-
-    def open(self, name, mode="r", pwd=None, **kw):
-        # the entry itself, never its name: two entries may share one (a duplicate name)
-        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
-        if mode == "r" and info.header_offset not in self._counted:
-            self._counted.add(info.header_offset)
-            budget, parser = self._budget, self._budget.parser()
-            quiet = 0   # MiB read without a parser event: one tag (or comment) still open
-            with super().open(info, mode, pwd, **kw) as f:   # a damaged zip raises as it is
-                while chunk := f.read(2**20):
-                    seen = budget.events
-                    _feed(parser, chunk, False)
-                    quiet = quiet + 1 if budget.events == seen else 0
-                    if quiet >= 2:   # expat would build one tag of megabytes before a count
-                        raise IngestionError("workbook too large", _XLSX_TOO_LARGE)
-            _feed(parser, b"", True)
-        return super().open(info, mode, pwd, **kw)
-
-
-def _feed(parser, chunk: bytes, final: bool) -> None:
-    try:
-        parser.Parse(chunk, final)
-    except xml.parsers.expat.ExpatError as exc:   # openpyxl's parser would refuse it too
-        raise IngestionError("excel: xml", _NOT_A_TABLE) from exc
-    # a bug in a handler raises as itself, and _not_a_table never says it as "not a table"
-
-
 class _BoundedReader(OpenpyxlReader):
-    """pandas' own openpyxl reader, its workbook read through _CountedZip and each sheet's rows
-    counted as built: row index × widest row so far (openpyxl fills the rows between, pandas pads
-    each to the widest), all visible sheets read against one budget."""
+    """pandas' own openpyxl reader, each sheet's rows counted as built: row index × widest row so
+    far (openpyxl fills the rows between, pandas pads each to the widest), all visible sheets
+    read against one count (`cells`)."""
 
-    def __init__(self, content: bytes, budget: _XlsxBudget) -> None:
-        self._budget = budget
+    def __init__(self, content: bytes) -> None:
+        self.cells = 0
         super().__init__(io.BytesIO(content), engine_kwargs={})
-
-    def load_workbook(self, filepath_or_buffer, engine_kwargs):   # pandas' arguments, kept
-        from openpyxl.reader.excel import ExcelReader
-        reader = ExcelReader(filepath_or_buffer, read_only=True, data_only=True, keep_links=False)
-        reader.archive = _CountedZip(filepath_or_buffer, self._budget)
-        reader.read()
-        return reader.wb
 
     def get_sheet_data(self, sheet, file_rows_needed=None):
         sheet.reset_dimensions()
-        budget, built = self._budget, [0]
+        budget, built = self, [0]
 
         def counted():
             width = 0
@@ -699,9 +584,8 @@ class _BoundedReader(OpenpyxlReader):
 
 def _read_xlsx(content: bytes) -> tuple[pd.DataFrame, dict]:
     """The largest visible sheet (hidden ones are lookups, never the data: U15)."""
-    budget = _XlsxBudget()
     try:
-        reader = _BoundedReader(content, budget)
+        reader = _BoundedReader(content)
     except _XLSX_ERRORS as exc:
         raise _not_a_table(exc, "excel") from exc
     try:

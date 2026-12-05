@@ -326,13 +326,18 @@ class JsonTooLarge(Exception):
         self.limit = limit
 
 
-def bounded_json(limit: int | None = None,
-                 hook: Callable[[list], Any] = dict) -> Callable[[str], Any]:
+def bounded_json(limit: int | None = None, hook: Callable[[list], Any] = dict, *,
+                 count_separators: bool) -> Callable[[str], Any]:
     """A decode function (str → value) whose calls share one budget of values built, counted as
-    they are built: each object adds its keys and itself as the decoder builds it, and a value
-    that isn't an object (a number, a list) needs a `,` or `:` before it, so each text's
-    separators are counted first. `hook` builds each object from its pairs (dict by default).
-    Raises JsonTooLarge past `limit` (default `_MAX_JSON_VALUES`, read at the call)."""
+    they are built: each object adds its keys and itself as the decoder builds it. `hook` builds
+    each object from its pairs (dict by default). Raises JsonTooLarge past `limit` (default
+    `_MAX_JSON_VALUES`, read at the call).
+    count_separators: json has no hook for lists, strings or numbers, so each text's separators
+    are counted first, over and never under: a value that isn't an object follows a `,` or `:`
+    or opens a list (a `[` is a list and its first value: R8's `[[[]]]` has no separator). Text
+    inside strings counts too, so an ordinary log can be refused (R13): the upload reader passes
+    False (its child bounds the memory); the REST API source and the vendor pages pass True until
+    they read in that child too (6c-fixes-1b)."""
     limit = _MAX_JSON_VALUES if limit is None else limit
     built, seps = 0, 0
 
@@ -346,9 +351,10 @@ def bounded_json(limit: int | None = None,
 
     def decode(text: str):
         nonlocal seps
-        seps += max(text.count(":"), text.count(",")) + 1
-        if seps > limit:
-            raise JsonTooLarge(limit)
+        if count_separators:
+            seps += max(text.count(":"), text.count(",")) + 2 * text.count("[") + 1
+            if seps > limit:
+                raise JsonTooLarge(limit)
         return decoder.decode(text)
     return decode
 

@@ -1,14 +1,16 @@
-"""One bound per parser, on what that parser builds, counted before it builds it or as it builds it
-and stopped at the bound (P58-39, 6c-fixes-1a). 5.8c's bounds counted proxies measured on one file
-shape (bytes, a packing ratio, colons, a per-line cut); each review found a shape the proxy missed.
-So this file checks the rule two ways:
+"""Every read of untrusted bytes is bounded by the reader's child; a counter only refuses an
+ordinary-but-too-big file early, in words (P58-39, 6c-fixes-1a-r2a). 5.8c's bounds counted proxies
+(bytes, ratios, colons) and 1a's counted models of each parser; each review found a shape the model
+missed. So this file checks:
 - every parser call in the connectors is on an allow list naming its bound (a new one fails);
-- each bound refuses the shape one past it, by its reason, and reads the shape at it."""
+- each counter refuses the shape one past it, by its reason, and reads the shape at it;
+- each shape a model was built for is refused by the child's limits (Linux: macOS has none)."""
 from __future__ import annotations
 
 import ast
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -31,9 +33,11 @@ def _sheet(rows: str, tail: str = "") -> str:
 
 
 def xlsx(sheets: list[tuple[str, str | bytes, str]], *, styles: str | None = None,
-         strings: list[str] | None = None, names: str = "") -> bytes:
+         strings: list[str] | None = None, names: str = "",
+         compression: int = zipfile.ZIP_DEFLATED) -> bytes:
     """A workbook built part by part, as Excel lays one out, so a test can plant any part's shape.
-    `sheets`: (name, the sheet part's XML, state)."""
+    `sheets`: (name, the sheet part's XML, state). ZIP_STORED keeps a repetitive part under the
+    packing-ratio bound, so what is tested is what openpyxl builds from it."""
     ct = ['<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/'
           'package/2006/content-types"><Default Extension="rels" ContentType="application/'
           'vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" '
@@ -43,7 +47,7 @@ def xlsx(sheets: list[tuple[str, str | bytes, str]], *, styles: str | None = Non
             'openxmlformats.org/package/2006/relationships">']
     wb = [f'<?xml version="1.0" encoding="UTF-8"?><workbook {NS} xmlns:r="{_REL}"><sheets>']
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(buf, "w", compression) as z:
         for i, (name, part, state) in enumerate(sheets, 1):
             ct.append(f'<Override PartName="/xl/worksheets/sheet{i}.xml" '
                       f'ContentType="{_CT}.worksheet+xml"/>')
@@ -132,101 +136,116 @@ def test_a_sheet_written_in_utf16_is_counted_as_openpyxl_reads_it():
     assert _refused(xlsx([("Data", part, "visible")]), ".xlsx").detail == "too many columns"
 
 
-@pytest.mark.parametrize("where", ["names", "tail", "inside", "styles"])
-def test_elements_outside_the_cells_are_bounded_wherever_they_are(monkeypatch, where):
-    """openpyxl builds every element of the workbook part, the styles, each sheet's head and tail,
-    and an unknown element inside sheetData it never clears (plan debate: 500 k names +470 MB,
-    1 M mergeCells +637 MB, 3 M unknown elements +1 GB). Counted together, one bound."""
-    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 300)
-    many = 400
-    kw: dict = {}
-    rows, tail = _table(3, 2), ""
-    if where == "names":
+# ── xlsx: what openpyxl builds besides the rows is bounded by the reader's child ─────────────
+# 1a counted it with expat (a model of openpyxl) and each review found what the model left out;
+# each shape that counter was built for is refused here by the child's limits instead, the API
+# alive. The limit is lowered so the attack stays small: the OS bounds 768 MiB as it bounds 2.5.
+
+LINUX = pytest.mark.skipif(sys.platform != "linux",
+                           reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+
+
+def _styles(inner: str) -> str:
+    return f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}>{inner}</styleSheet>'
+
+
+_ATTACK_LIMIT = 640 * 2**20   # the child's data limit in these tests (its start holds ~272 MB)
+
+
+def _attack(where: str) -> bytes:
+    """A workbook whose parts openpyxl builds past _ATTACK_LIMIT (each measured past it in a fresh
+    process with no limit), stored so the packing-ratio bound never sees it first."""
+    rows, tail, kw = _table(3, 2), "", {}
+    if where == "names":   # plan debate: 500 k names +470 MB
         kw["names"] = "<definedNames>" + "".join(
-            f'<definedName name="n{i}">Data!$A$1</definedName>' for i in range(many)) + \
+            f'<definedName name="n{i}">D!$A$1</definedName>' for i in range(600_000)) + \
             "</definedNames>"
-    elif where == "tail":
-        tail = f'<mergeCells count="{many}">' + "".join(
-            f'<mergeCell ref="A{i}:B{i}"/>' for i in range(1, many + 1)) + "</mergeCells>"
-    elif where == "inside":
-        rows += "<zz/>" * many
-    else:
-        kw["styles"] = (f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}><cellXfs '
-                        f'count="{many}">' + '<xf numFmtId="0" fontId="0"/>' * many +
-                        "</cellXfs></styleSheet>")
-    content = xlsx([("Data", _sheet(rows, tail), "visible")], **kw)
-    assert _refused(content, ".xlsx").detail == "workbook too large"
-    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 3000)
-    assert _read_bytes(content, ".xlsx")[0].shape == (2, 2)
+    elif where == "tail":   # 1 M mergeCells +637 MB
+        tail = "<mergeCells>" + "".join(f'<mergeCell ref="A{i}:B{i}"/>'
+                                        for i in range(1, 1_000_001)) + "</mergeCells>"
+    elif where == "unknown inside sheetData":   # 3 M +1 GB, never cleared
+        rows += "<zz/>" * 6_000_000
+    elif where == "styles":   # U1: 91 MB of styles, 3.2 GB
+        kw["styles"] = _styles("<cellXfs>" + "<xf/>" * 2_000_000 + "</cellXfs>")
+    elif where == "shared strings (U2)":   # 8 M strings: 1.95 GB, 27 s (distinct: packed)
+        return xlsx([("Data", _sheet(rows), "visible")], strings=[str(i) for i in range(4_000_000)])
+    # R1 (1.5 M attributes on one element, +388 MB) isn't here: lxml refuses that element itself
+    # (XMLSyntaxError at 298 MB, 2 M measured, no limit), so no test of ours could fail on it
+    elif where == "rows in another namespace (R2)":   # 3 M, +398 MB, never cleared
+        part = (f'<?xml version="1.0" encoding="UTF-8"?><worksheet {NS} xmlns:x="urn:e"><sheetData>'
+                f'{rows}{"<x:row/>" * 4_000_000}</sheetData></worksheet>')
+        return xlsx([("Data", part, "visible")], compression=zipfile.ZIP_STORED)
+    elif where == "nested strings (R12)":   # 786 KB built 3.9 M strings, 23 s
+        # one <si> holding 4 M more: `<si><t>x</t><si><t>x</t></si>…<t>y</t></si>`
+        kw["strings"] = ["x</t>" + "<si><t>x</t></si>" * 4_000_000 + "<t>y"]
+    elif where == "gap rows with no cells (R6)":   # a 1 KB file built 1.59 GB
+        rows = '<row r="1"/><row r="25000000"/>'
+    return xlsx([("Data", _sheet(rows, tail), "visible")], compression=zipfile.ZIP_STORED, **kw)
 
 
-def test_attributes_count_as_elements_and_their_values_as_text(monkeypatch):
-    """An element's attributes are built with it (security review: 1.5 M on one element,
-    +388 MB before lxml refused it)."""
-    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 300)
-    attrs = " ".join(f'a{i}="{i}"' for i in range(400))
-    styles = (f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}><cellXfs><xf {attrs}/>'
-              "</cellXfs></styleSheet>")
-    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
-        .detail == "workbook too large"
-    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 3000)
-    monkeypatch.setattr(cc, "_MAX_XLSX_TEXT", 1000)
-    styles = styles.replace(attrs, f'a="{"x" * 1001}"')
-    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
-        .detail == "workbook too large"
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+@pytest.mark.parametrize(("where", "ran_out"), [
+    ("names", "read memory"), ("tail", "read memory"), ("unknown inside sheetData", "read memory"),
+    ("styles", "read memory"), ("shared strings (U2)", "read memory or time"),   # races (CPU-heavy)
+    ("rows in another namespace (R2)", "read memory"),
+    ("nested strings (R12)", "read time"), ("gap rows with no cells (R6)", "read memory")])
+def test_what_openpyxl_builds_besides_the_rows_is_bounded_by_the_child(monkeypatch, where, ran_out):
+    monkeypatch.setattr(cc, "_READ_DATA", _ATTACK_LIMIT)
+    monkeypatch.setattr(cc, "_READ_CPU", 5)   # the memory cases end in under 3 s (measured)
+    with pytest.raises(IngestionError) as e:
+        cc.read_untrusted(_attack(where), ".xlsx", frame=False)
+    assert e.value.detail.removeprefix("read ") in ran_out.removeprefix("read ").split(" or ")
 
 
-def test_a_row_in_another_namespace_counts_as_the_element_openpyxl_keeps():
-    """openpyxl clears only its own namespace's rows; a `<x:row>` of another stays built (security
-    review: 3 M read at +398 MB, counted as rows)."""
-    rows = _table(3, 2) + "".join(f'<x:row xmlns:x="urn:e" r="{i}"/>' for i in range(300))
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(cc, "_MAX_XLSX_ELEMENTS", 200)
-        assert _refused(xlsx([("Data", _sheet(rows), "visible")]), ".xlsx").detail == \
-            "workbook too large"
+def test_an_ordinary_workbook_with_a_link_a_row_and_a_fill_a_cell_reads():
+    """R11: 1a's count of elements outside the cells (≤ 200 k) refused a 100 k-row workbook with a
+    hyperlink a row, or a fill a cell."""
+    n = 100_000
+    rows = "".join(f'<row r="{i}"><c r="A{i}" s="1"><v>{i}</v></c><c r="B{i}" s="1"><v>{i}</v>'
+                   "</c></row>" for i in range(1, n + 1))
+    links = "<hyperlinks>" + "".join(f'<hyperlink ref="A{i}" location="Data!B{i}"/>'
+                                     for i in range(1, n + 1)) + "</hyperlinks>"
+    styles = _styles('<fills count="2"><fill><patternFill patternType="none"/></fill><fill>'
+                     '<patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill>'
+                     '</fill></fills><cellXfs count="2"><xf/><xf fillId="1" applyFill="1"/>'
+                     "</cellXfs>")
+    df, _ = _read_bytes(xlsx([("Data", _sheet(rows, links), "visible")], styles=styles), ".xlsx")
+    assert df.shape == (n - 1, 2)
 
 
-def test_one_tag_of_megabytes_is_refused_before_expat_builds_it():
-    """expat builds a tag's attributes before any handler sees them: a tag open across two MiB of
-    the part is refused there."""
-    attrs = " ".join(f'a{i}="{i}"' for i in range(400_000))   # ~4.5 MB, one tag
-    styles = f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {NS}><xf {attrs}/></styleSheet>'
-    assert _refused(xlsx([("Data", _sheet(_table(3, 2)), "visible")], styles=styles), ".xlsx") \
-        .detail == "workbook too large"
+def test_a_workbook_with_a_chartsheet_and_its_picture_reads_its_data_sheet(monkeypatch):
+    """A chartsheet whose drawing carries a logo picture, as Excel saves one: its PNG was fed to
+    1a's XML counter, "not a table" (6c-fixes-1a minor)."""
+    from openpyxl import Workbook
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chartsheet.chartsheet import Chartsheet
+    from openpyxl.drawing.image import Image
+    from PIL import Image as Picture
+    to_tree = Chartsheet.to_tree
 
-
-def test_two_entries_of_one_name_are_each_counted_as_read(monkeypatch):
-    """Two zip entries may share a name; the one openpyxl reads is the one counted."""
-    monkeypatch.setattr(cc, "_MAX_XLSX_ELEMENTS", 300)
-    content = xlsx([("Data", _sheet(_table(3, 2)), "visible")])
-    buf = io.BytesIO(content)
-    with zipfile.ZipFile(buf, "a") as z, pytest.warns(UserWarning):   # "Duplicate name"
-        z.writestr("xl/workbook.xml", f'<?xml version="1.0" encoding="UTF-8"?><workbook {NS} '
-                   f'xmlns:r="{_REL}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/>'
-                   "</sheets><definedNames>" + "<definedName name='n'>D!$A$1</definedName>" * 400
-                   + "</definedNames></workbook>")
-    assert _refused(buf.getvalue(), ".xlsx").detail == "workbook too large"
-
-
-def test_shared_strings_are_bounded_by_count_and_by_text(monkeypatch):
-    monkeypatch.setattr(cc, "_MAX_XLSX_CELLS", 50)
-    rows = _table(3, 2)
-    assert _read_bytes(xlsx([("Data", _sheet(rows), "visible")], strings=["s"] * 50), ".xlsx")
-    assert _refused(xlsx([("Data", _sheet(rows), "visible")], strings=["s"] * 51), ".xlsx") \
-        .detail == "too many cells"
-    monkeypatch.setattr(cc, "_MAX_XLSX_CELLS", 10_000)
-    monkeypatch.setattr(cc, "_MAX_XLSX_TEXT", 1000)
-    assert _refused(xlsx([("Data", _sheet(rows), "visible")], strings=["x" * 1001]), ".xlsx") \
-        .detail == "workbook too large"
-
-
-def test_one_row_holding_more_elements_than_its_cells_could_is_refused():
-    """A row's elements are built before openpyxl clears it: a row is at most _MAX_COLUMNS cells
-    of a few elements each, so one past that bound is no table."""
-    runs = "<r><t>a</t></r>" * (8 * cc._MAX_COLUMNS)
-    row = f'<row r="1"><c r="A1" t="inlineStr"><is>{runs}</is></c></row>'
-    assert _refused(xlsx([("Data", _sheet(row), "visible")]), ".xlsx").detail == \
-        "workbook too large"
+    def with_picture(self):
+        tree = to_tree(self)
+        png = io.BytesIO()
+        Picture.new("RGB", (8, 8), "red").save(png, "PNG")
+        img = Image(png)
+        img.anchor = "A1"
+        self._drawing.images = [img]
+        return tree
+    monkeypatch.setattr(Chartsheet, "to_tree", with_picture)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    for row in [["k", "v"], ["a", 1], ["b", 2]]:
+        ws.append(row)
+    chart = BarChart()
+    chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+    wb.create_chartsheet("Chart").add_chart(chart)
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert any(n.endswith(".png") for n in zipfile.ZipFile(io.BytesIO(buf.getvalue())).namelist())
+    df, _ = _read_bytes(buf.getvalue(), ".xlsx")
+    assert df.to_dict("list") == {"k": ["a", "b"], "v": [1, 2]}
 
 
 def test_a_hidden_sheet_is_never_read_and_the_visible_one_is():
@@ -252,13 +271,6 @@ def test_a_workbook_reads_as_pandas_reads_it():
     want = pd.read_excel(io.BytesIO(buf.getvalue()), sheet_name="Orders", engine="openpyxl")
     got, _ = _read_bytes(buf.getvalue(), ".xlsx")
     pd.testing.assert_frame_equal(got, cc.normalize_frame(want))
-
-
-def test_openpyxl_parses_with_lxml():
-    """The element bound was measured with lxml (python-pptx brings it): without it openpyxl's
-    tree and its exceptions change, and the bound needs measuring again."""
-    import openpyxl.xml
-    assert openpyxl.xml.LXML
 
 
 # ── JSON: every object counted as the decoder builds it ───────────────────────────────────────
@@ -319,6 +331,41 @@ def test_the_rest_api_source_counts_what_it_builds(monkeypatch):
         page(b"[" + b",".join([b"{}"] * 200) + b"]")
     with pytest.raises(ValueError, match="more than 100 values"):   # no separator: the objects
         page(b'{"a":' * 60 + b"{}" + b"}" * 60)
+    with pytest.raises(ValueError, match="more than 100 values"):   # R8: lists, no separator
+        page(b"[" + b",".join([b"[[[]]]"] * 30) + b"]")
+
+
+def test_an_event_log_full_of_colons_in_its_text_reads(monkeypatch):
+    """R13: the separator count read `:` and `,` inside strings (timestamps, URLs): a 58 MB event
+    log was refused. The upload reader counts only what the decoder builds; its child bounds
+    the memory."""
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 600)
+    log = b"\n".join(b'{"at":"2025-01-01T10:%02d:00Z","url":"https://a.example/p?q=1,2,3:4"}' % (i % 60)
+                     for i in range(150))   # 450 cells; ~900 separators in the text
+    assert _read_bytes(log, ".jsonl")[0].shape == (150, 2)
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+def test_json_lists_no_hook_sees_are_bounded_by_the_child(monkeypatch):
+    """R8: nested empty lists have no `,` or `:` and no object: 20 MB read at 1.19 GB."""
+    monkeypatch.setattr(cc, "_READ_DATA", _ATTACK_LIMIT)
+    content = b"[" + b",".join([b'{"a":' + b"[" * 20 + b"]" * 20 + b"}"] * 500_000) + b"]"
+    with pytest.raises(IngestionError) as e:   # no limit: read, 1,241 MB (measured)
+        cc.read_untrusted(content, ".json", frame=False)
+    assert e.value.detail == "read memory"
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+def test_one_long_json_string_reads_or_is_refused_under_the_childs_limits():
+    """R10: one 95 MB string, decoded twice (ours, then pandas'): 1.56 GB in process."""
+    content = b'[{"a":"' + b"\\u00e9" * 15_000_000 + b'"}]'
+    try:
+        (columns, rows), _ = cc.read_untrusted(content, ".json", frame=False)
+        assert (columns, rows) == (["a"], 1)
+    except IngestionError as e:
+        assert e.detail == "read memory"
 
 
 def test_a_vendor_page_counts_what_it_builds(monkeypatch):
@@ -383,7 +430,7 @@ _BOUNDS = {
         "records × (paths + 1) ≤ _MAX_JSON_CELLS, counted by _json_records first",
     ("connectors/csv_connector.py", "_read_bytes", "json_normalize"): "the same records",
     ("connectors/csv_connector.py", "_read_xlsx", "_BoundedReader"):
-        "every part openpyxl reads counted as read (_XlsxBudget)",
+        "cells as built (_MAX_XLSX_CELLS); the rest by the reader's child (read_untrusted)",
     ("connectors/csv_connector.py", "_readable_size", "parquet_file"):
         "the footer only (its rows, values, nested values, unpacked size)",
     ("connectors/csv_connector.py", "_read_parquet", "parquet_file"): "the schema only",

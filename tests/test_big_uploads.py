@@ -262,27 +262,14 @@ _DENSE = {   # each under the byte cap, each past what a read may build
     "jsonl scalars": ('.jsonl', 'b\'{"a":1}\\n\' + b"100000\\n" * 4_700_000'),   # debate
     # 100 lines of 1 M fields: the layout sample built them all, 4 times (3.6 GB, U4)
     "csv long lines": ('.csv', '(b"x," * 475_000 + b"x\\n") * 100'),
-    # xlsx (U1-U3): rows filled between two, a cell in the last column, 500 k names, 1 M merged
-    # ranges after the rows, 3 M unknown elements in sheetData, 1 M formats, 8 M strings
+    # xlsx (U3): rows filled between two, a cell in the last column. U1/U2's names, merged ranges,
+    # unknown elements, formats and shared strings are bounded by the reader's child, not counted
+    # (r2a): tests/test_parser_bounds.py::test_what_openpyxl_builds_besides_the_rows_is_bounded_*
     "xlsx row gap": ('.xlsx', 'X([("D", S(\'<row r="1">\' + "".join(f\'<c r="{C(j)}1"><v>1</v></c>\' '
                      'for j in range(1, 1001)) + \'</row><row r="1048576"><c r="A1048576"><v>1</v>'
                      '</c></row>\'), "visible")])'),
     "xlsx last column": ('.xlsx', 'X([("D", S("".join(f\'<row r="{i}"><c r="A{i}"><v>1</v></c><c '
                          'r="XFD{i}"><v>1</v></c></row>\' for i in range(1, 2001))), "visible")])'),
-    "xlsx names": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], names="<definedNames>" + "".join('
-                   'f\'<definedName name="n{i}">D!$A${i}</definedName>\' for i in range(500_000)) '
-                   '+ "</definedNames>")'),
-    "xlsx merged tail": ('.xlsx', 'X([("D", S(T(3, 2), "<mergeCells>" + "".join(f\'<mergeCell '
-                         'ref="A{i}:B{i}"/>\' for i in range(1, 1_000_001)) + "</mergeCells>"), '
-                         '"visible")])'),
-    "xlsx unknown elements": ('.xlsx', 'X([("D", S(T(3, 2) + "".join(f\'<zz a="{i}"/>\' '
-                              'for i in range(3_000_000))), "visible")])'),
-    "xlsx formats": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], styles=\'<styleSheet xmlns='
-                     '"http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs>\' + '
-                     '"".join(f\'<xf numFmtId="{i % 164}" fontId="0"/>\' for i in range(1_000_000)) '
-                     '+ "</cellXfs></styleSheet>")'),
-    "xlsx strings": ('.xlsx', 'X([("D", S(T(3, 2)), "visible")], strings=[str(i) for i in '
-                     'range(8_000_000)])'),
 }
 
 

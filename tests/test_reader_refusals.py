@@ -52,15 +52,16 @@ def test_a_column_name_at_its_limit_reads_and_one_past_is_refused(monkeypatch):
 
 
 def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
-    """Before: each value follows a key's colon or a comma (+1); while: each object's keys and
-    itself (bounded_json); after: records × (paths + 1), a record's own dict a cell (U6)."""
+    """While: each object's keys and itself (bounded_json); after: records × (paths + 1), a
+    record's own dict a cell (U6). No separator count before (R13: it counted text inside
+    strings; the reader's child bounds what no hook sees)."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 2)
-    _read_bytes(_json([{"a": 1}]), ".json")             # 1 colon + 1 = 2: at the bound
+    _read_bytes(_json([{"a": 1}]), ".json")             # 1 key + its dict = 2: at the bound
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 1)
-    e = _refused(_json([{"a": 1}]), ".json")            # colons count
+    e = _refused(_json([{"a": 1}]), ".json")            # objects count as they are built
     assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
-    e = _refused(b"[1, 2]", ".json")                    # commas count too
-    assert str(e) == "ingestion: too many cells"
+    e = _refused(b"[1, 2]", ".json")                    # values that aren't records: the shape
+    assert str(e) == "ingestion: json shape"
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 12)      # 4 records × (2 paths + 1): at the bound
     _read_bytes(_json([{"a": 1}, {"b": 1}, {"a": 2}, {"b": 2}]), ".json")
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 17)      # 7 values and 12 built pass; the
@@ -303,7 +304,7 @@ def test_damaged_pandas_metadata_in_a_parquet_footer_is_said_as_no_table(old, ne
     assert _refused(damaged, ".parquet").user_message == cc._NOT_A_TABLE
 
 
-@pytest.mark.parametrize("where", ["_MAX_COLUMNS", "_MAX_XLSX_ITEM"])   # rows; the XML counter
+@pytest.mark.parametrize("where", ["_MAX_COLUMNS", "_MAX_XLSX_CELLS"])   # a row's width; the cells
 def test_our_own_bug_of_a_parsers_type_is_never_said_as_no_table(monkeypatch, where):
     """The allow list names types openpyxl raises; the same type raised by this module's code
     is a bug (silent-failure review: get_sheet_data's TypeError read as "not a table"). Planted

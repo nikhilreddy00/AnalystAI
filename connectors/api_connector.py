@@ -61,7 +61,8 @@ async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int,
             raise ValueError("The API's answers are larger than "
                              f"{MAX_LOAD_BYTES // 2**20} MB in all.") from None
     try:   # JSON's own encodings (UTF-8, -16, -32), as json.loads detects them
-        data = (decode or bounded_json())(body.decode(json.detect_encoding(body), "surrogatepass"))
+        data = (decode or bounded_json(count_separators=True))(
+            body.decode(json.detect_encoding(body), "surrogatepass"))
     except JsonTooLarge as exc:
         raise ValueError(f"The API's answers hold more than {exc.limit:,} values in all, past "
                          "what can be read.") from None
@@ -159,7 +160,8 @@ class APIConnector(DataConnector):
         it."""
         records: list[dict[str, Any]] = []
         origin = urlparse(url)[:2]   # scheme and host: the credential goes nowhere else
-        budget, decode = MAX_LOAD_BYTES, bounded_json()
+        # in process until 6c-fixes-1b reads it in the bounded child: separators counted
+        budget, decode = MAX_LOAD_BYTES, bounded_json(count_separators=True)
         async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
