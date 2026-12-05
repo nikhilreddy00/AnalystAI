@@ -720,6 +720,9 @@ _MEMORY_SHARE = 0.8             # a refusal this close to the limit is said as m
 _SLOT = threading.BoundedSemaphore(1)
 _CTX = multiprocessing.get_context("forkserver")
 _CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 s of imports
+# ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
+# preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
+# guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
 _BUSY = "Another file is being read right now. Try again in a minute."
 
 
