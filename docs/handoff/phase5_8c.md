@@ -22,7 +22,10 @@ ROADMAP say "built, finishing in parts" until Part 5.
 - PRs through `mattpocock-skills:pr`; the body ends with "🤖 Generated with [Claude Code](https://claude.com/claude-code)".
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)
-- Wrap every long run in `caffeinate -i`: macOS idle sleep pauses the run and its time limit.
+- Never wrap a run in `caffeinate` (P58-58, recurred in 1a-r2a): it is a SIP binary and drops
+  `DYLD_LIBRARY_PATH`, so SQL Server's driver loses OpenSSL and the stats phase dies. `scripts/live.py`
+  already holds the Mac awake beside the run (`caffeinate -i -w <pid>`); `tests/conftest.py` refuses
+  a run whose path was dropped.
 - Set `LIVE_MAX_MINUTES` (the script's default is 120) and `ENCRYPTION_KEY=x`.
 - Take the function list from `uv run python scripts/mutation.py --check main`'s printed `run:` line, never
   by hand (a hand list missed `Role.reads` and `detect`).
@@ -46,7 +49,7 @@ mutants fail fast (`mutmut show` each in the run's worktree while it runs).
 - Input: the narrow run started 2026-11-24 ~14:45 (both runs in one background job):
   `/private/tmp/claude-501/-Users-uvnikhil-Projects-AnalystAI/fc4cf7d6-bfe9-4056-9507-1da101118e31/scratchpad/narrowA.log`,
   full output in `.live/mutation-a76d61b-*.log` (newest). If neither exists (reboot), rerun it:
-  `LIVE_MAX_MINUTES=150 ENCRYPTION_KEY=x caffeinate -i uv run python scripts/mutation.py <the imports.py names from --check's run: line> --lines 4ca1bad0318180ba4159959f2e672bc67b9a841f --tests tests/test_import_engine.py tests/test_import_stripe.py tests/test_import_shopify.py tests/test_imports.py tests/test_imports_audit.py tests/test_connect_matrix.py tests/test_stripe_exports.py`
+  `LIVE_MAX_MINUTES=150 ENCRYPTION_KEY=x uv run python scripts/mutation.py <the imports.py names from --check's run: line> --lines 4ca1bad0318180ba4159959f2e672bc67b9a841f --tests tests/test_import_engine.py tests/test_import_stripe.py tests/test_import_shopify.py tests/test_imports.py tests/test_imports_audit.py tests/test_connect_matrix.py tests/test_stripe_exports.py`
 - Each survivor: a test that kills it (red first) or a named equivalent with its reason. Expected equivalents
   from narrow run 1: `get_json`'s "get" method (httpx upper-cases); `fetch`'s header-case mutants
   ("STRIPE-SHOULD-RETRY", "RETRY-AFTER") and "XXXX" as the retry-after default; `refresh` break→return and
@@ -79,7 +82,7 @@ inverted throttle check slept 2 s × 30 per test → the conftest sets `THROTTLE
 `_first` row left gate.json. Full `--record` at 716acd2 (1 h 53 min): 1586 mutants, 28 survivors, all 28
 named, 0 timeouts, 0 no_tests, 36 functions recorded; `--check main` passes. Nothing new from the oracle.
 - `uv run python scripts/mutation.py --check main` → copy its `run:` line; run it with `--record`, no
-  `--tests`, under `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x caffeinate -i` in the background (~6 h, overnight).
+  `--tests`, under `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x` in the background (~6 h, overnight).
 - Survivors the narrow runs missed (reached only by the oracle or the full suite): close them as in Part 1,
   then record again.
 - Done when: the record is committed and `--check main` passes.

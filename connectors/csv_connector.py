@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import asyncio
+import errno
 import io
 import json
 import logging
@@ -27,6 +28,7 @@ import re
 import signal
 import sys
 import tempfile
+import threading
 import time
 import weakref
 import zipfile
@@ -803,12 +805,15 @@ def _runs_in_child(fn):
 
 
 @_runs_in_child
-def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int,
+def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, result: int,
            target=None) -> None:
     import resource
     signal.signal(signal.SIGINT, signal.SIG_DFL)   # Ctrl-C ends it as a signal, not our "bug"
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # a crash dumps nothing in the work dir
+    # what it writes, too: a result past the cap filled /tmp before the parent saw its size (1.1 GB
+    # measured, r2a review 2); Python ignores SIGXFSZ, so the write fails with EFBIG
     for res, soft, hard in ((resource.RLIMIT_DATA, data, data),
+                            (resource.RLIMIT_FSIZE, result + 1, result + 1),
                             (resource.RLIMIT_CPU, cpu, cpu + 5)):   # each its own: one failing
         cap = resource.getrlimit(res)[1]                           # never skips the other
         try:
@@ -832,25 +837,40 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int,
     try:   # streamed to a file: pickle.dumps grew a second copy of the frame and failed a 99 MB
         with open(out_path, "wb") as f:   # file of short codes at the limit (r2a review)
             pickle.dump((*out, peak, usage.ru_utime + usage.ru_stime), f, protocol=5)
+        said = None
     except MemoryError:
+        said = "memory"
+    except OSError as exc:
+        if exc.errno != errno.EFBIG:
+            raise
+        said = "too large"
+    if said:
         out = None
-        with open(out_path, "wb") as f:
-            pickle.dump(("memory", None, None, peak, None), f)
+        with open(out_path, "wb") as f:   # truncated: the word fits under the cap
+            pickle.dump((said, None, None, peak, None), f)
     os._exit(0)
 
 
-def _read_in_child(content: bytes, suffix: str, target, started: list) -> tuple:
+def _read_in_child(content: bytes, suffix: str, target, started: list,
+                   left: threading.Event) -> tuple:
     """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
-    put on `started` as it starts, so a caller that leaves can kill it."""
+    put on `started` as it starts, so a caller that leaves can kill it; one that left while it
+    was starting (`left` set before it was on the list) is killed here."""
     limits = _limits()
     fd, out = tempfile.mkstemp(prefix="analystai-read-")
     os.close(fd)
     began, payload = time.monotonic(), None
     try:
-        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, target))
+        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, _MAX_RESULT,
+                                                  target))
         child.start()
         started.append(child)
+        if left.is_set():   # the caller sets `left`, then kills what is on the list: one of us
+            child.kill()     # sees the other (r2a review 2: a cancel mid-start left it 120 s)
         child.join(_READ_WALL)
+        if left.is_set():   # killed for a caller that left: no one hears the outcome
+            child.join()
+            return None
         killed = child.is_alive()
         if killed:
             child.kill()
@@ -889,14 +909,22 @@ async def read_untrusted(content: bytes, suffix: str, *, _target=None):
     crash in the child instead of the reader."""
     async with _gate():
         started: list = []
+        left = threading.Event()
         reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
-                                                          _target, started))
+                                                          _target, started, left))
         try:
             return await asyncio.shield(reading)
         except asyncio.CancelledError:   # the caller left: stop the read, then free the gate
+            left.set()
             for child in started:
                 child.kill()
-            await asyncio.wait([reading])
+            while not reading.done():   # a second cancel never frees the gate early (review 2)
+                try:
+                    await asyncio.wait([reading])
+                except asyncio.CancelledError:
+                    pass
+            if not reading.cancelled():
+                reading.exception()   # retrieved: never "exception was never retrieved"
             raise
 
 

@@ -1,4 +1,6 @@
 import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -73,6 +75,23 @@ def _mssql_logins(c, text, name: str) -> None:
                 except DBAPIError:   # nothing to undo
                     c.execute(text("USE master"))
         os.environ[var] = login.set(database=name).render_as_string(hide_password=False)
+
+
+def _stripped_dyld(environ, platform: str, openssl: Path) -> str | None:
+    """Why SQL Server's driver can't load OpenSSL here, or None. test_dbs.sh exports
+    DYLD_LIBRARY_PATH for it; macOS drops DYLD_* across a SIP binary (caffeinate, env, sh) put in
+    front of python, and the driver then failed every test as conftest's ImportError (P58-58
+    recurred in 6c-fixes-1a-r2a: a mutation record wrapped in `caffeinate -i` lost an hour)."""
+    if (platform == "darwin" and environ.get("TEST_MSSQL_URL")
+            and not environ.get("DYLD_LIBRARY_PATH") and openssl.is_dir()):
+        return ("TEST_MSSQL_URL is set but DYLD_LIBRARY_PATH isn't: a SIP binary (caffeinate?) in "
+                "front of python dropped it. Hold the Mac awake beside the run "
+                "(`caffeinate -i -w <pid>`, scripts/live.py does), never around it (P58-58).")
+    return None
+
+
+if why := _stripped_dyld(os.environ, sys.platform, Path("/opt/homebrew/opt/openssl@3/lib")):
+    raise pytest.UsageError(why)
 
 
 def _worker_database(var: str) -> None:

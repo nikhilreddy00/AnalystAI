@@ -72,6 +72,28 @@ def test_a_long_run_holds_the_mac_awake_beside_it_never_around_it(monkeypatch):
     log.unlink()
 
 
+def test_a_run_whose_openssl_path_a_sip_binary_dropped_says_so_before_any_test(tmp_path):
+    """P58-58 recurred (6c-fixes-1a-r2a): a mutation record wrapped in `caffeinate -i` lost
+    DYLD_LIBRARY_PATH and its stats phase died as 'Failed to run pytest', nothing said why. The
+    conftest now names the cause before any database is touched."""
+    from tests.conftest import _stripped_dyld
+    mssql = {"TEST_MSSQL_URL": "mssql+pyodbc://x"}
+    assert "caffeinate" in _stripped_dyld(mssql, "darwin", tmp_path)
+    assert _stripped_dyld({**mssql, "DYLD_LIBRARY_PATH": str(tmp_path)}, "darwin", tmp_path) is None
+    assert _stripped_dyld(mssql, "linux", tmp_path) is None   # no DYLD there
+    assert _stripped_dyld({}, "darwin", tmp_path) is None     # no SQL Server: nothing needs it
+    assert _stripped_dyld(mssql, "darwin", tmp_path / "none") is None   # no Homebrew OpenSSL
+
+
+def test_the_mutation_stats_phase_prints_pytests_own_output():
+    """Its failure said 'Failed to run pytest with args …' and nothing of why (r2a: an hour to
+    reproduce): mutmut's debug output for the stats phase, quiet for the mutants' runs."""
+    from scripts.mutation import worktree_config
+    text = "[tool.pytest.ini_options]\n\n[tool.mutmut]\n"
+    assert "[tool.mutmut]\ndebug = true\n" in worktree_config(text, [], debug=True)
+    assert "debug" not in worktree_config(text, [])
+
+
 def test_the_suite_names_the_database_tests_it_cannot_run(monkeypatch):
     """Retro 5.8c Part 3: two failures only CI saw were database tests skipped locally."""
     for v in suite.DB_URLS:

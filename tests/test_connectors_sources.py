@@ -695,6 +695,56 @@ def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_pa
     assert e.value.status_code == 409
     assert "didn't read (MemoryError)" in caplog.text and "Traceback" in caplog.text
 
+    async def ran_out(*_a, **_k):   # the reader's refusal: its reason, not only its class
+        raise IngestionError("read memory", "This file needs more memory to read.")
+    monkeypatch.setattr("connectors.csv_connector.read_untrusted", ran_out)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException):
+        asyncio.run(_last_turn_pii(s))
+    assert "didn't read (read memory)" in caplog.text
+
+
+def test_a_switch_parses_the_cached_frame_off_the_event_loop(monkeypatch):
+    """r2a review 2: the cached parquet was parsed on the API's event loop, every request
+    waiting meanwhile."""
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes import chat
+    from memory import session_data
+    df = pd.DataFrame({"name": ["Ann"]})
+    _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    monkeypatch.setattr(session_data, "read_cleaned_parquet", lambda sid: b"cached")
+    on_loop = []
+
+    def parse(raw):
+        on_loop.append(asyncio._get_running_loop() is not None)
+        return df
+    monkeypatch.setattr(chat, "read_frame", parse)
+    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c)
+    asyncio.run(chat._last_turn_pii(s))
+    assert on_loop == [False]
+
+
+def test_a_live_sources_reread_reads_on_the_callers_loop_with_a_guard_set_of_its_own(monkeypatch):
+    """r2a review 2: it ran a loop of its own in a thread, so a Sheets source's read had a reader
+    queue of its own; this request's guard set is never the one it fills."""
+    from agents import ingestion_agent
+    from api.routes import chat
+    from llm.client import pii_values
+    loops = []
+
+    async def seed(session, llm):
+        loops.append(asyncio.get_running_loop())
+        pii_values.get().add("Ann Lee")
+    monkeypatch.setattr(ingestion_agent, "seed_phi_guard", seed)
+
+    async def switch():
+        mine = set()
+        pii_values.set(mine)
+        found = await chat._reread_source_pii(AnalysisSession(session_id="s"))
+        return found, mine, asyncio.get_running_loop()
+    found, mine, loop = asyncio.run(switch())
+    assert found == {"Ann Lee"} and mine == set() and loops == [loop]
+
 
 # ── 8. the E2E harness feeds any source through the same path ─────────────────────────────
 

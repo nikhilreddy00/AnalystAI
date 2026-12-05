@@ -395,16 +395,17 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     return run, killed
 
 
-def worktree_config(text: str, tests: list[str]) -> str:
+def worktree_config(text: str, tests: list[str], debug: bool = False) -> str:
     """The throwaway worktree's pyproject: mutmut's test selection; its constant covering a
     fork's cold start (its limit is (Σ calls + constant) × 15; at the default 1 a few fast tests
     gave under the cold import, so a hang read as a timeout); pytest-timeout timing the call
     only, the phase mutmut's stats measure (retro 5.8c Part 6b: a setup-timed bound failed every
-    fork's cold first test)."""
+    fork's cold first test). `debug`: mutmut prints pytest's own output (the stats phase only:
+    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a)."""
     if "[tool.mutmut]\n" not in text or "[tool.pytest.ini_options]\n" not in text:
         raise SystemExit("pyproject.toml needs its [tool.mutmut] and [tool.pytest.ini_options] tables")
     return text.replace(
-        "[tool.mutmut]\n", "[tool.mutmut]\n"
+        "[tool.mutmut]\n", "[tool.mutmut]\n" + ("debug = true\n" if debug else "") +
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
         f"timeout_constant = {COLD_START_S}\n"
         f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
@@ -647,14 +648,16 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        cfg.write_text(worktree_config(cfg.read_text(), tests))
+        base = cfg.read_text()
+        cfg.write_text(worktree_config(base, tests, debug=True))
         if red := preflight(tests, wt):   # minutes, not the stats phase's hour
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
         # generate the mutants and mutmut's stats (which tests reach each function); the run
-        # below loads the same stats
+        # below loads the same stats. pytest's own output, so a failed stats run says why
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                              env={**os.environ, **ENV}, capture_output=True, text=True)
+        cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         stats = wt / "mutants" / "mutmut-stats.json"
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():

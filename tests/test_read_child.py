@@ -264,14 +264,72 @@ async def test_a_queued_read_holds_no_executor_thread(monkeypatch):
 
 
 async def test_a_caller_that_leaves_kills_its_child_and_frees_the_reader():
+    """r2a review 2: timed from the cancel itself, not only the next read's own time."""
     reading = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
     await asyncio.sleep(1)
+    t = time.monotonic()
     reading.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await reading
-    t = time.monotonic()
+        await asyncio.wait_for(asyncio.shield(reading), 10)
     await cc.read_untrusted(b"a\n1\n", ".csv")   # the reader is free at once, never at 120 s
     assert time.monotonic() - t < 10
+
+
+class _SlowStart:
+    """A child whose start takes 0.5 s: a cancel lands while it is starting, before it is on the
+    caller's list (r2a review 2: that child was left to run 120 s)."""
+    made: list = []
+
+    def __init__(self, *args, **kwargs):
+        self._p = _REAL_CTX.Process(*args, **kwargs)
+        _SlowStart.made.append(self._p)
+
+    def start(self):
+        time.sleep(0.5)
+        self._p.start()
+
+    def __getattr__(self, name):
+        return getattr(self._p, name)
+
+
+_REAL_CTX = cc._CTX
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_caller_that_leaves_while_its_child_starts_kills_it(monkeypatch, cancels):
+    """Once: the child started after the cancel is killed, not left 120 s. Twice: a second cancel
+    never frees the reader before the first one's child is dead."""
+    monkeypatch.setattr(cc, "_CTX", type("Ctx", (), {"Process": _SlowStart}))
+    _SlowStart.made.clear()
+    reading = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    await asyncio.sleep(0.1)
+    t = time.monotonic()
+    for _ in range(cancels):
+        reading.cancel()
+        await asyncio.sleep(0.1)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(reading), 10)
+    [child] = _SlowStart.made
+    assert child.exitcode is not None and time.monotonic() - t < 10   # dead when the caller left
+
+
+def _big_result(content, suffix):
+    return b"x" * (8 * 2**20), {}
+
+
+async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch):
+    """r2a review 2: the child wrote its whole result (1.1 GB measured) to the temp directory
+    before the parent saw its size; the OS bounds what it writes at the cap."""
+    monkeypatch.setattr(cc, "_MAX_RESULT", 2**20)
+    sizes, unlink = [], os.unlink
+
+    def measured(path):
+        sizes.append(os.path.getsize(path))
+        unlink(path)
+    monkeypatch.setattr(cc.os, "unlink", measured)
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_big_result)
+    assert e.value.detail == "read result too large" and sizes and max(sizes) <= 2**20 + 1
 
 
 # ── every caller reads through the child (R5 at each: before r2a it ended the process) ─────────
