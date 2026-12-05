@@ -644,6 +644,7 @@ def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
 # key on the loop (its iterator's source) if a second loop ever lands in one
 _NOT_PAGING = {   # (file, function): why its loop asks again without a cursor
     ("base.py", "capped_body"): "one response's body, chunk by chunk, capped by size",
+    ("csv_connector.py", "read_untrusted"): "waits for its own read through repeated cancels",
     ("imports.py", "fetch"): "one retry of a 5xx (for attempt in (1, 2))",
     ("imports.py", "_gql"): "throttle retries, THROTTLE_TRIES",
     ("link.py", "download"): "redirect hops, MAX_HOPS",
