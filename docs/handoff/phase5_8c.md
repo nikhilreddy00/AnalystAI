@@ -177,7 +177,9 @@ Order:
       findings breaker, table in `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a. **Next session: plan
       mode on the cause** (P58-39 recurs inside its own fix: every bound models a third-party parser and
       each review finds what the model leaves out), research primary sources and the ledger, the user's
-      approval, then R5–R13.
+      approval, then R5–R14. **The branch is local only** (user, 2026-12-04): the pre-push hook needs a
+      clean mutation gate for the 18 changed functions, recorded on a suite-green commit; it is
+      recorded once R5–R14 are fixed, then the branch is pushed.
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,
   one k=1 each): share links, Postgres, MySQL, MariaDB, SQL Server, SQLite, REST API, Sheets.
 
