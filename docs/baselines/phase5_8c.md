@@ -179,6 +179,7 @@ first draft committed red (P58-32). Not done: semgrep, zizmor, actionlint (not i
 - Part 6c-fixes-1a-r2a: the cancel fix dropped a reader bug raised as its caller left, with no log line → P58-80 (recurrence: inside its own fix; an exception retrieved to quiet asyncio was never said)
 - Part 6c-fixes-1a-r2a: MCR removed CI's pinned SQL Server tag and main's CI was red two days unseen → P58-82 (new)
 - Part 6c-fixes-1a-r2a: a reviewer's Linux probes beside the re-record OOM-killed SQL Server in the shared colima VM → P58-83 (new)
+- Part 6c-fixes-1a-r2a: PR #42's CI said time for two memory tests whose own CPU limit (5 s) had no headroom on a slower runner → P58-77 (recurrence: the fix held one test, not the rule; a guard now refuses a lowered CPU limit in a memory test)
 
 ## Post-merge quick audit (2026-11-30, Part 5)
 

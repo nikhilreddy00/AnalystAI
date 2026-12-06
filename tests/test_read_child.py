@@ -402,8 +402,9 @@ import asyncio, resource, sys
 resource.setrlimit(resource.RLIMIT_DATA, (2**30, 2**30))   # the host's hard limit, below ours
 from connectors import csv_connector as cc
 from tests.test_read_child import _allocate, _spin
-cc._READ_CPU = 1
 for target in (_allocate, _spin):
+    if target is _spin:   # the memory case at the product's CPU limit, never a lowered one (P58-77)
+        cc._READ_CPU = 1
     try:
         asyncio.run(cc.read_untrusted(b"x", ".csv", _target=target))
     except cc.IngestionError as e:
@@ -421,3 +422,30 @@ def test_a_hosts_lower_hard_limit_still_bounds_both_and_the_words_say_it():
                          text=True, timeout=200, cwd=Path(__file__).parent.parent).stdout
     assert "read memory | " in out and "(1 GB)" in out
     assert "read time | " in out   # the CPU limit set although the data limit was clamped
+
+
+def test_a_test_that_lowers_the_cpu_limit_expects_only_time_words():
+    """P58-77 recurrence: memory tests lowered the child's CPU limit to 5 s on a 3 s measurement
+    (a fast machine's Linux VM); CI's slower runner spent the 5 s first and said time. A lowered CPU
+    limit only belongs in a test of the time words; a memory test runs at the product's limit.
+    Reads `monkeypatch.setattr(…, "_READ_CPU", n)` in every test file (a child script's own
+    assignment is the script's test to keep in order: test_a_hosts_lower_hard_limit…)."""
+    import ast
+    bad = []
+    for path in sorted(Path(__file__).parent.glob("test_*.py")):
+        tree = ast.parse(path.read_text())
+        for fn in ast.walk(tree):
+            if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and fn.name.startswith("test_")):
+                continue
+            nodes = list(ast.walk(fn))   # the decorators too: a parametrize list's words
+            lowered = any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                          and c.func.attr == "setattr" and len(c.args) == 3
+                          and isinstance(c.args[1], ast.Constant) and c.args[1].value == "_READ_CPU"
+                          and isinstance(c.args[2], ast.Constant)
+                          and isinstance(c.args[2].value, int) and c.args[2].value < cc._READ_CPU
+                          for c in nodes)
+            if lowered and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                               and "read memory" in n.value for n in nodes):
+                bad.append(f"{path.name}::{fn.name}")
+    assert not bad, f"a lowered CPU limit in a test that expects memory words: {bad}"

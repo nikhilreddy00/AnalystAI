@@ -188,14 +188,25 @@ def _attack(where: str) -> bytes:
 @pytest.mark.parametrize(("where", "ran_out"), [
     ("names", "read memory"), ("tail", "read memory"), ("unknown inside sheetData", "read memory"),
     ("styles", "read memory"), ("shared strings (U2)", "read memory or time"),   # races (CPU-heavy)
-    ("rows in another namespace (R2)", "read memory"),
-    ("nested strings (R12)", "read time"), ("gap rows with no cells (R6)", "read memory")])
+    ("rows in another namespace (R2)", "read memory"), ("gap rows with no cells (R6)", "read memory")])
 def test_what_openpyxl_builds_besides_the_rows_is_bounded_by_the_child(monkeypatch, where, ran_out):
+    # the product's CPU limit: a lowered one ran out first on CI's slower runner (P58-77 recurrence;
+    # these end in under 3 s on a fast machine)
     monkeypatch.setattr(cc, "_READ_DATA", _ATTACK_LIMIT)
-    monkeypatch.setattr(cc, "_READ_CPU", 5)   # the memory cases end in under 3 s (measured)
     with pytest.raises(IngestionError) as e:
         asyncio.run(cc.read_untrusted(_attack(where), ".xlsx"))
     assert e.value.detail.removeprefix("read ") in ran_out.removeprefix("read ").split(" or ")
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+def test_nested_shared_strings_are_bounded_by_the_childs_cpu_limit(monkeypatch):
+    """R12: 786 KB built 3.9 M strings (23 s); the CPU limit is lowered so the test is short."""
+    monkeypatch.setattr(cc, "_READ_DATA", _ATTACK_LIMIT)
+    monkeypatch.setattr(cc, "_READ_CPU", 5)
+    with pytest.raises(IngestionError) as e:
+        asyncio.run(cc.read_untrusted(_attack("nested strings (R12)"), ".xlsx"))
+    assert e.value.detail == "read time"
 
 
 def test_an_ordinary_workbook_with_a_link_a_row_and_a_fill_a_cell_reads():
