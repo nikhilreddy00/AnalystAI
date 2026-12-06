@@ -95,13 +95,15 @@ def test_objects_built_past_the_bound_are_refused_though_the_frame_would_fit(mon
     assert str(_refused(content, suffix)) == "ingestion: too many cells"
 
 
-@pytest.mark.parametrize("content, detail", [
-    (b"1\n1\n1\n1\n", "too many cells"),   # 4 lines past a bound of 3: refused before any decode
-    (b"1\n1\n1\n", "json shape"),          # 3 at the bound: decoded, then said by their shape
+@pytest.mark.parametrize("content, detail, words", [
+    # 4 lines past a bound of 3: refused before any decode, in the bound's own words
+    (b"1\n1\n1\n1\n", "too many cells", cc._TOO_MANY_JSON_CELLS),
+    (b"1\n1\n1\n", "json shape", cc._NOT_RECORDS),   # 3 at the bound: decoded, said by their shape
 ])
-def test_json_lines_past_the_bound_are_refused_by_their_count(monkeypatch, content, detail):
+def test_json_lines_past_the_bound_are_refused_by_their_count(monkeypatch, content, detail, words):
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 3)
-    assert str(_refused(content, ".jsonl")) == f"ingestion: {detail}"
+    e = _refused(content, ".jsonl")
+    assert (str(e), e.user_message) == (f"ingestion: {detail}", words)
 
 
 def test_json_lines_after_a_blank_first_line_read():
