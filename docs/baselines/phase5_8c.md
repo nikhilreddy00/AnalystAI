@@ -354,7 +354,7 @@ Phase 6); the row cap may slice its last order (100k lines, `ponytail:`).
 
 ## Part 6c (2026-12-04): uploads at 100 MB, review stopped by the findings breaker
 
-Wall clock: 0.3 h (first commit 2026-12-04 19:10 → merge pending: stopped at 6c-1 by the findings breaker),
+Wall clock: 0.3 h (first commit 2026-12-04 19:10 → last commit 2026-12-04 19:08, 4c5ced8, one commit: stopped at 6c-1 by the findings breaker; merged with PR #42),
 plus about 1.5 h of plan mode (research, measurements, a red-team/advocate plan debate) before it.
 
 Branch `5.8c-review-uploads`. Plan: `~/.claude/plans/pasted-content-id-4010-phase-gleaming-hejlsberg-of-14c6321e-2a92-4861-83ec-bbcd7e9dd376.md`
@@ -423,7 +423,7 @@ and filenames, tenant scoping of dedup and `/chat`, formula injection (no CSV ex
 
 ## Part 6c-fixes-1a (2026-12-04): one bound per parser, review stopped by the findings breaker
 
-Wall clock: 0.4 h (first commit 2026-12-04 20:33 → merge pending: stopped at review by the findings breaker),
+Wall clock: 0.7 h (first commit 2026-12-04 20:33 → last commit 2026-12-04 21:16, 9be0221: stopped at review by the findings breaker; merged with PR #42),
 plus about 2.5 h of plan mode (grilling, a red-team/advocate debate in two rounds) and build before it.
 
 Plan: `~/.claude/plans/phase-5-8c-part-6c-fixes-mighty-clover-of-26c74d66-51e7-41a7-b92a-63c26ad45cc5.md`.
@@ -467,7 +467,7 @@ here: R1, R2, R6–R13). The next session starts in plan mode on that cause, not
 
 ## Part 6c-fixes-1a round 2 (2026-12-04 → 05): the reader bounds the resource, not a model of the parser
 
-Wall clock: 6.8 h (first commit 2026-12-04 22:34 → merge pending), plus about 2 h of plan mode before it
+Wall clock: 41.6 h (first commit 2026-12-04 22:33 → last commit 2026-12-06 16:11, a119b1f; PR #42 merged 17:43), about 6.8 h of it working (the rest a pause), plus about 2 h of plan mode before it
 (grilling settled by an advocate vs 30-year-expert debate, the plan by a red-team vs advocate debate, two rounds
 each). Split by the breaker (user): this part is **1a-r2a** on a fresh 10 h clock; **1a-r2b** gets the full
 parser allow list, the per-counter tests, the ratio and unpacked total, R7/R9 and the `-m perf` test.
