@@ -1,6 +1,8 @@
 """The pre-push hook's decisions, in one tested place (.githooks/pre-push calls these).
 
     uv run python scripts/push_checks.py e2e <base>       # prints yes / no: the push needs Playwright
+    uv run python scripts/push_checks.py linux <base>     # prints yes / no: the Linux-only tests run
+    uv run python scripts/push_checks.py linux-tests      # those test files
     uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
@@ -93,6 +95,24 @@ def needs_e2e(paths: list[str]) -> bool:
     return any(not (p.startswith(NO_UI) or p.endswith(".md")) for p in paths if p)
 
 
+# Retro 6c-fixes-1a (P58-84): Linux-only behaviour (RLIMITs, VmHWM across exec, Arrow's exit abort)
+# was first seen in CI. The tests that read it, by what they do: a Linux skipif or a PEAK_MB child.
+LINUX_ONLY = r'sys\.platform != "linux"|PEAK_MB \+'
+# what those tests read besides themselves: the readers, the peak helper, the dependencies (Arrow)
+LINUX_READS = ("connectors/", "memory/session_data.py", "tests/conftest.py", "pyproject.toml", "uv.lock")
+
+
+def linux_tests() -> list[str]:
+    """The test files of Linux-only behaviour (a new one joins by doing it)."""
+    return subprocess.run(["git", "grep", "-lE", LINUX_ONLY, "--", "tests/test_*.py"],
+                          capture_output=True, text=True, check=True).stdout.split()
+
+
+def needs_linux(paths: list[str], tests: list[str]) -> bool:
+    """True when a changed file is one of those tests or something they read."""
+    return any(p in tests or p.startswith(LINUX_READS) for p in paths if p)
+
+
 def failed(directory: Path) -> list[str]:
     """One line per failing case of each report in `directory`, with the command that shows it."""
     out = []
@@ -114,10 +134,14 @@ def main(argv: list[str]) -> int:
             print(why)
             return 1
         return 0
-    if cmd == "e2e":
+    if cmd in ("e2e", "linux"):
         changed = subprocess.run(["git", "diff", "--name-only", arg, "HEAD"], capture_output=True,
                                  text=True, check=True).stdout.splitlines()
-        print("yes" if needs_e2e(changed) else "no")   # an answer; any failure is a non-zero exit
+        need = needs_e2e(changed) if cmd == "e2e" else needs_linux(changed, linux_tests())
+        print("yes" if need else "no")   # an answer; any failure is a non-zero exit
+        return 0
+    if cmd == "linux-tests":
+        print(" ".join(linux_tests()))
         return 0
     print("\n".join(failed(Path(arg))) or "  (no report named a failing case)")
     return 0

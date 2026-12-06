@@ -54,7 +54,7 @@ up)
   [ -f "$DIR/mssql.pw" ] || echo "Aa1-$(openssl rand -hex 12)" > "$DIR/mssql.pw"
   SA=$(cat "$DIR/mssql.pw")
   colima status >/dev/null 2>&1 || \
-    colima start --network-address --vm-type vz --vz-rosetta --memory 6 --cpu 4 >/dev/null 2>&1
+    colima start --network-address --vm-type vz --vz-rosetta --memory 8 --cpu 4 >/dev/null 2>&1
   # a container on another image than the pin is made again (it kept CU28 after CI moved on)
   repin() { [ "$(docker inspect -f '{{.Config.Image}}' "$1" 2>/dev/null)" = "$2" ] || \
     docker rm -f "$1" >/dev/null 2>&1; }
