@@ -72,12 +72,48 @@ def test_a_long_run_holds_the_mac_awake_beside_it_never_around_it(monkeypatch):
     log.unlink()
 
 
+def test_a_run_whose_openssl_path_a_sip_binary_dropped_says_so_before_any_test(tmp_path):
+    """P58-58 recurred (6c-fixes-1a-r2a): a mutation record wrapped in `caffeinate -i` lost
+    DYLD_LIBRARY_PATH and its stats phase died as 'Failed to run pytest', nothing said why. The
+    conftest now names the cause before any database is touched."""
+    from tests.conftest import _stripped_dyld
+    mssql = {"TEST_MSSQL_URL": "mssql+pyodbc://x"}
+    assert "caffeinate" in _stripped_dyld(mssql, "darwin", tmp_path)
+    assert _stripped_dyld({**mssql, "DYLD_LIBRARY_PATH": str(tmp_path)}, "darwin", tmp_path) is None
+    assert _stripped_dyld(mssql, "linux", tmp_path) is None   # no DYLD there
+    assert _stripped_dyld({}, "darwin", tmp_path) is None     # no SQL Server: nothing needs it
+    assert _stripped_dyld(mssql, "darwin", tmp_path / "none") is None   # no Homebrew OpenSSL
+
+
+def test_the_mutation_stats_phase_prints_pytests_own_output():
+    """Its failure said 'Failed to run pytest with args …' and nothing of why (r2a: an hour to
+    reproduce): mutmut's debug output for the stats phase, quiet for the mutants' runs."""
+    from scripts.mutation import worktree_config
+    text = "[tool.pytest.ini_options]\n\n[tool.mutmut]\n"
+    assert "[tool.mutmut]\ndebug = true\n" in worktree_config(text, [], debug=True)
+    assert "debug" not in worktree_config(text, [])
+
+
 def test_the_suite_names_the_database_tests_it_cannot_run(monkeypatch):
     """Retro 5.8c Part 3: two failures only CI saw were database tests skipped locally."""
     for v in suite.DB_URLS:
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setenv("TEST_PG_URL", "postgresql://x")
     assert suite.missing_dbs() == [v for v in suite.DB_URLS if v != "TEST_PG_URL"]
+
+
+def test_local_databases_run_the_images_ci_pins():
+    """r2a: MCR removed the pinned SQL Server tag (2022-CU28, 404 from 12-05) and CI went red; a
+    local container kept running the old image whatever the pin said. One pin, read twice: the
+    script's images are CI's, and a container on another image is made again."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts/test_dbs.sh").read_text()
+    pins = dict(re.findall(r"^(MARIA|MSSQL)_IMAGE=(\S+)", script, re.M))
+    ci = re.findall(r"^\s+image: (\S+)", (root / ".github/workflows/ci.yml").read_text(), re.M)
+    assert set(pins) == {"MARIA", "MSSQL"} and set(pins.values()) <= set(ci)
+    assert 'repin aai-mariadb "$MARIA_IMAGE"' in script and 'repin aai-mssql "$MSSQL_IMAGE"' in script
 
 
 def test_a_crash_leaves_its_traceback_in_the_log():
@@ -91,6 +127,32 @@ def test_a_crash_leaves_its_traceback_in_the_log():
             raise KeyError("the column a run could not find")
     assert "the column a run could not find" in log.read_text() and "Traceback" in log.read_text()
     log.unlink()
+
+
+def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_path, capsys):
+    """P58-83: a red run says when the kernel OOM-killed a test database during it."""
+    from contextlib import contextmanager, nullcontext
+
+    @contextmanager
+    def wt():
+        yield tmp_path
+
+    class Red:
+        stdout = iter(["1 failed\n"])
+
+        def wait(self):
+            return 1
+
+        def poll(self):
+            return 1
+    monkeypatch.setattr(suite, "worktree", wt)
+    monkeypatch.setattr(suite, "live", lambda *a, **k: nullcontext())
+    real = suite.subprocess.Popen   # git's own calls go through it too (subprocess.run)
+    monkeypatch.setattr(suite.subprocess, "Popen",
+                        lambda argv, **k: Red() if "pytest" in argv else real(argv, **k))
+    monkeypatch.setattr(suite, "killed_beside", lambda since: "aai-mssql OOM-killed (P58-83)")
+    assert suite.main([]) == 1
+    assert "aai-mssql OOM-killed (P58-83)" in capsys.readouterr().out
 
 
 def test_a_linked_worktree_is_refused_with_the_main_checkout_named(monkeypatch, capsys):

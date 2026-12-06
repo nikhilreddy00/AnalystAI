@@ -318,6 +318,10 @@
   "equivalents": [],
   "hash": "03ad5a55975922f5"
  },
+ "connectors/base.py::JsonTooLarge.__init__": {
+  "equivalents": [],
+  "hash": "9e67684aad75c4aa"
+ },
  "connectors/base.py::_CheckedNetwork.__init__": {
   "equivalents": [],
   "hash": "812d812fd8a8495e"
@@ -381,6 +385,10 @@
     "reason": "an all-missing datetime64[ns] Series is all NaT however it is built (pandas 3.0.3, checked: None data, no data, no dtype)"
    }
   ]
+ },
+ "connectors/base.py::bounded_json": {
+  "equivalents": [],
+  "hash": "8462e4e947ae091f"
  },
  "connectors/base.py::capped_body": {
   "equivalents": [
@@ -533,6 +541,18 @@
   "equivalents": [],
   "hash": "3818735d974760f2"
  },
+ "connectors/csv_connector.py::CSVConnector._read": {
+  "equivalents": [],
+  "hash": "b8a1e0c3733078a7"
+ },
+ "connectors/csv_connector.py::_BoundedReader.__init__": {
+  "equivalents": [],
+  "hash": "c5dd469670b6c2f6"
+ },
+ "connectors/csv_connector.py::_BoundedReader.get_sheet_data": {
+  "equivalents": [],
+  "hash": "848c4c59f8333bdb"
+ },
  "connectors/csv_connector.py::_first_lines": {
   "equivalents": [
    {
@@ -544,26 +564,54 @@
   ],
   "hash": "1b8887087588f127"
  },
+ "connectors/csv_connector.py::_gate": {
+  "equivalents": [],
+  "hash": "0d1ccafd6c65041c"
+ },
  "connectors/csv_connector.py::_json_records": {
   "equivalents": [
    {
     "n": 1,
-    "new": "top, lines = decoder.decode(content.decode(\"UTF-8\")), False",
-    "old": "top, lines = decoder.decode(content.decode(\"utf-8\")), False",
+    "new": "text = content.decode(\"UTF-8\")",
+    "old": "text = content.decode(\"utf-8\")",
     "reason": "Python's codec names ignore case"
    },
    {
     "n": 1,
-    "new": "top = [decoder.decode(line.decode(\"UTF-8\")) for line in io.BytesIO(content)",
-    "old": "top = [decoder.decode(line.decode(\"utf-8\")) for line in io.BytesIO(content)",
-    "reason": "Python's codec names ignore case"
+    "new": "top, lines = bounded_json(_MAX_JSON_CELLS, hook, count_separators=None)(text), False",
+    "old": "top, lines = bounded_json(_MAX_JSON_CELLS, hook, count_separators=False)(text), False",
+    "reason": "bounded_json reads count_separators only as `if count_separators:`, where None and False are both false"
+   },
+   {
+    "n": 1,
+    "new": "decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=None),",
+    "old": "decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=False),",
+    "reason": "bounded_json reads count_separators only as `if count_separators:`, where None and False are both false"
+   },
+   {
+    "n": 1,
+    "new": "while pos <= len(text):   # lines end at \\n only (U+2028 is a character in JSON)",
+    "old": "while pos < len(text):   # lines end at \\n only (U+2028 is a character in JSON)",
+    "reason": "the one extra pass at pos == len(text) finds no \\n, takes the empty slice, skips it as blank and ends at len(text) + 1"
    }
   ],
-  "hash": "eed684d167f42a3b"
+  "hash": "dda95d3dd3d40fe8"
  },
  "connectors/csv_connector.py::_layout": {
   "equivalents": [],
-  "hash": "01f205d4f29f6196"
+  "hash": "6efdd44ee1b3ccc5"
+ },
+ "connectors/csv_connector.py::_limits": {
+  "equivalents": [],
+  "hash": "cfa83aae473b8216"
+ },
+ "connectors/csv_connector.py::_not_a_table": {
+  "equivalents": [],
+  "hash": "7f47c9fa605ba3ad"
+ },
+ "connectors/csv_connector.py::_outcome": {
+  "equivalents": [],
+  "hash": "77359c4ce895e1ce"
  },
  "connectors/csv_connector.py::_read_bytes": {
   "equivalents": [
@@ -592,11 +640,15 @@
     "reason": "_json_records admits only a list of records, and pandas' frame parser reads a list of records the same under its default orient and under any name but split, index, values and table (5.8c, measured with and without lines)"
    }
   ],
-  "hash": "0a0db60e04c9ae9b"
+  "hash": "fb9785e7f6edf442"
+ },
+ "connectors/csv_connector.py::_read_in_child": {
+  "equivalents": [],
+  "hash": "c38df33eb960fe8b"
  },
  "connectors/csv_connector.py::_read_parquet": {
   "equivalents": [],
-  "hash": "a9cb483282b042af"
+  "hash": "5f728e8c00cb24bd"
  },
  "connectors/csv_connector.py::_read_text_table": {
   "equivalents": [
@@ -615,6 +667,10 @@
   ],
   "hash": "a15ae0c329bc3f20"
  },
+ "connectors/csv_connector.py::_read_xlsx": {
+  "equivalents": [],
+  "hash": "f23f9aac5db03395"
+ },
  "connectors/csv_connector.py::_readable_size": {
   "equivalents": [
    {
@@ -624,7 +680,15 @@
     "reason": "in every file a writer makes, values (num_values: nulls and an empty list counted) is at least rows × columns, so the product never sets the max; it bounds only a hand-made footer declaring more rows than values, which no test writes (5.8c, measured with nulls and empty lists)"
    }
   ],
-  "hash": "2d18ce5d7fc42cb7"
+  "hash": "80e372d38d0301d5"
+ },
+ "connectors/csv_connector.py::read_untrusted": {
+  "equivalents": [],
+  "hash": "faae41abccf23658"
+ },
+ "connectors/csv_connector.py::start_reader": {
+  "equivalents": [],
+  "hash": "9ba381c047729efa"
  },
  "connectors/imports.py::ImportFailure.__init__": {
   "equivalents": [],
@@ -954,7 +1018,7 @@
     "reason": "httpx upper-cases a request's method"
    }
   ],
-  "hash": "3399c6a084cf1f66"
+  "hash": "085327ea7dbec798"
  },
  "connectors/imports.py::import_window": {
   "equivalents": [],

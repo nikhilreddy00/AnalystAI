@@ -52,18 +52,20 @@ def test_a_column_name_at_its_limit_reads_and_one_past_is_refused(monkeypatch):
 
 
 def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
-    """Before: each value follows a key's colon or a comma (+1); after: records × paths."""
+    """While: each object's keys and itself (bounded_json); after: records × (paths + 1), a
+    record's own dict a cell (U6). No separator count before (R13: it counted text inside
+    strings; the reader's child bounds what no hook sees)."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 2)
-    _read_bytes(_json([{"a": 1}]), ".json")             # 1 colon + 1 = 2: at the bound
+    _read_bytes(_json([{"a": 1}]), ".json")             # 1 key + its dict = 2: at the bound
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 1)
-    e = _refused(_json([{"a": 1}]), ".json")            # colons count
+    e = _refused(_json([{"a": 1}]), ".json")            # objects count as they are built
     assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
-    e = _refused(b"[1, 2]", ".json")                    # commas count too
-    assert str(e) == "ingestion: too many cells"
-    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 8)       # 4 records × 2 paths = 8: at the bound
+    e = _refused(b"[1, 2]", ".json")                    # values that aren't records: the shape
+    assert str(e) == "ingestion: json shape"
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 12)      # 4 records × (2 paths + 1): at the bound
     _read_bytes(_json([{"a": 1}, {"b": 1}, {"a": 2}, {"b": 2}]), ".json")
-    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 9)       # 7 values pass the first count; the
-    e = _refused(_json([{"a": n} for n in range(5)] + [{"b": 1}]), ".json")   # parse: 6 × 2 > 9
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 17)      # 7 values and 12 built pass; the
+    e = _refused(_json([{"a": n} for n in range(5)] + [{"b": 1}]), ".json")   # frame: 6 × 3 > 17
     assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
 
 
@@ -76,6 +78,41 @@ def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
 def test_anything_but_records_is_said_as_not_records(content, detail):
     e = _refused(content, ".json")
     assert (str(e), e.user_message) == (f"ingestion: {detail}", cc._NOT_RECORDS)
+
+
+@pytest.mark.parametrize("content, suffix, bound", [
+    # 6 built (3 objects, 3 keys); the frame: 1 record × (paths c, b_c, a_b_c + 1) = 4
+    (b'[{"a": {"b": {"c": 1}}}]', ".json", 5),
+    # 4 built a line, 8 in all; the frame: 2 × (b, a_b + 1) = 6. The whole-text try builds line 1
+    # only (4 ≤ 7), so only the line reader's own bound refuses
+    (b'{"a": {"b": 1}}\n{"a": {"b": 2}}\n', ".jsonl", 7),
+])
+def test_objects_built_past_the_bound_are_refused_though_the_frame_would_fit(monkeypatch, content,
+                                                                            suffix, bound):
+    """r2a mutation: the after-parse count hid the while-parse bound (each object's keys and
+    itself, counted as built): each decoder must get the bound, in both layouts."""
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", bound)
+    assert str(_refused(content, suffix)) == "ingestion: too many cells"
+
+
+@pytest.mark.parametrize("content, detail, words", [
+    # 4 lines past a bound of 3: refused before any decode, in the bound's own words
+    (b"1\n1\n1\n1\n", "too many cells", cc._TOO_MANY_JSON_CELLS),
+    (b"1\n1\n1\n", "json shape", cc._NOT_RECORDS),   # 3 at the bound: decoded, said by their shape
+])
+def test_json_lines_past_the_bound_are_refused_by_their_count(monkeypatch, content, detail, words):
+    monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 3)
+    e = _refused(content, ".jsonl")
+    assert (str(e), e.user_message) == (f"ingestion: {detail}", words)
+
+
+def test_json_lines_after_a_blank_first_line_read():
+    assert _read_bytes(b'\n{"a": 1}\n{"a": 2}\n', ".jsonl")[0]["a"].tolist() == [1, 2]
+
+
+def test_a_json_line_that_isnt_a_record_is_said_as_not_records():
+    e = _refused(b'{"a": 1}\n2\n', ".jsonl")
+    assert (str(e), e.user_message) == ("ingestion: json shape", cc._NOT_RECORDS)
 
 
 # ── parquet: its decoded size measured from the footer and the dictionaries ────────────────────
@@ -239,3 +276,103 @@ def test_the_first_lines_end_on_every_size_of_text():
     worker.join(5)
     assert not worker.is_alive(), "_first_lines never returned"
     assert [got[i] for i in range(len(texts))] == [t.splitlines()[:n] for t, n in texts]
+
+
+# ── a damaged file is said as no table; anything else is never disguised as one (U19) ─────────
+
+def _damaged_workbooks() -> dict[str, bytes]:
+    import zipfile
+
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+    good = xlsx([("Data", _sheet(_table(3, 2)), "visible")])
+
+    def rezip(drop: str = "", replace: tuple[str, bytes] | None = None) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(good)) as src, zipfile.ZipFile(out, "w") as dst:
+            for name in src.namelist():
+                if name != drop:
+                    dst.writestr(name, replace[1] if replace and replace[0] == name
+                                 else src.read(name))
+        return out.getvalue()
+    deflated = bytearray(good)   # one byte of the first part's compressed data flipped
+    deflated[60] ^= 0xFF
+    return {"no workbook part": rezip(drop="xl/workbook.xml"),
+            "broken sheet XML": rezip(replace=("xl/worksheets/sheet1.xml", b"<worksheet><x")),
+            "truncated": good[: len(good) // 2],
+            "a bad deflate": bytes(deflated)}
+
+
+@pytest.mark.parametrize("damage", list(_damaged_workbooks()))
+def test_a_damaged_workbook_is_said_as_no_table(damage):
+    assert _refused(_damaged_workbooks()[damage], ".xlsx").user_message == cc._NOT_A_TABLE
+
+
+def test_a_bug_or_running_out_of_memory_is_never_said_as_no_table(monkeypatch):
+    """`except Exception` turned both into "can't be read as a table" (U19)."""
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+
+    def bug(*_a, **_k):
+        raise RuntimeError("ours")
+    monkeypatch.setattr(cc._BoundedReader, "get_sheet_data", bug)
+    with pytest.raises(RuntimeError):
+        _read_bytes(xlsx([("Data", _sheet(_table(3, 2)), "visible")]), ".xlsx")
+
+    def oom(*_a, **_k):
+        raise pa.ArrowMemoryError("out of memory")
+    buf = io.BytesIO()
+    pq.write_table(pa.table({"a": [1, 2]}), buf)
+    monkeypatch.setattr("memory.session_data.read_frame", oom)
+    with pytest.raises(MemoryError):
+        _read_bytes(buf.getvalue(), ".parquet")
+
+
+@pytest.mark.parametrize("old, new", [(b'"numpy_type"', b'"numpy_typX"'),
+                                      (b'"pandas_type": "unicode"', b'"pandas_type": "unicodX"')])
+def test_damaged_pandas_metadata_in_a_parquet_footer_is_said_as_no_table(old, new):
+    """pyarrow's to_pandas raises KeyError/TypeError on it: a 500 once the list was narrowed
+    (silent-failure review)."""
+    buf = io.BytesIO()
+    import pandas as pd
+    pd.DataFrame({"a": [1, 2], "s": ["x", "y"]}).to_parquet(buf)
+    damaged = buf.getvalue().replace(old, new)
+    assert damaged != buf.getvalue()
+    assert _refused(damaged, ".parquet").user_message == cc._NOT_A_TABLE
+
+
+@pytest.mark.parametrize("where", ["_MAX_COLUMNS", "_MAX_XLSX_CELLS"])   # a row's width; the cells
+def test_our_own_bug_of_a_parsers_type_is_never_said_as_no_table(monkeypatch, where):
+    """The allow list names types openpyxl raises; the same type raised by this module's code
+    is a bug (silent-failure review: get_sheet_data's TypeError read as "not a table"). Planted
+    in the module's own frames: a bound of the wrong type makes its comparison raise TypeError."""
+    from tests.test_parser_bounds import _sheet, _table, xlsx
+    monkeypatch.setattr(cc, where, "not a number")
+    with pytest.raises(RuntimeError, match="excel reader"):
+        _read_bytes(xlsx([("Data", _sheet(_table(3, 2)), "visible")]), ".xlsx")
+
+
+def test_json_nested_past_the_parsers_depth_is_said_as_not_json():
+    import asyncio
+
+    from connectors import api_connector, imports
+    from tests.test_parser_bounds import _served
+    deep = b"[" * 100_000 + b"]" * 100_000
+    with pytest.raises(json.JSONDecodeError):
+        asyncio.run(api_connector._page(_served(deep), "https://api.example.com/x", {},
+                                        api_connector.MAX_LOAD_BYTES))
+    with pytest.raises(imports.ImportFailure) as e:
+        asyncio.run(imports.get_json(_served(deep), "https://api.stripe.com/v1/x", what="x"))
+    assert e.value.code == "vendor_down"
+
+
+async def test_the_route_logs_each_refusals_reason(caplog):
+    """A refusal left no trace at the route (U19): its reason is logged, never its data."""
+    from fastapi import HTTPException
+
+    from api.routes.connectors import _register
+
+    class User:
+        uid = "u1"
+    with caplog.at_level("INFO", logger="api.routes.connectors"), pytest.raises(HTTPException):
+        await _register(None, User(), b"\x00secret\x00" * 100, "x.csv", ".csv", None)
+    assert "upload refused: binary content (.csv, 800 bytes)" in caplog.text
+    assert "secret" not in caplog.text

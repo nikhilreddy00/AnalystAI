@@ -13,7 +13,7 @@ SOCK=/tmp/aai-mysql.sock   # a short path: macOS caps socket paths at 104 bytes
 MARIA_PORT=33070
 MSSQL_PORT=14330
 MARIA_IMAGE=mariadb:11.4                                              # the same pins as CI
-MSSQL_IMAGE=mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+MSSQL_IMAGE=mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04   # CU28: removed from MCR
 
 case "${1:-}" in
 up)
@@ -55,6 +55,10 @@ up)
   SA=$(cat "$DIR/mssql.pw")
   colima status >/dev/null 2>&1 || \
     colima start --network-address --vm-type vz --vz-rosetta --memory 6 --cpu 4 >/dev/null 2>&1
+  # a container on another image than the pin is made again (it kept CU28 after CI moved on)
+  repin() { [ "$(docker inspect -f '{{.Config.Image}}' "$1" 2>/dev/null)" = "$2" ] || \
+    docker rm -f "$1" >/dev/null 2>&1; }
+  repin aai-mariadb "$MARIA_IMAGE"; repin aai-mssql "$MSSQL_IMAGE"
   docker start aai-mariadb >/dev/null 2>&1 || docker run -d --name aai-mariadb \
     -e MARIADB_ROOT_PASSWORD="$SA" -p "$MARIA_PORT:3306" "$MARIA_IMAGE" >/dev/null
   docker start aai-mssql >/dev/null 2>&1 || docker run -d --name aai-mssql --platform linux/amd64 \

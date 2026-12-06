@@ -15,7 +15,7 @@ import pandas as pd
 from google.oauth2.service_account import Credentials
 
 from connectors.base import DataConnector
-from connectors.csv_connector import _read_bytes
+from connectors.csv_connector import read_untrusted
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets.readonly",
@@ -51,7 +51,7 @@ class SheetsConnector(DataConnector):
         # leading-zero codes, dates, a total row) and notes how, for the source evidence.
         buf = io.StringIO()
         csv.writer(buf).writerows(rows)
-        df, self.read_info = await asyncio.to_thread(_read_bytes, buf.getvalue().encode(), ".csv")
+        df, self.read_info = await read_untrusted(buf.getvalue().encode(), ".csv")
         self.read_info.pop("format")   # a sheet, not an uploaded file
         return df
 

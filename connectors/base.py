@@ -9,11 +9,14 @@ from __future__ import annotations
 import datetime
 import functools
 import ipaddress
+import json
 import re
 import socket
 import ssl
 import zlib
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import Any
 from contextvars import ContextVar, Token
 
 import anyio.to_thread
@@ -306,6 +309,53 @@ FETCH_DEADLINE_S = 120   # a user URL's whole fetch, every page or hop (httpx's 
 
 class BodyTooLarge(ValueError):
     """A response past the reader's byte cap."""
+
+
+# JSON costs memory per value it builds, not per byte: `{}` a line (29 MB) peaked at 1.84 GB and an
+# API's 45 MB of `[{},…]` at +957 MB (P58-39, 6c-fixes U6/U22). One bound for every JSON parsed:
+# ~200 B a unit read into a frame, flat or nested (each read in a fresh process, Linux / macOS:
+# 6 M units 1.26 / 1.37 GB worst; 8 M, 5.8c's bound, 1.64 GB for `{"a":1}` × 4 M lines)
+_MAX_JSON_VALUES = 6_000_000
+
+
+class JsonTooLarge(Exception):
+    """JSON past the values it may build. Not a ValueError: never said as "not JSON"."""
+
+    def __init__(self, limit: int) -> None:   # Exception keeps the args itself
+        self.limit = limit
+
+
+def bounded_json(limit: int | None = None, hook: Callable[[list], Any] = dict, *,
+                 count_separators: bool) -> Callable[[str], Any]:
+    """A decode function (str → value) whose calls share one budget of values built, counted as
+    they are built: each object adds its keys and itself as the decoder builds it. `hook` builds
+    each object from its pairs (dict by default). Raises JsonTooLarge past `limit` (default
+    `_MAX_JSON_VALUES`, read at the call).
+    count_separators: json has no hook for lists, strings or numbers, so each text's separators
+    are counted first, over and never under: a value that isn't an object follows a `,` or `:`
+    or opens a list (a `[` is a list and its first value: R8's `[[[]]]` has no separator). Text
+    inside strings counts too, so an ordinary log can be refused (R13): the upload reader passes
+    False (its child bounds the memory); the REST API source and the vendor pages pass True until
+    they read in that child too (6c-fixes-1b)."""
+    limit = _MAX_JSON_VALUES if limit is None else limit
+    built, seps = 0, 0
+
+    def counted(pairs):
+        nonlocal built
+        built += len(pairs) + 1
+        if built > limit:
+            raise JsonTooLarge(limit)
+        return hook(pairs)
+    decoder = json.JSONDecoder(object_pairs_hook=counted)
+
+    def decode(text: str):
+        nonlocal seps
+        if count_separators:
+            seps += max(text.count(":"), text.count(",")) + 2 * text.count("[") + 1
+            if seps > limit:
+                raise JsonTooLarge(limit)
+        return decoder.decode(text)
+    return decode
 
 
 _ZLIB_AUTO = 32 + zlib.MAX_WBITS   # zlib reads a gzip or a zlib header, whichever it finds

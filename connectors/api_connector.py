@@ -14,8 +14,9 @@ import httpx
 import pandas as pd
 
 from agents.errors import IngestionError
-from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, capped_body,
-                             cursor_problem, public_client, truncation_note)
+from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, JsonTooLarge,
+                             bounded_json, capped_body, cursor_problem, public_client,
+                             truncation_note)
 
 MAX_PAGES = 20          # safety cap to prevent infinite pagination loops
 PAGE_SIZE = 1000
@@ -46,10 +47,12 @@ def _status(response: httpx.Response) -> None:
                          f"({response.reason_phrase}).")
 
 
-async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int) -> tuple[Any, int]:
+async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int,
+                decode=None) -> tuple[Any, int]:
     """One page's JSON and its size, the body read up to what the load has left of
     MAX_LOAD_BYTES as it arrives (5.8b audit: the whole answer was read before any cap; then each
-    page had its own, 20 of them a gigabyte)."""
+    page had its own, 20 of them a gigabyte), and parsed by the load's `decode` (bounded_json:
+    one budget of values built across its pages; 45 MB of `[{},…]` was +957 MB, U22)."""
     async with client.stream("GET", url, headers=headers) as response:
         _status(response)
         try:
@@ -57,7 +60,15 @@ async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int)
         except BodyTooLarge:
             raise ValueError("The API's answers are larger than "
                              f"{MAX_LOAD_BYTES // 2**20} MB in all.") from None
-    return json.loads(body), len(body)
+    try:   # JSON's own encodings (UTF-8, -16, -32), as json.loads detects them
+        data = (decode or bounded_json(count_separators=True))(
+            body.decode(json.detect_encoding(body), "surrogatepass"))
+    except JsonTooLarge as exc:
+        raise ValueError(f"The API's answers hold more than {exc.limit:,} values in all, past "
+                         "what can be read.") from None
+    except (UnicodeDecodeError, RecursionError):   # not JSON's encodings; nested past the
+        raise json.JSONDecodeError("not JSON", "", 0) from None   # parser's depth
+    return data, len(body)
 
 
 _RECORD_KEYS = ("data", "results", "items", "records")
@@ -149,7 +160,8 @@ class APIConnector(DataConnector):
         it."""
         records: list[dict[str, Any]] = []
         origin = urlparse(url)[:2]   # scheme and host: the credential goes nowhere else
-        budget = MAX_LOAD_BYTES
+        # in process until 6c-fixes-1b reads it in the bounded child: separators counted
+        budget, decode = MAX_LOAD_BYTES, bounded_json(count_separators=True)
         async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
@@ -163,7 +175,7 @@ class APIConnector(DataConnector):
                     self._note("A next page on another host (or not https) wasn't followed: the "
                                "API's key is only sent to the address you gave.")
                     return records, None
-                data, used = await _page(client, next_url, headers, budget)
+                data, used = await _page(client, next_url, headers, budget, decode)
                 budget -= used
 
                 records.extend(_records(data) or [])

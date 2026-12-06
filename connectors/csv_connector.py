@@ -3,25 +3,49 @@ File connector: CSV, TSV, Excel (.xlsx), JSON and Parquet uploads.
 One reader for every format (`_read_bytes`): encoding, delimiter, report-title rows, decimal comma
 and total footers are detected, and how the file was read is kept on `read_info` for the source
 evidence. A file that can't be read as a table raises IngestionError, never loads silently wrong.
+
+The bound rule (P58-39, 6c-fixes-1a-r2a): every read of untrusted bytes runs in a child process
+whose memory and CPU the OS bounds (`read_untrusted`); anything the child can't finish (a limit, an
+abort, a bug) is a refusal, said by what ran out. A counter only exists to refuse an ordinary but
+too-big file early, in words that say what to do. Linux only: macOS enforces neither limit. A
+resource boundary, not a privilege sandbox. A caller reading untrusted bytes any other way fails
+`tests/test_parser_bounds.py`.
 """
 
 from __future__ import annotations
 
 import csv
 import asyncio
+import errno
 import io
 import json
+import logging
+import multiprocessing
+import multiprocessing.forkserver
+import os
+import pickle  # nosec B403: only the reader's own child's results (read_untrusted)
 import re
+import signal
 import sys
+import tempfile
+import threading
+import time
+import weakref
 import zipfile
+import zlib
 from collections import Counter
 from pathlib import Path
 
 import chardet
 import pandas as pd
+import pyarrow as pa
+from pandas.io.excel._openpyxl import OpenpyxlReader
 
 from agents.errors import IngestionError
-from connectors.base import DataConnector, exact_whole_numbers, normalize_frame
+from connectors.base import (_MAX_JSON_VALUES, DataConnector, JsonTooLarge, bounded_json,
+                             exact_whole_numbers, normalize_frame)
+
+logger = logging.getLogger(__name__)
 
 # Path traversal guard: only files inside <repo>/uploads/ may be loaded.
 # Resolved once at import time so symlink games can't bypass the check at request time.
@@ -68,7 +92,7 @@ _MEASURE_HEADER_RE = re.compile(r"(?:^|[^a-z])(?:qty|quantity|units?|amount|coun
                                 r"score|weight|hours|days|minutes|sales|revenue)(?:$|[^a-z])", re.I)
 _CODE_HEADER_RE = re.compile(r"(?:^|[^a-z])(?:code|id|no|nr|ref|key)$", re.I)   # unit_code "007"
 _SAMPLE_LINES = 200
-_SAMPLE_LINE_CHARS = 1_000_000   # 10,000 columns of 100 characters
+_SAMPLE_CHARS = 1_000_000   # the whole sample: 10,000 columns of 100 characters
 
 
 def _decode(content: bytes) -> tuple[str, str]:
@@ -97,7 +121,7 @@ def _decode(content: bytes) -> tuple[str, str]:
 
 UPLOAD_SUFFIXES = {".csv", ".xlsx", ".tsv", ".json", ".jsonl", ".parquet"}   # .xls: XLS_REFUSAL
 # 5.8c, measured as the process: a 100 MB long-narrow CSV peaks at 1.3 GB and reads in ~5 s;
-# 150 MB needs 1.8 GB. With _MAX_CELLS, every read stays under the 1.5 GB budget a 4 GB host allows.
+# 150 MB needs 1.8 GB. Each read is bounded by its child (read_untrusted: 2.5 GiB of data).
 MAX_UPLOAD_MB = 100
 XLS_REFUSAL = ("Old .xls workbooks aren't supported. Save the file as .xlsx (Excel → Save As) "
                "and upload it again.")
@@ -125,10 +149,18 @@ def _layout(text: str) -> tuple[str, int, str]:
     header is the first row unless it is narrower than 3/4 of the table: then report titles sit
     above it ("Acme, Inc." splits into 2 fields of 8). A decimal comma is assumed when the delimiter isn't a
     comma and unambiguous comma-decimals ("129,90", "1.249,00") outnumber dot-decimals."""
-    # each sampled line cut at a width no real table reaches: csv.reader builds every field of a
-    # row, five times (one per delimiter), so a 50 MB line was 25M strings before any check
-    # (automated security review of the hardening push)
-    sample = "\n".join(line[:_SAMPLE_LINE_CHARS] for line in _first_lines(text, _SAMPLE_LINES))
+    # the sample bounded as a whole, before any line is split: csv.reader builds every field of
+    # it, once per delimiter (a 50 MB line was 25M strings: hardening review; 200 lines each cut
+    # at 1 M characters still peaked at 3.6 GB: U4). A last line the cut split is left out unless
+    # it is the only one (an empty sample would fall back to a comma unsaid: debate)
+    head = text[:_SAMPLE_CHARS]
+    # one line more than sampled: if the head holds it, the first _SAMPLE_LINES are whole; if not,
+    # the head's last line is the one the cut split (r2a review: kept when it was the 200th)
+    lines = _first_lines(head, _SAMPLE_LINES + 1)
+    if len(lines) <= _SAMPLE_LINES and len(head) < len(text) and len(lines) > 1:
+        lines = lines[:-1]
+    lines = lines[:_SAMPLE_LINES]
+    sample = "\n".join(lines)
     best: tuple = (False, 0.0, 0)
     sep, rows = ",", []
     for d in _DELIMITERS:
@@ -339,8 +371,9 @@ _MAX_UNPACKED, _MAX_PARTS, _MAX_COLUMNS = 1000 * 2**20, 10_000, 10_000
 _MAX_CELLS = 25_000_000
 _TOO_MANY_CELLS = (f"The file has more than {_MAX_CELLS // 1_000_000} million cells (rows × "
                    "columns), past what can be read. Upload fewer rows or columns.")
-# JSON costs ~170 bytes a cell (a dict a record): 8M cells ≈ 1.35 GB (5.8c measured)
-_MAX_JSON_CELLS = 8_000_000
+# cells a JSON read builds: the bound every JSON the connectors parse shares (bounded_json, its
+# measurements)
+_MAX_JSON_CELLS = _MAX_JSON_VALUES
 _TOO_MANY_JSON_CELLS = _TOO_MANY_CELLS.replace(f"{_MAX_CELLS // 1_000_000} million",
                                                f"{_MAX_JSON_CELLS // 1_000_000} million")
 # a parquet file's decoded data (5.8c measured: its 4M-row, 8-column file decodes to ~280 MB and
@@ -349,6 +382,23 @@ _MAX_PARQUET_UNPACKED = 400 * 2**20
 _PARQUET_TOO_LARGE = (f"The file unpacks to more than {_MAX_PARQUET_UNPACKED // 2**20} MB, past "
                       "what can be read.")
 _MAX_NESTED_VALUES = 2_000_000   # values inside list or struct columns (3M read at 431 MB)
+# what pyarrow raises on a damaged file (ArrowInvalid, a corrupt page's OSError); anything else, a
+# MemoryError or a bug of ours, is not said as "not a table" (U19: `except Exception` said both)
+# (KeyError, TypeError: pyarrow's to_pandas on the footer's pandas metadata, which the uploader
+# writes: silent-failure review, a 500 once narrowed without them)
+_PARQUET_ERRORS = (pa.ArrowException, OSError, ValueError, KeyError, TypeError)
+
+
+def _not_a_table(exc: Exception, kind: str) -> IngestionError:
+    """A parser's exception on a damaged file, said as no table; the same type raised by this
+    module's own code is a bug, re-raised as one (silent-failure review: an allow list of
+    KeyError and TypeError also caught ours). Decided by the frame that raised it."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is not None and tb.tb_frame.f_code.co_filename == __file__:
+        raise RuntimeError(f"{kind} reader") from exc
+    return IngestionError(f"{kind}: {type(exc).__name__}", _NOT_A_TABLE)
 
 
 class _TooWide(Exception):
@@ -372,7 +422,7 @@ def _json_records(content: bytes) -> bool:
     paths: set[str] = set()
     interned: dict[frozenset, frozenset] = {}
 
-    def hook(pairs):
+    def hook(pairs):   # counted by bounded_json before it is called
         own = set()
         for k, v in pairs:
             for p in ([f"{k}_{c}" for c in v] if isinstance(v, frozenset) else [k]):
@@ -388,22 +438,33 @@ def _json_records(content: bytes) -> bool:
         own = frozenset(own)
         return interned.setdefault(own, own)
 
-    if max(content.count(b":"), content.count(b",")) + 1 > _MAX_JSON_CELLS:
-        # each value is a key's (:) or follows a comma: at least the values pandas builds, a
-        # dict a record (5.8c measured: 4M cells of tiny records peaked at 678 MB)
-        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
-    decoder = json.JSONDecoder(object_pairs_hook=hook)
     try:
-        try:
-            top, lines = decoder.decode(content.decode("utf-8")), False
+        text = content.decode("utf-8")
+        try:   # every object and value counted as the decoder builds it (bounded_json, U6)
+            # no separator count: it miscounted text inside strings (R13); the child bounds memory
+            top, lines = bounded_json(_MAX_JSON_CELLS, hook, count_separators=False)(text), False
             if isinstance(top, frozenset):   # one object: a JSON Lines file of one record
                 top, lines = [top], True
             elif not isinstance(top, list):
                 raise IngestionError("json shape", _NOT_RECORDS)
-        except ValueError:   # JSON Lines: one record a line, read a line at a time
-            top = [decoder.decode(line.decode("utf-8")) for line in io.BytesIO(content)
-                   if line.strip()]
-            lines = True
+        except ValueError:   # JSON Lines: a record a line, each counted
+            paths.clear()   # the failed whole-text read counted its first record: start again
+            # a record a line, each at least its own dict: more lines than the bound can't read,
+            # said before 8 M lines are decoded one at a time (`{}` lines: 6.7 s CPU, measured)
+            if text.count("\n") > _MAX_JSON_CELLS:
+                raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
+            decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=False),
+                                       [], True, 0)
+            while pos < len(text):   # lines end at \n only (U+2028 is a character in JSON)
+                end = text.find("\n", pos)
+                end = len(text) if end < 0 else end
+                if (line := text[pos:end]).strip():
+                    top.append(decode(line))
+                    if not isinstance(top[-1], frozenset):   # never build the rest (debate)
+                        raise IngestionError("json shape", _NOT_RECORDS)
+                pos = end + 1
+    except JsonTooLarge:
+        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS) from None
     except _TooWide:
         raise IngestionError("too many columns", f"The file has more than {_MAX_COLUMNS:,} "
                              f"columns, or a column name over {_MAX_PATH:,} characters, past "
@@ -413,7 +474,8 @@ def _json_records(content: bytes) -> bool:
         raise IngestionError("json", _NOT_RECORDS) from exc
     if not top or any(not isinstance(r, frozenset) for r in top):
         raise IngestionError("json shape", _NOT_RECORDS)
-    if len(top) * len(paths) > _MAX_JSON_CELLS:
+    # a column a path, and a dict a record: `{"a":1}` costs 341 B a record, `{}` 172 B (U6)
+    if len(top) * (len(paths) + 1) > _MAX_JSON_CELLS:
         raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
     return lines
 
@@ -428,7 +490,7 @@ def _readable_size(content: bytes, suffix: str) -> None:
         # a broken file's every way of failing to open (5.8b audit: a part's version raised
         # NotImplementedError past the check: a 500 for the user's file)
         except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError, EOFError) as exc:
-            raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
+            raise _not_a_table(exc, "excel") from exc
         # the total sized to real workbooks, and the packing of each large part and of the whole
         # to real XML's (5-10x; a bomb packs ~1000x: 5.8b security review of the raised total;
         # the whole too: a bomb spread over parts under 10 MB each, automated review of the push)
@@ -444,29 +506,116 @@ def _readable_size(content: bytes, suffix: str) -> None:
                                  "workbook's. Save it again from Excel and upload that.")
     if suffix == ".parquet":   # its footer declares rows and columns: read before any data
         from memory.session_data import parquet_file
-        try:
-            meta = parquet_file(content).metadata
-        except Exception as exc:   # pyarrow raises its own types for a corrupt file
-            raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
-        groups = [meta.row_group(i) for i in range(meta.num_row_groups)]
-        # values: a list column's every element counts (security review of WP1: rows × columns
-        # missed a nested column). Its unpacked size is measured as it is read (_read_parquet).
-        chunks = [g.column(j) for g in groups for j in range(g.num_columns)]
-        values = sum(c.num_values for c in chunks)
-        # under a list or struct: each value a Python object once read (security review 2)
-        nested = sum(c.num_values for c in chunks if "." in c.path_in_schema)
+        try:   # the footer's every field read here: a damaged one decodes as it is read
+            meta = parquet_file(content).metadata   # (a path's UTF-8: silent-failure review)
+            groups = [meta.row_group(i) for i in range(meta.num_row_groups)]
+            # values: a list column's every element counts (security review of WP1: rows ×
+            # columns missed a nested column). Its unpacked size is measured as it is read.
+            chunks = [g.column(j) for g in groups for j in range(g.num_columns)]
+            values = sum(c.num_values for c in chunks)
+            # under a list or struct: each value a Python object once read (security review 2)
+            nested = sum(c.num_values for c in chunks if "." in c.path_in_schema)
+            declared = sum(c.total_uncompressed_size for c in chunks)
+        except MemoryError:   # pyarrow's ArrowMemoryError is one: never "not a table" (U19)
+            raise
+        except (*_PARQUET_ERRORS, UnicodeDecodeError) as exc:   # a corrupt file
+            raise _not_a_table(exc, "parquet") from exc
         if max(values, meta.num_rows * meta.num_columns) > _MAX_CELLS or \
                 nested > _MAX_NESTED_VALUES:
             raise IngestionError("too many cells", _TOO_MANY_CELLS)
         # the footer's unpacked size, before any page is decoded (security review 2: plain,
         # compressed text decoded before _read_parquet measured it). ponytail: a page header
         # that disagrees with its footer isn't caught; pyarrow sizes a page by its header.
-        if sum(c.total_uncompressed_size for c in chunks) > _MAX_PARQUET_UNPACKED:
+        if declared > _MAX_PARQUET_UNPACKED:
             raise IngestionError("parquet too large", _PARQUET_TOO_LARGE)
     # A CSV's width is checked once, exactly, as the reader takes its header (_read_text_table).
     # 5.8b's cheap per-line gate counted raw delimiters, quotes included, and refused a two-column
     # file with one long quoted cell (senior audit); without it a 5M-comma line is still refused
     # in 0.3 s (tests/test_share_links.py).
+
+
+# ── xlsx: rows counted as pandas builds them (P58-39) ─────────────────────────────────────────
+# What openpyxl builds besides the rows (styles, names, shared strings, a sheet's tail, elements it
+# doesn't know) is bounded by the reader's child (read_untrusted), not counted: 1a's expat count of
+# it modelled openpyxl, and each review found what the model left out (R1, R2, R9, R11, R12). The
+# cells stay counted: a big ordinary workbook is refused early, in words that say what to do.
+# rows × widest column, every visible sheet read (6c-fixes-1a, each read in a fresh process,
+# 125,000 × 16: Linux 8.0 s / 277 MB numbers, 15.8 s / 354 MB text, 16.6 s / 505 MB with 2 M
+# distinct shared strings; 2.5 M took 20.8 s, past the 20 s bound)
+_MAX_XLSX_CELLS = 2_000_000
+_XLSX_TOO_MANY_CELLS = (f"This workbook has more than {_MAX_XLSX_CELLS / 1e6:g} million cells "
+                        "(rows × columns, blanks up to the widest column), past what can be read "
+                        "from Excel. Save the sheet as CSV UTF-8 (File → Save As) and upload that: "
+                        "it reads in seconds.")
+# what openpyxl, zipfile and the XML parsers raise on a damaged workbook (probed: a missing part,
+# a string index past the list, a bad attribute, broken XML, a truncated zip, a bad deflate)
+_XLSX_ERRORS = (zipfile.BadZipFile, zlib.error, KeyError, IndexError, ValueError, TypeError,
+                SyntaxError, EOFError, NotImplementedError, OSError)
+
+
+class _BoundedReader(OpenpyxlReader):
+    """pandas' own openpyxl reader, each sheet's rows counted as built: row index × widest row so
+    far (openpyxl fills the rows between, pandas pads each to the widest), all visible sheets
+    read against one count (`cells`)."""
+
+    def __init__(self, content: bytes) -> None:
+        self.cells = 0
+        super().__init__(io.BytesIO(content), engine_kwargs={})
+
+    def get_sheet_data(self, sheet, file_rows_needed=None):
+        sheet.reset_dimensions()
+        budget, built = self, [0]
+
+        def counted():
+            width = 0
+            for i, row in enumerate(sheet.rows, 1):
+                width = max(width, len(row))   # a row is as long as its last cell's column
+                if width > _MAX_COLUMNS:
+                    raise IngestionError("too many columns", f"The file has more than "
+                                         f"{_MAX_COLUMNS:,} columns, past what can be read.")
+                built[0] = i * width
+                if budget.cells + built[0] > _MAX_XLSX_CELLS:
+                    raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
+                yield row
+
+        class Rows:   # what pandas' get_sheet_data reads of a sheet
+            rows = counted()
+
+            def reset_dimensions(self):
+                pass
+        data = super().get_sheet_data(Rows(), file_rows_needed)
+        budget.cells += built[0]
+        return data
+
+
+def _read_xlsx(content: bytes) -> tuple[pd.DataFrame, dict]:
+    """The largest visible sheet (hidden ones are lookups, never the data: U15)."""
+    try:
+        reader = _BoundedReader(content)
+    except _XLSX_ERRORS as exc:
+        raise _not_a_table(exc, "excel") from exc
+    try:
+        visible = [ws.title for ws in reader.book.worksheets if ws.sheet_state == "visible"]
+        sheets = {}
+        for name in visible:
+            try:
+                df = reader.parse(sheet_name=name)
+            except _XLSX_ERRORS as exc:
+                raise _not_a_table(exc, "excel") from exc
+            if not df.empty:
+                sheets[name] = df
+        hidden = len(reader.book.worksheets) - len(visible)
+    finally:
+        reader.close()
+    if not sheets:
+        raise IngestionError("no rows", "The workbook has no data.")
+    info = {"format": "xlsx", "sheets": len(sheets), "notes": []}
+    if len(sheets) > 1:
+        info["notes"].append(f"Loaded the largest of {len(sheets)} sheets; the others were "
+                             "ignored.")
+    if hidden:
+        info["notes"].append(f"{hidden} hidden sheet{'s' * (hidden != 1)} not read.")
+    return sheets[max(sheets, key=lambda k: sheets[k].size)], info
 
 
 def _read_parquet(content: bytes) -> pd.DataFrame:
@@ -497,10 +646,10 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
             if pa.types.is_nested(f.type):
                 df[f.name] = [None if v is None else json.dumps(v, default=str)
                               for v in read_arrow(content, [f.name]).column(0).to_pylist()]
-    except IngestionError:
+    except MemoryError:   # never "not a table" (U19)
         raise
-    except Exception as exc:   # pyarrow raises its own types for a corrupt file
-        raise IngestionError(f"parquet: {type(exc).__name__}", _NOT_A_TABLE) from exc
+    except _PARQUET_ERRORS as exc:   # pyarrow raises its own types for a corrupt file
+        raise _not_a_table(exc, "parquet") from exc
     return df
 
 
@@ -511,19 +660,7 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     if suffix in (".xlsx", ".xls"):
         if suffix == ".xls":
             raise IngestionError("xls needs xlrd", XLS_REFUSAL)
-        try:
-            sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, engine="openpyxl")
-        except Exception as exc:   # zip/openpyxl errors: not a workbook
-            raise IngestionError(f"excel: {type(exc).__name__}", _NOT_A_TABLE) from exc
-        sheets = {k: v for k, v in sheets.items() if not v.empty}
-        if not sheets:
-            raise IngestionError("no rows", "The workbook has no data.")
-        name = max(sheets, key=lambda k: sheets[k].size)
-        info = {"format": "xlsx", "sheets": len(sheets), "notes": []}
-        if len(sheets) > 1:
-            info["notes"].append(f"Loaded the largest of {len(sheets)} sheets; the others were "
-                                 "ignored.")
-        df = sheets[name]
+        df, info = _read_xlsx(content)
     elif suffix == ".parquet":
         df = _read_parquet(content)
         info = {"format": "parquet", "notes": []}
@@ -567,6 +704,233 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     return normalize_frame(df), info
 
 
+# ── the child: every read of untrusted bytes, bounded by the OS (P58-39, 6c-fixes-1a-r2a) ──────
+# A counter predicts what a parser builds through the hooks the parser offers, and the hooks don't
+# see everything (json has none for lists or strings; openpyxl fills gap rows before pandas sees a
+# row; pyarrow can abort the process): every review round found the next thing a model left out.
+# The child's memory and CPU are bounded by the kernel instead, and anything it can't finish is a
+# refusal. A resource boundary, not a privilege sandbox: same user, environment and files.
+# Linux only (CI, Docker): macOS enforces neither limit (Darwin 25, measured).
+# Measured at the cap, each in a fresh child (2026-12-04, Linux): ordinary high-cardinality text
+# needs up to ~1.8 GiB of data (a 16-column CSV of short codes crashed pandas' C tokenizer at 1.5);
+# the slowest ordinary read is 16 s of CPU (2 M xlsx text cells).
+_READ_DATA = int(2.5 * 2**30)   # RLIMIT_DATA, bytes
+_READ_CPU = 30                  # RLIMIT_CPU soft, seconds (SIGXCPU ends the child; hard +5)
+_READ_WALL = 120                # seconds from the child's start: a child stuck off the CPU
+_MAX_RESULT = 512 * 2**20       # the pickled result (frames at the cap measured 52-239 MB)
+_MEMORY_SHARE = 0.8             # a refusal this close to the limit is said as memory (lxml says
+                                # a failed allocation as a syntax error: U1 at 91 %, debate)
+_CTX = multiprocessing.get_context("forkserver")
+_CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 s of imports
+# ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
+# preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
+# guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
+# ponytail: one read at a time an event loop (the API's, the worker's: 2 × 2.5 GiB), the others
+# queued in asyncio with no time bound (a thread waiting on a lock starved the API's executor, and
+# a "busy" refusal failed ordinary runs: r2a review); one per host, fair across users, is
+# 6c-fixes-1b's read gate (U7)
+_GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _limits() -> tuple[int, int]:
+    """The child's (data, CPU) limits: ours, clamped to the hard limits this process inherited
+    (a host can set them lower; the child can't raise them, and a failed setrlimit left it
+    unbounded: r2a review). The refusal words say these, the limits in force."""
+    import resource
+
+    def clamp(res: int, want: int) -> int:
+        hard = resource.getrlimit(res)[1]
+        return want if hard == resource.RLIM_INFINITY else min(want, hard)
+    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU)
+
+
+def start_reader() -> None:
+    """Start the forkserver before the first upload (its ~0.9 s once), and say where the limits
+    don't hold as set. Called by the API's lifespan and the worker's main."""
+    if sys.platform != "linux":
+        logger.warning("file reads aren't memory- or CPU-bounded here: %s enforces no "
+                       "RLIMIT_DATA or RLIMIT_CPU (Linux and Docker do)", sys.platform)
+    elif (limits := _limits()) != (_READ_DATA, _READ_CPU):
+        logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
+                       "%d s of CPU", limits[0] / 2**30, limits[1])
+    multiprocessing.forkserver.ensure_running()
+
+
+def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
+             limits: tuple[int, int]):
+    """How a child ended, as the caller hears it: (frame, info), or the refusal in the words of
+    what ran out. Our own bug, or a child that ended without a word, is a bug, never the file's
+    fault. payload: (kind, value, extra, peak bytes, CPU seconds) or None."""
+    data, cpu = limits
+    advice = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
+    memory = IngestionError("read memory", f"This file needs more memory to read than an upload "
+                            f"may use ({data / 2**30:g} GB). {advice}")
+    if payload is not None:
+        kind, value, extra, peak, _ = payload
+        if kind == "ok":
+            return value, extra
+        if kind == "too large":   # the result's own size, past _MAX_RESULT
+            raise IngestionError("read result too large", memory.user_message)
+        if kind == "memory" or (kind == "refused" and peak >= _MEMORY_SHARE * data):
+            raise memory
+        if kind == "refused":
+            raise IngestionError(value, extra)
+        raise RuntimeError(f"file reader: {value}")   # "bug": the child's traceback
+    if killed_by_us:   # the wall clock: a child off the CPU, never its own computing
+        raise IngestionError("read wall time", f"This file took longer than {_READ_WALL // 60} "
+                             f"minutes to read. {advice}")
+    if exitcode == -signal.SIGXCPU:
+        raise IngestionError("read time", f"This file took more than {cpu} seconds of computing "
+                             f"to read. {advice}")
+    # a failed allocation in C ends as SIGSEGV/SIGBUS (pandas' tokenizer, measured); a SIGKILL we
+    # didn't send is the OOM killer
+    if exitcode in (-signal.SIGSEGV, -signal.SIGBUS, -signal.SIGKILL):
+        raise memory
+    # a stop sent to the service (a deploy, Ctrl-C), never the file's fault: try again
+    if exitcode in (-signal.SIGTERM, -signal.SIGINT, -signal.SIGHUP):
+        stopped = IngestionError("read interrupted", "The server stopped while reading this file. "
+                                 "Try again in a minute.")
+        stopped.retryable = True
+        raise stopped
+    if exitcode is not None and exitcode < 0:   # SIGABRT: pyarrow's C++ on a damaged file (R5)
+        raise IngestionError(f"read signal {-exitcode}", _NOT_A_TABLE)
+    raise RuntimeError(f"file reader ended ({exitcode}) without a result")
+
+
+def _runs_in_child(fn):
+    """Marks the function that runs in the forkserver child. mutmut skips a decorated function,
+    and couldn't judge this one: it picks a mutant by an environment variable the forkserver never
+    passes on. Its tests are tests/test_read_child.py's."""
+    return fn
+
+
+@_runs_in_child
+def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, result: int,
+           target=None) -> None:
+    import resource
+    signal.signal(signal.SIGINT, signal.SIG_DFL)   # Ctrl-C ends it as a signal, not our "bug"
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # a crash dumps nothing in the work dir
+    # what it writes, too: a result past the cap filled /tmp before the parent saw its size (1.1 GB
+    # measured, r2a review 2); Python ignores SIGXFSZ, so the write fails with EFBIG
+    for res, soft, hard in ((resource.RLIMIT_DATA, data, data),
+                            (resource.RLIMIT_FSIZE, result + 1, result + 1),
+                            (resource.RLIMIT_CPU, cpu, cpu + 5)):   # each its own: one failing
+        cap = resource.getrlimit(res)[1]                           # never skips the other
+        try:
+            resource.setrlimit(res, (soft, hard if cap == resource.RLIM_INFINITY
+                                     else min(hard, cap)))
+        except (ValueError, OSError):   # macOS: no limit (start_reader said so)
+            pass
+    pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
+    try:
+        out = ("ok", *(target or _read_bytes)(content, suffix))
+    except IngestionError as exc:   # plain values only: IngestionError doesn't unpickle
+        out = ("refused", exc.detail, exc.user_message)
+    except MemoryError:
+        out = ("memory", None, None)
+    except BaseException:   # noqa: BLE001 — said to the parent as our bug, with its traceback
+        import traceback
+        out = ("bug", traceback.format_exc(), None)
+    del content
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux
+    try:   # streamed to a file: pickle.dumps grew a second copy of the frame and failed a 99 MB
+        with open(out_path, "wb") as f:   # file of short codes at the limit (r2a review)
+            pickle.dump((*out, peak, usage.ru_utime + usage.ru_stime), f, protocol=5)
+        said = None
+    except MemoryError:
+        said = "memory"
+    except OSError as exc:
+        if exc.errno != errno.EFBIG:
+            raise
+        said = "too large"
+    if said:
+        out = None
+        with open(out_path, "wb") as f:   # truncated: the word fits under the cap
+            pickle.dump((said, None, None, peak, None), f)
+    os._exit(0)
+
+
+def _read_in_child(content: bytes, suffix: str, target, started: list,
+                   left: threading.Event) -> tuple:
+    """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
+    put on `started` as it starts, so a caller that leaves can kill it; one that left while it
+    was starting (`left` set before it was on the list) is killed here."""
+    limits = _limits()
+    fd, out = tempfile.mkstemp(prefix="analystai-read-")
+    os.close(fd)
+    began, payload = time.monotonic(), None
+    try:
+        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, _MAX_RESULT,
+                                                  target))
+        child.start()
+        started.append(child)
+        if left.is_set():   # the caller sets `left`, then kills what is on the list: one of us
+            child.kill()     # sees the other (r2a review 2: a cancel mid-start left it 120 s)
+        child.join(_READ_WALL)
+        if left.is_set():   # killed for a caller that left: no one hears the outcome
+            child.join()
+            return None
+        killed = child.is_alive()
+        if killed:
+            child.kill()
+            child.join()
+        size = os.path.getsize(out)
+        if child.exitcode == 0 and size > _MAX_RESULT:   # never read into memory
+            payload = ("too large", size, None, None, None)
+        elif child.exitcode == 0 and size:
+            with open(out, "rb") as f:   # our own child's, ≤ _MAX_RESULT: no privilege boundary
+                payload = pickle.load(f)  # noqa: S301
+        try:
+            return _outcome(child.exitcode, payload, killed, limits)
+        except IngestionError as exc:
+            peak, cpu = payload[3:] if payload and payload[0] != "too large" else (None, None)
+            logger.info("file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s, result "
+                        "%d MB)", exc.detail, child.exitcode,
+                        "unknown" if peak is None else peak // 2**20,
+                        "unknown" if cpu is None else f"{cpu:.1f}", time.monotonic() - began,
+                        size // 2**20)
+            raise
+    finally:
+        os.unlink(out)
+
+
+def _gate() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    if (gate := _GATES.get(loop)) is None:
+        gate = _GATES[loop] = asyncio.Semaphore(1)
+    return gate
+
+
+async def read_untrusted(content: bytes, suffix: str, *, _target=None):
+    """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
+    IngestionError in the words of what ran out. One at a time an event loop, the rest queued in
+    asyncio (no thread waits); a caller that leaves kills its child. `_target` lets a test run a
+    crash in the child instead of the reader."""
+    async with _gate():
+        started: list = []
+        left = threading.Event()
+        reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
+                                                          _target, started, left))
+        try:
+            return await asyncio.shield(reading)
+        except asyncio.CancelledError:   # the caller left: stop the read, then free the gate
+            left.set()
+            for child in started:
+                child.kill()
+            while not reading.done():   # a second cancel never frees the gate early (review 2)
+                try:
+                    await asyncio.wait([reading])
+                except asyncio.CancelledError:
+                    pass
+            # retrieved, so asyncio never warns; our own bug is still said (a refusal is logged
+            # where it is made)
+            if not reading.cancelled() and not isinstance(exc := reading.exception(),
+                                                          (IngestionError, type(None))):
+                logger.error("file read failed after its caller left", exc_info=exc)
+            raise
+
+
 class CSVConnector(DataConnector):
     async def _read(self) -> pd.DataFrame:
         raw_path = self.config.file_path
@@ -578,7 +942,7 @@ class CSVConnector(DataConnector):
         except FileNotFoundError as exc:   # purged, or the disk was replaced
             raise IngestionError("missing upload", "The file behind this dataset is no longer "
                                  "available. Upload it again to continue.") from exc
-        df, self.read_info = await asyncio.to_thread(_read_bytes, content, path.suffix.lower())
+        df, self.read_info = await read_untrusted(content, path.suffix.lower())
         return df
 
     async def test_connection(self) -> tuple[bool, str]:

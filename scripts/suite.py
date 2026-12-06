@@ -11,11 +11,12 @@ Exit: pytest's. $0: no model call."""
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.live import live  # noqa: E402
-from scripts.mutation import ROOT, worktree  # noqa: E402
+from scripts.mutation import ROOT, killed_beside, worktree  # noqa: E402
 
 
 def linked_worktree(path: Path) -> bool:
@@ -48,13 +49,16 @@ def main(args: list[str]) -> int:
     with worktree() as wt, live("suite", minutes=40):   # every failure line in .live/, 40 min
         (wt / ".venv").symlink_to(ROOT / ".venv")   # scripts and tests call <root>/.venv/bin/…
         print(f"suite in {wt}", flush=True)
-        run = subprocess.Popen([str(ROOT / ".venv/bin/python"), "-m", "pytest",
+        started = time.time()
+        run =subprocess.Popen([str(ROOT / ".venv/bin/python"), "-m", "pytest",
                                 *(args or ["-q", "-n", "8", "-rxfE"])], cwd=wt, env=os.environ,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             for line in run.stdout:
                 sys.stdout.write(line)
-            return run.wait()
+            if (code := run.wait()) and (why := killed_beside(started)):
+                print(why, flush=True)
+            return code
         finally:   # past the budget (or any stop): no pytest left running in a removed worktree
             if run.poll() is None:
                 run.kill()

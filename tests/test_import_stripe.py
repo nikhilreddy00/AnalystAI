@@ -371,7 +371,7 @@ async def test_a_refused_filing_is_logged_never_silent(monkeypatch, caplog):
     monkeypatch.setattr(route, "readable_file", refuse)
     with pytest.raises(ImportFailure, match="store"):   # ours, said so (6b R1)
         await route._file_table(None)("u1", "ds1", pd.DataFrame({"a": [1]}))
-    assert "refused by the reader: dataset ds1" in caplog.text
+    assert "refused by the reader: dataset ds1: too wide" in caplog.text   # its reason (r2a)
 
 
 async def test_an_empty_page_that_says_more_follow_is_a_vendor_fault_never_the_end(monkeypatch):

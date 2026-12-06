@@ -1,0 +1,451 @@
+"""The reader's child (6c-fixes-1a-r2a, P58-39): every read of untrusted bytes runs in a forkserver
+child whose memory and CPU the OS bounds, and anything the child can't finish is a refusal. The
+mapping (`_outcome`) is tested here in process; the child itself with injected targets (an abort, a
+segfault, a hang, our own bug), so a fixed pyarrow can't hide a broken path. The limits themselves
+hold only on Linux (macOS enforces no RLIMIT_DATA or RLIMIT_CPU: measured on Darwin 25)."""
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import os
+import pickle
+import signal
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from agents.errors import IngestionError
+from connectors import csv_connector as cc
+from connectors.base import JsonTooLarge
+
+LINUX = pytest.mark.skipif(sys.platform != "linux",
+                           reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+GIB = 2**30
+LIMITS = (int(2.5 * GIB), 30)
+
+
+# ── targets the child runs instead of the reader (module level: the forkserver imports them) ────
+
+def _abort(content, suffix):
+    os.abort()
+
+
+def _segfault(content, suffix):
+    ctypes.string_at(0)
+
+
+def _hang(content, suffix):
+    time.sleep(60)
+
+
+def _our_bug(content, suffix):
+    raise KeyError("a bug of ours")
+
+
+def _refuse(content, suffix):
+    raise IngestionError("too many cells", "The file has too many cells.")
+
+
+def _wide(content, suffix):
+    return pd.DataFrame({"a": ["x" * 1000] * 5000, "b": range(5000)}), {"format": "csv"}
+
+
+def _allocate(content, suffix):
+    return bytearray(4 * GIB), {}
+
+
+def _spin(content, suffix):
+    while True:
+        pass
+
+
+# ── _outcome: what each way a child ends says (pure, in process) ───────────────────────────────
+
+def _words(exc: IngestionError) -> str:
+    return exc.user_message
+
+
+def test_a_read_comes_back_as_it_was_read():
+    df = pd.DataFrame({"a": [1]})
+    got = cc._outcome(0, ("ok", df, {"format": "csv"}, 10, 0.1), False, LIMITS)
+    assert got[0] is df and got[1] == {"format": "csv"}
+
+
+def test_the_childs_own_refusal_keeps_its_reason_and_words():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("refused", "too many cells", "Too many cells.", 100 * 2**20, 0.1), False,
+                    LIMITS)
+    assert (e.value.detail, e.value.user_message) == ("too many cells", "Too many cells.")
+
+
+@pytest.mark.parametrize(("exitcode", "payload", "killed"), [
+    (0, ("memory", None, None, 2 * GIB, 3.0), False),          # MemoryError in the child
+    (0, ("refused", "excel: XMLSyntaxError", "x", int(0.9 * 2.5 * GIB), 3.0), False),  # lxml's OOM
+    (-signal.SIGSEGV, None, False),   # pandas' C tokenizer on a failed malloc (debate, measured)
+    (-signal.SIGBUS, None, False),
+    (-signal.SIGKILL, None, False),   # a kill we didn't send: the OOM killer
+])
+def test_running_out_of_memory_says_so_in_memory_words(exitcode, payload, killed):
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(exitcode, payload, killed, LIMITS)
+    assert e.value.detail == "read memory"
+    assert "more memory to read than an upload may use (2.5 GB)" in _words(e.value)
+
+
+def test_a_refusal_well_under_the_limit_keeps_its_own_words():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("refused", "excel: XMLSyntaxError", "Not a table.", int(0.5 * 2.5 * GIB),
+                        1.0), False, LIMITS)
+    assert e.value.user_message == "Not a table."
+
+
+def test_running_out_of_cpu_says_so_in_its_own_words():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-signal.SIGXCPU, None, False, LIMITS)
+    assert e.value.detail == "read time"
+    assert "more than 30 seconds of computing" in _words(e.value)
+
+
+def test_our_wall_clock_kill_says_the_wall_clock_never_the_cpu_limit():
+    """r2a review: a child killed at 120 s of wall time was told as "30 seconds"."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-signal.SIGKILL, None, True, LIMITS)
+    assert e.value.detail == "read wall time"
+    assert "longer than 2 minutes" in _words(e.value)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_a_stop_sent_to_the_service_is_never_the_files_fault(sig):
+    """r2a review: a deploy's SIGTERM read as "can't be read as a table"; Ctrl-C as our bug."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-sig, None, False, LIMITS)
+    assert e.value.detail == "read interrupted" and e.value.retryable
+    assert "Try again" in _words(e.value)
+
+
+def test_a_result_past_its_cap_says_so_in_its_detail():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("too large", 600 * 2**20, None, None, None), False, LIMITS)
+    assert e.value.detail == "read result too large"
+    assert "more memory to read" in _words(e.value)
+
+
+def test_the_words_say_the_limit_in_force():
+    """r2a review: a host's lower hard limit was used while the words still said 2.5 GB."""
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, ("memory", None, None, 1, 0.1), False, (GIB, 20))
+    assert "(1 GB)" in _words(e.value)
+
+
+def test_the_limits_are_clamped_to_the_hard_limits_this_process_inherited(monkeypatch):
+    import resource
+    real = resource.getrlimit
+    monkeypatch.setattr(resource, "getrlimit", lambda r: (GIB, GIB) if r == resource.RLIMIT_DATA
+                        else real(r))
+    assert cc._limits()[0] == GIB
+
+
+def test_an_abort_is_a_file_that_cant_be_read():
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(-signal.SIGABRT, None, False, LIMITS)
+    assert e.value.user_message == cc._NOT_A_TABLE
+
+
+@pytest.mark.parametrize(("exitcode", "payload"), [
+    (0, ("bug", "Traceback: KeyError", None, 1, 0.1)),
+    (0, None),   # ended without a word: never said as the file's fault
+])
+def test_our_own_bug_is_a_bug_never_the_files_fault(exitcode, payload):
+    with pytest.raises(RuntimeError):
+        cc._outcome(exitcode, payload, False, LIMITS)
+
+
+@pytest.mark.parametrize("exc", [
+    IngestionError("too many cells", "The file has too many cells."),
+    IngestionError("json", cc._NOT_RECORDS),
+])
+def test_every_refusal_crosses_the_pipe_as_plain_values(exc):
+    """IngestionError itself doesn't unpickle (its __init__ takes two arguments: red team)."""
+    payload = ("refused", exc.detail, exc.user_message, 1, 0.1)
+    with pytest.raises(IngestionError) as e:
+        cc._outcome(0, pickle.loads(pickle.dumps(payload)), False, LIMITS)
+    assert (e.value.detail, e.value.user_message) == (exc.detail, exc.user_message)
+    assert JsonTooLarge  # its own type never crosses: _read_bytes says it as an IngestionError
+
+
+# ── the child, end to end ──────────────────────────────────────────────────────────────────────
+
+async def test_a_file_reads_through_the_child():
+    df, info = await cc.read_untrusted(b"a,b\n1,2\n3,4\n", ".csv")
+    assert df.to_dict("list") == {"a": [1, 3], "b": [2, 4]} and info["format"] == "csv"
+
+
+async def test_the_childs_refusal_reaches_the_caller():
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_refuse)
+    assert e.value.user_message == "The file has too many cells."
+
+
+@pytest.mark.parametrize("target", [_abort, _segfault])
+async def test_a_crashing_parser_is_refused_and_the_caller_lives_without_a_core_file(target):
+    before = set(Path.cwd().glob("core*"))
+    with pytest.raises(IngestionError):
+        await cc.read_untrusted(b"x", ".parquet", _target=target)
+    assert set(Path.cwd().glob("core*")) == before
+
+
+def _core_limit(content, suffix):   # the child's own core limit, as a one-cell frame
+    import resource
+    return pd.DataFrame({"core": [resource.getrlimit(resource.RLIMIT_CORE)[0]]}), {}
+
+
+async def test_a_crash_can_dump_no_core_whatever_the_hosts_core_pattern():
+    """The no-core-file test sees a core only where the host writes one to the work dir (test
+    review): the child's own limit is read here."""
+    df, _ = await cc.read_untrusted(b"x", ".csv", _target=_core_limit)
+    assert df["core"].iloc[0] == 0
+
+
+async def test_pyarrows_own_abort_on_a_crafted_parquet_is_refused():
+    """R5: a byte-flipped parquet (fuzz seed 2) ended the API process in pyarrow's C++
+    (`Definition level histogram size mismatch`, exit 134)."""
+    content = (Path(__file__).parent / "fixtures" / "parquet_abort.parquet").read_bytes()
+    with pytest.raises(IngestionError):
+        await cc.read_untrusted(content, ".parquet")
+
+
+async def test_a_read_past_the_wall_clock_is_killed(monkeypatch):
+    monkeypatch.setattr(cc, "_READ_WALL", 1)
+    t = time.monotonic()
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_hang)
+    assert e.value.detail == "read wall time" and time.monotonic() - t < 30
+
+
+async def test_our_bug_in_the_child_is_raised_as_a_bug():
+    with pytest.raises(RuntimeError, match="a bug of ours"):
+        await cc.read_untrusted(b"x", ".csv", _target=_our_bug)
+
+
+async def test_a_result_past_its_cap_is_refused_before_it_is_unpickled(monkeypatch):
+    monkeypatch.setattr(cc, "_MAX_RESULT", 2**20)
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_wide)
+    assert e.value.detail == "read result too large"
+
+
+def _slow(content, suffix):
+    time.sleep(1)
+    return pd.DataFrame({"a": [1]}), {}
+
+
+async def test_reads_queue_one_at_a_time_and_none_is_refused_as_busy():
+    """r2a review: a read waiting more than 30 s was refused "busy" (4 worker runs at once failed
+    ordinary reads), and its wait held a thread of the API's executor."""
+    t = time.monotonic()
+    got = await asyncio.gather(*(cc.read_untrusted(b"x", ".csv", _target=_slow) for _ in range(3)))
+    assert [len(df) for df, _ in got] == [1, 1, 1] and time.monotonic() - t >= 3   # one at a time
+
+
+async def test_a_queued_read_holds_no_executor_thread(monkeypatch):
+    """The queue is in asyncio: a read waiting its turn leaves the default executor free."""
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+    reads = [asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_slow))
+             for _ in range(4)]
+    await asyncio.sleep(0.3)
+    t = time.monotonic()
+    await asyncio.to_thread(lambda: None)   # one reading, three queued: a thread is free
+    assert time.monotonic() - t < 0.5
+    await asyncio.gather(*reads)
+
+
+async def test_a_caller_that_leaves_kills_its_child_and_frees_the_reader():
+    """r2a review 2: timed from the cancel itself, not only the next read's own time."""
+    reading = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    await asyncio.sleep(1)
+    t = time.monotonic()
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(reading), 10)
+    await cc.read_untrusted(b"a\n1\n", ".csv")   # the reader is free at once, never at 120 s
+    assert time.monotonic() - t < 10
+
+
+class _SlowStart:
+    """A child whose start takes 0.5 s: a cancel lands while it is starting, before it is on the
+    caller's list (r2a review 2: that child was left to run 120 s)."""
+    made: list = []
+
+    def __init__(self, *args, **kwargs):
+        self._p = _REAL_CTX.Process(*args, **kwargs)
+        _SlowStart.made.append(self._p)
+
+    def start(self):
+        time.sleep(0.5)
+        self._p.start()
+
+    def __getattr__(self, name):
+        return getattr(self._p, name)
+
+
+_REAL_CTX = cc._CTX
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_caller_that_leaves_while_its_child_starts_kills_it(monkeypatch, cancels):
+    """Once: the child started after the cancel is killed, not left 120 s. Twice: a second cancel
+    never frees the reader before the first one's child is dead."""
+    monkeypatch.setattr(cc, "_CTX", type("Ctx", (), {"Process": _SlowStart}))
+    _SlowStart.made.clear()
+    reading = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    await asyncio.sleep(0.1)
+    t = time.monotonic()
+    for _ in range(cancels):
+        reading.cancel()
+        await asyncio.sleep(0.1)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(reading), 10)
+    [child] = _SlowStart.made
+    assert child.exitcode is not None and time.monotonic() - t < 10   # dead when the caller left
+
+
+async def test_a_bug_that_ends_a_read_its_caller_left_is_still_logged(monkeypatch, caplog):
+    """r2a re-review (silent-failure hunt): review 2's cancel path retrieved the read's exception
+    only to quiet asyncio, so our own bug, raised as the caller left, vanished without a line."""
+    import threading
+    entered = threading.Event()
+
+    def buggy(*a, **k):
+        entered.set()
+        time.sleep(0.3)   # the caller cancels here, past both of the thread's `left` checks
+        raise RuntimeError("file reader: a bug in the reader")
+    monkeypatch.setattr(cc, "_outcome", buggy)
+    reading = asyncio.ensure_future(cc.read_untrusted(b"a\n1\n", ".csv"))
+    assert await asyncio.to_thread(entered.wait, 30)
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    assert "a bug in the reader" in caplog.text and "after its caller left" in caplog.text
+
+
+def _big_result(content, suffix):
+    return b"x" * (8 * 2**20), {}
+
+
+async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch):
+    """r2a review 2: the child wrote its whole result (1.1 GB measured) to the temp directory
+    before the parent saw its size; the OS bounds what it writes at the cap."""
+    monkeypatch.setattr(cc, "_MAX_RESULT", 2**20)
+    sizes, unlink = [], os.unlink
+
+    def measured(path):
+        sizes.append(os.path.getsize(path))
+        unlink(path)
+    monkeypatch.setattr(cc.os, "unlink", measured)
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_big_result)
+    assert e.value.detail == "read result too large" and sizes and max(sizes) <= 2**20 + 1
+
+
+# ── every caller reads through the child (R5 at each: before r2a it ended the process) ─────────
+
+ABORTS = Path(__file__).parent / "fixtures" / "parquet_abort.parquet"
+
+
+async def test_an_upload_that_crashes_the_parser_is_refused_and_the_api_lives(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from api.config import settings
+    from api.rate_limit import limiter
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _client
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    limiter.reset()
+    async with _client(in_memory_deps()) as client:
+        r = await client.post("/connectors/upload",
+                              files={"file": ("x.parquet", ABORTS.read_bytes(), "application/octet-stream")})
+    assert r.status_code == 400 and r.json()["detail"] == cc._NOT_A_TABLE
+
+
+async def test_a_runs_reread_that_crashes_the_parser_is_refused(tmp_path, monkeypatch):
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    (tmp_path / "x.parquet").write_bytes(ABORTS.read_bytes())
+    conn = cc.CSVConnector(ConnectorConfig(type=ConnectorType.CSV, file_path=str(tmp_path / "x.parquet")))
+    with pytest.raises(IngestionError) as e:
+        await conn._read()
+    assert e.value.user_message == cc._NOT_A_TABLE
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+async def test_memory_past_the_limit_is_refused_in_memory_words():
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_allocate)
+    assert e.value.detail == "read memory"
+
+
+@LINUX
+async def test_cpu_past_the_limit_is_refused_in_time_words(monkeypatch):
+    monkeypatch.setattr(cc, "_READ_CPU", 1)
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_spin)
+    assert e.value.detail == "read time"
+
+
+_UNDER_A_LOWER_HARD_LIMIT = """
+import asyncio, resource, sys
+resource.setrlimit(resource.RLIMIT_DATA, (2**30, 2**30))   # the host's hard limit, below ours
+from connectors import csv_connector as cc
+from tests.test_read_child import _allocate, _spin
+for target in (_allocate, _spin):
+    if target is _spin:   # the memory case at the product's CPU limit, never a lowered one (P58-77)
+        cc._READ_CPU = 1
+    try:
+        asyncio.run(cc.read_untrusted(b"x", ".csv", _target=target))
+    except cc.IngestionError as e:
+        print(e.detail, "|", e.user_message)
+"""
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+def test_a_hosts_lower_hard_limit_still_bounds_both_and_the_words_say_it():
+    """r2a review: one setrlimit past the inherited hard limit failed, and the CPU limit in the
+    same try was never set (a child ran unbounded); the words still said 2.5 GB."""
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", _UNDER_A_LOWER_HARD_LIMIT], capture_output=True,
+                         text=True, timeout=200, cwd=Path(__file__).parent.parent).stdout
+    assert "read memory | " in out and "(1 GB)" in out
+    assert "read time | " in out   # the CPU limit set although the data limit was clamped
+
+
+def test_a_test_that_lowers_the_cpu_limit_expects_only_time_words():
+    """P58-77 recurrence: memory tests lowered the child's CPU limit to 5 s on a 3 s measurement
+    (a fast machine's Linux VM); CI's slower runner spent the 5 s first and said time. A lowered CPU
+    limit only belongs in a test of the time words; a memory test runs at the product's limit.
+    Reads `monkeypatch.setattr(…, "_READ_CPU", n)` in every test file (a child script's own
+    assignment is the script's test to keep in order: test_a_hosts_lower_hard_limit…)."""
+    import ast
+    bad = []
+    for path in sorted(Path(__file__).parent.glob("test_*.py")):
+        tree = ast.parse(path.read_text())
+        for fn in ast.walk(tree):
+            if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and fn.name.startswith("test_")):
+                continue
+            nodes = list(ast.walk(fn))   # the decorators too: a parametrize list's words
+            lowered = any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                          and c.func.attr == "setattr" and len(c.args) == 3
+                          and isinstance(c.args[1], ast.Constant) and c.args[1].value == "_READ_CPU"
+                          and isinstance(c.args[2], ast.Constant)
+                          and isinstance(c.args[2].value, int) and c.args[2].value < cc._READ_CPU
+                          for c in nodes)
+            if lowered and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                               and "read memory" in n.value for n in nodes):
+                bad.append(f"{path.name}::{fn.name}")
+    assert not bad, f"a lowered CPU limit in a test that expects memory words: {bad}"

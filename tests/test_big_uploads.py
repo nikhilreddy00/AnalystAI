@@ -4,6 +4,7 @@ The must-read corpus comes first (5.8b hardening, D1-38: every gate built from a
 the normal files the reader must still read the same, then the bounds."""
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 import subprocess
@@ -191,13 +192,86 @@ while size < MAX_UPLOAD_MB * 2**20 - 200:
 content = ("order_id,order_date,store,sku,quantity,unit_price,customer_id,status\\n"
            + "".join(lines[:-1])).encode()
 del lines
-started = time.monotonic()
+started = time.process_time()
 df, _ = _read_bytes(content, ".csv")
-print(round(time.monotonic() - started, 1), round(peak_mb()), len(df))
+print(round(time.process_time() - started, 1), round(peak_mb()), len(df))
 """)
-    # memory is the gate (1.28 GB measured); time 5.2 s alone, 13 s under `-n 8`: the bound catches
-    # a pathological parse (an O(n²) scan), not a loaded machine
+    # memory is the gate (1.28 GB measured); time is the child's CPU (u1: wall time read 6.5 s
+    # against a 5 s bound under suite load): the bound catches an O(n²) parse, never a busy machine
     assert float(took) < 30 and float(peak) < 1500 and int(rows) > 1_500_000
+
+
+_HIGH_CARDINALITY = {   # ordinary files of mostly distinct text, at the cap (plan debate, r2a)
+    # pandas' C tokenizer segfaulted on it under a 1.5 GiB data limit (1,265 MB resident)
+    "csv 16 short code columns": ('.csv', lambda: ",".join(f"c{j}" for j in range(16)).encode()
+                                  + b"\n" + b"".join((",".join(f"x{(i * 16 + j) % 0xFFFFF:05x}" for j in
+                                                     range(16)) + "\n").encode()
+                                                    for i in range(889_000))),
+    # MemoryError at 1.75 GiB, read at 1.85 (1,500 MB resident)
+    "jsonl 8 distinct values": ('.jsonl', lambda: b"".join(
+        ('{' + ",".join(f'"k{j}":"v{i * 8 + j:09d}"' for j in range(8)) + "}\n").encode()
+        for i in range(660_000))),
+    "tsv 8 distinct 10-character columns": ('.tsv', lambda: b"".join(
+        ("\t".join(f"{i * 8 + j:010d}" for j in range(8)) + "\n").encode()
+        for i in range(1_150_000))),
+    # r2a review: passed the upload's shape-only check, then every run refused it ("needs more
+    # memory": pickle.dumps grew a second copy of the 20.8 M-cell frame in the child)
+    "csv 8 columns of 4-character codes": ('.csv', lambda: ",".join(f"c{j}" for j in range(8))
+                                           .encode() + b"\n" + b"".join(
+        (",".join(f"{(i * 8 + j) % 1_679_616:04x}"[-4:] for j in range(8)) + "\n").encode()
+        for i in range(2_600_000))),
+}
+
+
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+@pytest.mark.xdist_group("at_cap")
+@pytest.mark.parametrize("shape", list(_HIGH_CARDINALITY))
+def test_an_ordinary_file_of_distinct_values_at_the_cap_reads_inside_the_readers_limits(shape):
+    """The limit is set by ordinary files, not attacks: these needed up to ~1.8 GiB of data, so
+    the reader's child has 2.5 GiB (r2a's plan debate measured 1.5 and 2.0 too thin)."""
+    from connectors.csv_connector import MAX_UPLOAD_MB, read_untrusted
+    suffix, build = _HIGH_CARDINALITY[shape]
+    content = build()
+    assert 80 * 2**20 < len(content) < MAX_UPLOAD_MB * 2**20
+    df, _ = asyncio.run(read_untrusted(content, suffix))   # the frame, as every run reads it
+    assert len(df) > 500_000
+
+
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+@pytest.mark.xdist_group("at_cap")
+def test_the_measured_limit_was_in_force_an_ordinary_file_is_refused_under_it(monkeypatch):
+    """P58-78: a table said every ordinary file read under 1.25 GiB, measured with no limit applied
+    (zsh left the limit argument empty). The plan debate measured this JSONL refused at 1.75 GiB;
+    the test reads it at 1.5, so a limit that isn't applied reads it and the test fails."""
+    from connectors import csv_connector as cc
+    monkeypatch.setattr(cc, "_READ_DATA", int(1.5 * 2**30))
+    with pytest.raises(IngestionError) as e:
+        asyncio.run(cc.read_untrusted(_HIGH_CARDINALITY["jsonl 8 distinct values"][1](), ".jsonl"))
+    assert e.value.detail == "read memory"
+
+
+def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path):
+    """6c-fixes-1a: 2 M cells measured 8.0 s / 277 MB (numbers) on Linux, 16.6 s / 505 MB with
+    2 M distinct strings. R14: this test's own 20 s bound failed under suite load (20.2 s CPU; 8 s
+    alone): a test's time bound needs headroom over the product's. The product's bound is the
+    reader's child (30 s CPU, 2.5 GiB on Linux), so the read must finish inside it; the 20 s
+    figure is measured, load-free, in the baseline table."""
+    from connectors.csv_connector import read_untrusted
+    path = tmp_path / "bound.xlsx"
+    _in_a_child(f"""
+from openpyxl import Workbook
+from connectors.csv_connector import _MAX_XLSX_CELLS
+wb = Workbook(write_only=True)
+ws = wb.create_sheet("Data")
+ws.append([f"c{{j}}" for j in range(16)])
+for i in range(_MAX_XLSX_CELLS // 16 - 1):
+    ws.append([i * 16 + j + 0.5 for j in range(16)])
+wb.save({str(path)!r})
+""")
+    df, _ = asyncio.run(read_untrusted(path.read_bytes(), ".xlsx"))
+    assert df.shape == (2_000_000 // 16 - 1, 16)
 
 
 _DENSE = {   # each under the byte cap, each past what a read may build
@@ -230,6 +304,21 @@ _DENSE = {   # each under the byte cap, each past what a read may build
     "json nested shared keys":('.json', '("[" + ",".join("{" + ",".join(f\'"p{i}":{{\' + '
                                 '",".join(f\'"k{j}":0\' for j in range(100)) + "}" '
                                 'for i in range(101)) + "}" for _ in range(300)) + "]").encode()'),
+    # 6c-fixes-1a (P58-39 recurrence): what each parser builds, not a proxy of it
+    # a record's own dict: `{}` lines have no `:` or `,` (29 MB peaked at 1.84 GB, U6)
+    "json empty records": ('.jsonl', 'b"{}\\n" * 10_000_000'),
+    "json one-key records": ('.jsonl', 'b\'{"a":1}\\n\' * 7_900_000'),   # 2.6 GB (U6)
+    "jsonl scalars": ('.jsonl', 'b\'{"a":1}\\n\' + b"100000\\n" * 4_700_000'),   # debate
+    # 100 lines of 1 M fields: the layout sample built them all, 4 times (3.6 GB, U4)
+    "csv long lines": ('.csv', '(b"x," * 475_000 + b"x\\n") * 100'),
+    # xlsx (U3): rows filled between two, a cell in the last column. U1/U2's names, merged ranges,
+    # unknown elements, formats and shared strings are bounded by the reader's child, not counted
+    # (r2a): tests/test_parser_bounds.py::test_what_openpyxl_builds_besides_the_rows_is_bounded_*
+    "xlsx row gap": ('.xlsx', 'X([("D", S(\'<row r="1">\' + "".join(f\'<c r="{C(j)}1"><v>1</v></c>\' '
+                     'for j in range(1, 1001)) + \'</row><row r="1048576"><c r="A1048576"><v>1</v>'
+                     '</c></row>\'), "visible")])'),
+    "xlsx last column": ('.xlsx', 'X([("D", S("".join(f\'<row r="{i}"><c r="A{i}"><v>1</v></c><c '
+                         'r="XFD{i}"><v>1</v></c></row>\' for i in range(1, 2001))), "visible")])'),
 }
 
 
@@ -243,6 +332,7 @@ def test_a_file_past_the_cell_bound_is_refused_before_it_is_parsed(shape, tmp_pa
     _in_a_child(f"""
 import io
 import pyarrow as pa, pyarrow.parquet as pq
+from tests.test_parser_bounds import _col as C, _sheet as S, _table as T, xlsx as X
 def _pq(cols, **kw):
     buf = io.BytesIO()
     pq.write_table(pa.table(cols), buf, **kw)
@@ -254,16 +344,16 @@ import time
 from agents.errors import IngestionError
 from connectors.csv_connector import _read_bytes
 content = open({str(path)!r}, "rb").read()
-started = time.monotonic()
+started = time.process_time()
 try:
     _read_bytes(content, {suffix!r})
     said = "read"
 except IngestionError as e:
     said = "refused"   # in its own words (the cell bound, or rows that don't line up)
-print(round(time.monotonic() - started, 1), round(peak_mb()), said)
+print(round(time.process_time() - started, 1), round(peak_mb()), said)
 """)
     # a parse of any of these: 1 GB+; the file and the imports alone ~250 MB.
-    # time: 0.9 s alone, 2.0 s under `-n 8`; the bound catches a parse, not load
+    # time: the child's CPU (u1), so load can't flake it; the bound catches a parse
     assert said == "refused" and float(took) < 5 and float(peak) < 500
 
 

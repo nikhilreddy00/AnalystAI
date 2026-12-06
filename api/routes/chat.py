@@ -19,6 +19,7 @@ legacy thread with no dataset). One dataset per thread: other data on an existin
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import uuid
 
@@ -28,6 +29,7 @@ from memory.session_data import read_frame
 from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
+from agents.errors import IngestionError
 from connectors import imports
 from connectors.csv_connector import check_upload_owner
 from memory.run_store import RunConflict
@@ -130,45 +132,54 @@ async def _source(body: ChatRequest, uid: str, store) -> _Source | None:
     return _Source(config=config, dataset_id=ds.id, name=ds.name)
 
 
-def _reread_source_pii(session: AnalysisSession) -> set[str]:
+async def _reread_source_pii(session: AnalysisSession) -> set[str]:
     """A live source's raw PII values: seed_phi_guard (its stored query, or its table) into a
-    fresh guard set. Runs in a worker thread (no running loop), so it has a loop of its own."""
+    fresh guard set, in a task of its own context (this request's guard set untouched), on this
+    loop: a Sheets source reads through the reader's queue like every other read (r2a review 2:
+    a loop of its own in a thread had a queue of its own)."""
     from agents.ingestion_agent import seed_phi_guard
     from llm.client import get_client, pii_values
     found: set[str] = set()
-    token = pii_values.set(found)
-    try:
-        asyncio.run(seed_phi_guard(session, get_client()))
-    finally:
-        pii_values.reset(token)
+    context = contextvars.copy_context()
+    context.run(pii_values.set, found)
+    await asyncio.create_task(seed_phi_guard(session, get_client()), context=context)
     return found
 
 
-def _last_turn_pii(session: AnalysisSession) -> set[str]:
+async def _last_turn_pii(session: AnalysisSession) -> set[str]:
     """The PII values of the session's previous data (its cached cleaned frame), so earlier
-    answers quoting that data stay guarded after the user switches datasets."""
+    answers quoting that data stay guarded after the user switches datasets. Its blocking parts
+    run in threads; the raw upload is read in the reader's child (queued in asyncio, r2a)."""
     if not (session.data_contract and session.cleaned_data_path):
         return set()
-
 
     from agents.ingestion_agent import build_contract, known_pii_values
     from memory.session_data import read_cleaned_parquet
     if session.data_contract.phi:   # the cached copy holds no names: read the raw upload
         from pathlib import Path
 
-        from connectors.csv_connector import _read_bytes
+        from connectors.csv_connector import read_untrusted
         path = session.connector_config.file_path if session.connector_config else None
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
-                return _reread_source_pii(session)
-            raw, _ = _read_bytes(Path(path).read_bytes(), Path(path).suffix.lower())
+                return await _reread_source_pii(session)
+            raw, _ = await read_untrusted(await asyncio.to_thread(Path(path).read_bytes),
+                                          Path(path).suffix.lower())
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
+            # said to the user as one refusal; logged as what it was (silent-failure review: a
+            # MemoryError or a bug left no trace; r2a: the reader's reason, never only its class)
+            log.warning("dataset switch: the earlier upload didn't read (%s)",
+                        exc.detail if isinstance(exc, IngestionError) else type(exc).__name__,
+                        exc_info=not isinstance(exc, (IngestionError, FileNotFoundError)))
             raise HTTPException(status_code=409, detail="The earlier version of this dataset "
                                 "can't be read, so this conversation can't switch to a new one. "
                                 "Start a new analysis instead.") from exc
-        return known_pii_values(raw, build_contract(raw, session.connector_config.type, {}))
-    cached = read_cleaned_parquet(session.session_id)
-    return known_pii_values(read_frame(cached), session.data_contract) \
+        contract_type = session.connector_config.type
+        return await asyncio.to_thread(
+            lambda: known_pii_values(raw, build_contract(raw, contract_type, {})))
+    cached = await asyncio.to_thread(read_cleaned_parquet, session.session_id)
+    contract = session.data_contract   # the parse too, never on the loop (r2a review 2)
+    return await asyncio.to_thread(lambda: known_pii_values(read_frame(cached), contract)) \
         if cached else set()
 
 
@@ -224,7 +235,7 @@ async def chat(
         if not (src.dataset_id and src.dataset_id == session.dataset_id):
             raise HTTPException(status_code=409, detail=OTHER_DATA)
         # The conversation still quotes the old data: its PII values guard every later run.
-        session.prior_pii = sorted(set(session.prior_pii) | await asyncio.to_thread(_last_turn_pii, session))
+        session.prior_pii = sorted(set(session.prior_pii) | await _last_turn_pii(session))
         session.connector_config = src.config
         session.dataset_version_id, session.file_hash = src.version_id, src.file_hash
         session.overview_done = False

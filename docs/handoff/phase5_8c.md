@@ -22,8 +22,14 @@ ROADMAP say "built, finishing in parts" until Part 5.
 - PRs through `mattpocock-skills:pr`; the body ends with "🤖 Generated with [Claude Code](https://claude.com/claude-code)".
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)
-- Wrap every long run in `caffeinate -i`: macOS idle sleep pauses the run and its time limit.
+- Never wrap a run in `caffeinate` (P58-58, recurred in 1a-r2a): it is a SIP binary and drops
+  `DYLD_LIBRARY_PATH`, so SQL Server's driver loses OpenSSL and the stats phase dies. `scripts/live.py`
+  already holds the Mac awake beside the run (`caffeinate -i -w <pid>`); `tests/conftest.py` refuses
+  a run whose path was dropped.
 - Set `LIVE_MAX_MINUTES` (the script's default is 120) and `ENCRYPTION_KEY=x`.
+- Nothing that runs containers or memory probes beside a gated run (suite or record; P58-83): a
+  reviewer's Linux probes in colima OOM-killed SQL Server mid-preflight. Read a red preflight against
+  `docker events --filter container=aai-mssql` before fixing anything.
 - Take the function list from `uv run python scripts/mutation.py --check main`'s printed `run:` line, never
   by hand (a hand list missed `Role.reads` and `detect`).
 - zsh doesn't split `$VAR` into words: write `${=A}` or paste the list.
@@ -46,7 +52,7 @@ mutants fail fast (`mutmut show` each in the run's worktree while it runs).
 - Input: the narrow run started 2026-11-24 ~14:45 (both runs in one background job):
   `/private/tmp/claude-501/-Users-uvnikhil-Projects-AnalystAI/fc4cf7d6-bfe9-4056-9507-1da101118e31/scratchpad/narrowA.log`,
   full output in `.live/mutation-a76d61b-*.log` (newest). If neither exists (reboot), rerun it:
-  `LIVE_MAX_MINUTES=150 ENCRYPTION_KEY=x caffeinate -i uv run python scripts/mutation.py <the imports.py names from --check's run: line> --lines 4ca1bad0318180ba4159959f2e672bc67b9a841f --tests tests/test_import_engine.py tests/test_import_stripe.py tests/test_import_shopify.py tests/test_imports.py tests/test_imports_audit.py tests/test_connect_matrix.py tests/test_stripe_exports.py`
+  `LIVE_MAX_MINUTES=150 ENCRYPTION_KEY=x uv run python scripts/mutation.py <the imports.py names from --check's run: line> --lines 4ca1bad0318180ba4159959f2e672bc67b9a841f --tests tests/test_import_engine.py tests/test_import_stripe.py tests/test_import_shopify.py tests/test_imports.py tests/test_imports_audit.py tests/test_connect_matrix.py tests/test_stripe_exports.py`
 - Each survivor: a test that kills it (red first) or a named equivalent with its reason. Expected equivalents
   from narrow run 1: `get_json`'s "get" method (httpx upper-cases); `fetch`'s header-case mutants
   ("STRIPE-SHOULD-RETRY", "RETRY-AFTER") and "XXXX" as the retry-after default; `refresh` break→return and
@@ -79,7 +85,7 @@ inverted throttle check slept 2 s × 30 per test → the conftest sets `THROTTLE
 `_first` row left gate.json. Full `--record` at 716acd2 (1 h 53 min): 1586 mutants, 28 survivors, all 28
 named, 0 timeouts, 0 no_tests, 36 functions recorded; `--check main` passes. Nothing new from the oracle.
 - `uv run python scripts/mutation.py --check main` → copy its `run:` line; run it with `--record`, no
-  `--tests`, under `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x caffeinate -i` in the background (~6 h, overnight).
+  `--tests`, under `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x` in the background (~6 h, overnight).
 - Survivors the narrow runs missed (reached only by the oracle or the full suite): close them as in Part 1,
   then record again.
 - Done when: the record is committed and `--check main` passes.
@@ -167,6 +173,31 @@ Order:
   P58-47 and P58-51 checked for orders (multi-currency shops; the 60-day window); the
   retail pack reading the `Test` column.
 - [ ] **6c Uploads at 100 MB** (CSV/TSV, xlsx, JSON, parquet; the must-read corpus; `peak_mb()` bounds).
+  6c-1 done 2026-12-04 (branch `5.8c-review-uploads`): 21 findings at major or above (U1–U21, 4 blockers)
+  tripped the findings breaker; table in `docs/baselines/phase5_8c.md` → Part 6c.
+  - [ ] **6c-fixes** (next session, plan mode first): U1–U21 at their causes, starting with the P58-39
+    recurrence (one bound per parser, on what it builds); then the plan's 6c-3 read receipt and 6c-4.
+    Split by the budget breaker (user, 2026-12-04): **1a** (group A + U19 + u1), **1b** (read gate, rate
+    limits, hash-first dedup, U20), **2** (layout, values, minors, receipt, paid run, live check).
+    - [x] **1a**: built (496f8cb, then R1–R4 fixed); its review found 13 at major or above (table in
+      `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a); the cause and R5, R6, R8, R10–R14 fixed in
+      1a-r2a.
+    - [x] **1a-r2a** (done 2026-12-05, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a round 2): every read
+      of untrusted bytes runs in a forkserver child the OS bounds (P58-39's rule now bounds the resource,
+      not a model of the parser); every caller through it; the xlsx pre-pass deleted; the guard
+      `tests/test_reader_guards.py`.
+    - [ ] **1a-r2b** (next): the full parser allow list across every product directory; a test per
+      remaining counter that it fires before the OS limit on an ordinary-but-too-big shape (Q3), and the
+      same for `_readable_size`'s 200× ratio and 1000 MB unpacked total; R7 (one sheet part named by
+      many sheets) and R9 (astral characters) rebuilt from their table rows until they reproduce, then
+      claimed; the `-m perf` test holding the 20 s product bound, run alone.
+    - [ ] **1b** gains, from 1a-r2a: the REST API source and `imports.get_json` read in the child (they
+      keep `bounded_json(count_separators=True)` with `[` counted meanwhile); the read gate as one child
+      per host (an `flock` in `session_data_dir`), fair across users; reads queued in a process hold their
+      bytes (U7/U8): bound the queue; the README's host size back to 4–6 GB once the gate lands; the
+      re-review's minors (baseline → "Part 6c-fixes-1a round 2" → Minors): refusal words for "read
+      interrupted", Sheets and "too large", RLIMIT_FSIZE in the clamp warning, ENOSPC, soft = hard CPU.
+      pip-audit flags urllib3 2.7.0 and wcmatch 10.1 on main: a dependency bump, its own small PR.
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,
   one k=1 each): share links, Postgres, MySQL, MariaDB, SQL Server, SQLite, REST API, Sheets.
 

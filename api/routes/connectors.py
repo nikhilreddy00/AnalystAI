@@ -4,15 +4,15 @@ Connector endpoints — test data source connections and handle CSV file uploads
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
+import logging
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from agents.errors import AgentError, IngestionError
-from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSAL, _read_bytes,
-                                      check_upload_owner, user_upload_dir)
+from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSAL,
+                                      check_upload_owner, read_untrusted, user_upload_dir)
 from api.auth import get_current_user, UserProfile
 from api.rate_limit import limiter
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from guardrails import mask_pii
 from orchestrator.state import ConnectorConfig, ConnectorType
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class TestConnectionResponse(BaseModel):
@@ -52,6 +53,7 @@ async def test_connection(
 
 
 @router.post("/upload")
+@limiter.limit("10/minute")   # each holds the reader for up to 120 s, one read at a time (r2a)
 async def upload_csv(
     request: Request,
     file: UploadFile = File(...),
@@ -104,10 +106,14 @@ async def link_file(
 
 
 async def readable_file(content: bytes, suffix: str, uid: str):
-    """(hash, frame, write_file): a file's bytes read as ingestion will read them (IngestionError
-    if they aren't a table), and how to store them, once a store says they are new. THE path
-    every file takes to a dataset version: an upload's, a link's, an import's table."""
-    df, _ = await asyncio.to_thread(_read_bytes, content, suffix)
+    """(hash, (columns, rows), write_file): a file's bytes read exactly as a run will read them
+    (IngestionError if they aren't a table: a file that passes here can be analysed; r2a review:
+    a shape-only check passed a file every run then refused), and how to store them, once a store
+    says they are new. THE path every file takes to a dataset version: an upload's, a link's, an
+    import's table."""
+    df, _ = await read_untrusted(content, suffix)
+    shape = (list(df.columns), len(df))
+    del df
 
     def write_file() -> str:
         # Use a stable absolute path anchored to the repo (not CWD) so all
@@ -118,7 +124,7 @@ async def readable_file(content: bytes, suffix: str, uid: str):
         save_path = upload_dir / f"{uuid.uuid4()}{suffix}"
         save_path.write_bytes(content)
         return str(save_path)
-    return hashlib.sha256(content).hexdigest(), df, write_file
+    return hashlib.sha256(content).hexdigest(), shape, write_file
 
 
 async def _register(request: Request, current_user: UserProfile, content: bytes, filename: str,
@@ -130,13 +136,15 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
     safe_name = Path(filename.replace("\\", "/")).name
     filename = safe_name
     try:   # the same reader ingestion uses: a file that isn't a table is refused now, not later
-        file_hash, df, write_file = await readable_file(content, suffix, current_user.uid)
-    except IngestionError as exc:
+        file_hash, (columns, rows), write_file = await readable_file(content, suffix,
+                                                                     current_user.uid)
+    except IngestionError as exc:   # its reason logged (U19: a refusal left no trace), never
+        logger.info("upload refused: %s (%s, %d bytes)", exc.detail, suffix, len(content))  # data
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
 
     placed = await request.app.state.session_store.register_upload(
         current_user.uid, name=Path(safe_name).stem or "dataset", content_hash=file_hash,
-        columns=[str(c) for c in df.columns], rows=len(df), write_file=write_file,
+        columns=[str(c) for c in columns], rows=rows, write_file=write_file,
         dataset_id=dataset_id)
     if placed is None:
         raise HTTPException(status_code=404, detail="Dataset not found")

@@ -45,6 +45,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections import Counter
 from contextlib import contextmanager
@@ -67,7 +68,9 @@ def whole_selection() -> list[str]:
     """Take SELECTION_ENV out of this process's environment (every pytest this run starts, and
     mutmut's in-process ones, read it): the names it removed."""
     return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
-SOURCE_GUARDS = {"tests/test_one_definition.py"}   # grep the sources: mutmut rewrites them
+# grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
+# there; r2a: the reader guards failed a record's stats run before any mutant)
+SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -393,31 +396,55 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     return run, killed
 
 
-def worktree_config(text: str, tests: list[str]) -> str:
+def worktree_config(text: str, tests: list[str], debug: bool = False) -> str:
     """The throwaway worktree's pyproject: mutmut's test selection; its constant covering a
     fork's cold start (its limit is (Σ calls + constant) × 15; at the default 1 a few fast tests
     gave under the cold import, so a hang read as a timeout); pytest-timeout timing the call
     only, the phase mutmut's stats measure (retro 5.8c Part 6b: a setup-timed bound failed every
-    fork's cold first test)."""
+    fork's cold first test). `debug`: mutmut prints pytest's own output (the stats phase only:
+    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a)."""
     if "[tool.mutmut]\n" not in text or "[tool.pytest.ini_options]\n" not in text:
         raise SystemExit("pyproject.toml needs its [tool.mutmut] and [tool.pytest.ini_options] tables")
     return text.replace(
-        "[tool.mutmut]\n", "[tool.mutmut]\n"
+        "[tool.mutmut]\n", "[tool.mutmut]\n" + ("debug = true\n" if debug else "") +
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
         f"timeout_constant = {COLD_START_S}\n"
         f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
         "[tool.pytest.ini_options]\n", "[tool.pytest.ini_options]\ntimeout_func_only = true\n")
 
 
+TEST_DB_CONTAINERS = ("aai-mariadb", "aai-mssql")   # scripts/test_dbs.sh's
+
+
+def killed_beside(since: float) -> str:
+    """The test databases the kernel OOM-killed since `since` (docker events), said as the cause of
+    a red run: something ran beside it in colima's 6 GiB VM (P58-83: a reviewer's memory probes beside
+    a record killed SQL Server; the preflight said only that two parity tests failed). "" if none."""
+    try:
+        got = subprocess.run(["docker", "events", "--since", str(int(since)), "--until",
+                              str(int(time.time()) + 1), "--filter", "event=oom", "--format",
+                              "{{.Actor.Attributes.name}}"], capture_output=True, text=True,
+                             timeout=30)
+    except (OSError, subprocess.TimeoutExpired):   # no docker here: no container to name
+        return ""
+    names = sorted({n for n in got.stdout.split() if n in TEST_DB_CONTAINERS})
+    return (f"{', '.join(names)} OOM-killed during this run: something ran beside it in colima's "
+            "VM (P58-83)") if names else ""
+
+
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
     and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    started = time.time()
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
                           "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
                          capture_output=True, text=True)
-    return None if run.returncode == 0 else "\n".join(
-        ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+    if run.returncode == 0:
+        return None
+    failed = "\n".join(ln for ln in run.stdout.splitlines()
+                       if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+    return "\n".join(filter(None, [failed, killed_beside(started)]))
 
 
 MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
@@ -645,14 +672,16 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        cfg.write_text(worktree_config(cfg.read_text(), tests))
+        base = cfg.read_text()
+        cfg.write_text(worktree_config(base, tests, debug=True))
         if red := preflight(tests, wt):   # minutes, not the stats phase's hour
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
         # generate the mutants and mutmut's stats (which tests reach each function); the run
-        # below loads the same stats
+        # below loads the same stats. pytest's own output, so a failed stats run says why
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                              env={**os.environ, **ENV}, capture_output=True, text=True)
+        cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         stats = wt / "mutants" / "mutmut-stats.json"
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():

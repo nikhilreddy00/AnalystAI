@@ -94,7 +94,10 @@ connectors/
                              file), download() (≤ 5 https hops, capped, deadline, kind by its bytes)
   csv_connector.py         — one reader (_read_bytes): encoding, delimiter, title rows, decimal comma,
                              TOTAL footer, largest Excel sheet; lossless (dates parsed only if all parse);
-                             UPLOAD_SUFFIXES, MAX_UPLOAD_MB; _readable_size (zip bomb, header width)
+                             UPLOAD_SUFFIXES, MAX_UPLOAD_MB; _readable_size (zip bomb, header width);
+                             read_untrusted (6c-fixes-1a-r2a): every untrusted read in a forkserver
+                             child under RLIMIT_DATA/CPU, one at a time a process, _outcome says
+                             what ran out; start_reader (API lifespan, worker main)
   sql_connector.py         — SQLAlchemy; DIALECTS (postgres/psycopg, mysql + mariadb/pymysql,
                              mssql/pyodbc with a read-only-login check, sqlite dev): an
                              engine without a row is refused (ADR-0010); safe_url() = the connection

@@ -155,8 +155,14 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
 - **Large or live data:** connect the database without a table, so each question is aggregated
   in the database instead of loading rows.
 - **Planned (Phase 5.8c–d):** Stripe, Shopify and HubSpot imports; Snowflake and BigQuery
-  (`docs/ROADMAP.md` Phase 5.8). A file is read whole into memory: about 13 times its size at its
-  peak (a 100 MB CSV ≈ 1.3 GB), so plan 4 GB of RAM for the host.
+  (`docs/ROADMAP.md` Phase 5.8).
+- **Reading a file needs memory.** Each upload is read in a child process the OS bounds: at most
+  2.5 GB of memory and 30 s of CPU, refused in plain words past either (an ordinary 100 MB file of
+  distinct values needs up to ~1.9 GB). The API and the worker each read one file at a time, so
+  plan **8 GB of RAM** for the host; `--workers` above 1 adds a reader per worker. The limits hold on
+  Linux, so in Docker (Docker Desktop on a Mac runs Linux); a bare `uvicorn` on macOS has none (it
+  says so at start). A proxy in front of the API should allow requests of 2 minutes: a large read
+  can take a minute.
 
 ---
 

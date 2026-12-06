@@ -168,6 +168,18 @@ first draft committed red (P58-32). Not done: semgrep, zizmor, actionlint (not i
 - Part 6a: one field held two meanings three times (an import's error, the row kind, in_force_now) → P58-62 (new)
 - Part 6a: a new key's cleared error erased "stale" → P58-50 (recurrence: one field held "the key needs action" and "the copy is old")
 - Part 6a: shared-seam fixes broke neighbours that narrow runs never reached (test pins, a derived span, 208 chart tests, a brief's nouns) → D1-38 (recurrence: "a widened rule lists its readers" was a standard, not a command; now a shared-seam commit runs the whole suite)
+- Part 6c-fixes-1a-r2a: the upload bounds recurred twice more (6c's proxies, 1a's models of each parser inside its own fix) → P58-39 (recurrence: every bound modelled a third-party parser through the hooks it offers, which don't see everything it builds; the rule now bounds the resource in an OS-limited child)
+- Part 6c-fixes-1a-r2a: a crafted parquet aborted the API process → P58-76 (new)
+- Part 6c-fixes-1a-r2a: a test's time bound had no headroom over the product's, red under suite load → P58-77 (new)
+- Part 6c-fixes-1a-r2a: a measurement table was built with no limit applied (zsh didn't split the argument) → P58-78 (new)
+- Part 6c-fixes-1a-r2a: the upload's shape-only check passed a file every run then refused → P58-79 (new)
+- Part 6c-fixes-1a-r2a: the reader's slot starved the API's executor and refused ordinary runs as busy; chat's re-read had a queue of its own → P58-80 (new)
+- Part 6c-fixes-1a-r2a: two mutation records died in the stats phase with no reason given → P58-81 (new)
+- Part 6c-fixes-1a-r2a: the record was wrapped in `caffeinate -i` again → P58-58 (recurrence: the fix lived in `live()` while the handoff still told every run to wrap itself; the conftest now refuses that run in words)
+- Part 6c-fixes-1a-r2a: the cancel fix dropped a reader bug raised as its caller left, with no log line → P58-80 (recurrence: inside its own fix; an exception retrieved to quiet asyncio was never said)
+- Part 6c-fixes-1a-r2a: MCR removed CI's pinned SQL Server tag and main's CI was red two days unseen → P58-82 (new)
+- Part 6c-fixes-1a-r2a: a reviewer's Linux probes beside the re-record OOM-killed SQL Server in the shared colima VM → P58-83 (new)
+- Part 6c-fixes-1a-r2a: PR #42's CI said time for two memory tests whose own CPU limit (5 s) had no headroom on a slower runner → P58-77 (recurrence: the fix held one test, not the rule; a guard now refuses a lowered CPU limit in a memory test)
 
 ## Post-merge quick audit (2026-11-30, Part 5)
 
@@ -339,3 +351,205 @@ Phase 6); the row cap may slice its last order (100k lines, `ponytail:`).
   its own asks, so a runaway loop fails the test at once (logged, no row).
 - The paid run found two answers right in what they said and incomplete in what they left: k=1 on new
   cases before the review closes is worth its $0.08.
+
+## Part 6c (2026-12-04): uploads at 100 MB, review stopped by the findings breaker
+
+Wall clock: 0.3 h (first commit 2026-12-04 19:10 → merge pending: stopped at 6c-1 by the findings breaker),
+plus about 1.5 h of plan mode (research, measurements, a red-team/advocate plan debate) before it.
+
+Branch `5.8c-review-uploads`. Plan: `~/.claude/plans/pasted-content-id-4010-phase-gleaming-hejlsberg-of-14c6321e-2a92-4861-83ec-bbcd7e9dd376.md`
+(sub-parts 6c-1 measure and audit, 6c-2 fixes, 6c-3 read receipt, 6c-4 end to end). 6c-1 ran; its table holds
+**21 findings at major or above (4 blockers)**, past the breaker's 10: the table is committed here and the fixes
+are the next part, **6c-fixes**, which starts in plan mode (P58-39 recurred: see the cause below).
+
+**Measured at the cap, each read in a fresh process (file built in another; Linux = colima, CI's OS):**
+| file | rows × cols | macOS time / peak | Linux time / peak |
+|---|---|---|---|
+| JSON array 95 MB, 8 fields | 561,733 × 8 | 2.8 s / 1,077 MB | 6.3 s / 1,066 MB |
+| JSONL 94 MB, same rows | 561,733 × 8 | 3.2 s / 1,395 MB | 4.0 s / 1,251 MB |
+| TSV 95 MB long-narrow | 1,536,967 × 8 | 5.0 s / 1,040 MB | 4.6 s / 635 MB |
+| CSV 95 MB, 40 mixed columns | 274,654 × 40 | 5.5 s / 920 MB | 4.9 s / 584 MB |
+| parquet 35 MB (24 M cells: the cell bound binds first) | 2,999,999 × 8 | 1.4 s / 1,047 MB | 1.9 s / 952 MB |
+| parquet 11 MB, 40 columns | 599,999 × 40 | 1.9 s / 891 MB | 2.1 s / 819 MB |
+| xlsx 84 MB, one full sheet | 1,048,575 × 16 | 85.7 s / 1,501 MB | 87.1 s / 1,433 MB |
+| the same xlsx, `engine="calamine"` | same | 11.6 s / 3,033 MB | — |
+| 4 at-cap TSV reads at once in one process | | 20.6 s / 2,393 MB | — |
+Every ordinary shape holds alone (JSONL's 2 % macOS headroom is 17 % on Linux); xlsx takes 87 s; overlap breaks
+the budget. 80 real local files (CSV and xlsx exports, not committed): 78 read, 2 refused (F10).
+
+**The must-read corpus (D1-38):** `tests/test_upload_corpus.py`, 17 ordinary files made the way real tools make
+them (Excel CSV UTF-8, cp1252, EU semicolons, a DB-dump TSV, Google Sheets' quoted thousands, a bank export, pandas
+and openpyxl workbooks, an API array, a JSONL log, a Spark-style parquet): 12 pass, 5 pinned xfail-strict to F10
+and F11.
+
+**Findings (each confirmed by a probe in this session; reviewers: senior audit, silent-failure-hunter,
+security-review, a red-team/advocate plan debate; tools below):**
+| # | sev | finding (probe) | cause |
+|---|---|---|---|
+| U1 | blocker | a 7 MB xlsx whose `styles.xml` is 91 MB reads at 3.2 GB peak, 22 s CPU | `_readable_size`: one unpacked total and a packing ratio sized on sheet XML; openpyxl builds styles at ~35 MB a MB |
+| U2 | blocker | a 26 MB xlsx with 8 M shared strings: 1.95 GB, 27 s | the same: `sharedStrings.xml` loaded whole, unbounded |
+| U3 | blocker | a 7 KB xlsx, cells only in A and XFD on 200 rows: pandas builds 200 × 16,384 = 3.3 M cells; a `<x:c>` prefixed sheet is counted by nothing | xlsx has no width or cell bound before the parse |
+| U4 | blocker | a 95 MB CSV of 100 long lines peaks at 3.6 GB before "too many columns" | `_layout` samples 200 lines × 1 M characters and `csv.reader` builds every field, once per delimiter, before the width checks |
+| U5 | major | xlsx at the cap: 87 s (Linux), 1.43 GB; nothing bounds its cells | no xlsx cell bound (calamine is 2× memory, measured) |
+| U6 | major | `{}` JSONL lines (29 MB) peak at 1.84 GB; `{"a":1}` × 7.9 M (60 MB) reads at 2.6 GB | the JSON bound counts `:` and `,`, never records; ~170 B a cell measured on one shape |
+| U7 | major | 4 at-cap reads in one process: 2.4 GB (`worker_concurrency = 4`) | no process-wide bound on large reads |
+| U8 | major | `/connectors/upload` has no rate limit (`/link` and imports: 10/min); each read holds ~1.3 GB | the limit was added route by route |
+| U9 | major | CSV text named `.xlsx` (2 of 80 real files), an xlsx or parquet named `.csv`: refused as "not a table"; JSON named `.csv`: "headers but no data rows" | the reader is chosen by the file's name, never its bytes |
+| U10 | major | an xlsx with a report title reads `Acme Inc…, Unnamed: 1, …`; its totals row is kept, so sums double | the title and total rules live in the text path only |
+| U11 | major | `item;qty` / `1.234`, `5.678`, `12.500` (thousands dots) read as 1.234 …: 1000× too small, silently | `_layout` counts `1.234` as a dot decimal with no ambiguity rule |
+| U12 | major | a header with blank cells (`id,name,,,`) is taken for a title: header and first record lost | the title test counts filled cells, not fields |
+| U13 | major | the total rule: drops a real record (`Total Wine & More,20,`), keeps a real total (`Total,22` in a 2-column file; a total before a note line; `East Total`) | one regex with `\b` on the last row's first cell, half blank |
+| U14 | major | cp1252 `Naïve` reads as `Naīve` (chardet: iso8859-4) at any length, silently | chardet's guess used whatever its confidence |
+| U15 | major | a hidden 50-row lookup sheet is loaded instead of the visible data sheet | the largest sheet wins, hidden or not |
+| U16 | major | Stripe's own `{"object":"list","data":[…]}` envelope reads as 1 row of JSON text; `{"a":[1,2]}` reads as 1 row though the docstring says it is refused | one top-level object is taken as one record |
+| U17 | major | parquet INT96 `9999-12-31` (Spark's open end) reads as 1816-03-29 | `parquet_file` reads INT96 as nanoseconds |
+| U18 | major | parquet int64 `9007199254740993` beside a null reads as float 9007199254740992 | `read_frame`'s plain `to_pandas`; the CSV path's `exact_whole_numbers` isn't shared |
+| U19 | major | `MemoryError` and our own bugs inside `read_excel`/parquet say "can't be read as a table"; the route logs no refusal | `except Exception` in the reader; `_register` re-raises without logging |
+| U20 | major | starlette 1.0.0 (10 advisories) and python-multipart 0.0.28 (6) parse every upload body | report-only since 6b; this part reviews that path |
+| U21 | major | re-uploading the same 95 MB parses all of it (5 s, ~1.3 GB) before dedup says "existing" | `readable_file` runs before `register_upload`'s hash check |
+| u1–u9 | minor | the 5 s refusal bound flakes under suite load (wall time); e2e-18 and e2e-108 write one eval file concurrently; no pre-send size check, `.jsonl` missing from the new-version picker, stale "50 MB" comments, a proxy's HTML 413 shown as "Upload failed"; the browser counts columns itself (wrong for `;`); a one-column file with a comma in its header refused; formulas without cached values blank with no note; `/connectors/test` names the server path; a failed second read keeps rounded ids silently | |
+
+**The cause behind U1, U2, U4, U5, U6 (P58-39 recurrence):** each bound counts a proxy measured on one shape
+(packed ratio, unpacked total, colons, `<c ` tags, a per-line cut), not what the parser builds from this file.
+6c-fixes starts there, in plan mode: one bound per parser, on what that parser builds, before it builds it.
+
+**Tools:** semgrep (p/python, p/secrets, p/owasp-top-ten) 0 on the upload files; zizmor 0 (12 suppressed);
+actionlint clean; gitleaks 8.30.1 full history: no leaks; pip-audit (lock, `--no-deps`): the reader's packages
+(pandas, openpyxl, pyarrow, chardet) clean, U20 on the upload path. Clean, with evidence: entity and XXE attacks
+(expat and lxml refuse them; defusedxml isn't installed), BodyLimit (chunked, a lying Content-Length), paths
+and filenames, tenant scoping of dedup and `/chat`, formula injection (no CSV export exists).
+
+**Spend:** $0 (no paid run: the breaker stops the part before 6c-4).
+
+## Part 6c-fixes-1a (2026-12-04): one bound per parser, review stopped by the findings breaker
+
+Wall clock: 0.4 h (first commit 2026-12-04 20:33 → merge pending: stopped at review by the findings breaker),
+plus about 2.5 h of plan mode (grilling, a red-team/advocate debate in two rounds) and build before it.
+
+Plan: `~/.claude/plans/phase-5-8c-part-6c-fixes-mighty-clover-of-26c74d66-51e7-41a7-b92a-63c26ad45cc5.md`.
+6c-fixes was split twice by the budget breaker (user, plan mode): **1a** = group A (one bound per parser) + U19 +
+u1; **1b** = the read gate, rate limits, hash-first dedup, U20; **2** = layout, values, minors, the receipt, the
+paid run and the live check. 1a built 496f8cb: xlsx counted by expat before openpyxl reads each part and rows
+counted as built (≤ 2 M cells, approved: Linux 16.6 s / 505 MB worst at 2 M); one JSON rule
+(`base.bounded_json`, ≤ 6 M units, measured) shared with the REST API source and the vendor imports (U22, found
+building the guard); the CSV sample bounded as a whole; U19's allow lists; u1's CPU timer; the guard
+`tests/test_parser_bounds.py`. Golden and `domain_diff` unchanged; oracle, connect matrix, imports, corpus green.
+
+**The review of 496f8cb found 13 at major or above (4 blockers), past the breaker's 10.** Each confirmed by a
+probe in this session (reviewers: senior audit, silent-failure-hunter, security-review, the automated security
+plugin). The first four rows are fixed in the working tree, tested red then green, and committed with this table;
+the rest are the next session's:
+| # | sev | finding (probe) | state |
+|---|---|---|---|
+| R1 | major | an element's attributes uncounted: 1.5 M on one styles element, +388 MB before lxml refused it | fixed: attributes count as elements, their values as text; a tag open past 2 MiB refused |
+| R2 | major | rows in another namespace counted as rows, never cleared by openpyxl: 3 M read at +398 MB, 15 s | fixed: rows and strings matched by openpyxl's own namespace |
+| R3 | major | parquet narrowed to `(ArrowException, OSError, ValueError)`: damaged pandas metadata (KeyError, TypeError) became a 500 | fixed: both added; one rule (`_not_a_table`) says a parser's exception as no table and ours as a bug, by the frame that raised it |
+| R4 | major | the xlsx allow list caught our own bugs (a TypeError in `get_sheet_data` read "not a table") | fixed by the same rule |
+| R5 | blocker | a crafted parquet aborts the process (pyarrow C++ `ParquetException: Definition level histogram size mismatch`, exit 134; fuzz seeds 2, 9): through `asyncio.to_thread`, the API process | open (older than this part) |
+| R6 | blocker | xlsx gap rows with no cells cost nothing in the count (width 0): a 1 KB `<row r="25000000"/>` built 1.59 GB in 19.9 s | open |
+| R7 | blocker | one sheet part named by many sheets is counted once and built once a sheet: 10 sheets 1.2 GB | open |
+| R8 | blocker | JSON nested empty lists have no `,` or `:`: 20 MB of `{"a":[[[…]]]}` read at 1.19 GB, 50 MB 2.18 GB | open |
+| R9 | major | text counted in characters: one astral character widens a string to 4 bytes each: a 2 MB xlsx read at 1.84 GB | open |
+| R10 | major | JSON strings' length unbounded, read twice (ours, then pandas): 95 MB of one string 1.56 GB | open |
+| R11 | major | ordinary workbooks refused: a hyperlink a row (100 k rows) or a fill a cell past the 200 k "outside" bound | open |
+| R12 | major | `<si>` nested inside `<si>` built as strings, counted as item elements: 786 KB → 3.9 M strings, 23 s | open |
+| R13 | major | the JSON separator pre-count counts characters inside strings: a 58 MB event log (timestamps, URLs) refused | open |
+| R14 | major | u1's premise fails: CPU time still grows on a shared machine. The full suite on 496f8cb (`suite.py`, test DBs up, 25.9 min, with reviewers running beside it): 1 failed, 5,295 passed, 3 skipped, 9 xfailed. The failure is the new at-bound xlsx read, 20.2 s CPU against 20 s (8 s alone; bare expat ran 2.75× slower under that load) | open: a time bound in a test needs its own headroom over the product bound, or a load-free measure |
+Minors: a chartsheet's PNG fed to the XML counter reads "not a table"; chat's dataset switch swallowed a
+MemoryError unlogged (fixed with R3); deep JSON nesting a RecursionError past "isn't JSON" (fixed with R3).
+
+**The cause (P58-39 recurs inside its own fix):** each bound still models a third-party parser (which elements
+openpyxl clears, which JSON values a separator precedes, characters for bytes). Every review round finds another
+thing the parser builds that the model leaves out, the same class each time (5.8c: seven rounds; 6c: U1–U6;
+here: R1, R2, R6–R13). The next session starts in plan mode on that cause, not on the rows one by one.
+
+**Spend:** $0.
+
+## Part 6c-fixes-1a round 2 (2026-12-04 → 05): the reader bounds the resource, not a model of the parser
+
+Wall clock: 6.8 h (first commit 2026-12-04 22:34 → merge pending), plus about 2 h of plan mode before it
+(grilling settled by an advocate vs 30-year-expert debate, the plan by a red-team vs advocate debate, two rounds
+each). Split by the breaker (user): this part is **1a-r2a** on a fresh 10 h clock; **1a-r2b** gets the full
+parser allow list, the per-counter tests, the ratio and unpacked total, R7/R9 and the `-m perf` test.
+
+Plan: `~/.claude/plans/pasted-content-id-7182-mattpo-floofy-marble-of-ca7f68fc-36a7-4820-9d79-878d6a9f504f.md`.
+
+**The cause (P58-39, recurred twice):** every bound modelled a third-party parser through the hooks it offers,
+and the hooks don't see everything it builds (CPython json has no hook for lists or strings; openpyxl 3.1.5
+creates gap rows before pandas sees a row and appends nested `si` strings; pyarrow 24 aborts the process on a
+crafted parquet). **The rule now:** every read of untrusted bytes runs in a forkserver child whose memory
+(RLIMIT_DATA 2.5 GiB), CPU (30 s), writes (RLIMIT_FSIZE, 512 MiB) and wall time (120 s) the OS bounds;
+anything it can't finish is a refusal in the words of what ran out. A counter stays only to refuse an
+ordinary-but-too-big file early, in words. Linux only: macOS (Darwin 25) can't set RLIMIT_DATA and doesn't
+enforce RLIMIT_CPU (measured); Docker on a Mac runs Linux. The product bound moves from ~1.5 GB to 2.5 GiB a
+read: README says 8 GB of RAM for a host until 1b's per-host read gate.
+
+Built: the child and `_outcome` (a8d4ee6); every caller through it: uploads, links, imports' tables, the
+worker's re-read, Sheets, chat's dataset switch (d951260); the xlsx expat pre-pass and the uploads' JSON
+separator count deleted, `bounded_json(count_separators=)` required, `[` counted for the REST API and vendor
+pages until 1b (42b586d); the guard `tests/test_reader_guards.py` (dfcbacf); R14 and the at-cap corpus
+(6d2bc53); README and the file map (54f82d3); review 1's 8 causes (0bea6d6, ccbc240); review 2's (d3ac718,
+46cff41).
+
+Measured at the cap, each in a fresh child, the limit read back with `getrlimit` beside each line (P58-78):
+| file | Linux (data 2.5 GiB, CPU 30 s) | macOS (no limit) |
+|---|---|---|
+| CSV 16 short code columns, 95 MB | read, 1,535 MB, 6.4 s | 2,178 MB, 6.1 s |
+| JSONL 8 distinct values, 92 MB | read, 1,466 MB, 3.9 s | 1,575 MB, 3.6 s |
+| JSONL 95 MB / JSON array 95 MB | read, 1,257 / 1,031 MB, 3.7 s | 1,361 / 1,040 MB |
+| TSV 8 distinct 10-char, 97 MB / TSV 95 MB | read, 874 / 587 MB, 6.0 / 4.6 s | 1,182 / 946 MB |
+| CSV 40 columns 95 MB | read, 613 MB, 5.0 s | 933 MB |
+| parquet 63 MB / 41 MB × 40 columns | read, 613 / 601 MB, 0.7 / 0.3 s | 706 / 563 MB |
+| xlsx 2 M cells numbers / text | read, 233 / 316 MB, 6.7 / 13.5 s | 233 / 321 MB, 6.2 / 12.6 s |
+| R8 nested empty lists 54 MB | refused "read memory" at 2,132 MB, the parent alive | |
+| R10 one 91 MB string | read, 713 MB, 0.3 s | |
+| R6 gap row, R12 nested `si`, R9, U1, U3, U6 | refused by a counter in words (cells, workbook, columns) | |
+| R5 parquet fuzz (seeds 2, 9) | refused "can't be read as a table", the API alive | |
+Every ordinary shape ≤ 2.5 GiB and ≤ 20 s CPU; every attack refused with the parent alive. Below 2.5 GiB the
+16-column CSV segfaulted pandas' tokenizer (1.5 GiB) and the JSONL failed (1.75 GiB). A child costs 13 ms
+(forkserver, preloaded; first start 0.9 s) and +5 % at the cap. R7 (one sheet part named by many sheets) and R9
+didn't reproduce as the table describes: rebuilt and claimed in 1a-r2b.
+
+Reviews (each finding confirmed by a probe; fixes approved by the user): review 1 of 54f82d3 (senior audit,
+code-review high, silent-failure-hunter, pr-test-analyzer, security-review, type-design) found 8 causes at major
+or above, fixed in 0bea6d6/ccbc240; review 2 of ccbc240 found 4, fixed in d3ac718: a cancel while the child
+started left it 120 s and a second cancel freed the reader early; the child wrote a result past its cap (1.1 GB)
+before the parent saw its size; chat parsed the cached frame on the event loop; chat's live re-read ran its own
+loop and reader queue. Known and moved to 1b (U7/U8): reads queued in a process hold their bytes; the queue is
+per process, not per host.
+Re-review of 78064d7 (the same six, after the suite; run beside the 2-function re-record on the user's call,
+P58-83): 1 at major or above, fixed in a4aecb1 (S1: a reader bug raised as its caller left was retrieved and
+dropped, no log line; P58-80 recurrence). The senior audit's Linux probes in `aai-check` found nothing major (a
+91 MB CSV: 16.3 s CPU, the API 345 → 542 MiB; parquet at the cell cap 12.5 s CPU). Every review-2 fix reverted
+goes red (pr-test-analyzer); its one cheap gap (the request's guard variable kept by identity) is closed in
+a4aecb1. Tools: zizmor, actionlint, gitleaks 8.30.1 (full history) clean; semgrep's 4 are main's (test
+fixtures' `text()` DDL, a test's sha1); pip-audit: urllib3 2.7.0 (3 PYSEC, fixed in 2.8.0) and wcmatch 10.1 (1
+CVE), in main's lock too (this branch changes no dependency): for main.
+CI was red on main from 12-05: MCR removed the pinned SQL Server tag (P58-82), fixed in fb42e99.
+Minors, not fixed (a line each for 1b): retryable "read interrupted" said as chat's 409 and an upload's 400;
+Sheets refusals advise saving as CSV; the "too large" refusal logs "result 0 MB, peak unknown" and is said in
+memory words (the cap is the 512 MiB result); RLIMIT_FSIZE isn't in `start_reader`'s clamp warning; ENOSPC in
+the child is said as our bug; at a host hard CPU limit ≤ 30 s, soft = hard and a CPU overrun reads as memory;
+the memory-words rule compares `ru_maxrss` with RLIMIT_DATA (different measures; harmless at 2.5 GiB); a second
+cancel isn't `uncancel`ed under `asyncio.timeout`; a hard-killed parent leaves its temp result file.
+
+Gates: golden and `domain_diff` identical on all 35 datasets; the protect set (oracle, connect matrix, imports,
+reader refusals, share links, corpus, parser bounds, big uploads; test DBs up) 1,253 passed; the full suite on
+46cff41 5,344 passed, 20 skipped, 9 xfailed (on d3ac718 one red: the paging guard read the new cancel-wait loop
+as paging, named in 46cff41).
+
+Mutation: two records died in mutmut's stats phase with no reason (P58-81: `git ls-files` in mutmut's
+untracked copy; then P58-58 again, the record wrapped in `caffeinate -i` as the handoff said). The third, on
+46cff41 (571 mutants): 17 of 19 functions at 1.0, recorded; 13 survivors in `_json_records` (12) and
+`JsonTooLarge.__init__` (1): 7 killed by new in-process tests (each mutant applied in a scratch worktree: red),
+2 removed as dead code, 4 named equivalents (78064d7). The re-record of those two plus `read_untrusted` at fb42e99: `JsonTooLarge.__init__` 1/1 and
+`read_untrusted` 28/28 recorded; `_json_records` left one survivor (the line-count refusal's words,
+never asserted), killed by asserting each refusal's words (b7b515d, red on that mutant), then
+recorded at b7b515d: 64 killed, 4 named equivalents (0.94). Mutants 63 and 65, killed by the time
+bound, were checked by hand: each makes `find` restart at the text's start, a loop that never ends.
+Ledger: the ratchet refused P58-78 and P58-83 as prose (77 prose-only rows, cap 76); each got a check
+(user-approved): an ordinary at-cap JSONL refused under 1.5 GiB on Linux (`aai-check`: refused at 1.5,
+read at 2.5), and a red suite or mutation preflight naming a test database `docker events` saw
+OOM-killed during it (it named this part's real kill, read back from colima).
+
+**Spend:** $0. No paid run and no live check in 1a: Part 6c-fixes-2 runs both over all of 6c.

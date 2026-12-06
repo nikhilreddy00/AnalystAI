@@ -534,3 +534,37 @@ def test_a_run_short_of_disk_stops_before_it_starts(monkeypatch):
     assert "19.0 GB free" in mutation.short_of_disk()
     monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 21 * 2**30))
     assert mutation.short_of_disk() is None
+
+
+def _docker_says(monkeypatch, oom_names: str, pytest_rc: int = 1):
+    """docker events answers `oom_names`; pytest (the preflight) exits `pytest_rc`."""
+    from scripts import mutation
+
+    def run(argv, **_):
+        if argv[0] == "docker":
+            assert "event=oom" in argv
+            return subprocess.CompletedProcess(argv, 0, oom_names, "")
+        return subprocess.CompletedProcess(argv, pytest_rc, "FAILED tests/x.py::t\n", "")
+    monkeypatch.setattr(mutation.subprocess, "run", run)
+    return mutation
+
+
+def test_a_test_database_the_kernel_killed_during_a_run_is_named(monkeypatch):
+    """P58-83: a reviewer's memory probes beside a record OOM-killed SQL Server in colima's VM; the
+    preflight said only that two parity tests failed. A red run now names the killed database."""
+    m = _docker_says(monkeypatch, "aai-mssql\nsome-other\naai-mssql\n")
+    assert m.killed_beside(0) == ("aai-mssql OOM-killed during this run: something ran beside it "
+                                  "in colima's VM (P58-83)")
+    assert _docker_says(monkeypatch, "some-other\n").killed_beside(0) == ""   # ours only
+    red = _docker_says(monkeypatch, "aai-mssql\n").preflight(["tests/x.py"], ROOT)
+    assert "FAILED tests/x.py::t" in red and "aai-mssql OOM-killed" in red
+    assert _docker_says(monkeypatch, "aai-mssql\n", pytest_rc=0).preflight(["t"], ROOT) is None
+
+
+def test_no_docker_names_nothing(monkeypatch):
+    from scripts import mutation
+
+    def run(argv, **_):
+        raise FileNotFoundError(argv[0])
+    monkeypatch.setattr(mutation.subprocess, "run", run)
+    assert mutation.killed_beside(0) == ""

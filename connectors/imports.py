@@ -26,7 +26,8 @@ from typing import Awaitable, Callable, Literal, NamedTuple
 import httpx
 import pandas as pd
 
-from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, RefusedHost, capped_body,
+from connectors.base import (_SCOPE, BodyTooLarge, HostNotFound, JsonTooLarge, RefusedHost,
+                             bounded_json, capped_body,
                              credential_scope, cursor_problem,
                              public_client, register_secrets)
 from connectors.sql_connector import QueryResult
@@ -171,9 +172,12 @@ async def get_json(client: httpx.AsyncClient, url: str, *, what: str, method: st
                    **kw) -> dict:
     """One answer as JSON, its failure as a reason code."""
     body = await fetch(client, url, what=what, method=method, **kw)
-    try:
-        got = json.loads(body)
-    except ValueError:
+    try:   # a page's values counted as they are built (U22: 20 MB of `{}` is ~400 MB)
+        got = bounded_json(count_separators=True)(   # in process until 1b's child
+            body.decode(json.detect_encoding(body), "surrogatepass"))
+    except JsonTooLarge:
+        raise ImportFailure("too_large") from None
+    except (ValueError, RecursionError):   # not JSON, not in its encodings, nested past depth
         raise ImportFailure("vendor_down", "not JSON") from None
     if not isinstance(got, dict):   # every answer read is an object (silent-failure hunt 4)
         raise ImportFailure("vendor_down", "not JSON")

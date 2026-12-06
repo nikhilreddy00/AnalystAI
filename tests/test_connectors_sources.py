@@ -3,6 +3,7 @@ production, Sheets survives pandas 3, common API shapes load, and the E2E harnes
 file format or a database through the same graph path. Offline: no network, no keys."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import ssl
@@ -492,6 +493,19 @@ async def test_common_api_shapes_load(api, body):
     assert df["id"].tolist() == [1, 2]
 
 
+async def test_a_loads_own_decoder_counts_the_lists_no_hook_sees(api, monkeypatch):
+    """R8 through the decoder an API load builds for its pages (test review: only _page's
+    default decoder was tested; turning this one's separator count off went unseen). In process
+    until 6c-fixes-1b reads it in the reader's child."""
+    from connectors import base
+    monkeypatch.setattr(base, "_MAX_JSON_VALUES", 100)
+    from agents.errors import IngestionError
+    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 60 built, 213 counted
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert "more than 100 values" in e.value.user_message
+
+
 async def test_api_key_header_name_is_configurable(api):
     api[0]["https://api.example.com/x"] = [{"id": 1}]
     await _api_load(auth_type="api_key", auth_value="k")
@@ -653,7 +667,84 @@ def test_a_phi_sql_switch_keeps_guarding_the_old_patient_names(tmp_path):
                         connector_config=ConnectorConfig(type=ConnectorType.SQL,
                                                          connection_string=url,
                                                          table_name="encounters"))
-    assert df["patient_name"].iloc[0] in _last_turn_pii(s)
+    assert df["patient_name"].iloc[0] in asyncio.run(_last_turn_pii(s))
+
+
+def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_path, monkeypatch,
+                                                                         caplog):
+    """The user reads one refusal; the log keeps what it was (silent-failure review: a
+    MemoryError or a bug behind the 409 left no trace)."""
+    from fastapi import HTTPException
+
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes.chat import _last_turn_pii
+    from evals import datagen
+    df, _ = datagen.make("encounters", 1)
+    _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    path = tmp_path / "old.csv"
+    path.write_bytes(df.to_csv(index=False).encode())
+    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
+                        connector_config=ConnectorConfig(type=ConnectorType.CSV,
+                                                         file_path=str(path)))
+
+    def oom(*_a, **_k):
+        raise MemoryError
+    monkeypatch.setattr("connectors.csv_connector.read_untrusted", oom)   # chat reads through it
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
+        asyncio.run(_last_turn_pii(s))
+    assert e.value.status_code == 409
+    assert "didn't read (MemoryError)" in caplog.text and "Traceback" in caplog.text
+
+    async def ran_out(*_a, **_k):   # the reader's refusal: its reason, not only its class
+        raise IngestionError("read memory", "This file needs more memory to read.")
+    monkeypatch.setattr("connectors.csv_connector.read_untrusted", ran_out)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException):
+        asyncio.run(_last_turn_pii(s))
+    assert "didn't read (read memory)" in caplog.text
+
+
+def test_a_switch_parses_the_cached_frame_off_the_event_loop(monkeypatch):
+    """r2a review 2: the cached parquet was parsed on the API's event loop, every request
+    waiting meanwhile."""
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes import chat
+    from memory import session_data
+    df = pd.DataFrame({"name": ["Ann"]})
+    _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    monkeypatch.setattr(session_data, "read_cleaned_parquet", lambda sid: b"cached")
+    on_loop = []
+
+    def parse(raw):
+        on_loop.append(asyncio._get_running_loop() is not None)
+        return df
+    monkeypatch.setattr(chat, "read_frame", parse)
+    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c)
+    asyncio.run(chat._last_turn_pii(s))
+    assert on_loop == [False]
+
+
+def test_a_live_sources_reread_reads_on_the_callers_loop_with_a_guard_set_of_its_own(monkeypatch):
+    """r2a review 2: it ran a loop of its own in a thread, so a Sheets source's read had a reader
+    queue of its own; this request's guard set is never the one it fills."""
+    from agents import ingestion_agent
+    from api.routes import chat
+    from llm.client import pii_values
+    loops = []
+
+    async def seed(session, llm):
+        loops.append(asyncio.get_running_loop())
+        pii_values.get().add("Ann Lee")
+    monkeypatch.setattr(ingestion_agent, "seed_phi_guard", seed)
+
+    async def switch():
+        mine = set()
+        pii_values.set(mine)
+        found = await chat._reread_source_pii(AnalysisSession(session_id="s"))
+        return found, mine, pii_values.get(), asyncio.get_running_loop()
+    found, mine, after, loop = asyncio.run(switch())
+    # the request's own variable still holds its own set (re-review: setting it anew passed)
+    assert found == {"Ann Lee"} and mine == set() and after is mine and loops == [loop]
 
 
 # ── 8. the E2E harness feeds any source through the same path ─────────────────────────────
