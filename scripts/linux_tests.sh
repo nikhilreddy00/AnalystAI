@@ -20,24 +20,26 @@ if [ "$mem" -lt $((8 * 1024 ** 3)) ]; then
   exit 3
 fi
 
-# the image holds only the dependencies, tagged by what decides them: never stale, rebuilt only
-# when they change; the repo's files are copied in at run time
-tag="aai-linux:$(cat pyproject.toml uv.lock "$0" | shasum | cut -c1-12)"
-if ! docker image inspect "$tag" >/dev/null 2>&1; then
-  ctx=$(mktemp -d)   # the dependency files only: .live/ (the test databases) isn't in .dockerignore
-  cp pyproject.toml uv.lock "$ctx"
-  # libodbc2: pyodbc's wheel loads it (a test builds an mssql+pyodbc engine); no SQL Server driver.
-  # UV_PROJECT_ENVIRONMENT: the venv lives outside /src, where the repo's files are copied
-  docker build -q -t "$tag" -f - "$ctx" <<'EOF' >/dev/null
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+# The image holds only the dependencies. libodbc2: pyodbc's wheel loads it (a test builds an
+# mssql+pyodbc engine); no SQL Server driver. UV_PROJECT_ENVIRONMENT: the venv lives outside /src,
+# where the repo's files are copied at run time.
+dockerfile='FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
 RUN apt-get update -q && apt-get install -yq --no-install-recommends libodbc2 && rm -rf /var/lib/apt/lists/*
 ENV UV_PROJECT_ENVIRONMENT=/venv PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --extra dev --no-install-project
-EOF
+RUN uv sync --frozen --extra dev --no-install-project'
+# tagged by what decides it (never stale); the one before is removed (they are 1.3 GB each)
+h=$( (cat pyproject.toml uv.lock; printf '%s' "$dockerfile") | shasum | cut -c1-12)
+if ! docker image inspect "aai-linux:$h" >/dev/null 2>&1; then
+  ctx=$(mktemp -d)   # the dependency files only: .live/ (the test databases) isn't in .dockerignore
+  cp pyproject.toml uv.lock "$ctx"
+  printf '%s\n' "$dockerfile" | docker build -q -t "aai-linux:$h" -f - "$ctx" >/dev/null
   rm -rf "$ctx"
+  docker image ls aai-linux --format '{{.Tag}}' | grep -vx "$h" | while read -r old; do
+    docker rmi "aai-linux:$old" >/dev/null; done
 fi
+tag="aai-linux:$h"
 
 files=("$@")
 [ ${#files[@]} -gt 0 ] || read -ra files <<< "$(uv run python scripts/push_checks.py linux-tests)"
