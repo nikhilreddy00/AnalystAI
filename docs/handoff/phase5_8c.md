@@ -27,6 +27,9 @@ ROADMAP say "built, finishing in parts" until Part 5.
   already holds the Mac awake beside the run (`caffeinate -i -w <pid>`); `tests/conftest.py` refuses
   a run whose path was dropped.
 - Set `LIVE_MAX_MINUTES` (the script's default is 120) and `ENCRYPTION_KEY=x`.
+- Nothing that runs containers or memory probes beside a gated run (suite or record; P58-83): a
+  reviewer's Linux probes in colima OOM-killed SQL Server mid-preflight. Read a red preflight against
+  `docker events --filter container=aai-mssql` before fixing anything.
 - Take the function list from `uv run python scripts/mutation.py --check main`'s printed `run:` line, never
   by hand (a hand list missed `Role.reads` and `detect`).
 - zsh doesn't split `$VAR` into words: write `${=A}` or paste the list.
@@ -176,13 +179,25 @@ Order:
     recurrence (one bound per parser, on what it builds); then the plan's 6c-3 read receipt and 6c-4.
     Split by the budget breaker (user, 2026-12-04): **1a** (group A + U19 + u1), **1b** (read gate, rate
     limits, hash-first dedup, U20), **2** (layout, values, minors, receipt, paid run, live check).
-    - [ ] **1a**: built (496f8cb, then R1–R4 fixed); its review found 13 at major or above: stopped by the
-      findings breaker, table in `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a. **Next session: plan
-      mode on the cause** (P58-39 recurs inside its own fix: every bound models a third-party parser and
-      each review finds what the model leaves out), research primary sources and the ledger, the user's
-      approval, then R5–R14. **The branch is local only** (user, 2026-12-04): the pre-push hook needs a
-      clean mutation gate for the 18 changed functions, recorded on a suite-green commit; it is
-      recorded once R5–R14 are fixed, then the branch is pushed.
+    - [x] **1a**: built (496f8cb, then R1–R4 fixed); its review found 13 at major or above (table in
+      `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a); the cause and R5, R6, R8, R10–R14 fixed in
+      1a-r2a.
+    - [x] **1a-r2a** (done 2026-12-05, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a round 2): every read
+      of untrusted bytes runs in a forkserver child the OS bounds (P58-39's rule now bounds the resource,
+      not a model of the parser); every caller through it; the xlsx pre-pass deleted; the guard
+      `tests/test_reader_guards.py`.
+    - [ ] **1a-r2b** (next): the full parser allow list across every product directory; a test per
+      remaining counter that it fires before the OS limit on an ordinary-but-too-big shape (Q3), and the
+      same for `_readable_size`'s 200× ratio and 1000 MB unpacked total; R7 (one sheet part named by
+      many sheets) and R9 (astral characters) rebuilt from their table rows until they reproduce, then
+      claimed; the `-m perf` test holding the 20 s product bound, run alone.
+    - [ ] **1b** gains, from 1a-r2a: the REST API source and `imports.get_json` read in the child (they
+      keep `bounded_json(count_separators=True)` with `[` counted meanwhile); the read gate as one child
+      per host (an `flock` in `session_data_dir`), fair across users; reads queued in a process hold their
+      bytes (U7/U8): bound the queue; the README's host size back to 4–6 GB once the gate lands; the
+      re-review's minors (baseline → "Part 6c-fixes-1a round 2" → Minors): refusal words for "read
+      interrupted", Sheets and "too large", RLIMIT_FSIZE in the clamp warning, ENOSPC, soft = hard CPU.
+      pip-audit flags urllib3 2.7.0 and wcmatch 10.1 on main: a dependency bump, its own small PR.
 - [ ] **6d (optional, the user decides at 6c's end)**: the earlier sources, retested only (oracle, matrix,
   one k=1 each): share links, Postgres, MySQL, MariaDB, SQL Server, SQLite, REST API, Sheets.
 

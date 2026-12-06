@@ -594,7 +594,8 @@
     "old": "while pos < len(text):   # lines end at \\n only (U+2028 is a character in JSON)",
     "reason": "the one extra pass at pos == len(text) finds no \\n, takes the empty slice, skips it as blank and ends at len(text) + 1"
    }
-  ]
+  ],
+  "hash": "dda95d3dd3d40fe8"
  },
  "connectors/csv_connector.py::_layout": {
   "equivalents": [],

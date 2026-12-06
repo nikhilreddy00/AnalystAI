@@ -45,6 +45,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections import Counter
 from contextlib import contextmanager
@@ -412,15 +413,38 @@ def worktree_config(text: str, tests: list[str], debug: bool = False) -> str:
         "[tool.pytest.ini_options]\n", "[tool.pytest.ini_options]\ntimeout_func_only = true\n")
 
 
+TEST_DB_CONTAINERS = ("aai-mariadb", "aai-mssql")   # scripts/test_dbs.sh's
+
+
+def killed_beside(since: float) -> str:
+    """The test databases the kernel OOM-killed since `since` (docker events), said as the cause of
+    a red run: something ran beside it in colima's 6 GiB VM (P58-83: a reviewer's memory probes beside
+    a record killed SQL Server; the preflight said only that two parity tests failed). "" if none."""
+    try:
+        got = subprocess.run(["docker", "events", "--since", str(int(since)), "--until",
+                              str(int(time.time()) + 1), "--filter", "event=oom", "--format",
+                              "{{.Actor.Attributes.name}}"], capture_output=True, text=True,
+                             timeout=30)
+    except (OSError, subprocess.TimeoutExpired):   # no docker here: no container to name
+        return ""
+    names = sorted({n for n in got.stdout.split() if n in TEST_DB_CONTAINERS})
+    return (f"{', '.join(names)} OOM-killed during this run: something ran beside it in colima's "
+            "VM (P58-83)") if names else ""
+
+
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
     and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    started = time.time()
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
                           "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
                          capture_output=True, text=True)
-    return None if run.returncode == 0 else "\n".join(
-        ln for ln in run.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+    if run.returncode == 0:
+        return None
+    failed = "\n".join(ln for ln in run.stdout.splitlines()
+                       if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
+    return "\n".join(filter(None, [failed, killed_beside(started)]))
 
 
 MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches

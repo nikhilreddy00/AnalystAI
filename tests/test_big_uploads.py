@@ -238,6 +238,20 @@ def test_an_ordinary_file_of_distinct_values_at_the_cap_reads_inside_the_readers
     assert len(df) > 500_000
 
 
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="macOS enforces no RLIMIT_DATA or RLIMIT_CPU (Darwin 25, measured)")
+@pytest.mark.xdist_group("at_cap")
+def test_the_measured_limit_was_in_force_an_ordinary_file_is_refused_under_it(monkeypatch):
+    """P58-78: a table said every ordinary file read under 1.25 GiB, measured with no limit applied
+    (zsh left the limit argument empty). The plan debate measured this JSONL refused at 1.75 GiB;
+    the test reads it at 1.5, so a limit that isn't applied reads it and the test fails."""
+    from connectors import csv_connector as cc
+    monkeypatch.setattr(cc, "_READ_DATA", int(1.5 * 2**30))
+    with pytest.raises(IngestionError) as e:
+        asyncio.run(cc.read_untrusted(_HIGH_CARDINALITY["jsonl 8 distinct values"][1](), ".jsonl"))
+    assert e.value.detail == "read memory"
+
+
 def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path):
     """6c-fixes-1a: 2 M cells measured 8.0 s / 277 MB (numbers) on Linux, 16.6 s / 505 MB with
     2 M distinct strings. R14: this test's own 20 s bound failed under suite load (20.2 s CPU; 8 s

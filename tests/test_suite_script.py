@@ -129,6 +129,32 @@ def test_a_crash_leaves_its_traceback_in_the_log():
     log.unlink()
 
 
+def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_path, capsys):
+    """P58-83: a red run says when the kernel OOM-killed a test database during it."""
+    from contextlib import contextmanager, nullcontext
+
+    @contextmanager
+    def wt():
+        yield tmp_path
+
+    class Red:
+        stdout = iter(["1 failed\n"])
+
+        def wait(self):
+            return 1
+
+        def poll(self):
+            return 1
+    monkeypatch.setattr(suite, "worktree", wt)
+    monkeypatch.setattr(suite, "live", lambda *a, **k: nullcontext())
+    real = suite.subprocess.Popen   # git's own calls go through it too (subprocess.run)
+    monkeypatch.setattr(suite.subprocess, "Popen",
+                        lambda argv, **k: Red() if "pytest" in argv else real(argv, **k))
+    monkeypatch.setattr(suite, "killed_beside", lambda since: "aai-mssql OOM-killed (P58-83)")
+    assert suite.main([]) == 1
+    assert "aai-mssql OOM-killed (P58-83)" in capsys.readouterr().out
+
+
 def test_a_linked_worktree_is_refused_with_the_main_checkout_named(monkeypatch, capsys):
     with worktree() as wt:
         assert suite.linked_worktree(wt) is True
