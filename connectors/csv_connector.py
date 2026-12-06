@@ -923,8 +923,11 @@ async def read_untrusted(content: bytes, suffix: str, *, _target=None):
                     await asyncio.wait([reading])
                 except asyncio.CancelledError:
                     pass
-            if not reading.cancelled():
-                reading.exception()   # retrieved: never "exception was never retrieved"
+            # retrieved, so asyncio never warns; our own bug is still said (a refusal is logged
+            # where it is made)
+            if not reading.cancelled() and not isinstance(exc := reading.exception(),
+                                                          (IngestionError, type(None))):
+                logger.error("file read failed after its caller left", exc_info=exc)
             raise
 
 

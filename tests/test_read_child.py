@@ -313,6 +313,25 @@ async def test_a_caller_that_leaves_while_its_child_starts_kills_it(monkeypatch,
     assert child.exitcode is not None and time.monotonic() - t < 10   # dead when the caller left
 
 
+async def test_a_bug_that_ends_a_read_its_caller_left_is_still_logged(monkeypatch, caplog):
+    """r2a re-review (silent-failure hunt): review 2's cancel path retrieved the read's exception
+    only to quiet asyncio, so our own bug, raised as the caller left, vanished without a line."""
+    import threading
+    entered = threading.Event()
+
+    def buggy(*a, **k):
+        entered.set()
+        time.sleep(0.3)   # the caller cancels here, past both of the thread's `left` checks
+        raise RuntimeError("file reader: a bug in the reader")
+    monkeypatch.setattr(cc, "_outcome", buggy)
+    reading = asyncio.ensure_future(cc.read_untrusted(b"a\n1\n", ".csv"))
+    assert await asyncio.to_thread(entered.wait, 30)
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    assert "a bug in the reader" in caplog.text and "after its caller left" in caplog.text
+
+
 def _big_result(content, suffix):
     return b"x" * (8 * 2**20), {}
 

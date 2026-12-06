@@ -741,9 +741,10 @@ def test_a_live_sources_reread_reads_on_the_callers_loop_with_a_guard_set_of_its
         mine = set()
         pii_values.set(mine)
         found = await chat._reread_source_pii(AnalysisSession(session_id="s"))
-        return found, mine, asyncio.get_running_loop()
-    found, mine, loop = asyncio.run(switch())
-    assert found == {"Ann Lee"} and mine == set() and loops == [loop]
+        return found, mine, pii_values.get(), asyncio.get_running_loop()
+    found, mine, after, loop = asyncio.run(switch())
+    # the request's own variable still holds its own set (re-review: setting it anew passed)
+    assert found == {"Ann Lee"} and mine == set() and after is mine and loops == [loop]
 
 
 # ── 8. the E2E harness feeds any source through the same path ─────────────────────────────
