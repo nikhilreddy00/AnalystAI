@@ -90,8 +90,43 @@ def _stripped_dyld(environ, platform: str, openssl: Path) -> str | None:
     return None
 
 
-if why := _stripped_dyld(os.environ, sys.platform, Path("/opt/homebrew/opt/openssl@3/lib")):
-    raise pytest.UsageError(why)
+OPENSSL3 = Path("/opt/homebrew/opt/openssl@3/lib")
+
+
+def _reexec_argv(environ, platform: str, argv: list[str], orig_argv: list[str], openssl: Path,
+                 executable: str) -> list[str] | None:
+    """The argv to run this same pytest again with the OpenSSL path put back, or None. The driver
+    dlopens only opt/openssl/lib/libssl.1.1.dylib and libssl.dylib (OpenSSL 4 now, refused), so
+    the path must be in the environment when python starts, and every SIP binary in front of it
+    drops it (P58-58: caffeinate, then `env -u` and the hook's `#!/usr/bin/env bash`; each fix named
+    one wrapper). Only pytest's own main runs again: an xdist worker's argv[0] is `-c` and it
+    inherits the path; an embedder (mutmut, mutation.py) would redo its work, so it gets the words.
+    AAI_DYLD_REEXEC stops a second run."""
+    pytest_main = Path(argv[0]).name == "pytest" or argv[0].endswith("pytest/__main__.py")
+    if (pytest_main and not environ.get("AAI_DYLD_REEXEC")
+            and _stripped_dyld(environ, platform, openssl)):
+        return [executable, *orig_argv[1:]]
+    return None
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    """Before any database is touched: the OpenSSL path back (or the refusal in words), then each
+    worker's scratch databases, which connect to SQL Server through it."""
+    if again := _reexec_argv(os.environ, sys.platform, sys.argv, sys.orig_argv, OPENSSL3,
+                             sys.executable):
+        # pytest captures fd 1 and 2 by now: an exec under it lost every line (red team probe)
+        if capture := config.pluginmanager.getplugin("capturemanager"):
+            capture.stop_global_capturing()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execve(sys.executable, again, {**os.environ, "DYLD_LIBRARY_PATH": str(OPENSSL3),
+                                          "AAI_DYLD_REEXEC": "1"})
+    if why := _stripped_dyld(os.environ, sys.platform, OPENSSL3):
+        raise pytest.UsageError(why)
+    for var in ("TEST_PG_URL", "TEST_MYSQL_URL", "TEST_MARIADB_URL",
+                "TEST_MSSQL_URL"):   # SQL Server's also points the reader and writer URLs at its database
+        _worker_database(var)
 
 
 def _worker_database(var: str) -> None:
@@ -131,10 +166,6 @@ def _worker_database(var: str) -> None:
     os.environ[var] = base.set(database=name).render_as_string(hide_password=False)
 
 
-_worker_database("TEST_PG_URL")
-_worker_database("TEST_MYSQL_URL")
-_worker_database("TEST_MARIADB_URL")
-_worker_database("TEST_MSSQL_URL")   # also points the reader and writer URLs at its database
 # CI's backend job (it sets CI_SHARD) has every database: a test needing one skips locally without
 # it, never in CI (audit pass 2: ~42 MySQL tests would have skipped unseen had the URL been lost).
 CI_DATABASE_URLS = ("TEST_PG_URL", "TEST_MYSQL_URL", "TEST_MARIADB_URL", "TEST_MSSQL_URL",

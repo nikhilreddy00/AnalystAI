@@ -1,5 +1,12 @@
 """scripts/suite.py (retro Domain 8): run from a linked worktree it linked that worktree's .venv and
 reported 371 failures that weren't there; it refuses, and names the main checkout."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
 from scripts import suite
 from scripts.mutation import ROOT, worktree
 
@@ -83,6 +90,41 @@ def test_a_run_whose_openssl_path_a_sip_binary_dropped_says_so_before_any_test(t
     assert _stripped_dyld(mssql, "linux", tmp_path) is None   # no DYLD there
     assert _stripped_dyld({}, "darwin", tmp_path) is None     # no SQL Server: nothing needs it
     assert _stripped_dyld(mssql, "darwin", tmp_path / "none") is None   # no Homebrew OpenSSL
+
+
+def test_pytest_started_behind_a_sip_binary_runs_again_with_its_openssl_path(tmp_path):
+    """P58-58 recurred twice more in 6c-fixes-1a (`env -u` before the suite; the pre-push hook's
+    `#!/usr/bin/env bash`): each fix named one wrapper and the next wrapper stripped the path again.
+    The conftest now puts it back and runs the same pytest again; only pytest's own main does (an
+    xdist worker inherits it, an embedder such as mutmut would redo its work: it gets the words)."""
+    from tests.conftest import _reexec_argv
+    env = {"TEST_MSSQL_URL": "mssql+pyodbc://x"}
+    py, args = "/venv/bin/python", ["-q", "tests/test_x.py"]
+    for argv0, orig in (("/venv/bin/pytest", [py, "/venv/bin/pytest", *args]),
+                        ("/x/site-packages/pytest/__main__.py", [py, "-X", "utf8", "-m", "pytest", *args])):
+        assert _reexec_argv(env, "darwin", [argv0, *args], orig, tmp_path, py) == [py, *orig[1:]]
+    for argv0 in ("-c", "/repo/scripts/mutation.py", "/venv/bin/mutmut"):   # xdist worker, embedders
+        assert _reexec_argv(env, "darwin", [argv0, *args], [py, argv0, *args], tmp_path, py) is None
+    pytest_main = ["/venv/bin/pytest", *args], [py, "/venv/bin/pytest", *args]
+    assert _reexec_argv({**env, "AAI_DYLD_REEXEC": "1"}, "darwin", *pytest_main, tmp_path, py) is None
+    assert _reexec_argv({**env, "DYLD_LIBRARY_PATH": "/x"}, "darwin", *pytest_main, tmp_path, py) is None
+    assert _reexec_argv(env, "linux", *pytest_main, tmp_path, py) is None
+
+
+@pytest.mark.skipif(not (sys.platform == "darwin" and os.environ.get("TEST_MSSQL_URL")
+                         and Path("/opt/homebrew/opt/openssl@3/lib").is_dir()),
+                    reason="macOS with the test SQL Server up (scripts/test_dbs.sh up) only")
+def test_a_run_behind_a_sip_binary_reaches_sql_server_and_reports():
+    """The whole path: `/usr/bin/env` (SIP) strips DYLD_LIBRARY_PATH, the conftest connects to SQL
+    Server before any test, and the run's report reaches stdout (an exec while pytest captured
+    fd 1 and 2 lost every line: red team probe)."""
+    quick = "tests/test_suite_script.py::test_the_mutation_stats_phase_prints_pytests_own_output"
+    run = subprocess.run(
+        ["/usr/bin/env", "-u", "DYLD_LIBRARY_PATH", "-u", "CI_SHARD", "-u", "TEST_ORDER_SEED",
+         "-u", "PYTEST_XDIST_WORKER", "-u", "AAI_DYLD_REEXEC", sys.executable, "-m", "pytest", "-q",
+         "-p", "no:cacheprovider", quick],
+        cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert "1 passed" in run.stdout, run.stdout[-2000:] + run.stderr[-2000:]
 
 
 def test_the_mutation_stats_phase_prints_pytests_own_output():
