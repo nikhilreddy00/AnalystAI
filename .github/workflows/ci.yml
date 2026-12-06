@@ -68,7 +68,7 @@ jobs:
           --health-cmd "mariadb -h127.0.0.1 -uroot -pmariadb -e 'SELECT 1'"
           --health-interval 5s --health-timeout 5s --health-retries 30
       mssql:      # Phase 5.8b; tests/conftest.py creates the database and the reader/writer logins
-        image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+        image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04   # CU28: removed from MCR
         env:
           ACCEPT_EULA: "Y"
           # made per run, never a literal in the history (5.8b: gitleaks caught the first one)

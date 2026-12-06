@@ -102,6 +102,20 @@ def test_the_suite_names_the_database_tests_it_cannot_run(monkeypatch):
     assert suite.missing_dbs() == [v for v in suite.DB_URLS if v != "TEST_PG_URL"]
 
 
+def test_local_databases_run_the_images_ci_pins():
+    """r2a: MCR removed the pinned SQL Server tag (2022-CU28, 404 from 12-05) and CI went red; a
+    local container kept running the old image whatever the pin said. One pin, read twice: the
+    script's images are CI's, and a container on another image is made again."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts/test_dbs.sh").read_text()
+    pins = dict(re.findall(r"^(MARIA|MSSQL)_IMAGE=(\S+)", script, re.M))
+    ci = re.findall(r"^\s+image: (\S+)", (root / ".github/workflows/ci.yml").read_text(), re.M)
+    assert set(pins) == {"MARIA", "MSSQL"} and set(pins.values()) <= set(ci)
+    assert 'repin aai-mariadb "$MARIA_IMAGE"' in script and 'repin aai-mssql "$MSSQL_IMAGE"' in script
+
+
 def test_a_crash_leaves_its_traceback_in_the_log():
     """Review of this PR: the streams were restored before the uncaught error printed, so the
     one line a reader of .live/ needs was missing."""
