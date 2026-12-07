@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import nested_pytest_env
 from tests.test_big_uploads import _in_a_child
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,10 +107,24 @@ with zipfile.ZipFile(__import__("io").BytesIO(small)) as src, \\
 
 
 def _collect(*args: str) -> str:
-    env = {k: v for k, v in os.environ.items() if k not in ("CI_SHARD", "TEST_ORDER_SEED")}
-    return subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q",
-                           "-p", "no:cacheprovider", *args, "tests/test_perf.py"],
-                          cwd=ROOT, env=env, capture_output=True, text=True).stdout
+    run = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q",
+                          "-p", "no:cacheprovider", *args, "tests/test_perf.py"],
+                         cwd=ROOT, env=nested_pytest_env(), capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]   # never vacuous
+    return run.stdout
+
+
+def test_a_nested_pytest_gets_only_the_allowed_environment(monkeypatch):
+    """P58-85: an allow list, so a worker's id, the shard, the order seed and the renamed
+    database URLs never reach a child (they made <db>_gwN_gwN databases on CI's servers)."""
+    for k in ("PYTEST_XDIST_WORKER", "CI_SHARD", "TEST_ORDER_SEED", "TEST_PG_URL", "ANYTHING"):
+        monkeypatch.setenv(k, "x")
+    monkeypatch.setenv("UV_CACHE_DIR", "/c")
+    env = nested_pytest_env(TEST_MSSQL_URL="u")
+    assert {k for k in env if not k.startswith("UV_")} <= {
+        "PATH", "HOME", "LANG", "TMPDIR", "VIRTUAL_ENV", "CI", "TEST_MSSQL_URL"}
+    assert env["PATH"] == os.environ["PATH"] and env["UV_CACHE_DIR"] == "/c"
+    assert env["TEST_MSSQL_URL"] == "u"
 
 
 def test_perf_tests_run_only_when_asked_for():

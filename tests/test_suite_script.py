@@ -140,11 +140,11 @@ def test_a_run_behind_a_sip_binary_reaches_sql_server_and_reports():
     Server before any test, and the run's report reaches stdout (an exec while pytest captured
     fd 1 and 2 lost every line: red team probe)."""
     quick = "tests/test_suite_script.py::test_the_mutation_stats_phase_prints_pytests_own_output"
-    run = subprocess.run(
-        ["/usr/bin/env", "-u", "DYLD_LIBRARY_PATH", "-u", "CI_SHARD", "-u", "TEST_ORDER_SEED",
-         "-u", "PYTEST_XDIST_WORKER", "-u", "AAI_DYLD_REEXEC", sys.executable, "-m", "pytest", "-q",
-         "-p", "no:cacheprovider", quick],
-        cwd=ROOT, capture_output=True, text=True, timeout=300)
+    from tests.conftest import nested_pytest_env
+    run = subprocess.run(   # the URL on purpose: SQL Server is what it reaches (P58-85)
+        ["/usr/bin/env", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", quick],
+        cwd=ROOT, capture_output=True, text=True, timeout=300,
+        env=nested_pytest_env(TEST_MSSQL_URL=os.environ["TEST_MSSQL_URL"]))
     assert "1 passed" in run.stdout, run.stdout[-2000:] + run.stderr[-2000:]
 
 

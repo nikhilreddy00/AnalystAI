@@ -169,6 +169,18 @@ def _worker_database(var: str) -> None:
     os.environ[var] = base.set(database=name).render_as_string(hide_password=False)
 
 
+_NESTED_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "VIRTUAL_ENV", "CI")
+
+
+def nested_pytest_env(**extra: str) -> dict[str, str]:
+    """The environment of a pytest a test starts (P58-85): an allow list, so the xdist worker's
+    id, the shard, the order seed and the database URLs this conftest renamed to <db>_gwN never
+    reach it (they made <db>_gwN_gwN databases on every CI server). `extra` is what the child
+    needs on purpose, named at its call."""
+    keep = {k: v for k, v in os.environ.items() if k in _NESTED_KEEP or k.startswith("UV_")}
+    return {**keep, **extra}
+
+
 # CI's backend job (it sets CI_SHARD) has every database: a test needing one skips locally without
 # it, never in CI (audit pass 2: ~42 MySQL tests would have skipped unseen had the URL been lost).
 CI_DATABASE_URLS = ("TEST_PG_URL", "TEST_MYSQL_URL", "TEST_MARIADB_URL", "TEST_MSSQL_URL",
