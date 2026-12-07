@@ -810,6 +810,24 @@ def _runs_in_child(fn):
     return fn
 
 
+def _said(exc: BaseException) -> tuple:
+    """How the child tells the parent a read ended: a MemoryError anywhere in the chain is memory
+    (P58-39 recurrence, r2b: pandas' `_parse_sheet` raises IndexError from `err.args[0]` of an
+    arg-less MemoryError, said as a damaged file); then our refusal; else our bug. ponytail: a C
+    parser that says a failed allocation as its own error (libxml2: a syntax error) leaves no
+    MemoryError; the resident-peak share in _outcome catches it only near the limit."""
+    seen, link = set(), exc
+    while link is not None and id(link) not in seen:   # a cycle ends
+        if isinstance(link, MemoryError):
+            return ("memory", None, None)
+        seen.add(id(link))
+        link = link.__cause__ or link.__context__
+    if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
+        return ("refused", exc.detail, exc.user_message)
+    import traceback
+    return ("bug", "".join(traceback.format_exception(exc)), None)
+
+
 @_runs_in_child
 def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, result: int,
            target=None) -> None:
@@ -830,13 +848,8 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
     try:
         out = ("ok", *(target or _read_bytes)(content, suffix))
-    except IngestionError as exc:   # plain values only: IngestionError doesn't unpickle
-        out = ("refused", exc.detail, exc.user_message)
-    except MemoryError:
-        out = ("memory", None, None)
-    except BaseException:   # noqa: BLE001 — said to the parent as our bug, with its traceback
-        import traceback
-        out = ("bug", traceback.format_exc(), None)
+    except BaseException as exc:   # noqa: BLE001 — each said below by what ended the read
+        out = _said(exc)
     del content
     usage = resource.getrusage(resource.RUSAGE_SELF)
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux

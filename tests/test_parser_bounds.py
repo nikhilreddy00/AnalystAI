@@ -129,6 +129,33 @@ def test_a_cell_in_the_last_column_makes_every_row_that_wide():
         "too many columns (xlsx)"
 
 
+def _named_by(book: bytes, n: int) -> bytes:
+    """`book` with its one <sheet> element repeated n times, each naming the same part (R7)."""
+    zin, out = zipfile.ZipFile(io.BytesIO(book)), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/workbook.xml":
+                one = '<sheet name="Data" sheetId="1" state="visible" r:id="rId1"/>'
+                assert one in data.decode()
+                data = data.decode().replace(one, "".join(
+                    one.replace('"Data"', f'"S{k}"').replace('"1" state', f'"{k}" state')
+                    for k in range(1, n + 1))).encode()
+            zout.writestr(item, data)
+    return out.getvalue()
+
+
+def test_one_sheet_part_named_by_many_sheets_is_counted_once_a_sheet(monkeypatch):
+    """R7: ten sheets naming one part; pandas parses the part once a name (all ten frames held:
+    10 × 960 k cells read in 29 s with a budget a sheet). One budget across the sheets says it."""
+    monkeypatch.setattr(cc, "_MAX_XLSX_CELLS", 100)   # one sheet: 10 × 4 = 40 cells
+    book = _named_by(xlsx([("Data", _sheet(_table(10, 4)), "visible")]), 2)
+    df, info = _read_bytes(book, ".xlsx")             # two names: 80, at most 100
+    assert df.shape == (9, 4) and info["sheets"] == 2
+    book = _named_by(xlsx([("Data", _sheet(_table(10, 4)), "visible")]), 10)
+    assert _refused(book, ".xlsx").detail == "too many cells (xlsx)"
+
+
 def test_a_sheet_written_in_utf16_is_counted_as_openpyxl_reads_it():
     """No `<row` bytes in UTF-16: a byte count sees nothing; the XML parser reads it (plan debate)."""
     rows = "".join(f'<row r="{i}"><c r="A{i}"><v>1</v></c><c r="XFD{i}"><v>1</v></c></row>'
@@ -197,6 +224,30 @@ def test_what_openpyxl_builds_besides_the_rows_is_bounded_by_the_child(monkeypat
     with pytest.raises(IngestionError) as e:
         asyncio.run(cc.read_untrusted(_attack(where), ".xlsx"))
     assert e.value.detail.removeprefix("read ") in ran_out.removeprefix("read ").split(" or ")
+
+
+@LINUX
+@pytest.mark.xdist_group("at_cap")
+@pytest.mark.parametrize(("last", "read"), [("b", True), ("\U0001F600", False)],
+                         ids=["ascii", "astral"])
+def test_one_astral_character_widens_a_string_the_child_bounds_it(monkeypatch, last, read):
+    """R9 (r2b, rebuilt from its row): CPython stores a string at the width of its widest
+    character, so one astral character makes 40 M `a`s 160 MB, not 40. The same 38 MB stored
+    workbook read +263 MB as ASCII and +645 MB with the one astral character (macOS, a fresh
+    process): under the attack limit the first reads, the second is the child's to refuse.
+    The U2 class (what openpyxl builds of shared strings), at four times the cost."""
+    monkeypatch.setattr(cc, "_READ_DATA", _ATTACK_LIMIT)
+    sheet = _sheet('<row r="1"><c r="A1" t="inlineStr"><is><t>h</t></is></c></row>'
+                   '<row r="2"><c r="A2" t="s"><v>0</v></c></row>')
+    book = xlsx([("Data", sheet, "visible")], strings=["a" * 40_000_000 + last],
+                compression=zipfile.ZIP_STORED)
+    if read:
+        df, _ = asyncio.run(cc.read_untrusted(book, ".xlsx"))
+        assert len(df.iloc[0, 0]) == 40_000_001
+    else:
+        with pytest.raises(IngestionError) as e:
+            asyncio.run(cc.read_untrusted(book, ".xlsx"))
+        assert e.value.detail == "read memory"
 
 
 @LINUX

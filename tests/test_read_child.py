@@ -62,6 +62,31 @@ def _spin(content, suffix):
         pass
 
 
+def _pandas_hides_memory(content, suffix):
+    """pandas' `_parse_sheet`: `err.args[0]` on an arg-less MemoryError raises IndexError, which
+    the xlsx reader says as a damaged file (R9 on Linux, r2b)."""
+    try:
+        try:
+            raise MemoryError
+        except Exception as err:
+            err.args[0]   # noqa: B018 — pandas' own line, as it raises
+    except IndexError as exc:
+        raise cc._not_a_table(exc, "excel") from exc
+
+
+def _hides_memory_as_a_bug(content, suffix):
+    try:
+        raise MemoryError
+    except MemoryError:
+        raise RuntimeError("a parser's own error while it handled one") from None
+
+
+def _own_context(content, suffix):
+    exc = ValueError("its own context")
+    exc.__context__ = exc
+    raise IngestionError("json", "not records") from exc
+
+
 # ── _outcome: what each way a child ends says (pure, in process) ───────────────────────────────
 
 def _words(exc: IngestionError) -> str:
@@ -387,6 +412,41 @@ async def test_memory_past_the_limit_is_refused_in_memory_words():
     with pytest.raises(IngestionError) as e:
         await cc.read_untrusted(b"x", ".csv", _target=_allocate)
     assert e.value.detail == "read memory"
+
+
+@pytest.mark.parametrize("target", [_pandas_hides_memory, _hides_memory_as_a_bug])
+async def test_memory_a_parser_hid_behind_its_own_error_is_said_as_memory(target):
+    """P58-39 recurrence (r2b, R9): r2a's memory words were judged by the top exception's type
+    and the resident peak; a MemoryError in the chain under a parser's IndexError was told "not
+    a table", and one under a RuntimeError would be our bug. The chain decides."""
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=target)
+    assert e.value.detail == "read memory"
+
+
+def _raised(target) -> BaseException:
+    try:
+        target(b"x", ".csv")
+    except BaseException as exc:   # noqa: BLE001
+        return exc
+    raise AssertionError("raised nothing")
+
+
+def test_how_the_child_says_an_end_in_process():
+    """`_said`, in process (mutmut can't see into the child): memory anywhere in the chain, then
+    our refusal, then our bug; a cycle ends."""
+    assert cc._said(_raised(_pandas_hides_memory)) == ("memory", None, None)
+    assert cc._said(_raised(_hides_memory_as_a_bug)) == ("memory", None, None)
+    assert cc._said(MemoryError()) == ("memory", None, None)
+    assert cc._said(_raised(_own_context)) == ("refused", "json", "not records")
+    kind, trace, extra = cc._said(_raised(_our_bug))
+    assert (kind, extra) == ("bug", None) and "KeyError: 'a bug of ours'" in trace
+
+
+async def test_an_exception_that_is_its_own_context_is_said_by_its_own_type():
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_own_context)
+    assert e.value.detail == "json"
 
 
 @LINUX
