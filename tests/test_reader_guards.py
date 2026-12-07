@@ -6,6 +6,7 @@ failed the mutation stats run before any mutant)."""
 from __future__ import annotations
 
 import ast
+import importlib
 import subprocess
 from pathlib import Path
 
@@ -14,23 +15,47 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-# ── every parser call names its bound ─────────────────────────────────────────────────────────
+# ── every parser use names its bound ──────────────────────────────────────────────────────────
+# An allow list by module of origin (r2b review, D1-38: a list of parser names missed a parser
+# passed by reference and every name it never listed). Every attribute of a parsing module, called
+# or named (an argument, a keyword, an assignment), is a parser with a bound in _BOUNDS or a listed
+# non-parser. ponytail: a parse inside another library (gspread, e2b, httpx) is out of its sight,
+# and an object a parser returns is judged where it was built (`reader.parse` is the reader's).
 
-# the callee names that parse a file or a body into objects (by last name: aliases still match)
-_PARSERS = {"read_csv", "read_excel", "read_json", "read_parquet", "read_table", "read_fwf",
-            "read_xml", "read_html", "ExcelFile", "load_workbook", "JSONDecoder", "loads", "load",
-            "reader", "DictReader", "read_arrow", "read_frame", "parquet_file", "ParquetFile",
-            "_BoundedReader", "OpenpyxlReader", "iterparse", "fromstring", "json_normalize",
-            "bounded_json", "safe_load", "model_validate_json", "parse", "parse_one"}
-# a name too common to match alone (`bytes.decode`), matched as written
-_DOTTED_PARSERS = {"jwt.decode"}
+# modules whose attributes parse a file or a body into objects, or build what does
+_PARSING_MODULES = {"pandas", "pyarrow", "json", "openpyxl", "zipfile", "xml", "yaml", "msgpack",
+                    "pickle", "csv", "jwt", "sqlglot", "ast", "tomllib", "lxml", "orjson"}
+# our own wrappers, by the names that parse (the rest of these modules is not a parser)
+_OWN_PARSERS = {"memory.session_data": {"read_frame", "read_arrow", "parquet_file"},
+                "connectors.base": {"bounded_json"},
+                "connectors.csv_connector": {"_BoundedReader"}}
+# methods on objects of ours or a client's that parse their body, matched by name on any receiver
+_PARSING_METHODS = {"json", "model_validate_json", "validate_json"}
+# attributes of a parsing module that build or test values in memory, or write: by origin, a
+# family by its prefix. Exception classes and `ast` node classes are derived (_non_parser).
+_NON_PARSERS = {
+    "pandas.DataFrame", "pandas.Series", "pandas.Index", "pandas.MultiIndex", "pandas.array",
+    "pandas.Grouper", "pandas.NA", "pandas.NaT", "pandas.Period", "pandas.PeriodDtype",
+    "pandas.PeriodIndex", "pandas.Timedelta", "pandas.Timestamp", "pandas.Timestamp.today",
+    "pandas.DateOffset", "pandas.MultiIndex.from_arrays",
+    "pandas.concat", "pandas.crosstab", "pandas.merge_asof", "pandas.unique", "pandas.isna",
+    "pandas.notna", "pandas.date_range", "pandas.period_range", "pandas.to_datetime",
+    "pandas.to_numeric", "pandas.util.hash_pandas_object", "pandas.api.types.",
+    "pandas.offsets.", "json.dumps", "json.detect_encoding", "csv.writer", "pickle.dump",
+    "pyarrow.Table", "pyarrow.BufferReader", "pyarrow.set_memory_pool",
+    "pyarrow.system_memory_pool", "pyarrow.types.", "pyarrow.compute.", "ast.walk", "sqlglot",
+    "sqlglot.exp", "sqlglot.exp.", "sqlglot.TokenType.", "sqlglot.optimizer.scope.traverse_scope"}
 # Why a parse outside the reader's child is bounded, one meaning each (r2b: every product file)
 OUR_FRAME = "the session's own parquet, written from a frame the reader's child already bounded"
 MODEL_REPLY = "a model reply: bounded by the call's max_tokens"
 MODEL_CODE = "code or SQL a model wrote: bounded by the call's max_tokens"
 OUR_JSON = "JSON this app wrote and stored (Postgres, the run log, a checkpoint)"
-NOT_A_PARSER = "a store's or connector's own load: what it parses is listed where it parses it"
+OPERATOR_SERVICE = "a reply from a service the operator configures (Supabase's JWKS, Ollama)"
+TOKEN = "a bearer token in a request header: bounded by the server's header-size limit"
 OPERATOR_YAML = "a file the operator deploys (SEMANTIC_LAYER_PATH, the domain packs)"
+# Open, not bounded: a cap on the last line guards the wrong cost (the whole stdout is already
+# joined) and has no worst case while cell text and names are unbounded (r2b review, D1-38)
+SANDBOX_STDOUT = "the sandbox's stdout, held whole from e2b: unbounded until 1b (ledger P58-86)"
 # (file, innermost function or class or "<module>", the callee as written) → its bound.
 # ponytail: a second call of the same callee inside a listed function isn't caught; a reviewer
 # reads the function when its entry is touched.
@@ -39,8 +64,7 @@ _BOUNDS = {
     ("agents/analysis_agent.py", "e2b_frame", "read_frame"): OUR_FRAME,
     ("agents/analysis_agent.py", "framed_bytes", "read_frame"): OUR_FRAME,
     ("agents/analysis_agent.py", "run_analysis_agent", "read_frame"): OUR_FRAME,
-    ("agents/analysis_agent.py", "run_analysis_agent", "json.loads"):
-        "the sandbox's last stdout line, ≤ executor._MAX_OUTPUT_JSON (r2b)",
+    ("agents/analysis_agent.py", "run_analysis_agent", "json.loads"): SANDBOX_STDOUT,
     ("agents/cleaning_agent.py", "build_context", "read_frame"): OUR_FRAME,
     ("agents/drill_down_agent.py", "_chart_data", "read_frame"): OUR_FRAME,
     ("agents/drill_down_agent.py", "_chart_data", "json.loads"):
@@ -48,7 +72,6 @@ _BOUNDS = {
     ("agents/drill_down_agent.py", "run_drill_down_agent", "read_frame"): OUR_FRAME,
     ("agents/drill_down_agent.py", "run_drill_down_agent", "json.loads"): MODEL_REPLY,
     ("agents/ingestion_agent.py", "_seed_guard_from_last_turn", "read_frame"): OUR_FRAME,
-    ("agents/ingestion_agent.py", "run_ingestion_agent", "connector.load"): NOT_A_PARSER,
     ("agents/insight_agent.py", "_ask", "json.loads"): MODEL_REPLY,
     ("agents/intake_agent.py", "_parse", "json.loads"): MODEL_REPLY,
     ("agents/intake_agent.py", "_spans", "read_frame"): OUR_FRAME,
@@ -62,16 +85,13 @@ _BOUNDS = {
     ("agents/sql_agent.py", "_parse", "json.JSONDecoder"): MODEL_REPLY,
     ("agents/targeted_analysis_agent.py", "_answer", "read_frame"): OUR_FRAME,
     ("agents/visualization_agent.py", "run_visualization_agent", "read_frame"): OUR_FRAME,
-    ("api/auth.py", "_decode_token", "jwt.decode"):
-        "a bearer token in a request header: bounded by the server's header-size limit",
+    ("api/auth.py", "_decode_token", "jwt.decode"): TOKEN,
+    ("api/auth.py", "_decode_token", "jwt.get_unverified_header"): TOKEN,
+    ("api/auth.py", "_signing_key", "jwt.get_unverified_header"): TOKEN,
+    ("api/auth.py", "_jwk_client", "jwt.PyJWKClient"): OPERATOR_SERVICE,
     ("api/routes/chat.py", "_last_turn_pii", "read_frame"): OUR_FRAME,
-    ("api/routes/chat.py", "chat", "session_store.load"): NOT_A_PARSER,
     ("api/routes/dashboard.py", "_latest_frame", "pq.ParquetFile"): OUR_FRAME + " (its footer)",
-    ("api/routes/dashboard.py", "chart_feedback", "store.load"): NOT_A_PARSER,
-    ("api/routes/runs.py", "report_pptx", "request.app.state.session_store.load"): NOT_A_PARSER,
-    ("api/routes/sessions.py", "get_session_conversation", "store.load"): NOT_A_PARSER,
-    ("api/routes/sessions.py", "get_session_data", "store.load"): NOT_A_PARSER,
-    ("api/routes/sessions.py", "get_session_results", "store.load"): NOT_A_PARSER,
+    ("api/routes/dashboard.py", "_latest_frame", "pd.read_parquet"): OUR_FRAME,
     ("connectors/api_connector.py", "_page", "bounded_json"): "the JSON rule: values built",
     ("connectors/api_connector.py", "_pages", "bounded_json"):
         "the JSON rule, one budget across the load's pages",
@@ -82,6 +102,7 @@ _BOUNDS = {
     ("connectors/sheets_connector.py", "_client", "json.loads"):
         "the service-account key the user pasted (bounded by the request body)",
     ("connectors/sql_connector.py", "_unlisted_tables", "sqlglot.parse_one"): MODEL_CODE,
+    ("connectors/sql_connector.py", "_canonical", "sqlglot.tokenize"): MODEL_CODE,
     ("connectors/csv_connector.py", "_layout", "csv.reader"): "_SAMPLE_CHARS",
     ("connectors/csv_connector.py", "_read_text_table", "pd.read_csv"):
         "_MAX_COLUMNS and _MAX_CELLS from the header and the lines",
@@ -91,8 +112,10 @@ _BOUNDS = {
     ("connectors/csv_connector.py", "_read_bytes", "pd.json_normalize"): "the same records",
     ("connectors/csv_connector.py", "_read_xlsx", "_BoundedReader"):
         "cells as built (_MAX_XLSX_CELLS); the rest by the reader's child (read_untrusted)",
-    ("connectors/csv_connector.py", "_read_xlsx", "reader.parse"):
-        "the same reader's sheets, cells as built (_MAX_XLSX_CELLS)",
+    ("connectors/csv_connector.py", "_BoundedReader", "OpenpyxlReader"):
+        "the base _BoundedReader bounds: cells as built (_MAX_XLSX_CELLS)",
+    ("connectors/csv_connector.py", "_readable_size", "zipfile.ZipFile"):
+        "in the reader's child only (_read_bytes): the OS bounds it",
     ("connectors/csv_connector.py", "_readable_size", "parquet_file"):
         "the footer only (its rows, values, nested values, unpacked size)",
     ("connectors/csv_connector.py", "_read_parquet", "parquet_file"): "the schema only",
@@ -105,6 +128,9 @@ _BOUNDS = {
     ("domain_pack/pack.py", "load_packs", "yaml.safe_load"): OPERATOR_YAML,
     ("guardrails.py", "_documented", "sqlglot.parse_one"): "the vendors' documented calls, ours",
     ("guardrails.py", "_is_sql_text", "sqlglot.parse_one"): MODEL_CODE,
+    ("guardrails.py", "_is_sql_text", "sqlglot.tokenize"): MODEL_CODE,
+    ("guardrails.py", "_invisible_outside_quotes", "sqlglot.tokenize"): MODEL_CODE,
+    ("guardrails.py", "_tsql_batch_word", "sqlglot.tokenize"): MODEL_CODE,
     ("guardrails.py", "_refusal", "sqlglot.parse"): MODEL_CODE,
     ("guardrails.py", "check_code", "ast.parse"): MODEL_CODE,
     ("guardrails.py", "code_column_refs", "ast.parse"): MODEL_CODE,
@@ -131,15 +157,13 @@ _BOUNDS = {
     ("memory/session_store.py", "get_latest_analysis", "AnalysisSession.model_validate_json"):
         OUR_JSON,
     ("memory/session_store.py", "load", "AnalysisSession.model_validate_json"): OUR_JSON,
+    ("memory/vector_store.py", "_embed", "response.json"): OPERATOR_SERVICE,
     ("orchestrator/graph.py", "analysis_node", "read_frame"): OUR_FRAME,
     ("orchestrator/graph.py", "ingestion_node", "read_frame"): OUR_FRAME,
     ("orchestrator/graph.py", "targeted_analysis_node", "read_frame"): OUR_FRAME,
     ("orchestrator/runner.py", "_restore_frame", "read_frame"): OUR_FRAME,
-    ("orchestrator/runner.py", "execute", "deps.session_store.load"): NOT_A_PARSER,
     ("orchestrator/runner.py", "loads_typed", "AnalysisSession.model_validate_json"): OUR_JSON,
     ("sandbox/executor.py", "_parquet_to_csv_bytes", "read_frame"): OUR_FRAME,
-    ("semantic_layer.py", "configured_layer", "load"): NOT_A_PARSER,
-    ("semantic_layer.py", "file_layers", "load"): NOT_A_PARSER,
     ("semantic_layer.py", "load", "yaml.safe_load"): OPERATOR_YAML,
     ("semantic_layer.py", "parsed", "sqlglot.parse_one"): OPERATOR_YAML,
 }
@@ -154,27 +178,70 @@ def _product_files() -> list[str]:
     return [f for f in files if not f.startswith(("tests/", "evals/", "scripts/"))]
 
 
+def _origin_parses(origin: str) -> bool:
+    if origin.split(".")[0] in _PARSING_MODULES:
+        return True
+    return any(origin.startswith(mod + ".") and origin[len(mod) + 1:].split(".")[0] in names
+               for mod, names in _OWN_PARSERS.items())
+
+
+def _non_parser(origin: str) -> bool:
+    """Listed (exactly, or under a family's prefix), or derived: an exception class or an `ast`
+    node class, so a new one needs no entry."""
+    if origin in _NON_PARSERS or any(p.endswith(".") and origin.startswith(p)
+                                     for p in _NON_PARSERS):
+        return True
+    parts = origin.split(".")
+    for cut in range(len(parts), 0, -1):   # the longest importable module, then its attributes
+        try:
+            obj = importlib.import_module(".".join(parts[:cut]))
+        except ImportError:
+            continue
+        try:
+            for attr in parts[cut:]:
+                obj = getattr(obj, attr)
+        except AttributeError:
+            return False
+        return isinstance(obj, type) and issubclass(obj, (BaseException, ast.AST))
+    return False
+
+
 def _parser_calls(planted: dict[str, str] | None = None) -> set[tuple[str, str, str]]:
-    """(file, innermost function or class or "<module>", the callee as written) of every parser
-    call in the product; `planted` adds code to a file (the guard's own test)."""
+    """(file, innermost function or class or "<module>", the name as written) of every use of a
+    parser in the product, called or not; `planted` adds code to a file (the guard's own test)."""
     planted = planted or {}
     found = set()
     for rel in _product_files():
         tree = ast.parse((ROOT / rel).read_text() + planted.get(rel, ""))
-        alias = {a.asname: a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                 for a in n.names if a.asname and a.name in _PARSERS}   # read_excel as rx
+        names: dict[str, str] = {}   # a local name → its dotted origin, from every import
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                for a in n.names:
+                    names[a.asname or a.name.split(".")[0]] = a.name if a.asname else \
+                        a.name.split(".")[0]
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                for a in n.names:
+                    names[a.asname or a.name] = f"{n.module}.{a.name}"
+        here = rel[:-3].replace("/", ".")
+        for own in _OWN_PARSERS.get(here, ()):   # an own parser used in the file that defines it
+            names.setdefault(own, f"{here}.{own}")
 
-        def visit(node, where):
+        def visit(node, where, inner=False):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 where = node.name
-            if isinstance(node, ast.Call):
-                c = node.func
-                name = c.attr if isinstance(c, ast.Attribute) else getattr(c, "id", None)
-                callee = ast.unparse(c)
-                if (name and alias.get(name, name) in _PARSERS) or callee in _DOTTED_PARSERS:
-                    found.add((rel, where, callee))
+            if isinstance(node, (ast.Attribute, ast.Name)) and not inner:   # outermost only
+                chain, root = [], node
+                while isinstance(root, ast.Attribute):
+                    chain.append(root.attr)
+                    root = root.value
+                if isinstance(root, ast.Name) and root.id in names:
+                    origin = ".".join([names[root.id], *reversed(chain)])
+                    if _origin_parses(origin) and not _non_parser(origin):
+                        found.add((rel, where, ast.unparse(node)))
+            if isinstance(node, ast.Attribute) and node.attr in _PARSING_METHODS:
+                found.add((rel, where, ast.unparse(node)))
             for child in ast.iter_child_nodes(node):
-                visit(child, where)
+                visit(child, where, isinstance(node, ast.Attribute) and child is node.value)
         visit(tree, "<module>")
     return found
 
@@ -198,14 +265,55 @@ def test_the_guard_finds_a_parser_added_without_a_bound():
         planted = f"\n\ndef _planted(b):\n    {call}\n"
         assert (rel, where, callee) in _parser_calls({rel: planted})
     assert ("memory/run_store.py", "<module>", "yaml.safe_load") in \
-        _parser_calls({"memory/run_store.py": "\nX = yaml.safe_load(open('x'))\n"})
-    assert ("worker/__main__.py", "_Planted", "pd.read_csv") in \
-        _parser_calls({"worker/__main__.py": "\nclass _Planted:\n    x = pd.read_csv('x')\n"})
+        _parser_calls({"memory/run_store.py": "\nimport yaml\nX = yaml.safe_load(open('x'))\n"})
+    assert ("worker/__main__.py", "_Planted", "pd.read_csv") in _parser_calls(
+        {"worker/__main__.py": "\nimport pandas as pd\nclass _Planted:\n    x = pd.read_csv('x')\n"})
 
 
-def test_bytes_decode_is_not_a_parser_but_jwt_decode_is():
-    found = _parser_calls({"api/auth.py": "\n\ndef _planted(b):\n    return b.decode()\n"})
-    assert not any(where == "_planted" for _, where, _ in found)
+@pytest.mark.parametrize("call, callee", [
+    ("import pandas as pd\n    return pd.read_orc(b)", "pd.read_orc"),   # never listed anywhere
+    ("import asyncio, pandas as pd\n    return asyncio.to_thread(pd.read_parquet, b)",
+     "pd.read_parquet"),                                                  # passed by reference
+    ("import pandas as pd\n    return run(target=pd.read_feather)", "pd.read_feather"),   # keyword
+    ("from pandas import read_pickle as rp\n    f = rp\n    return f(b)", "rp"),   # alias, assigned
+    ("import zipfile\n    return zipfile.ZipFile(b)", "zipfile.ZipFile"),
+    ("import ast\n    return ast.literal_eval(b)", "ast.literal_eval"),
+    ("return client.get(b).json()", "client.get(b).json"),                # a method by its name
+    ("from memory.session_data import read_frame as rf\n    return rf(b)", "rf"),   # our own
+])
+def test_every_module_attribute_is_a_bound_parser_or_a_listed_non_parser(call, callee):
+    """The allow list by module of origin (r2b review): each shape the name list missed."""
+    planted = f"\n\ndef _planted(b):\n    {call}\n"
+    assert ("worker/__main__.py", "_planted", callee) in \
+        _parser_calls({"worker/__main__.py": planted})
+
+
+def test_values_errors_and_syntax_nodes_are_not_parsers():
+    """The must-pass side: building values, an exception class, an `ast` node, a `sqlglot`
+    expression, `bytes.decode`. Exceptions and nodes are derived, so a new one needs no entry."""
+    planted = ("\n\ndef _planted(b):\n    import pandas as pd, json, ast, sqlglot, zipfile\n"
+               "    x = pd.DataFrame(pd.to_numeric(b)), json.dumps(b), ast.Name, ast.walk(b)\n"
+               "    y = sqlglot.exp.Column, sqlglot.errors.ParseError, zipfile.BadZipFile\n"
+               "    z = pd.errors.ParserError, json.JSONDecodeError, b.decode()\n"
+               "    return x, y, z\n")
+    found = _parser_calls({"worker/__main__.py": planted})
+    assert not any(where == "_planted" for _, where, _ in found), found
+
+
+def test_every_listed_non_parser_names_a_real_attribute():
+    """A typo or a removed attribute in _NON_PARSERS would allow a name nothing has."""
+    missing = object()
+    for entry in _NON_PARSERS:
+        obj, path = None, ""
+        for part in entry.rstrip(".").split("."):   # a submodule is imported, an attribute read
+            path = f"{path}.{part}" if path else part
+            got = missing if obj is None else getattr(obj, part, missing)
+            if got is missing:
+                try:
+                    got = importlib.import_module(path)
+                except ImportError:
+                    pytest.fail(f"{entry}: no {path}")
+            obj = got
 
 
 # ── untrusted bytes are read only in the reader's child (r2a) ─────────────────────────────────
