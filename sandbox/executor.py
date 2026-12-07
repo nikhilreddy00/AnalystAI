@@ -31,6 +31,20 @@ class ExecutionResult:
     error_name: str | None = None   # the exception's type (KeyError), never its text
 
 
+# The JSON line the analysis parses in the API process (analysis_agent): a finding's line was
+# 9,852 characters at most in the recorded runs; past this cap it is no output (the analysis's
+# "no JSON" path). ponytail: the whole stdout is already held by then (e2b's logs): 1b bounds it.
+_MAX_OUTPUT_JSON = 2**20
+
+
+def _output_json(stdout: str) -> str | None:
+    """The last stdout line, when it is JSON and at most _MAX_OUTPUT_JSON characters."""
+    last_line = stdout.strip().rsplit("\n", 1)[-1]
+    if last_line.startswith(("{", "[")) and len(last_line) <= _MAX_OUTPUT_JSON:
+        return last_line
+    return None
+
+
 def _ensure_api_key() -> None:
     if not os.environ.get("E2B_API_KEY"):
         os.environ["E2B_API_KEY"] = settings.e2b_api_key
@@ -90,18 +104,12 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
         error = str(execution.error) if execution.error else None
         error_name = getattr(execution.error, "name", None) if execution.error else None
 
-        output_json: str | None = None
-        if stdout:
-            last_line = stdout.strip().split("\n")[-1]
-            if last_line.startswith("{") or last_line.startswith("["):
-                output_json = last_line
-
         return ExecutionResult(
             stdout=stdout,
             stderr=stderr,
             error=error,
             figures_base64=figures,
-            output_json=output_json,
+            output_json=_output_json(stdout),
             error_name=error_name,
         )
     finally:
