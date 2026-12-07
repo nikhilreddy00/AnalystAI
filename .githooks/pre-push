@@ -82,7 +82,8 @@ esac
 linux_warn=""
 if [ "${PREPUSH_LINUX:-0}" = 1 ] || [ "$linux" = yes ]; then
   lcode=0; scripts/linux_tests.sh || lcode=$?
-  if [ "$lcode" = 3 ] && [ "${PREPUSH_LINUX:-0}" != 1 ]; then   # no colima at 8 GiB: said last
+  # 90: no colima at 8 GiB, said last (never 3: pytest's INTERNALERROR is a red run, review)
+  if [ "$lcode" = 90 ] && [ "${PREPUSH_LINUX:-0}" != 1 ]; then
     linux_warn="the Linux-only tests didn't run (colima at 8 GiB): CI is their first Linux run"
   elif [ "$lcode" != 0 ]; then
     echo "pre-push: the Linux-only tests failed (scripts/linux_tests.sh)"; exit 1

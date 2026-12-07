@@ -164,6 +164,7 @@ def test_the_linux_run_reads_every_test_of_linux_only_behaviour():
     (["tests/test_share_links.py"], True),         # P58-36's test
     (["tests/conftest.py"], True),                 # PEAK_MB lives there
     (["uv.lock"], True),                           # an Arrow bump
+    (["scripts/linux_tests.sh"], True),            # the runner itself (review)
     (["agents/insight_agent.py", "docs/x.md", "tests/test_saas.py", "frontend/a.ts"], False),
     ([], False),
 ])
@@ -183,8 +184,9 @@ def test_a_red_eval_names_each_failing_case_and_the_command_that_shows_it(tmp_pa
     ("yes", 0, "0", False, False),
     ("yes", 1, "0", True, False),       # a red Linux test stops the push
     ("yes", 137, "0", True, False),     # killed for memory is red too
-    ("yes", 3, "0", False, True),       # no colima at 8 GiB: said last, CI is the first Linux run
-    ("yes", 3, "1", True, False),       # PREPUSH_LINUX=1 makes it a stop
+    ("yes", 90, "0", False, True),      # no colima at 8 GiB: said last, CI is the first Linux run
+    ("yes", 90, "1", True, False),      # PREPUSH_LINUX=1 makes it a stop
+    ("yes", 3, "0", True, False),       # pytest's INTERNALERROR is red, never "didn't run" (review)
     ("no", 1, "0", False, False),       # not asked: never run
     ("no", 0, "1", False, False),       # PREPUSH_LINUX=1 runs it anyway
     ("maybe", 0, "0", True, False),     # any other answer stops (the e2e rule)

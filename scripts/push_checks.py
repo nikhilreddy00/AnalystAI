@@ -97,9 +97,11 @@ def needs_e2e(paths: list[str]) -> bool:
 
 # Retro 6c-fixes-1a (P58-84): Linux-only behaviour (RLIMITs, VmHWM across exec, Arrow's exit abort)
 # was first seen in CI. The tests that read it, by what they do: a Linux skipif or a PEAK_MB child.
-LINUX_ONLY = r'sys\.platform != "linux"|PEAK_MB \+'
-# what those tests read besides themselves: the readers, the peak helper, the dependencies (Arrow)
-LINUX_READS = ("connectors/", "memory/session_data.py", "tests/conftest.py", "pyproject.toml", "uv.lock")
+LINUX_ONLY = r'sys\.platform [!=]= "linux"|PEAK_MB \+'
+# what those tests read besides themselves: the readers, the peak helper, the dependencies (Arrow),
+# and the runner itself
+LINUX_READS = ("connectors/", "memory/session_data.py", "tests/conftest.py", "pyproject.toml", "uv.lock",
+               "scripts/linux_tests.sh")
 
 
 def linux_tests() -> list[str]:
