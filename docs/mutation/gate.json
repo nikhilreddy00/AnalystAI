@@ -551,7 +551,7 @@
  },
  "connectors/csv_connector.py::_BoundedReader.get_sheet_data": {
   "equivalents": [],
-  "hash": "848c4c59f8333bdb"
+  "hash": "85ddccb7e5dc5691"
  },
  "connectors/csv_connector.py::_first_lines": {
   "equivalents": [
@@ -595,7 +595,7 @@
     "reason": "the one extra pass at pos == len(text) finds no \\n, takes the empty slice, skips it as blank and ends at len(text) + 1"
    }
   ],
-  "hash": "dda95d3dd3d40fe8"
+  "hash": "5f5bf1a960b9d3b5"
  },
  "connectors/csv_connector.py::_layout": {
   "equivalents": [],
@@ -640,7 +640,7 @@
     "reason": "_json_records admits only a list of records, and pandas' frame parser reads a list of records the same under its default orient and under any name but split, index, values and table (5.8c, measured with and without lines)"
    }
   ],
-  "hash": "fb9785e7f6edf442"
+  "hash": "be03626070a07435"
  },
  "connectors/csv_connector.py::_read_in_child": {
   "equivalents": [],
@@ -648,7 +648,7 @@
  },
  "connectors/csv_connector.py::_read_parquet": {
   "equivalents": [],
-  "hash": "5f728e8c00cb24bd"
+  "hash": "a059dadae170f023"
  },
  "connectors/csv_connector.py::_read_text_table": {
   "equivalents": [
@@ -665,7 +665,7 @@
     "reason": "pandas' parser tests low_memory for truth: None reads as False (5.8c, measured: one type down a 300,000-row column either way; True splits it)"
    }
   ],
-  "hash": "a15ae0c329bc3f20"
+  "hash": "f91961ec4c728641"
  },
  "connectors/csv_connector.py::_read_xlsx": {
   "equivalents": [],
@@ -680,7 +680,10 @@
     "reason": "in every file a writer makes, values (num_values: nulls and an empty list counted) is at least rows × columns, so the product never sets the max; it bounds only a hand-made footer declaring more rows than values, which no test writes (5.8c, measured with nulls and empty lists)"
    }
   ],
-  "hash": "80e372d38d0301d5"
+  "hash": "f2738b5956d1ee85"
+ },
+ "connectors/csv_connector.py::_said": {
+  "equivalents": []
  },
  "connectors/csv_connector.py::read_untrusted": {
   "equivalents": [],

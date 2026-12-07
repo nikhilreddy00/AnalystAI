@@ -441,6 +441,8 @@ def test_how_the_child_says_an_end_in_process():
     assert cc._said(_raised(_own_context)) == ("refused", "json", "not records")
     kind, trace, extra = cc._said(_raised(_our_bug))
     assert (kind, extra) == ("bug", None) and "KeyError: 'a bug of ours'" in trace
+    lines = trace.splitlines()   # Python's own traceback, line for line, as the log shows it
+    assert lines[0] == "Traceback (most recent call last):" and lines[1].startswith("  File ")
 
 
 async def test_an_exception_that_is_its_own_context_is_said_by_its_own_type():
