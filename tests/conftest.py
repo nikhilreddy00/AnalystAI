@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -124,6 +125,8 @@ def pytest_configure(config):
                                           "AAI_DYLD_REEXEC": "1"})
     if why := _stripped_dyld(os.environ, sys.platform, OPENSSL3):
         raise pytest.UsageError(why)
+    config.addinivalue_line("markers", "perf: a time bound, run alone with `-m perf` "
+                            "(tests/test_perf.py); deselected otherwise")
     for var in ("TEST_PG_URL", "TEST_MYSQL_URL", "TEST_MARIADB_URL",
                 "TEST_MSSQL_URL"):   # SQL Server's also points the reader and writer URLs at its database
         _worker_database(var)
@@ -214,7 +217,14 @@ def pytest_collection_modifyitems(config, items):
     only after another one created its state fails here first (retro 2026-11-06: the purge-table
     test). The same seed in every xdist worker, so they agree on the order.
     CI_SHARD=i/n (CI's backend matrix): this job runs every n-th test from the i-th. By test,
-    not by file: the slow cross-domain tests are spread over many files."""
+    not by file: the slow cross-domain tests are spread over many files.
+    `perf` tests run only when `-m` names perf (a word, so `-m perfect` doesn't): a time bound
+    under the suite's load measures the load (R14)."""
+    if "perf" not in re.findall(r"\w+", config.option.markexpr or ""):
+        perf = [t for t in items if t.get_closest_marker("perf")]
+        if perf:
+            config.hook.pytest_deselected(items=perf)
+            items[:] = [t for t in items if not t.get_closest_marker("perf")]
     if seed := os.environ.get("TEST_ORDER_SEED"):
         import random
         random.Random(seed).shuffle(items)
