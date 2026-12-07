@@ -36,19 +36,21 @@ def test_a_nested_object_counts_a_column_per_path(monkeypatch):
     _read_bytes(_json([{"a": {"x": 1, "y": 2}}]), ".json")   # at the bound
     monkeypatch.setattr(cc, "_MAX_COLUMNS", 3)
     e = _refused(_json([{"a": {"x": 1, "y": 2}}]), ".json")
-    assert str(e) == "ingestion: too many columns"
-    assert e.user_message == ("The file has more than 3 columns, or a column name over 1,024 "
-                              "characters, past what can be read.")
+    assert str(e) == "ingestion: too many columns (json paths)"
+    assert e.user_message == cc._TOO_MANY_COLUMNS
     monkeypatch.setattr(cc, "_MAX_COLUMNS", 5)
     _refused(_json([{"a": {"x": 1}}, {"b": {"y": 1, "z": 2}}]), ".json")
     monkeypatch.setattr(cc, "_MAX_COLUMNS", 1)
     _refused(_json([{"a": 1, "b": 2}]), ".json")   # two top-level names
 
 
-def test_a_column_name_at_its_limit_reads_and_one_past_is_refused(monkeypatch):
-    monkeypatch.setattr(cc, "_MAX_PATH", 4)
-    assert list(_read_bytes(_json([{"abcd": 1}]), ".json")[0].columns) == ["abcd"]
-    assert str(_refused(_json([{"abcde": 1}]), ".json")) == "ingestion: too many columns"
+def test_a_long_column_name_reads_as_a_csv_header_of_its_length_does():
+    """r2b (Q3): no ordinary JSON has a 1,024-character name, so _MAX_PATH was deleted; a nested
+    one reads as one column, its path joined, as a CSV header of that length reads."""
+    key = "k" * 3_000
+    df = _read_bytes(_json([{"a": {key: 1}}]), ".json")[0]
+    assert list(df.columns) == [f"a_{key}"]
+    assert list(_read_bytes(f"{key},b\n1,2\n".encode(), ".csv")[0].columns) == [key, "b"]
 
 
 def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
@@ -59,14 +61,16 @@ def test_the_cells_are_counted_before_and_after_the_parse(monkeypatch):
     _read_bytes(_json([{"a": 1}]), ".json")             # 1 key + its dict = 2: at the bound
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 1)
     e = _refused(_json([{"a": 1}]), ".json")            # objects count as they are built
-    assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
+    assert (str(e), e.user_message) == ("ingestion: too many cells (json values)",
+                                        cc._TOO_MANY_JSON_CELLS)
     e = _refused(b"[1, 2]", ".json")                    # values that aren't records: the shape
     assert str(e) == "ingestion: json shape"
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 12)      # 4 records × (2 paths + 1): at the bound
     _read_bytes(_json([{"a": 1}, {"b": 1}, {"a": 2}, {"b": 2}]), ".json")
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 17)      # 7 values and 12 built pass; the
     e = _refused(_json([{"a": n} for n in range(5)] + [{"b": 1}]), ".json")   # frame: 6 × 3 > 17
-    assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_JSON_CELLS)
+    assert (str(e), e.user_message) == ("ingestion: too many cells (json records)",
+                                        cc._TOO_MANY_JSON_CELLS)
 
 
 @pytest.mark.parametrize("content, detail", [
@@ -92,12 +96,12 @@ def test_objects_built_past_the_bound_are_refused_though_the_frame_would_fit(mon
     """r2a mutation: the after-parse count hid the while-parse bound (each object's keys and
     itself, counted as built): each decoder must get the bound, in both layouts."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", bound)
-    assert str(_refused(content, suffix)) == "ingestion: too many cells"
+    assert str(_refused(content, suffix)) == "ingestion: too many cells (json values)"
 
 
 @pytest.mark.parametrize("content, detail, words", [
     # 4 lines past a bound of 3: refused before any decode, in the bound's own words
-    (b"1\n1\n1\n1\n", "too many cells", cc._TOO_MANY_JSON_CELLS),
+    (b"1\n1\n1\n1\n", "too many cells (json lines)", cc._TOO_MANY_JSON_CELLS),
     (b"1\n1\n1\n", "json shape", cc._NOT_RECORDS),   # 3 at the bound: decoded, said by their shape
 ])
 def test_json_lines_past_the_bound_are_refused_by_their_count(monkeypatch, content, detail, words):
@@ -135,7 +139,8 @@ def test_text_is_measured_by_its_values_and_every_other_column_by_its_bytes(monk
         text = pa.table({"t": pa.array([b"x" * 10 if "binary" in str(t) else "x" * 10] * 1000, t)})
         _unpacked(monkeypatch, 10_000, text)               # at the bound
         e = pytest.raises(IngestionError, _unpacked, monkeypatch, 9_999, text).value
-        assert (str(e), e.user_message) == ("ingestion: parquet too large", cc._PARQUET_TOO_LARGE)
+        assert (str(e), e.user_message) == ("ingestion: parquet too large (decoded)",
+                                            cc._PARQUET_TOO_LARGE)
     # repeated ints: a small footer (dictionary pages), 8 bytes a row once read
     both = pa.table({"t": ["x" * 10] * 1000, "n": pa.array([7] * 1000, pa.int64())})
     n = pq.read_table(io.BytesIO(_parquet(both))).column("n").nbytes
@@ -173,7 +178,7 @@ def test_a_parquet_files_cells_are_counted_from_its_footer(monkeypatch):
     _read_bytes(raw, ".parquet")
     monkeypatch.setattr(cc, "_MAX_CELLS", 11)
     e = _refused(raw, ".parquet")
-    assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_CELLS)
+    assert (str(e), e.user_message) == ("ingestion: too many cells (parquet)", cc._TOO_MANY_CELLS)
 
 
 def test_values_inside_a_list_column_have_their_own_bound(monkeypatch):
@@ -183,7 +188,8 @@ def test_values_inside_a_list_column_have_their_own_bound(monkeypatch):
     _read_bytes(raw, ".parquet")
     monkeypatch.setattr(cc, "_MAX_NESTED_VALUES", 2)
     e = _refused(raw, ".parquet")
-    assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_CELLS)
+    assert (str(e), e.user_message) == ("ingestion: too many cells (parquet nested)",
+                                        cc._TOO_MANY_CELLS)
 
 
 def test_the_footers_unpacked_size_is_read_before_any_page(monkeypatch):
@@ -198,7 +204,8 @@ def test_the_footers_unpacked_size_is_read_before_any_page(monkeypatch):
     _read_bytes(raw, ".parquet")
     monkeypatch.setattr(cc, "_MAX_PARQUET_UNPACKED", footer - 1)
     e = _refused(raw, ".parquet")
-    assert (str(e), e.user_message) == ("ingestion: parquet too large", cc._PARQUET_TOO_LARGE)
+    assert (str(e), e.user_message) == ("ingestion: parquet too large (footer)",
+                                        cc._PARQUET_TOO_LARGE)
 
 
 # ── JSON: values as written ───────────────────────────────────────────────────────────────────
@@ -225,13 +232,13 @@ def test_a_text_files_cells_are_bounded_at_their_count(monkeypatch, content, cel
     _read_bytes(content, ".csv")
     monkeypatch.setattr(cc, "_MAX_CELLS", cells - 1)
     e = _refused(content, ".csv")
-    assert (str(e), e.user_message) == ("ingestion: too many cells", cc._TOO_MANY_CELLS)
+    assert (str(e), e.user_message) == ("ingestion: too many cells (csv)", cc._TOO_MANY_CELLS)
 
 
 def test_a_header_at_the_column_cap_reads_and_one_past_is_refused(monkeypatch):
     monkeypatch.setattr(cc, "_MAX_COLUMNS", 3)
     assert list(_read_bytes(b"a,b,c\n1,2,3\n", ".csv")[0].columns) == ["a", "b", "c"]
-    assert str(_refused(b"a,b,c,d\n1,2,3,4\n", ".csv")) == "ingestion: too many columns"
+    assert str(_refused(b"a,b,c,d\n1,2,3,4\n", ".csv")) == "ingestion: too many columns (csv header)"
 
 
 @pytest.mark.parametrize("content", [

@@ -109,7 +109,7 @@ def test_a_workbook_at_its_cell_bound_reads_and_one_row_past_is_refused(monkeypa
     df, _ = _read_bytes(xlsx([("Data", _sheet(_table(10, 4)), "visible")]), ".xlsx")
     assert df.shape == (9, 4)
     assert _refused(xlsx([("Data", _sheet(_table(11, 4)), "visible")]), ".xlsx").detail == \
-        "too many cells"
+        "too many cells (xlsx)"
 
 
 def test_rows_openpyxl_fills_in_between_two_rows_are_counted(monkeypatch):
@@ -117,7 +117,8 @@ def test_rows_openpyxl_fills_in_between_two_rows_are_counted(monkeypatch):
     pandas pads every row to the widest (a 4.6 KB file built 5 M cells: plan debate)."""
     monkeypatch.setattr(cc, "_MAX_XLSX_CELLS", 100_000)
     rows = _table(2, 50) + '<row r="5000"><c r="A5000"><v>1</v></c></row>'
-    assert _refused(xlsx([("Data", _sheet(rows), "visible")]), ".xlsx").detail == "too many cells"
+    assert _refused(xlsx([("Data", _sheet(rows), "visible")]), ".xlsx").detail == \
+        "too many cells (xlsx)"
 
 
 def test_a_cell_in_the_last_column_makes_every_row_that_wide():
@@ -125,7 +126,7 @@ def test_a_cell_in_the_last_column_makes_every_row_that_wide():
     rows = "".join(f'<row r="{i}"><c r="A{i}"><v>{i}</v></c><c r="XFD{i}"><v>{i}</v></c></row>'
                    for i in range(1, 201))
     assert _refused(xlsx([("Data", _sheet(rows), "visible")]), ".xlsx").detail == \
-        "too many columns"
+        "too many columns (xlsx)"
 
 
 def test_a_sheet_written_in_utf16_is_counted_as_openpyxl_reads_it():
@@ -133,7 +134,7 @@ def test_a_sheet_written_in_utf16_is_counted_as_openpyxl_reads_it():
     rows = "".join(f'<row r="{i}"><c r="A{i}"><v>1</v></c><c r="XFD{i}"><v>1</v></c></row>'
                    for i in range(1, 50))
     part = _sheet(rows).replace('encoding="UTF-8"', 'encoding="UTF-16"').encode("utf-16")
-    assert _refused(xlsx([("Data", part, "visible")]), ".xlsx").detail == "too many columns"
+    assert _refused(xlsx([("Data", part, "visible")]), ".xlsx").detail == "too many columns (xlsx)"
 
 
 # ── xlsx: what openpyxl builds besides the rows is bounded by the reader's child ─────────────
@@ -287,16 +288,19 @@ def test_a_workbook_reads_as_pandas_reads_it():
 # ── JSON: every object counted as the decoder builds it ───────────────────────────────────────
 
 def test_empty_records_count_as_they_are_built(monkeypatch):
-    """`{}` a line has no `:` or `,`: 5.8c's count saw nothing (29 MB peaked at 1.84 GB, U6)."""
+    """`{}` a record has no `:` or `,`: 5.8c's count saw nothing (29 MB peaked at 1.84 GB, U6).
+    As lines, the line count says it before any decode; in one array, each dict as it's built."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 100)
-    assert _refused(b"{}\n" * 120, ".jsonl").detail == "too many cells"
+    assert _refused(b"{}\n" * 120, ".jsonl").detail == "too many cells (json lines)"
+    assert _refused(b"[" + b"{}," * 119 + b"{}]", ".json").detail == "too many cells (json values)"
 
 
 def test_records_count_with_their_own_dict(monkeypatch):
     """Records × (columns + 1): one key a record costs two cells' memory (341 B vs 172 B)."""
     monkeypatch.setattr(cc, "_MAX_JSON_CELLS", 40)
     assert _read_bytes(b"\n".join([b'{"a":1}'] * 20), ".jsonl")[0].shape == (20, 1)
-    assert _refused(b"\n".join([b'{"a":1}'] * 21), ".jsonl").detail == "too many cells"
+    assert _refused(b"\n".join([b'{"a":1}'] * 21), ".jsonl").detail == \
+        "too many cells (json values)"
 
 
 def test_a_json_lines_file_counts_each_record_once(monkeypatch):
@@ -442,14 +446,15 @@ def test_one_line_longer_than_the_sample_is_still_sampled():
 # every format a file may be read as, with a shape one past its bound and the reason it is
 # refused by (a format without one fails here: KeyError)
 _PAST = {
-    ".csv": (lambda: b"a,b\n" + b"1,2\n" * 30, {"_MAX_CELLS": 50}, "too many cells"),
-    ".tsv": (lambda: b"a\tb\n" + b"1\t2\n" * 30, {"_MAX_CELLS": 50}, "too many cells"),
+    ".csv": (lambda: b"a,b\n" + b"1,2\n" * 30, {"_MAX_CELLS": 50}, "too many cells (csv)"),
+    ".tsv": (lambda: b"a\tb\n" + b"1\t2\n" * 30, {"_MAX_CELLS": 50}, "too many cells (csv)"),
     ".json": (lambda: json.dumps([{"a": i} for i in range(30)]).encode(),
-              {"_MAX_JSON_CELLS": 50}, "too many cells"),
-    ".jsonl": (lambda: b"\n".join([b'{"a":1}'] * 30), {"_MAX_JSON_CELLS": 50}, "too many cells"),
+              {"_MAX_JSON_CELLS": 50}, "too many cells (json values)"),
+    ".jsonl": (lambda: b"\n".join([b'{"a":1}'] * 30), {"_MAX_JSON_CELLS": 50},
+               "too many cells (json values)"),
     ".xlsx": (lambda: xlsx([("Data", _sheet(_table(30, 2)), "visible")]),
-              {"_MAX_XLSX_CELLS": 50}, "too many cells"),
-    ".parquet": (lambda: _parquet(30), {"_MAX_CELLS": 50}, "too many cells"),
+              {"_MAX_XLSX_CELLS": 50}, "too many cells (xlsx)"),
+    ".parquet": (lambda: _parquet(30), {"_MAX_CELLS": 50}, "too many cells (parquet)"),
 }
 
 
@@ -457,6 +462,29 @@ def _parquet(rows: int) -> bytes:
     buf = io.BytesIO()
     pd.DataFrame({"a": range(rows), "b": range(rows)}).to_parquet(buf)
     return buf.getvalue()
+
+
+def test_an_ordinary_workbook_unpacking_past_the_total_is_refused_from_the_zip(monkeypatch):
+    """r2b (Q3): _MAX_UNPACKED refuses an ordinary compressible workbook from the sizes the zip
+    declares, in 0 s, where the cell count would take its 8-16 s to say it (full size: a 65 MB
+    workbook of 30 M zeros, tests/test_perf.py). Here the total is lowered to 1 MiB."""
+    book = xlsx([("Data", _sheet(_table(2_000, 10)), "visible")])
+    unpacked = sum(p.file_size for p in zipfile.ZipFile(io.BytesIO(book)).infolist())
+    monkeypatch.setattr(cc, "_MAX_UNPACKED", unpacked)
+    assert _read_bytes(book, ".xlsx")[0].shape == (1_999, 10)   # at the total
+    monkeypatch.setattr(cc, "_MAX_UNPACKED", unpacked - 1)
+    assert _refused(book, ".xlsx").detail == "workbook too large (unpacked)"
+
+
+def test_a_zip_packed_past_a_workbooks_ratio_is_refused_from_its_sizes():
+    """The 200× packing check (a zip check, not a counter: user, r2b): real sheet XML packs
+    7-24 times, a bomb ~1000. 64 MB of one byte packs to ~64 KB: refused before any part is
+    read, under the total."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/worksheets/sheet1.xml", b"0" * (64 * 2**20))
+    assert len(buf.getvalue()) < 2**20
+    assert _refused(buf.getvalue(), ".xlsx").detail == "workbook too large (packing)"
 
 
 @pytest.mark.parametrize("suffix", sorted(UPLOAD_SUFFIXES))

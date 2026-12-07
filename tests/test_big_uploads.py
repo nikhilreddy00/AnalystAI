@@ -274,51 +274,81 @@ wb.save({str(path)!r})
     assert df.shape == (2_000_000 // 16 - 1, 16)
 
 
-_DENSE = {   # each under the byte cap, each past what a read may build
+_DENSE = {   # each under the byte cap, each past what a read may build: (suffix, build, detail)
+    # Each counter's ordinary-but-too-big file is here, refused in its own detail before the
+    # reader's limits (r2b, Q3: a counter that can't be is deleted; the details are distinct, so
+    # a row can't pass on another counter's refusal)
     # a 100 MB CSV of single digits is 52M cells and peaked at 2.49 GB (5.8c measured)
-    "csv": ('.csv', 'b"a,b,c,d,e,f,g,h,i,j\\n" + b"0,1,2,3,4,5,6,7,8,9\\n" * 2_600_001'),
+    "csv": ('.csv', 'b"a,b,c,d,e,f,g,h,i,j\\n" + b"0,1,2,3,4,5,6,7,8,9\\n" * 2_600_001',
+            "too many cells (csv)"),
+    # r2b: a survey export, a column a question
+    "csv survey of 10,001 questions": ('.csv', '(",".join(f"q{j}" for j in range(10_001)) + "\\n" '
+                                       '+ "".join(",".join(str((i + j) % 5 + 1) for j in '
+                                       'range(10_001)) + "\\n" for i in range(50))).encode()',
+                                       "too many columns (csv header)"),
+    # r2b: a report's title lines over a wide table: the layout takes the title's one column
+    "csv report title over 10,001 columns": ('.csv', 'b"Sales report\\nGenerated 2026-11-20\\n" + '
+                                             'b"a," * 10_001 + b"\\n" + b"1," * 10_001 + b"\\n"',
+                                             "too many columns (one-column head)"),
     # rows wider than their header: pandas builds every field, then drops the extras (security
     # review of WP1: lines × header width missed it)
-    "csv wider rows": ('.csv', 'b"a,b\\n" + b"1,2\\n" * 300 + (b"0," * 9_000 + b"0\\n") * 3_000'),
+    "csv wider rows": ('.csv', 'b"a,b\\n" + b"1,2\\n" * 300 + (b"0," * 9_000 + b"0\\n") * 3_000',
+                       "too many cells (csv)"),
     # JSON builds a dict a record: a 28 MB file of 4M cells peaked at 678 MB (5.8c measured)
-    "json": ('.json', 'b"[" + b\'{"a":0,"b":1},\' * 4_100_000 + b\'{"a":0}]\''),
-    "parquet": ('.parquet', '_pq({"a": pa.array([0] * 26_000_001, pa.int8())})'),
+    "json": ('.json', 'b"[" + b\'{"a":0,"b":1},\' * 4_100_000 + b\'{"a":0}]\'',
+             "too many cells (json values)"),
+    "parquet": ('.parquet', '_pq({"a": pa.array([0] * 26_000_001, pa.int8())})',
+                "too many cells (parquet)"),
     # a list column: few rows and one column, millions of values (security review of WP1)
-    "parquet nested": ('.parquet', '_pq({"a": pa.array([list(range(1_000_000))] * 26)})'),
+    "parquet nested": ('.parquet', '_pq({"a": pa.array([list(range(1_000_000))] * 26)})',
+                       "too many cells (parquet)"),
+    # r2b: embeddings, 10 k rows × 384 floats (3.84 M values under a list)
+    "parquet embeddings": ('.parquet', '_pq({"e": pa.array([[float(j) for j in range(384)]] * '
+                           '10_000, pa.list_(pa.float32()))})', "too many cells (parquet nested)"),
     # long strings: few cells, gigabytes once unpacked (repeated text compresses to nothing)
-    "parquet long strings": ('.parquet', '_pq({"a": pa.array(["x" * 10_000_000] * 60)})'),
+    "parquet long strings": ('.parquet', '_pq({"a": pa.array(["x" * 10_000_000] * 60)})',
+                             "parquet too large (decoded)"),
     # the same stored plainly and compressed: decoded before any measure of it (security
     # review 2 of WP1): the footer's declared unpacked size is read first
     "parquet plain long strings": ('.parquet', '_pq({"a": pa.array(["x" * 10_000_000] * 60)}, '
-                                   'use_dictionary=False, compression="zstd")'),
+                                   'use_dictionary=False, compression="zstd")',
+                                   "parquet too large (footer)"),
     # values under a list: each a Python object once read (security review 2)
-    "parquet nested values": ('.parquet', '_pq({"a": pa.array([list(range(500_000))] * 6)})'),
+    "parquet nested values": ('.parquet', '_pq({"a": pa.array([list(range(500_000))] * 6)})',
+                              "too many cells (parquet nested)"),
     # sparse JSON: each record its own key, a frame of records × keys (security review 2)
     "json sparse keys": ('.json', '("[" + ",".join(f\'{{"k{i}":0}}\' for i in range(20_000)) '
-                         '+ "]").encode()'),
+                         '+ "]").encode()', "too many columns (json paths)"),
     # nested children sharing names: bare keys count 200, the flattened columns are 10,000+
     # (security review 4: p_i_k_j paths, not k_j names)
-    # long keys nested deep: each path grew with its depth (security review 5)
-    "json long nested keys": ('.json', 'b"[" + b"".join(b\'{"\' + bytes([97 + i % 26]) * 200_000 '
-                              '+ b\'":\' for i in range(60)) + b"1" + b"}" * 60 + b"]"'),
     "json nested shared keys":('.json', '("[" + ",".join("{" + ",".join(f\'"p{i}":{{\' + '
                                 '",".join(f\'"k{j}":0\' for j in range(100)) + "}" '
-                                'for i in range(101)) + "}" for _ in range(300)) + "]").encode()'),
+                                'for i in range(101)) + "}" for _ in range(300)) + "]").encode()',
+                               "too many columns (json paths)"),
+    # (r2b: security review 5's long keys nested deep read now: 12 MB built one column named
+    # 12 M characters, 551 MB, 1.3 s, as a CSV header of that length reads; _MAX_PATH deleted,
+    # the reader's child bounds the paths' memory)
     # 6c-fixes-1a (P58-39 recurrence): what each parser builds, not a proxy of it
     # a record's own dict: `{}` lines have no `:` or `,` (29 MB peaked at 1.84 GB, U6)
-    "json empty records": ('.jsonl', 'b"{}\\n" * 10_000_000'),
-    "json one-key records": ('.jsonl', 'b\'{"a":1}\\n\' * 7_900_000'),   # 2.6 GB (U6)
-    "jsonl scalars": ('.jsonl', 'b\'{"a":1}\\n\' + b"100000\\n" * 4_700_000'),   # debate
+    "json empty records": ('.jsonl', 'b"{}\\n" * 10_000_000', "too many cells (json lines)"),
+    "json one-key records": ('.jsonl', 'b\'{"a":1}\\n\' * 7_900_000',   # 2.6 GB (U6)
+                             "too many cells (json lines)"),
+    "jsonl scalars": ('.jsonl', 'b\'{"a":1}\\n\' + b"100000\\n" * 4_700_000',   # debate
+                      "json shape"),
     # 100 lines of 1 M fields: the layout sample built them all, 4 times (3.6 GB, U4)
-    "csv long lines": ('.csv', '(b"x," * 475_000 + b"x\\n") * 100'),
+    "csv long lines": ('.csv', '(b"x," * 475_000 + b"x\\n") * 100', "too many columns (csv header)"),
     # xlsx (U3): rows filled between two, a cell in the last column. U1/U2's names, merged ranges,
     # unknown elements, formats and shared strings are bounded by the reader's child, not counted
     # (r2a): tests/test_parser_bounds.py::test_what_openpyxl_builds_besides_the_rows_is_bounded_*
     "xlsx row gap": ('.xlsx', 'X([("D", S(\'<row r="1">\' + "".join(f\'<c r="{C(j)}1"><v>1</v></c>\' '
                      'for j in range(1, 1001)) + \'</row><row r="1048576"><c r="A1048576"><v>1</v>'
-                     '</c></row>\'), "visible")])'),
+                     '</c></row>\'), "visible")])', "too many cells (xlsx)"),
     "xlsx last column": ('.xlsx', 'X([("D", S("".join(f\'<row r="{i}"><c r="A{i}"><v>1</v></c><c '
-                         'r="XFD{i}"><v>1</v></c></row>\' for i in range(1, 2001))), "visible")])'),
+                         'r="XFD{i}"><v>1</v></c></row>\' for i in range(1, 2001))), "visible")])',
+                         "too many columns (xlsx)"),
+    # r2b: an ordinary sheet a column a question, as the CSV survey above
+    "xlsx survey of 10,001 questions": ('.xlsx', 'X([("D", S(T(20, 10_001)), "visible")])',
+                                        "too many columns (xlsx)"),
 }
 
 
@@ -327,7 +357,7 @@ def test_a_file_past_the_cell_bound_is_refused_before_it_is_parsed(shape, tmp_pa
     """The bytes cap alone doesn't bound a read; the declared or counted cells (and a parquet
     file's unpacked size) do, before the parse. Built in one child, read in a fresh one: the
     reader's peak is its own, never the build's."""
-    suffix, build = _DENSE[shape]
+    suffix, build, detail = _DENSE[shape]
     path = tmp_path / f"dense{suffix}"
     _in_a_child(f"""
 import io
@@ -339,7 +369,7 @@ def _pq(cols, **kw):
     return buf.getvalue()
 open({str(path)!r}, "wb").write({build})
 """)
-    took, peak, said = _in_a_child(f"""
+    took, peak, *said = _in_a_child(f"""
 import time
 from agents.errors import IngestionError
 from connectors.csv_connector import _read_bytes
@@ -349,12 +379,12 @@ try:
     _read_bytes(content, {suffix!r})
     said = "read"
 except IngestionError as e:
-    said = "refused"   # in its own words (the cell bound, or rows that don't line up)
+    said = e.detail   # its counter's own detail
 print(round(time.process_time() - started, 1), round(peak_mb()), said)
 """)
     # a parse of any of these: 1 GB+; the file and the imports alone ~250 MB.
     # time: the child's CPU (u1), so load can't flake it; the bound catches a parse
-    assert said == "refused" and float(took) < 5 and float(peak) < 500
+    assert " ".join(said) == detail and float(took) < 5 and float(peak) < 500
 
 
 def test_a_file_just_under_the_cell_bound_reads():
