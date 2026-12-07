@@ -241,6 +241,23 @@ def test_a_header_at_the_column_cap_reads_and_one_past_is_refused(monkeypatch):
     assert str(_refused(b"a,b,c,d\n1,2,3,4\n", ".csv")) == "ingestion: too many columns (csv header)"
 
 
+@pytest.mark.parametrize("wide", [
+    b"1,2,3,4\n",              # no quote in the file: a record is a line
+    b"1,2,3,4\n\"q\",2,3\n",   # quotes elsewhere: the wide line is a quote-free run's long line
+    b"\"q\",2,3,4\n",          # the wide record holds a quote: counted field by field
+])
+def test_a_record_wider_than_its_header_is_refused_by_the_record_counter(monkeypatch, wide):
+    """r2b (Q3): the record counter is an attack check (without it a 24 M-field first row under a
+    two-column header held a CPU past 10 minutes; with it, refused in 0.3 s), so it has its own
+    test, on each of its three paths: a record at the cap reads, one field past is refused in
+    its own detail, which no other counter says."""
+    monkeypatch.setattr(cc, "_MAX_COLUMNS", 3)
+    assert len(_read_bytes(b"a,b,c\n" + wide.replace(b",4", b""), ".csv")[0]) == wide.count(b"\n")
+    e = _refused(b"a,b,c\n" + wide, ".csv")
+    assert (str(e), e.user_message) == ("ingestion: too many columns (csv record)",
+                                        cc._TOO_MANY_COLUMNS)
+
+
 @pytest.mark.parametrize("content", [
     b"zip,n\n02134,1\n02139,2\n",                                     # a code at a line's start
     "zip,city\n02134,Montréal\n02139,Québec\n".encode("latin-1"),     # re-read in the file's codec
