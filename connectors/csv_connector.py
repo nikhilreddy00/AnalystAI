@@ -816,12 +816,18 @@ def _said(exc: BaseException) -> tuple:
     arg-less MemoryError, said as a damaged file); then our refusal; else our bug. ponytail: a C
     parser that says a failed allocation as its own error (libxml2: a syntax error) leaves no
     MemoryError; the resident-peak share in _outcome catches it only near the limit."""
-    seen, link = set(), exc
-    while link is not None and id(link) not in seen:   # a cycle ends
+    # Both links, unlike a traceback (which drops a suppressed context): `raise X from Y` while
+    # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
+    # wins over a later error: running out is the cause the user can act on.
+    seen, links = set(), [exc]
+    while links:
+        link = links.pop()
+        if link is None or id(link) in seen:   # a cycle ends
+            continue
         if isinstance(link, MemoryError):
             return ("memory", None, None)
         seen.add(id(link))
-        link = link.__cause__ or link.__context__
+        links += [link.__cause__, link.__context__]
     if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
         return ("refused", exc.detail, exc.user_message)
     import traceback

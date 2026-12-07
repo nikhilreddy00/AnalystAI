@@ -81,10 +81,25 @@ def _hides_memory_as_a_bug(content, suffix):
         raise RuntimeError("a parser's own error while it handled one") from None
 
 
+def _hides_memory_under_a_cause(content, suffix):
+    """`raise X from Y` while handling a MemoryError: the memory is the context, Y the cause
+    (r2b review: a walk of `__cause__ or __context__` took Y and never saw it)."""
+    try:
+        raise MemoryError
+    except MemoryError:
+        raise RuntimeError("a parser's own error") from ValueError("its cause")
+
+
 def _own_context(content, suffix):
     exc = ValueError("its own context")
     exc.__context__ = exc
     raise IngestionError("json", "not records") from exc
+
+
+def _two_step_cycle(content, suffix):
+    a, b = ValueError("a"), KeyError("b")
+    a.__context__, b.__cause__ = b, a
+    raise IngestionError("json", "not records") from a
 
 
 # ── _outcome: what each way a child ends says (pure, in process) ───────────────────────────────
@@ -414,7 +429,8 @@ async def test_memory_past_the_limit_is_refused_in_memory_words():
     assert e.value.detail == "read memory"
 
 
-@pytest.mark.parametrize("target", [_pandas_hides_memory, _hides_memory_as_a_bug])
+@pytest.mark.parametrize("target", [_pandas_hides_memory, _hides_memory_as_a_bug,
+                                    _hides_memory_under_a_cause])
 async def test_memory_a_parser_hid_behind_its_own_error_is_said_as_memory(target):
     """P58-39 recurrence (r2b, R9): r2a's memory words were judged by the top exception's type
     and the resident peak; a MemoryError in the chain under a parser's IndexError was told "not
@@ -437,8 +453,10 @@ def test_how_the_child_says_an_end_in_process():
     our refusal, then our bug; a cycle ends."""
     assert cc._said(_raised(_pandas_hides_memory)) == ("memory", None, None)
     assert cc._said(_raised(_hides_memory_as_a_bug)) == ("memory", None, None)
+    assert cc._said(_raised(_hides_memory_under_a_cause)) == ("memory", None, None)
     assert cc._said(MemoryError()) == ("memory", None, None)
     assert cc._said(_raised(_own_context)) == ("refused", "json", "not records")
+    assert cc._said(_raised(_two_step_cycle)) == ("refused", "json", "not records")
     kind, trace, extra = cc._said(_raised(_our_bug))
     assert (kind, extra) == ("bug", None) and "KeyError: 'a bug of ours'" in trace
     lines = trace.splitlines()   # Python's own traceback, line for line, as the log shows it
