@@ -683,7 +683,8 @@
   "hash": "f2738b5956d1ee85"
  },
  "connectors/csv_connector.py::_said": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "ba02790b31837360"
  },
  "connectors/csv_connector.py::read_untrusted": {
   "equivalents": [],
