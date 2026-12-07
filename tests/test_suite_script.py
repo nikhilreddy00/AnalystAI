@@ -10,15 +10,36 @@ import pytest
 from scripts import suite
 from scripts.mutation import ROOT, worktree
 
+LINKED = suite.linked_worktree   # the real one, for the two tests about worktrees
+
+
+@pytest.fixture(autouse=True)
+def _as_from_the_main_checkout(monkeypatch):
+    """PR26-07 recurred (r2a, P58-83's test): `suite.main` refuses a linked worktree, and suite.py
+    runs these tests in one, so a test of main passed in CI and the hook and failed every suite.py
+    run. Every test here runs main as from the main checkout, wherever pytest runs."""
+    monkeypatch.setattr(suite, "linked_worktree", lambda path: False)
+
+
+def test_suite_main_runs_as_from_the_main_checkout_here(tmp_path):
+    assert suite.linked_worktree(tmp_path) is False   # the fixture above is on, in every run
+
+
+def test_only_this_file_calls_suite_main():
+    """The fixture holds the class only here: a test of suite.main elsewhere reads where it runs."""
+    import re
+    calls = re.compile(r"\bsuite\.main\(|from scripts\.suite import [^\n]*\bmain\b")
+    elsewhere = sorted(p.name for p in (ROOT / "tests").glob("test_*.py")
+                       if p.name != "test_suite_script.py" and calls.search(p.read_text()))
+    assert elsewhere == [], "call suite.main only in tests/test_suite_script.py (its autouse fixture)"
+
 
 def test_the_main_checkout_is_no_linked_worktree():
     """The code's claim, from wherever the tests run: suite.py runs them in its own worktree, where
     ROOT is one (retro D7-19: asserting on ROOT made this red on every suite.py run)."""
-    import subprocess
-    from pathlib import Path
     common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             capture_output=True, text=True, check=True).stdout.strip()
-    assert suite.linked_worktree(Path(common).parent) is False
+    assert LINKED(Path(common).parent) is False
 
 
 # Scripts that run for minutes: each keeps its output in .live/ and stops at a time budget, one
@@ -198,6 +219,7 @@ def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_pat
 
 
 def test_a_linked_worktree_is_refused_with_the_main_checkout_named(monkeypatch, capsys):
+    monkeypatch.setattr(suite, "linked_worktree", LINKED)   # the refusal itself, unfaked
     with worktree() as wt:
         assert suite.linked_worktree(wt) is True
         monkeypatch.setattr(suite, "ROOT", wt)   # suite.py as it runs from that worktree
