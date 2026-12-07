@@ -1,17 +1,45 @@
 """scripts/suite.py (retro Domain 8): run from a linked worktree it linked that worktree's .venv and
 reported 371 failures that weren't there; it refuses, and names the main checkout."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
 from scripts import suite
 from scripts.mutation import ROOT, worktree
+
+LINKED = suite.linked_worktree   # the real one, for the two tests about worktrees
+
+
+@pytest.fixture(autouse=True)
+def _as_from_the_main_checkout(monkeypatch):
+    """PR26-07 recurred (r2a, P58-83's test): `suite.main` refuses a linked worktree, and suite.py
+    runs these tests in one, so a test of main passed in CI and the hook and failed every suite.py
+    run. Every test here runs main as from the main checkout, wherever pytest runs."""
+    monkeypatch.setattr(suite, "linked_worktree", lambda path: False)
+
+
+def test_suite_main_runs_as_from_the_main_checkout_here(tmp_path):
+    assert suite.linked_worktree(tmp_path) is False   # the fixture above is on, in every run
+
+
+def test_only_this_file_calls_suite_main():
+    """The fixture holds the class only here: a test of suite.main elsewhere reads where it runs."""
+    import re
+    calls = re.compile(r"\bsuite\.main\(|from scripts\.suite import [^\n]*\bmain\b")
+    elsewhere = sorted(p.name for p in (ROOT / "tests").glob("test_*.py")
+                       if p.name != "test_suite_script.py" and calls.search(p.read_text()))
+    assert elsewhere == [], "call suite.main only in tests/test_suite_script.py (its autouse fixture)"
 
 
 def test_the_main_checkout_is_no_linked_worktree():
     """The code's claim, from wherever the tests run: suite.py runs them in its own worktree, where
     ROOT is one (retro D7-19: asserting on ROOT made this red on every suite.py run)."""
-    import subprocess
-    from pathlib import Path
     common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             capture_output=True, text=True, check=True).stdout.strip()
-    assert suite.linked_worktree(Path(common).parent) is False
+    assert LINKED(Path(common).parent) is False
 
 
 # Scripts that run for minutes: each keeps its output in .live/ and stops at a time budget, one
@@ -85,6 +113,41 @@ def test_a_run_whose_openssl_path_a_sip_binary_dropped_says_so_before_any_test(t
     assert _stripped_dyld(mssql, "darwin", tmp_path / "none") is None   # no Homebrew OpenSSL
 
 
+def test_pytest_started_behind_a_sip_binary_runs_again_with_its_openssl_path(tmp_path):
+    """P58-58 recurred twice more in 6c-fixes-1a (`env -u` before the suite; the pre-push hook's
+    `#!/usr/bin/env bash`): each fix named one wrapper and the next wrapper stripped the path again.
+    The conftest now puts it back and runs the same pytest again; only pytest's own main does (an
+    xdist worker inherits it, an embedder such as mutmut would redo its work: it gets the words)."""
+    from tests.conftest import _reexec_argv
+    env = {"TEST_MSSQL_URL": "mssql+pyodbc://x"}
+    py, args = "/venv/bin/python", ["-q", "tests/test_x.py"]
+    for argv0, orig in (("/venv/bin/pytest", [py, "/venv/bin/pytest", *args]),
+                        ("/x/site-packages/pytest/__main__.py", [py, "-X", "utf8", "-m", "pytest", *args])):
+        assert _reexec_argv(env, "darwin", [argv0, *args], orig, tmp_path, py) == [py, *orig[1:]]
+    for argv0 in ("-c", "/repo/scripts/mutation.py", "/venv/bin/mutmut"):   # xdist worker, embedders
+        assert _reexec_argv(env, "darwin", [argv0, *args], [py, argv0, *args], tmp_path, py) is None
+    pytest_main = ["/venv/bin/pytest", *args], [py, "/venv/bin/pytest", *args]
+    assert _reexec_argv({**env, "AAI_DYLD_REEXEC": "1"}, "darwin", *pytest_main, tmp_path, py) is None
+    assert _reexec_argv({**env, "DYLD_LIBRARY_PATH": "/x"}, "darwin", *pytest_main, tmp_path, py) is None
+    assert _reexec_argv(env, "linux", *pytest_main, tmp_path, py) is None
+
+
+@pytest.mark.skipif(not (sys.platform == "darwin" and os.environ.get("TEST_MSSQL_URL")
+                         and Path("/opt/homebrew/opt/openssl@3/lib").is_dir()),
+                    reason="macOS with the test SQL Server up (scripts/test_dbs.sh up) only")
+def test_a_run_behind_a_sip_binary_reaches_sql_server_and_reports():
+    """The whole path: `/usr/bin/env` (SIP) strips DYLD_LIBRARY_PATH, the conftest connects to SQL
+    Server before any test, and the run's report reaches stdout (an exec while pytest captured
+    fd 1 and 2 lost every line: red team probe)."""
+    quick = "tests/test_suite_script.py::test_the_mutation_stats_phase_prints_pytests_own_output"
+    run = subprocess.run(
+        ["/usr/bin/env", "-u", "DYLD_LIBRARY_PATH", "-u", "CI_SHARD", "-u", "TEST_ORDER_SEED",
+         "-u", "PYTEST_XDIST_WORKER", "-u", "AAI_DYLD_REEXEC", sys.executable, "-m", "pytest", "-q",
+         "-p", "no:cacheprovider", quick],
+        cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert "1 passed" in run.stdout, run.stdout[-2000:] + run.stderr[-2000:]
+
+
 def test_the_mutation_stats_phase_prints_pytests_own_output():
     """Its failure said 'Failed to run pytest with args …' and nothing of why (r2a: an hour to
     reproduce): mutmut's debug output for the stats phase, quiet for the mutants' runs."""
@@ -156,6 +219,7 @@ def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_pat
 
 
 def test_a_linked_worktree_is_refused_with_the_main_checkout_named(monkeypatch, capsys):
+    monkeypatch.setattr(suite, "linked_worktree", LINKED)   # the refusal itself, unfaked
     with worktree() as wt:
         assert suite.linked_worktree(wt) is True
         monkeypatch.setattr(suite, "ROOT", wt)   # suite.py as it runs from that worktree

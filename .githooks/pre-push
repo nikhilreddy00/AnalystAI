@@ -72,6 +72,23 @@ else
   uv run pytest -q -n 8 -rf $touched tests/test_one_definition.py tests/test_second_pack.py \
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py
 fi
+# the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,
+# P58-84: that behaviour was first seen in CI; P58-83: nothing beside the test databases' VM)
+linux=$(uv run python scripts/push_checks.py linux "$base")
+case "$linux" in
+  yes|no) ;;
+  *) echo "pre-push: push_checks.py linux answered '$linux', not yes or no"; exit 1;;
+esac
+linux_warn=""
+if [ "${PREPUSH_LINUX:-0}" = 1 ] || [ "$linux" = yes ]; then
+  lcode=0; scripts/linux_tests.sh || lcode=$?
+  # 90: no colima at 8 GiB, said last (never 3: pytest's INTERNALERROR is a red run, review)
+  if [ "$lcode" = 90 ] && [ "${PREPUSH_LINUX:-0}" != 1 ]; then
+    linux_warn="the Linux-only tests didn't run (colima at 8 GiB): CI is their first Linux run"
+  elif [ "$lcode" != 0 ]; then
+    echo "pre-push: the Linux-only tests failed (scripts/linux_tests.sh)"; exit 1
+  fi
+fi
 # CI's zero-suites job ($0, deterministic): Domain 4 went red twice on it unseen; reports go to
 # a temp dir (they are no evidence and piled up untracked in evals/reports). The four at once.
 out=$(mktemp -d)
@@ -113,6 +130,7 @@ if [ "$(tree)" != "$start" ]; then
   echo "pre-push: files changed while the checks ran: commit them and push again"; exit 1
 fi
 echo "pre-push: all checks passed"
+[ -z "$linux_warn" ] || echo "pre-push: WARNING: $linux_warn"
 if [ -n "$night" ]; then
   echo "pre-push: WARNING: the last nightly on main (${night#* }) failed: ${night_failed:-its jobs unread}." \
     "Tests: ${night_tests:-none named}. Read them: uv run python scripts/nightly.py"

@@ -148,11 +148,64 @@ def test_a_push_runs_playwright_unless_it_changes_only_docs_tests_or_eval_cases(
     assert needs_e2e(paths) is want
 
 
+def test_the_linux_run_reads_every_test_of_linux_only_behaviour():
+    """Retro 6c-fixes-1a (P58-84): Linux-only behaviour was first seen in CI, again (P58-36's
+    peak read across exec, P58-59's Arrow exit abort, the RLIMIT tests). The class, not the
+    mark: P58-36's tests carry no skipif, they measure a child with PEAK_MB."""
+    from scripts.push_checks import linux_tests
+    assert linux_tests() == ["tests/test_big_uploads.py", "tests/test_connectors_sources.py",
+                             "tests/test_parser_bounds.py", "tests/test_read_child.py",
+                             "tests/test_share_links.py"]
+
+
+@pytest.mark.parametrize("paths,want", [
+    (["connectors/csv_connector.py"], True),       # P58-59 and the reader's limits
+    (["memory/session_data.py"], True),            # the parquet read on the caller's thread
+    (["tests/test_share_links.py"], True),         # P58-36's test
+    (["tests/conftest.py"], True),                 # PEAK_MB lives there
+    (["uv.lock"], True),                           # an Arrow bump
+    (["scripts/linux_tests.sh"], True),            # the runner itself (review)
+    (["agents/insight_agent.py", "docs/x.md", "tests/test_saas.py", "frontend/a.ts"], False),
+    ([], False),
+])
+def test_a_push_runs_the_linux_tests_when_it_touches_what_they_read(paths, want):
+    from scripts.push_checks import needs_linux
+    assert needs_linux(paths, ["tests/test_share_links.py"]) is want
+
+
 def test_a_red_eval_names_each_failing_case_and_the_command_that_shows_it(tmp_path):
     (tmp_path / "quality-1.json").write_text(json.dumps({"runs": {
         "q-49-saas": [{"passed": False}], "q-01-ok": [{"passed": True}]}}))
     assert failed(tmp_path) == [
         f"  q-49-saas: uv run python -m evals.report {tmp_path / 'quality-1.json'} q-49-saas"]
+
+
+@pytest.mark.parametrize("answer,code,force,stops,warns", [
+    ("yes", 0, "0", False, False),
+    ("yes", 1, "0", True, False),       # a red Linux test stops the push
+    ("yes", 137, "0", True, False),     # killed for memory is red too
+    ("yes", 90, "0", False, True),      # no colima at 8 GiB: said last, CI is the first Linux run
+    ("yes", 90, "1", True, False),      # PREPUSH_LINUX=1 makes it a stop
+    ("yes", 3, "0", True, False),       # pytest's INTERNALERROR is red, never "didn't run" (review)
+    ("no", 1, "0", False, False),       # not asked: never run
+    ("no", 0, "1", False, False),       # PREPUSH_LINUX=1 runs it anyway
+    ("maybe", 0, "0", True, False),     # any other answer stops (the e2e rule)
+])
+def test_the_hooks_linux_block_runs_stops_or_warns(tmp_path, answer, code, force, stops, warns):
+    """Retro 6c-fixes-1a (P58-84): the real block of the hook, `uv` and the script stubbed."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    start = hook.index("linux=$(uv run python scripts/push_checks.py linux")
+    block = hook[start:hook.index("\nfi\n", hook.index("lcode=0", start)) + 4]
+    (tmp_path / "scripts").mkdir()
+    stub = tmp_path / "scripts" / "linux_tests.sh"
+    stub.write_text(f"#!/bin/sh\necho RAN\nexit {code}\n")
+    stub.chmod(0o755)
+    script = (f"set -euo pipefail\nbase=x\nPREPUSH_LINUX={force}\nuv() {{ echo {answer}; }}\n"
+              f"{block}\necho \"DONE warn=$linux_warn\"\n")
+    got = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+    assert (got.returncode != 0) is stops, got.stdout + got.stderr
+    assert ("didn't run" in got.stdout) is warns
+    assert ("RAN" in got.stdout) is (answer == "yes" or force == "1")
 
 
 def test_the_hook_calls_both_decisions():

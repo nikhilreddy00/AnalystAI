@@ -54,7 +54,7 @@ up)
   [ -f "$DIR/mssql.pw" ] || echo "Aa1-$(openssl rand -hex 12)" > "$DIR/mssql.pw"
   SA=$(cat "$DIR/mssql.pw")
   colima status >/dev/null 2>&1 || \
-    colima start --network-address --vm-type vz --vz-rosetta --memory 6 --cpu 4 >/dev/null 2>&1
+    colima start --network-address --vm-type vz --vz-rosetta --memory 8 --cpu 4 >/dev/null 2>&1
   # a container on another image than the pin is made again (it kept CU28 after CI moved on)
   repin() { [ "$(docker inspect -f '{{.Config.Image}}' "$1" 2>/dev/null)" = "$2" ] || \
     docker rm -f "$1" >/dev/null 2>&1; }
@@ -70,8 +70,9 @@ up)
     sleep 1
   done
   ODBC="driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
-  # macOS: Microsoft's ODBC driver dlopens OpenSSL 3 from /opt/homebrew/opt/openssl, which
-  # Homebrew now points at OpenSSL 4 (the driver then says "OpenSSL library could not be loaded")
+  # macOS: Microsoft's ODBC driver dlopens only /opt/homebrew/opt/openssl/lib/libssl.1.1.dylib and
+  # libssl.dylib, which Homebrew now points at OpenSSL 4 (the driver then says "OpenSSL library could
+  # not be loaded"); a SIP binary drops this path, and tests/conftest.py puts it back (P58-58)
   [ -d /opt/homebrew/opt/openssl@3/lib ] && echo "export DYLD_LIBRARY_PATH=/opt/homebrew/opt/openssl@3/lib"
   echo "export TEST_MARIADB_URL=mariadb+pymysql://root:$SA@127.0.0.1:$MARIA_PORT/analystai_eval"
   echo "export TEST_MSSQL_URL='mssql+pyodbc://sa:$SA@127.0.0.1:$MSSQL_PORT/analystai_eval?$ODBC'"

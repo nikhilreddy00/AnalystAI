@@ -30,7 +30,10 @@ def test_every_session_note_names_its_plan_steps_and_the_stop_rule():
         "research", "grilling", "sizing", "stop rule"]
 
 
-WALL = re.compile(r"^Wall clock: \d+(\.\d+)? h \(first commit .+ → merge .+\)", re.M)
+# Retro 6c-fixes-1a: "→ merge pending" passed and three Parts never said their end; a part's time
+# ends at its last commit (known before the push; the merge waits on the user), and a date is due
+WALL = re.compile(r"^Wall clock: \d+(\.\d+)? h \(first commit .+ → (?:last commit|merge) \d{4}-\d{2}-\d{2}",
+                  re.M)
 
 
 def test_every_session_note_says_its_wall_clock():
@@ -42,6 +45,8 @@ def test_every_session_note_says_its_wall_clock():
     assert "phase5_7_iot.md" in due
     assert sorted(n for n in due if not WALL.search(notes[n])) == []
     assert not WALL.search("Wall clock: about a day")
+    assert not WALL.search("Wall clock: 6.8 h (first commit 2026-12-04 22:34 → merge pending)")
+    assert WALL.search("Wall clock: 0.7 h (first commit 2026-12-04 20:33 → last commit 2026-12-04 21:16)")
 
 
 def test_every_part_of_a_note_says_its_own_wall_clock():
