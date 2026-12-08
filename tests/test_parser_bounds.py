@@ -583,3 +583,50 @@ def test_the_widest_ordinary_headers_read_in_every_format(label):
         assert list(df.columns) == names, suffix
 
 
+_NAMES_WORDS = ("The column names add up to more than 2 million characters, past what can be read. "
+                "Shorten the headers, or upload fewer columns.")
+
+
+def test_column_names_past_their_total_are_refused_in_words_at_it_they_read():
+    """The bound (2 Mi characters, 2x the widest ordinary header above), in normalize_frame, the
+    one load rule every source ends in. Ordinary but too big: 10,000 columns of 256-character
+    names (2.56 M) is refused by an upload (the child) in its words; at exactly the total it
+    reads. A single 5 MB name is refused the same way."""
+    at = _wide(209)
+    at[0] = at[0].ljust(209 + 2 * 2**20 - 209 * 10_000, "x")
+    assert sum(map(len, at)) == 2 * 2**20
+    assert asyncio.run(cc.read_untrusted(_csv(at), ".csv"))[0].shape[1] == 10_000
+    for names in (_wide(256), ["a" * 5_000_000, "b"]):
+        with pytest.raises(IngestionError) as e:
+            asyncio.run(cc.read_untrusted(_csv(names), ".csv"))
+        assert (e.value.detail, e.value.user_message) == ("column names too long", _NAMES_WORDS)
+
+
+def test_json_keys_are_column_names_as_written_never_parsed_as_dates():
+    """Found by the name bound's plants (1b-1): pandas' read_json ran dateutil over every key
+    (convert_axes): a wide monthly export's keys became Timestamps ("2024-01-01 00:00:00", the
+    CSV of the same table keeps "2024-01-01"), and one long key spent minutes of CPU there
+    before any bound saw it (refused as "read time", never in the names' words)."""
+    months = json.dumps([{"2024-01-01": 5, "2024-02-01": 7}] * 2).encode()
+    assert list(_read_bytes(months, ".json")[0].columns) == ["2024-01-01", "2024-02-01"]
+    with pytest.raises(IngestionError) as e:
+        asyncio.run(cc.read_untrusted(json.dumps([{"a" * 2_200_000: 1, "b": 2}]).encode(),
+                                      ".json"))
+    assert e.value.user_message == _NAMES_WORDS
+
+
+def test_a_source_read_in_the_api_process_is_held_to_the_same_name_total(monkeypatch):
+    """The same rule where a source isn't read in the child (Sheets, the REST API, SQL: their
+    load() runs normalize_frame in the parent): a Sheet of 10,000 × 256-character headers."""
+    from connectors.sheets_connector import SheetsConnector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    sheet = SheetsConnector(ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="s"))
+
+    async def read():
+        return pd.DataFrame([[1] * 10_000], columns=_wide(256))
+    monkeypatch.setattr(sheet, "_read", read)
+    with pytest.raises(IngestionError) as e:
+        asyncio.run(sheet.load())
+    assert e.value.user_message == _NAMES_WORDS
+
+

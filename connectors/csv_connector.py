@@ -677,8 +677,10 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
         try:
             # dtype=False: values keep the type they were written with ("02134" stays text).
             # precise_float: the fast parser reads 2.76 as 2.7600000000000002 (5.8a source oracle)
+            # convert_axes=False: keys are names as written; dateutil made a monthly export's
+            # keys Timestamps and spent minutes on one long key before any bound (1b-1)
             df = pd.read_json(io.BytesIO(content), orient="records", lines=lines, dtype=False,
-                              precise_float=True)
+                              precise_float=True, convert_axes=False)
         except ValueError as exc:
             raise IngestionError("json", _NOT_RECORDS) from exc
         info = {"format": "json", "notes": []}
