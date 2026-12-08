@@ -394,9 +394,15 @@ async def test_the_route_logs_each_refusals_reason(caplog):
 
     from api.routes.connectors import _register
 
+    from types import SimpleNamespace
+
+    from memory.session_store import InMemorySessionStore
+
     class User:
         uid = "u1"
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        session_store=InMemorySessionStore())))   # new bytes: asked by hash first (U21)
     with caplog.at_level("INFO", logger="api.routes.connectors"), pytest.raises(HTTPException):
-        await _register(None, User(), b"\x00secret\x00" * 100, "x.csv", ".csv", None)
+        await _register(request, User(), b"\x00secret\x00" * 100, "x.csv", ".csv", None)
     assert "upload refused: binary content (.csv, 800 bytes)" in caplog.text
     assert "secret" not in caplog.text

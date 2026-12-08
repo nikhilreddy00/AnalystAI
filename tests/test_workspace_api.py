@@ -89,6 +89,31 @@ async def test_uploads_become_versions_of_a_dataset(ws):
     assert ds["latest"]["rows"] == first["dataset"]["latest"]["rows"] + 1
 
 
+async def test_the_same_bytes_again_are_answered_from_their_hash_never_read(ws, monkeypatch):
+    """U21 (6c-1): a re-upload of identical bytes parsed the whole file (95 MB: 5 s, ~1.3 GB)
+    before dedup said "existing". The hash is checked first: the reader never runs. A spy, not
+    a timing. Explicit "upload new version" bytes and a link's re-paste take the same path."""
+    client, _, _, csv = ws
+    reads = []
+    real = connectors.read_untrusted
+
+    async def spy(content, suffix, **kw):
+        reads.append(len(content))
+        return await real(content, suffix, **kw)
+    monkeypatch.setattr(connectors, "read_untrusted", spy)
+    first = (await _upload(client, csv)).json()
+    assert len(reads) == 1   # new bytes are read: refused now if they aren't a table
+    again = (await _upload(client, csv, name="copy.csv")).json()
+    explicit = (await _upload(client, csv, dataset_id=first["dataset_id"])).json()
+    assert len(reads) == 1, "an identical re-upload ran the reader"
+    assert again["status"] == explicit["status"] == "existing"
+    assert again["dataset_version_id"] == explicit["dataset_version_id"] == \
+        first["dataset_version_id"]
+    assert again["dataset"]["latest"]["columns"] == first["dataset"]["latest"]["columns"]
+    await _upload(client, _changed(csv))
+    assert len(reads) == 2   # changed bytes: read
+
+
 async def test_a_file_name_only_ever_names_the_dataset_by_its_base_name(ws):
     """5.8b security review: an upload's or a share link's name (a server's Content-Disposition)
     names the dataset only; a path in it, with either slash, is cut to its base name."""

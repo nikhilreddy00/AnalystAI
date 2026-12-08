@@ -188,6 +188,32 @@ async def test_explicit_new_version_and_ownership(store, uploads):
     assert got is None and calls == []   # another user's dataset: nothing written
 
 
+async def test_existing_upload_finds_what_register_upload_would_dedup_to_and_nothing_else(
+        store, uploads):
+    """U21: the hash is asked before the file is read, by the same scope rule register_upload
+    dedups in (one helper): any of the user's live uploads; an explicit dataset only itself;
+    never another user's, a deleted one's or a non-upload's. A hit restores a lost file."""
+    (ds, v, _), _ = await _upload(store, uploads, "H1")
+    (other, _, _), _ = await _upload(store, uploads, "H2", name="other", cols=["a"])
+
+    async def ask(h, uid="u1", dataset_id=None):
+        write, calls = _writer(uploads, uid=uid)
+        got = await store.existing_upload(uid, content_hash=h, write_file=write,
+                                          dataset_id=dataset_id)
+        return (got[0].id, got[1].id, got[2]) if got else None, calls
+    assert await ask("H1") == ((ds.id, v.id, "existing"), [])
+    assert await ask("H1", dataset_id=ds.id) == ((ds.id, v.id, "existing"), [])
+    assert await ask("H1", dataset_id=other.id) == (None, [])   # explicit: only itself
+    assert await ask("H1", uid="u2") == (None, [])               # never another user's
+    assert await ask("H1", uid="u2", dataset_id=ds.id) == (None, [])
+    assert await ask("H9") == (None, [])
+    Path(v.file_path).unlink()                                    # a lost file: put back
+    (_, calls) = await ask("H1")
+    assert len(calls) == 1 and Path(v.file_path).is_file()
+    assert await store.tombstone_dataset(ds.id, "u1") == []
+    assert await ask("H1") == (None, [])                          # deleted: not found
+
+
 async def test_a_hash_only_in_a_deleted_dataset_makes_a_new_one(store, uploads):
     (ds, _, _), _ = await _upload(store, uploads, "H1")
     assert await store.tombstone_dataset(ds.id, "u1") == []
