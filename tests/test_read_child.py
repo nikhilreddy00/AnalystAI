@@ -457,6 +457,17 @@ def test_how_the_child_says_an_end_in_process():
     assert cc._said(MemoryError()) == ("memory", None, None)
     assert cc._said(_raised(_own_context)) == ("refused", "json", "not records")
     assert cc._said(_raised(_two_step_cycle)) == ("refused", "json", "not records")
+    # the walk keeps every pending link (mutation record r2b: `break` on a missing link, and a
+    # stack replaced instead of extended, both survived): memory behind a missing context, and
+    # memory behind the cause while the context branch is walked first
+    behind_none = RuntimeError("from")
+    behind_none.__cause__ = MemoryError()   # no context: a None is popped first
+    assert cc._said(behind_none) == ("memory", None, None)
+    cause, other = ValueError("cause"), KeyError("context")
+    cause.__context__, other.__context__ = MemoryError(), ValueError("deeper")
+    both = RuntimeError("both")
+    both.__cause__, both.__context__ = cause, other
+    assert cc._said(both) == ("memory", None, None)
     kind, trace, extra = cc._said(_raised(_our_bug))
     assert (kind, extra) == ("bug", None) and "KeyError: 'a bug of ours'" in trace
     lines = trace.splitlines()   # Python's own traceback, line for line, as the log shows it
