@@ -70,6 +70,22 @@ def test_meta_question_preview_without_findings():
     assert "Run an analysis first" in resp.answer_text
 
 
+def test_a_preview_cut_at_its_source_says_how_many_columns_it_shows():
+    """P58-86 (b): the preview carries the first 50 columns; dtypes_summary names every one."""
+    from orchestrator.state import AnalysisFindings
+    s = _make_session_with_contract()
+    s.task_plan = _make_task("show me the first rows", QuestionIntent.META_QUESTION)
+    s.analysis_findings = AnalysisFindings(
+        eda_summary={}, correlations={}, trends=[], segments=[], anomalies=[],
+        statistical_tests=[], code_executed="",
+        head_preview=[{f"c{i}": i for i in range(50)}] * 5,
+        dtypes_summary={f"c{i}": "int64" for i in range(80)})
+    assert handle_meta_question(s).answer_text == \
+        "Here are the first 5 rows (the first 50 of 80 columns)."
+    s.analysis_findings.dtypes_summary = {f"c{i}": "int64" for i in range(50)}
+    assert handle_meta_question(s).answer_text == "Here are the first 5 rows."
+
+
 def test_export_request_without_insight_report():
     s = _make_session_with_contract()
     s.task_plan = _make_task("download as pptx", QuestionIntent.EXPORT_REQUEST)

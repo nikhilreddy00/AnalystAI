@@ -149,6 +149,76 @@ async def test_every_finding_carries_evidence(recorded_llm, monkeypatch):
     assert corr.assumptions == ["Pearson r between revenue and discount assumes a linear relationship"]
 
 
+async def test_the_briefing_is_built_here_from_what_the_sandbox_saw_bounded_at_its_source(
+        recorded_llm, monkeypatch):
+    """P58-86 (b): the briefing (first rows, dtypes, counts, missing %) was code text run in the
+    sandbox over every column and every cell, then held whole on stdout: 2.98 MiB at 10,000
+    columns, 11 MiB with 200-character cells, 79 MiB with 1,024-character names. It is built in
+    this process now: counts and dtypes from the frame the run passes (every column), the
+    preview from the frame E2B received (personal values masked as there, then restored for
+    the owner) cut to 50 columns of 200-character cells. A sandbox output without any of it
+    still gives evidence its row count."""
+    s = _session()
+    df = pd.read_parquet(io.BytesIO(s.__dict__["_df_parquet"]))
+    n = len(df)
+    df = df.assign(note=["call ana@example.com today"] + ["left a voicemail"] * (n - 1),
+                   essay=["x" * 500] * n,
+                   date_of_birth=pd.Timestamp("1980-05-17"),
+                   **{f"extra_{i}": float(i) for i in range(60)})
+    df = df[["note", "essay", "date_of_birth", *[c for c in df.columns
+                                                 if c not in ("note", "essay", "date_of_birth")]]]
+    df.loc[0, "extra_0"] = None
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
+    s.__dict__["_df_parquet"] = buf.getvalue()
+    s.data_contract = CSVConnector(ConnectorConfig(type=ConnectorType.CSV)).build_data_contract(df)
+    assert any(c.name == "date_of_birth" and c.pii == "dob" for c in s.data_contract.columns)
+    seen = {}
+
+    async def fake_run_code(code, df_parquet):
+        seen["code"] = code
+        return ExecutionResult(stdout="", stderr="", error=None, output_json=json.dumps(
+            {"correlations": {"revenue__discount": 0.01}}))   # no briefing key at all
+    monkeypatch.setattr(analysis_agent, "run_code", fake_run_code)
+    recorded_llm.responses.append("result['correlations']['revenue__discount'] = 0.01")
+    findings = await analysis_agent.run_analysis_agent(s, recorded_llm)
+
+    assert "df.head(5)" not in seen["code"] and "df.dtypes" not in seen["code"]
+    rows = findings.head_preview
+    assert len(rows) == 5 and all(len(r) == 50 for r in rows)
+    assert list(rows[0]) == list(df.columns[:50])
+    assert all(len(v) <= 200 for r in rows for v in r.values() if isinstance(v, str))
+    assert "ana@example.com" not in json.dumps(rows)              # masked as E2B saw it
+    assert set(findings.dtypes_summary) == set(df.columns)        # every column, the UI's N
+    assert findings.missing_pct["extra_0"] == round(100 / n, 2)
+    corr = {e.id: e for e in findings.evidence}["corr:revenue__discount"]
+    assert corr.row_count == n
+    json.loads(findings.model_dump_json())                        # JSON-safe: NaN, ints, dates
+    assert rows[0]["date_of_birth"] == 1980                       # a birth date: its year, as E2B's
+
+
+@pytest.mark.parametrize("width, fill, cell, under_mib", [
+    (12, "x", 1.5, 2),            # the widest ordinary frame: 10,000 columns (1.62 MiB measured)
+    (209, "x", "y" * 1000, 16),   # names at their 2 Mi-character bound, long text (15.2 MiB)
+])
+def test_the_briefing_event_at_the_widest_frame_the_reader_admits(width, fill, cell, under_mib):
+    """P58-86 (b), measured (1b-1): the whole briefing event (graph.py's `briefing`, the
+    dashboard's) at 10,000 columns. The preview is bounded at its source (50 × 200); the rest is
+    one entry a column in ~7 maps, so it grows with the names, bounded in total by
+    normalize_frame. Emoji names at the bound measured 57 MiB as UTF-8 (170 MiB with JSON's
+    ASCII escapes): one map of column records would cut that ~7× (carried to 1b-2)."""
+    from agents.visualization_agent import classify_columns, compute_briefing_extras
+    names = [f"{i:05d}".ljust(width, fill) for i in range(10_000)]
+    df = pd.DataFrame([[cell] * 10_000] * 5, columns=names)
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
+    event = {"head_preview": analysis_agent.head_preview(buf.getvalue(), {}),
+             "dtypes_summary": {c: str(t) for c, t in df.dtypes.items()},
+             "missing_pct": {c: 0.0 for c in names},
+             **compute_briefing_extras(df, classify_columns(df))}
+    assert len(json.dumps(event, default=str)) < under_mib * 2**20
+
+
 @pytest.mark.parametrize("n, p, r, imputed, level", [
     (20, None, 0.9, 0, "low"), (500, 0.2, None, 0, "low"), (500, None, 0.9, 30, "low"),
     (500, None, 0.1, 0, "medium"), (500, 0.001, None, 10, "medium"), (500, 0.001, 0.8, 0, "high"),

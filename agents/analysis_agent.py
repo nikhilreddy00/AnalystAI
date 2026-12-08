@@ -141,28 +141,9 @@ def _build_guaranteed_code(contract: DataContract) -> str:
         if not c.is_metric and not c.is_id and not c.is_date
     ][:5]
 
-    lines = ["\n# ─── Guaranteed EDA + chart distributions + briefing (always runs) ───"]
-
-    # Briefing payload: head(5), dtypes, missing %. Deterministic — no Claude needed.
-    lines.append("""
-try:
-    _head_df = df.head(5).replace({float('nan'): None})
-    result['head_preview'] = _head_df.to_dict('records')
-except Exception:
-    pass
-
-try:
-    result['dtypes_summary'] = {str(k): str(v) for k, v in df.dtypes.items()}
-    result['non_null'] = {str(k): int(v) for k, v in df.notna().sum().items()}
-    result['n_rows'] = int(len(df))
-except Exception:
-    pass
-
-try:
-    _miss = df.isna().mean() * 100
-    result['missing_pct'] = {str(k): round(float(v), 2) for k, v in _miss.items()}
-except Exception:
-    pass""")
+    # The briefing (first rows, dtypes, counts) is built in this process, bounded at its source
+    # (P58-86, 1b-1: `briefing`, `standard_stats`); only the charts' EDA runs here.
+    lines = ["\n# ─── Guaranteed EDA + chart distributions (always runs) ───"]
 
     # EDA summary for metric columns (only if not already filled by Claude)
     for col in metric_cols:
@@ -551,8 +532,20 @@ def builtin_result(df: pd.DataFrame, contract: DataContract, task: AnalysisTask,
         "eda_summary": {}, "correlations": {}, "trends": [], "segments": [], "anomalies": [],
         "statistical_tests": [], "forecast_points": [], "distributions": {}, "head_preview": [],
         "dtypes_summary": {}, "missing_pct": {}, "assumptions": []}
+    raw.update(briefing_counts(df))
     standard_stats(raw, df, contract, task)
     return raw
+
+
+def briefing_counts(df: pd.DataFrame) -> dict:
+    """The briefing's counts over every column of the frame the sandbox got, built here (P58-86
+    (b), 1b-1: they were code text run in the sandbox and held whole on stdout): evidence reads
+    `n_rows` and `non_null`, the UI's column list `dtypes_summary`. The preview: head_preview."""
+    return {"n_rows": len(df),
+            "non_null": {str(c): int(n) for c, n in df.notna().sum().items()},
+            "dtypes_summary": {str(c): str(t) for c, t in df.dtypes.items()},
+            "missing_pct": {str(c): round(float(v), 2)
+                            for c, v in (df.isna().mean() * 100).items()}}
 
 
 def standard_code_evidence() -> str:
@@ -884,6 +877,25 @@ def pseudonymize_id_literals(code: str, present: dict[str, set[str]], key: bytes
     return "\n".join(line(t) for t in code.split("\n"))
 
 
+# The preview's bound at its source (P58-86 (b), 1b-1): the UI shows 8 columns of 30 characters;
+# the rest of the briefing is one entry a column. 50 × 200 keeps the "show first rows" table
+# useful and the preview ≤ 5 × 50 × (name + 200) whatever the frame's width or cell text.
+_PREVIEW_COLUMNS, _PREVIEW_CHARS = 50, 200
+
+
+def head_preview(upload: bytes, back: dict) -> list[dict]:
+    """The first 5 rows of the frame E2B received (personal values masked as there, a birth date
+    as its year), restored for the owner, as JSON values: its first 50 columns, text cut to 200
+    characters. dtypes_summary still names every column (the UI says "50 of N")."""
+    from memory.session_data import parquet_file
+    names = parquet_file(upload).schema_arrow.names[:_PREVIEW_COLUMNS]
+    head = read_frame(upload, columns=names).head(5)
+    rows = json.loads(json.dumps(head.astype(object).where(head.notna(), None)
+                                 .to_dict("records"), default=str))
+    return [{k: v[:_PREVIEW_CHARS] if isinstance(v, str) else v for k, v in r.items()}
+            for r in restore_pseudonyms(rows, back)]
+
+
 def restore_pseudonyms(obj, back: dict):
     """E2B's output with pseudonyms turned back into the original values, in keys and values
     alike (a breakdown by person is keyed by the person), for the data's owner. Only this run's
@@ -1005,6 +1017,8 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             # the built-ins on the frame as loaded (never after the model's code changed it), by
             # the shared functions; the LLM client still tokenizes personal values in any prompt
             frame = await asyncio.to_thread(read_frame, df_parquet)
+            raw.update(await asyncio.to_thread(briefing_counts, frame),
+                       head_preview=await asyncio.to_thread(head_preview, upload, back))
             await asyncio.to_thread(standard_stats, raw, frame, contract, session.task_plan)
             findings = _parse_findings(raw, full_code, execution.figures_base64)
             if dropped := drop_formula_correlations(findings, contract):
