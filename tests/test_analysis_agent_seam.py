@@ -197,6 +197,30 @@ async def test_the_briefing_is_built_here_from_what_the_sandbox_saw_bounded_at_i
     assert rows[0]["date_of_birth"] == 1980                       # a birth date: its year, as E2B's
 
 
+async def test_a_domain_runs_briefing_shows_the_datas_columns_never_the_model_frames(
+        recorded_llm, monkeypatch):
+    """Re-review 1b-1: on a domain run the upload is the model's frame (row kind, derived spans,
+    spell events); the preview took them in while the counts didn't, so the UI showed columns
+    with no type. Both name the data's columns only."""
+    s = _session()
+
+    def model_frame(df, contract):   # a derived column first, as with_row_kind puts it
+        return df.assign(row_kind="sale")[["row_kind", *df.columns]], ["row_kind"]
+    monkeypatch.setattr(analysis_agent, "model_frame", model_frame)
+    monkeypatch.setattr(analysis_agent, "defaults_pack", lambda contract: True)
+
+    async def fake_run_code(code, df_parquet):
+        assert "row_kind" in pd.read_parquet(io.BytesIO(df_parquet)).columns   # the model's frame
+        return ExecutionResult(stdout="", stderr="", error=None, output_json=json.dumps(
+            {"correlations": {"revenue__discount": 0.01}}))
+    monkeypatch.setattr(analysis_agent, "run_code", fake_run_code)
+    recorded_llm.responses.append("result['correlations']['revenue__discount'] = 0.01")
+    findings = await analysis_agent.run_analysis_agent(s, recorded_llm)
+    data = [c.name for c in s.data_contract.columns]
+    assert list(findings.head_preview[0]) == data[:50]
+    assert list(findings.dtypes_summary) == data
+
+
 def test_briefing_counts_and_preview_exactly():
     """Each value the briefing holds, on a small frame (mutation gate 1b-1: shapes alone let
     renamed keys, flipped counts and an uncut cell through)."""

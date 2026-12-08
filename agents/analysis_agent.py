@@ -1070,7 +1070,10 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             # the shared functions; the LLM client still tokenizes personal values in any prompt
             frame = await asyncio.to_thread(read_frame, df_parquet)
             raw.update(await asyncio.to_thread(briefing_counts, frame, contract),
-                       head_preview=await asyncio.to_thread(head_preview, upload, back, known))
+                       # the data's columns, as briefing_counts: never `known`, which holds the
+                       # model frame's derived ones on a domain run (re-review 1b-1)
+                       head_preview=await asyncio.to_thread(
+                           head_preview, upload, back, [c.name for c in contract.columns]))
             await asyncio.to_thread(standard_stats, raw, frame, contract, session.task_plan)
             findings = _parse_findings(raw, full_code, execution.figures_base64)
             if dropped := drop_formula_correlations(findings, contract):
