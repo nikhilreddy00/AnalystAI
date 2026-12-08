@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -19,6 +20,40 @@ from e2b_code_interpreter import AsyncSandbox
 
 from api.config import settings
 from memory.session_data import read_frame
+
+
+# Everything e2b streams back from one run, in bytes (P58-86 (a), 6c-fixes-1b-1), counted per
+# message as it arrives. Measured: the widest result a model's code writes for a frame the reader
+# admits, `df.describe().to_dict()` over 10,000 columns whose names reach their 2 Mi-character
+# total in emoji (JSON escapes each as 12 bytes), is 25.5 MiB; the widest ordinary frame's 2.2 MiB.
+# 2x, rounded up to a power of 2. ponytail: e2b builds one message whole before its callback sees
+# it, so a single message past the budget is held once (bounded by the sandbox's memory); the
+# analysis' kernel guard (analysis_agent.stdout_guard) refuses one such print before it leaves.
+OUTPUT_BUDGET = 64 * 2**20
+
+
+class SandboxOutputTooLarge(Exception):
+    """The run's output passed OUTPUT_BUDGET: the stream is stopped, nothing of it is kept."""
+
+
+def _budget() -> dict:
+    """e2b's callbacks, one per channel, spending one budget; past it they raise, which ends e2b's
+    read of the stream (e2b-code-interpreter 2.11 `_parse_output`: append, then the callback)."""
+    left = [OUTPUT_BUDGET]
+
+    def spend(n: int) -> None:
+        left[0] -= n
+        if left[0] < 0:
+            raise SandboxOutputTooLarge(f"output past {OUTPUT_BUDGET:,} bytes")
+
+    def size(v) -> int:   # every field a message carries: text, media, a result's dicts
+        if isinstance(v, str):
+            return len(v.encode("utf-8", "replace"))
+        return len(json.dumps(v, default=str)) if isinstance(v, dict | list) else 0
+    return {"on_stdout": lambda m: spend(size(m.line)),
+            "on_stderr": lambda m: spend(size(m.line)),
+            "on_result": lambda r: spend(sum(size(v) for v in vars(r).values())),
+            "on_error": lambda e: spend(size(e.name) + size(e.value) + size(e.traceback))}
 
 
 @dataclass
@@ -73,7 +108,10 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
 
         # BUG-40: Add timeout to prevent infinite loops in LLM-generated code
         try:
-            execution = await sandbox.run_code(code, timeout=60)
+            execution = await sandbox.run_code(code, timeout=60, **_budget())
+        except SandboxOutputTooLarge as exc:   # nothing kept: the caller says the budget
+            return ExecutionResult(stdout="", stderr="", error=f"Sandbox output too large: {exc}",
+                                   error_name="SandboxOutputTooLarge")
         except Exception as exc:   # e2b raises on timeout; callers get a typed SandboxError
             return ExecutionResult(stdout="", stderr=str(exc),
                                    error=f"Sandbox execution failed: {type(exc).__name__}: {exc}",
@@ -85,8 +123,10 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
             if hasattr(result, "png") and result.png:
                 figures.append(result.png)  # already base64
 
-        stdout = "\n".join(execution.logs.stdout) if execution.logs.stdout else ""
-        stderr = "\n".join(execution.logs.stderr) if execution.logs.stderr else ""
+        # each message is a raw chunk with its own newlines (e2b's OutputMessage): joined as is,
+        # or a result JSON streamed in chunks got newlines inside it (1b-1)
+        stdout = "".join(execution.logs.stdout)
+        stderr = "".join(execution.logs.stderr)
         error = str(execution.error) if execution.error else None
         error_name = getattr(execution.error, "name", None) if execution.error else None
 

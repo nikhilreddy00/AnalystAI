@@ -72,7 +72,7 @@ from orchestrator.state import (
     StatisticalResult,
     TrendResult,
 )
-from sandbox.executor import run_code
+from sandbox.executor import OUTPUT_BUDGET, run_code
 
 PROMPT_VERSION = "v9"
 
@@ -122,6 +122,34 @@ result = {
 """
 
 _CODE_FOOTER = "\nprint(json.dumps(result, default=str))"
+
+
+def stdout_guard(budget: int) -> str:
+    """Code the kernel runs before the model's: its stdout refuses writes past `budget` bytes,
+    and once tripped refuses every later one (the footer's too, so a model's `try` swallowing
+    the first can't let a result through). Defence in depth for one oversized print, which e2b
+    would build whole in the API before the stream's budget sees it (sandbox.executor). ponytail:
+    code that reaches `sys` through an allowed module (`statistics.sys`) can bypass it; the
+    stream's budget still holds. Never in _CODE_HEADER: the eval harness execs that locally."""
+    return f"""
+import sys as _sys
+class SandboxOutputTooLarge(Exception):
+    pass
+class _Capped:
+    def __init__(self, out, left):
+        self._out, self._left, self._tripped = out, left, False
+    def write(self, s):
+        n = len(s.encode("utf-8", "replace"))
+        if self._tripped or n > self._left:
+            self._tripped = True
+            raise SandboxOutputTooLarge("output past {budget:,} bytes")
+        self._left -= n
+        return self._out.write(s)
+    def __getattr__(self, name):
+        return getattr(self._out, name)
+_sys.stdout = _Capped(_sys.stdout, {budget})
+del _sys
+"""
 
 _PROMPT_FILE = Path(__file__).resolve().parents[1] / "prompts" / "analysis" / f"{PROMPT_VERSION}.md"
 _SYSTEM = "\n\n".join([ANALYSIS_CARD.render(), _PROMPT_FILE.read_text().strip(), UNTRUSTED_NOTE])
@@ -991,7 +1019,8 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
                 others = {c.name for c in contract.columns if c.name not in ids and not c.is_id}
                 code = pseudonymize_id_literals(code, present, pseudonym_key(session.user_id),
                                                 others)
-            execution = await run_code(code, upload)
+            # the kernel guard first (never in the evidence: full_code stays the analysis')
+            execution = await run_code(stdout_guard(OUTPUT_BUDGET) + code, upload)
             # Never return empty findings for a failed run: no JSON on stdout means the code died.
             try:
                 raw = json.loads(execution.output_json or "")
@@ -1007,7 +1036,10 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
                            "SandboxUnavailable": "The code sandbox is unavailable right now. "
                                                  "Try again in a few minutes.",
                            "SandboxTimeout": "The analysis took too long in the sandbox and was "
-                                             "stopped. Try a narrower question."}.get(
+                                             "stopped. Try a narrower question.",
+                           "SandboxOutputTooLarge": f"The analysis code printed more than "
+                                                    f"{OUTPUT_BUDGET // 2**20} MB, so it was "
+                                                    "stopped. Try a narrower question."}.get(
                     kind, f"The analysis code failed in the sandbox ({kind}).")
                 err = SandboxError("analysis", detail, message)   # retryable: new code
                 if kind == "SandboxNotConfigured":   # a setup problem: no retry can fix it

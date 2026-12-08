@@ -72,9 +72,10 @@ OUR_JSON = "JSON this app wrote and stored (Postgres, the run log, a checkpoint)
 OPERATOR_SERVICE = "a reply from a service the operator configures (Supabase's JWKS, Ollama)"
 TOKEN = "a bearer token in a request header: bounded by the server's header-size limit"
 OPERATOR_YAML = "a file the operator deploys (SEMANTIC_LAYER_PATH, the domain packs)"
-# Open, not bounded: a cap on the last line guards the wrong cost (the whole stdout is already
-# joined) and has no worst case while cell text and names are unbounded (r2b review, D1-38)
-SANDBOX_STDOUT = "the sandbox's stdout, held whole from e2b: unbounded until 1b (ledger P58-86)"
+# P58-86 (1b-1): bounded at the stream, every channel e2b sends, measured against the widest
+# result a frame the reader admits gives (names bounded in normalize_frame; the briefing built
+# outside the sandbox): tests/test_sandbox_output.py
+SANDBOX_STDOUT = "the sandbox's output: sandbox.executor.OUTPUT_BUDGET over every e2b channel"
 # (file, innermost function or class or "<module>", the callee as written) → its bound.
 # ponytail: a second call of the same callee inside a listed function isn't caught; a reviewer
 # reads the function when its entry is touched.
@@ -82,6 +83,10 @@ _BOUNDS = {
     ("agents/analysis_agent.py", "_domain", "read_frame"): OUR_FRAME,
     ("agents/analysis_agent.py", "e2b_frame", "read_frame"): OUR_FRAME,
     ("agents/analysis_agent.py", "framed_bytes", "read_frame"): OUR_FRAME,
+    ("agents/analysis_agent.py", "head_preview", "read_frame"): OUR_FRAME,
+    ("agents/analysis_agent.py", "head_preview", "parquet_file"): OUR_FRAME,
+    ("agents/analysis_agent.py", "head_preview", "json.loads"):
+        "json.dumps of the preview just built from our frame (≤ 5 rows × 50 columns)",
     ("agents/analysis_agent.py", "run_analysis_agent", "read_frame"): OUR_FRAME,
     ("agents/analysis_agent.py", "run_analysis_agent", "json.loads"): SANDBOX_STDOUT,
     ("agents/cleaning_agent.py", "build_context", "read_frame"): OUR_FRAME,
