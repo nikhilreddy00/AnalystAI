@@ -197,6 +197,27 @@ async def test_the_briefing_is_built_here_from_what_the_sandbox_saw_bounded_at_i
     assert rows[0]["date_of_birth"] == 1980                       # a birth date: its year, as E2B's
 
 
+def test_briefing_counts_and_preview_exactly():
+    """Each value the briefing holds, on a small frame (mutation gate 1b-1: shapes alone let
+    renamed keys, flipped counts and an uncut cell through)."""
+    df = pd.DataFrame({"n": [1, None, 3, 4, 5, 6], "t": ["a" * 201, "ID-0123456789abcdef", None,
+                                                          "d", "e", "f"],
+                       "d": pd.to_datetime(["2024-01-01"] * 6),
+                       **{f"x{i}": [i] * 6 for i in range(60)}})
+    assert analysis_agent.briefing_counts(df[["n", "t", "d"]]) == {
+        "n_rows": 6, "non_null": {"n": 5, "t": 5, "d": 6},
+        "dtypes_summary": {"n": "float64", "t": str(df["t"].dtype), "d": str(df["d"].dtype)},
+        "missing_pct": {"n": 16.67, "t": 16.67, "d": 0.0}}
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
+    rows = analysis_agent.head_preview(buf.getvalue(), {"ID-0123456789abcdef": "Ana Ito"})
+    assert len(rows) == 5 and list(rows[0]) == list(df.columns[:50])
+    assert [r["n"] for r in rows] == [1.0, None, 3.0, 4.0, 5.0]
+    assert [r["t"] for r in rows] == ["a" * 200, "Ana Ito", None, "d", "e"]
+    assert rows[0]["d"] == "2024-01-01 00:00:00" and rows[0]["x46"] == 46
+    assert isinstance(rows[0]["x0"], int)
+
+
 @pytest.mark.parametrize("width, fill, cell, under_mib", [
     (12, "x", 1.5, 2),            # the widest ordinary frame: 10,000 columns (1.62 MiB measured)
     (209, "x", "y" * 1000, 16),   # names at their 2 Mi-character bound, long text (15.2 MiB)
