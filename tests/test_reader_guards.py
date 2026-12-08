@@ -32,7 +32,8 @@ _PARSING_MODULES = {"pandas", "pyarrow", "json", "openpyxl", "zipfile", "xml", "
 _NON_PARSING_MODULES = {
     "__future__", "abc", "asyncio", "base64", "collections", "concurrent", "contextlib",
     "contextvars", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "functools",
-    "hashlib", "hmac", "inspect", "io", "ipaddress", "logging", "math", "multiprocessing",
+    "hashlib", "hmac", "inspect", "io", "ipaddress", "itertools", "logging", "math",
+    "multiprocessing",
     "numbers", "os", "pathlib", "re", "resource", "shutil", "signal", "socket", "ssl", "sys",
     "tempfile", "threading", "time", "traceback", "typing", "unicodedata", "urllib", "uuid",
     "warnings", "weakref", "zlib", "zoneinfo",                                       # stdlib

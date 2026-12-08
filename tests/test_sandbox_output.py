@@ -116,12 +116,61 @@ def test_the_kernel_refuses_one_print_past_the_budget_and_stays_refused():
     is built whole in the API before e2b's callback sees it). Sticky: the model's code swallowing
     the first refusal doesn't let the result through after it."""
     assert _kernel("print('a' * 50)", 100) == "a" * 50 + "\n"
-    with pytest.raises(Exception) as e:
+    with pytest.raises(Exception, match="output past 100 bytes") as e:
         _kernel("print('a' * 200)", 100)
     assert type(e.value).__name__ == "SandboxOutputTooLarge"
-    with pytest.raises(Exception) as e:
+    with pytest.raises(Exception, match="output past 100 bytes") as e:
         _kernel("try:\n    print('a' * 200)\nexcept Exception:\n    pass\nprint('{}')", 100)
     assert type(e.value).__name__ == "SandboxOutputTooLarge"
+
+
+def test_stderr_shares_the_kernel_budget():
+    """Review 1b-1: a warning per row goes to stderr, which the guard didn't wrap (written
+    directly: pytest captures `warnings.warn` itself)."""
+    with pytest.raises(Exception, match="output past 100 bytes") as e:
+        _kernel("import sys\nprint('a' * 60)\nsys.stderr.write('w' * 60)", 100)
+    assert type(e.value).__name__ == "SandboxOutputTooLarge"
+
+
+def test_an_uncaught_exception_leaves_the_kernel_cut_with_its_type():
+    """Review 1b-1: `raise ValueError(s * 10**8)` went out as one message, past the stream's
+    budget before it counted. IPython's custom exception hook cuts its text, keeping the type
+    (the kind map and the guided retry read it)."""
+    from agents.analysis_agent import stdout_guard
+    shown = []
+
+    class Shell:
+        def set_custom_exc(self, types, handler):
+            self.types, self.handler = types, handler
+
+        def showtraceback(self, exc_tuple, tb_offset=None):
+            shown.append(exc_tuple)
+    shell = Shell()
+    exec(stdout_guard(10**6), {"get_ipython": lambda: shell})
+    assert shell.types == (Exception,)
+    shell.handler(shell, KeyError, KeyError("k" * 10**6), None)
+    etype, value, _ = shown[0]
+    assert etype.__name__ == "KeyError" and len(str(value)) == 2000
+
+
+def test_a_tripped_guard_never_lets_an_earlier_json_line_be_the_result(monkeypatch):
+    """Review 1b-1: the model's code prints a JSON line, then its `try` swallows the guard's
+    refusal; the footer's print raises, but the earlier line looked like the result."""
+    lines = [_stdout('{"partial": 1}\n'),
+             _line("error", name="SandboxOutputTooLarge", value="output past", traceback="")]
+    result, _ = _run(monkeypatch, lines)
+    assert result.output_json is None and result.error_name == "SandboxOutputTooLarge"
+
+
+def test_a_chart_counts_against_the_budget(monkeypatch):
+    """Review 1b-1: e2b turns a result's `chart` into an object, which counted 0 bytes."""
+    chart = {"type": "scatter", "title": "t", "x_label": "x", "y_label": "y", "x_unit": None,
+             "y_unit": None, "x_ticks": [], "x_tick_labels": [], "x_scale": "linear",
+             "y_ticks": [], "y_tick_labels": [], "y_scale": "linear",
+             "elements": [{"label": "x" * 1000, "points": []}] * 20}   # e2b's ScatterChart
+    result, _ = _run(monkeypatch, [_line("result", chart=chart, is_main_result=False)],
+                     budget=10_000)
+    assert result.error_name == "SandboxOutputTooLarge"
 
 
 def test_the_analysis_says_the_budget_in_words(recorded_llm, monkeypatch):
@@ -137,6 +186,6 @@ def test_the_analysis_says_the_budget_in_words(recorded_llm, monkeypatch):
     recorded_llm.responses.append("print(df.to_string())")
     with pytest.raises(SandboxError) as e:
         asyncio.run(aa.run_analysis_agent(_session(), recorded_llm))
-    assert e.value.user_message == ("The analysis code printed more than 64 MB, so it was "
-                                    "stopped. Try a narrower question.")
+    assert e.value.user_message == ("The analysis code produced more than 64 MB of output, so "
+                                    "it was stopped. Try a narrower question.")
     assert e.value.retryable

@@ -149,8 +149,10 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
     store = request.app.state.session_store
     file_hash = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()   # 95 MB: ~0.2 s
     write_file = _file_writer(content, suffix, current_user.uid)
+    # ponytail: a hit isn't read again, so a reader rule added after its version was stored
+    # (1b-1's name bound) isn't applied to it; a reader version per version: 1b-2
     placed = await store.existing_upload(current_user.uid, content_hash=file_hash,
-                                         write_file=write_file, dataset_id=dataset_id)
+                                         dataset_id=dataset_id)
     if placed is None:
         try:   # the reader ingestion uses: a file that isn't a table is refused now, not later
             columns, rows = await _shape(content, suffix)

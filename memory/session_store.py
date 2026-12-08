@@ -182,16 +182,30 @@ def _dedup_scope(live: "list[Dataset]", dataset_id: str | None) -> "list[Dataset
     return next(([d] for d in live if d.id == dataset_id and d.kind == "upload"), None)
 
 
+def _hit(live: "list[Dataset]", dataset_id: str | None,
+         content_hash: str) -> "tuple[Dataset, DatasetVersion] | None":
+    """The version already holding these bytes in the upload's scope; None if they are new there."""
+    return next(((d, v) for d in _dedup_scope(live, dataset_id) or [] for v in d.versions
+                 if v.content_hash == content_hash), None)
+
+
 async def _existing(live: "list[Dataset]", dataset_id: str | None, content_hash: str,
                     write_file: Callable[[], str]) -> "tuple[Dataset, DatasetVersion, str] | None":
-    """The version already holding these bytes in the upload's scope, its file restored if it was
-    lost; None if the bytes are new there."""
-    hit = next(((d, v) for d in _dedup_scope(live, dataset_id) or [] for v in d.versions
-                if v.content_hash == content_hash), None)
-    if hit is None:
+    """_hit, its file restored if it was lost (under the upload lock: register_upload)."""
+    if (hit := _hit(live, dataset_id, content_hash)) is None:
         return None
     await asyncio.to_thread(_restore_file, hit[1].file_path, write_file)
     return *hit, "existing"
+
+
+def _existing_unlocked(live: "list[Dataset]", dataset_id: str | None,
+                       content_hash: str) -> "tuple[Dataset, DatasetVersion, str] | None":
+    """existing_upload's answer, outside the lock: a hit whose file is still there. Never a
+    restore here: a delete racing it would have its file written back with no dataset left
+    (1b-1 review); a lost file is restored by register_upload, under the lock, after the read."""
+    hit = _hit(live, dataset_id, content_hash)
+    return (*hit, "existing") if hit and hit[1].file_path and Path(hit[1].file_path).is_file() \
+        else None
 
 
 def _delete_upload(path: str | None, user_id: str) -> None:
@@ -716,13 +730,13 @@ class InMemorySessionStore:
             return self._dataset(did), v, status
 
     async def existing_upload(self, user_id: str, *, content_hash: str,
-                              write_file: Callable[[], str], dataset_id: str | None = None,
+                              dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
         """register_upload's "existing", asked by hash before the file is read (U21); None when
         the bytes are new to that scope or the dataset isn't the user's (register_upload says
         which, after the read)."""
         live = [self._dataset(did) for did in self._live_datasets(user_id)]
-        return await _existing(live, dataset_id, content_hash, write_file)
+        return _existing_unlocked(live, dataset_id, content_hash)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:
@@ -1266,14 +1280,15 @@ class SessionStore:
             return target, v, status
 
     async def existing_upload(self, user_id: str, *, content_hash: str,
-                              write_file: Callable[[], str], dataset_id: str | None = None,
+                              dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
         """register_upload's "existing", asked by hash before the file is read (U21). Outside
         the upload lock: a dataset deleted meanwhile can still answer "existing" once (accepted:
-        a re-upload makes it again); register_upload re-checks under the lock."""
+        a re-upload makes it again), but its file is never written back; register_upload
+        re-checks under the lock."""
         async with self._session_factory() as db:
             live = await self._datasets(db, self._live_ds(user_id))
-        return await _existing(live, dataset_id, content_hash, write_file)
+        return _existing_unlocked(live, dataset_id, content_hash)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:

@@ -214,12 +214,27 @@ def test_briefing_counts_and_preview_exactly():
         "missing_pct": {"n": 16.67, "t": 16.67, "d": 0.0}}
     buf = io.BytesIO()
     df.to_parquet(buf, index=False)
-    rows = analysis_agent.head_preview(buf.getvalue(), {"ID-0123456789abcdef": "Ana Ito"})
+    rows = analysis_agent.head_preview(buf.getvalue(), {"ID-0123456789abcdef": "Ana Ito"},
+                                       list(df.columns))
     assert len(rows) == 5 and list(rows[0]) == list(df.columns[:50])
     assert [r["n"] for r in rows] == [1.0, None, 3.0, 4.0, 5.0]
     assert [r["t"] for r in rows] == ["a" * 200, "Ana Ito", None, "d", "e"]
-    assert rows[0]["d"] == "2024-01-01 00:00:00" and rows[0]["x46"] == 46
+    assert rows[0]["d"] == "2024-01-01" and rows[0]["x46"] == 46   # a date as written (review)
     assert isinstance(rows[0]["x0"], int)
+    # the data's columns only, in the frame's order (review: derived ones in the preview)
+    assert list(analysis_agent.head_preview(buf.getvalue(), {}, ["t", "n", "gone"])[0]) == \
+        ["n", "t"]
+    # names bounded together at 50 × 200 characters (review: 50 names of 40k characters)
+    wide = pd.DataFrame({f"{i}".ljust(6_000, "q"): [i] for i in range(3)})
+    buf = io.BytesIO()
+    wide.to_parquet(buf, index=False)
+    assert list(analysis_agent.head_preview(buf.getvalue(), {}, list(wide.columns))[0]) == \
+        [wide.columns[0]]
+    stamps = pd.DataFrame({"at": pd.to_datetime(["2024-01-01 10:30", None])})
+    buf = io.BytesIO()
+    stamps.to_parquet(buf, index=False)
+    assert analysis_agent.head_preview(buf.getvalue(), {}, ["at"]) == [
+        {"at": "2024-01-01 10:30:00"}, {"at": None}]
 
 
 @pytest.mark.parametrize("width, fill, cell, under_mib", [
@@ -237,7 +252,7 @@ def test_the_briefing_event_at_the_widest_frame_the_reader_admits(width, fill, c
     df = pd.DataFrame([[cell] * 10_000] * 5, columns=names)
     buf = io.BytesIO()
     df.to_parquet(buf, index=False)
-    event = {"head_preview": analysis_agent.head_preview(buf.getvalue(), {}),
+    event = {"head_preview": analysis_agent.head_preview(buf.getvalue(), {}, names),
              "dtypes_summary": {c: str(t) for c, t in df.dtypes.items()},
              "missing_pct": {c: 0.0 for c in names},
              **compute_briefing_extras(df, classify_columns(df))}

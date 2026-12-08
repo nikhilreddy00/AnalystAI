@@ -46,10 +46,12 @@ def _budget() -> dict:
         if left[0] < 0:
             raise SandboxOutputTooLarge(f"output past {OUTPUT_BUDGET:,} bytes")
 
-    def size(v) -> int:   # every field a message carries: text, media, a result's dicts
+    def size(v) -> int:   # every field a message carries: text, media, a result's dicts, a chart
         if isinstance(v, str):
             return len(v.encode("utf-8", "replace"))
-        return len(json.dumps(v, default=str)) if isinstance(v, dict | list) else 0
+        if v is None or isinstance(v, bool | int | float):
+            return 0
+        return len(json.dumps(v, default=lambda o: getattr(o, "__dict__", str(o))))
     return {"on_stdout": lambda m: spend(size(m.line)),
             "on_stderr": lambda m: spend(size(m.line)),
             "on_result": lambda r: spend(sum(size(v) for v in vars(r).values())),
@@ -131,7 +133,9 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
         error_name = getattr(execution.error, "name", None) if execution.error else None
 
         output_json: str | None = None
-        if stdout:
+        # the kernel's guard tripped (analysis_agent.stdout_guard): an earlier JSON line is never
+        # the result, whatever the model's `try` swallowed
+        if stdout and error_name != "SandboxOutputTooLarge":
             last_line = stdout.strip().split("\n")[-1]
             if last_line.startswith("{") or last_line.startswith("["):
                 output_json = last_line
