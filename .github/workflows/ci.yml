@@ -113,8 +113,7 @@ jobs:
           CI_SHARD: ""
 
   # Phase 5.8a: no secret (a connection string with a password, a key) enters the history;
-  # dependencies with a known vulnerability are listed (pip-audit reports, not yet blocking:
-  # 14 locked packages had advisories at 5.8a; the upgrade is its own PR before v0.1).
+  # no locked dependency has a known vulnerability (pip-audit, blocking since 6c-fixes-1b-1).
   security:
     runs-on: ubuntu-latest
     permissions:

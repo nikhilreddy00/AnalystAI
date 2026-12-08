@@ -560,15 +560,18 @@ def builtin_result(df: pd.DataFrame, contract: DataContract, task: AnalysisTask,
         "eda_summary": {}, "correlations": {}, "trends": [], "segments": [], "anomalies": [],
         "statistical_tests": [], "forecast_points": [], "distributions": {}, "head_preview": [],
         "dtypes_summary": {}, "missing_pct": {}, "assumptions": []}
-    raw.update(briefing_counts(df))
+    raw.update(briefing_counts(df, contract))
     standard_stats(raw, df, contract, task)
     return raw
 
 
-def briefing_counts(df: pd.DataFrame) -> dict:
-    """The briefing's counts over every column of the frame the sandbox got, built here (P58-86
-    (b), 1b-1: they were code text run in the sandbox and held whole on stdout): evidence reads
-    `n_rows` and `non_null`, the UI's column list `dtypes_summary`. The preview: head_preview."""
+def briefing_counts(df: pd.DataFrame, contract: DataContract) -> dict:
+    """The briefing's counts over every column of the data, built here (P58-86 (b), 1b-1: they
+    were code text run in the sandbox and held whole on stdout): evidence reads `n_rows` and
+    `non_null`, the UI's column list `dtypes_summary`. The preview: head_preview. The data's
+    columns only (the contract's), never the model frame's derived ones: a run hands the model's
+    frame, the golden the plain one, and both give one answer (tests/test_production_path.py)."""
+    df = df[[c.name for c in contract.columns if c.name in df.columns]]
     return {"n_rows": len(df),
             "non_null": {str(c): int(n) for c, n in df.notna().sum().items()},
             "dtypes_summary": {str(c): str(t) for c, t in df.dtypes.items()},
@@ -1049,7 +1052,7 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             # the built-ins on the frame as loaded (never after the model's code changed it), by
             # the shared functions; the LLM client still tokenizes personal values in any prompt
             frame = await asyncio.to_thread(read_frame, df_parquet)
-            raw.update(await asyncio.to_thread(briefing_counts, frame),
+            raw.update(await asyncio.to_thread(briefing_counts, frame, contract),
                        head_preview=await asyncio.to_thread(head_preview, upload, back))
             await asyncio.to_thread(standard_stats, raw, frame, contract, session.task_plan)
             findings = _parse_findings(raw, full_code, execution.figures_base64)

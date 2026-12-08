@@ -204,7 +204,11 @@ def test_briefing_counts_and_preview_exactly():
                                                           "d", "e", "f"],
                        "d": pd.to_datetime(["2024-01-01"] * 6),
                        **{f"x{i}": [i] * 6 for i in range(60)}})
-    assert analysis_agent.briefing_counts(df[["n", "t", "d"]]) == {
+    from types import SimpleNamespace
+    data = SimpleNamespace(columns=[SimpleNamespace(name=c) for c in ("n", "t", "d", "gone")])
+    # the contract's columns only: x0.. stand for a model frame's derived ones, "gone" for one
+    # the frame no longer has
+    assert analysis_agent.briefing_counts(df, data) == {
         "n_rows": 6, "non_null": {"n": 5, "t": 5, "d": 6},
         "dtypes_summary": {"n": "float64", "t": str(df["t"].dtype), "d": str(df["d"].dtype)},
         "missing_pct": {"n": 16.67, "t": 16.67, "d": 0.0}}
