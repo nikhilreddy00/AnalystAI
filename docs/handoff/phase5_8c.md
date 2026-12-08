@@ -190,7 +190,22 @@ Order:
       parser guard an allow list by module of origin across every product file, every import judged;
       each counter tested on its ordinary-but-too-big shape or deleted (Q3); R7 and R9 rebuilt and
       claimed; `_said` walks the whole chain; the `-m perf` test run alone.
-    - [ ] **1b** (next) gains, from 1a-r2b: **P58-86** (open): the sandbox's stdout bounded at the stream
+    - [x] **1b-1** (done 2026-12-08, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-1): U20 (14 packages,
+      pip-audit blocking in CI and the hook), U21 (a re-upload answered from its hash, never read), P58-86's
+      three bounds (the sandbox's output at the stream on every channel plus a kernel guard; the briefing built
+      in the API; column names bounded in total), each above a measured must-pass case.
+    - [ ] **1b-2** (next, plan mode first): the read gate as one child per host (an `flock` in
+      `session_data_dir`), fair across users, and the queue of reads holding their bytes bounded (U7/U8);
+      per-user rate limits; the REST API source and `imports.get_json` read in the child; the README's host
+      size back to 4–6 GB once the gate lands; imports' refresh hash-first ("equal to latest"); the briefing
+      event as one map of column records (it repeats each name ~7 times: 57 MiB with emoji names at the
+      bound), then reconsider the 2 Mi name bound; a reader version per dataset version (a re-upload of bytes
+      stored before a reader rule changed isn't read again); delete takes the upload lock; the executor's
+      broad `except` narrowed to e2b's own errors; langgraph ≥ 1.2.25's resume break (pinned at 1.2.5);
+      1a-r2a's minors (refusal words for "read interrupted", Sheets and "too large", RLIMIT_FSIZE in the clamp
+      warning, ENOSPC, soft = hard CPU) and r2b's (ExceptionGroup in `_said`, `format_exception` near the
+      memory limit, relative and star imports in the guard, `nested_pytest_env`'s `LC_ALL`).
+    - [x] **1b** (split 1b-1 / 1b-2 at its plan) gained, from 1a-r2b: **P58-86** (closed in 1b-1): the sandbox's stdout bounded at the stream
       (e2b `on_stdout`, a byte budget said in words), the guaranteed briefing bounded at its source with
       its must-pass case (the widest frame the reader admits: 2.98 MiB at 10,000 columns today), and the
       column-name bound in the shared load path (a 5 MB CSV header name is admitted); r2b's minors
