@@ -350,13 +350,12 @@ def test_a_workbook_zip_can_t_open_is_not_a_table_never_a_crash():
     (_zip({"xl/worksheets/sheet1.xml": b"0" * (64 * 2**20)}), "unpacks"),
     # the same bomb spread over parts under 10 MB each: the whole archive's ratio
     (_zip({f"xl/worksheets/sheet{i}.xml": b"0" * (8 * 2**20) for i in range(8)}), "unpacks"),
-    (_zip({f"x{i}.xml": b"" for i in range(10_001)}), "parts"),
     (_zip({"../../etc/cron.d/x": b"a"}), "parts"),
     (b"a," * 10_001 + b"\n1\n", "columns"),
     # the reader's own header: '\r' line endings, quoted names
     (b"a;" * 10_001 + b"\r" + b"1;" * 10_001 + b"\r", "columns"),
     (b'"a,b",' * 10_001 + b"\n" + b"1," * 10_001 + b"\n", "columns"),
-], ids=["zip-bomb", "zip-ratio", "zip-spread", "zip-parts", "zip-path", "csv-header", "csv-cr",
+], ids=["zip-bomb", "zip-ratio", "zip-spread", "zip-path", "csv-header", "csv-cr",
         "csv-quoted"])
 def test_a_file_that_would_blow_up_when_read_is_refused_before_it_is(content, why):
     """Uploads and links share the one reader: a workbook is a zip whose parts openpyxl unpacks
@@ -368,6 +367,18 @@ def test_a_file_that_would_blow_up_when_read_is_refused_before_it_is(content, wh
     with pytest.raises(IngestionError) as err:
         _read_bytes(content, suffix)
     assert why in err.value.user_message
+
+
+def test_a_workbook_with_many_parts_reads_its_sheet():
+    """r2b (Q3): parts aren't counted (no ordinary workbook nears 10,000; the reader's child
+    bounds what openpyxl builds): a workbook with 10,001 parts it never reads reads as one."""
+    import zipfile
+    from connectors.csv_connector import _read_bytes
+    buf = io.BytesIO(_xlsx())
+    with zipfile.ZipFile(buf, "a") as z:
+        for i in range(10_001):
+            z.writestr(f"customXml/x{i}.xml", b"")
+    assert _read_bytes(buf.getvalue(), ".xlsx")[0].equals(_read_bytes(_xlsx(), ".xlsx")[0])
 
 
 def test_a_wide_table_behind_a_preamble_never_reads_wide():

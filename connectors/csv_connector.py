@@ -279,15 +279,18 @@ def _read_text_table(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     # the header the read below will take (its delimiter, past its preamble, quotes honoured),
     # counted first, stopping at the cap: millions of columns would exhaust memory in the full
     # read (5.8b), and a header read with pandas built them all before the count (hardening)
+    # Each counter's refusal has its own detail (r2b, Q3): a test of one counter can't pass on
+    # another's; the user's words are shared
     width = _header_fields(text, sep, header)
-    if width > _MAX_COLUMNS or _widest_record(text, sep) > _MAX_COLUMNS:
-        raise IngestionError("too many columns", f"The file has more than {_MAX_COLUMNS:,} "
-                             "columns, past what can be read.")
+    if width > _MAX_COLUMNS:
+        raise IngestionError("too many columns (csv header)", _TOO_MANY_COLUMNS)
+    if _widest_record(text, sep) > _MAX_COLUMNS:
+        raise IngestionError("too many columns (csv record)", _TOO_MANY_COLUMNS)
     # lines × header width, or the delimiters (a row wider than its header): at least the cells
     # the parse builds (a quoted newline or delimiter only adds to the count)
     lines = max(text.count("\n"), text.count("\r"))
     if max(lines * width, text.count(sep) + lines) > _MAX_CELLS:
-        raise IngestionError("too many cells", _TOO_MANY_CELLS)
+        raise IngestionError("too many cells (csv)", _TOO_MANY_CELLS)
     # Codes written with a leading zero (ZIP 02134, account 00731) are text: read as numbers they
     # lose the zero for good; and long whole numbers (ids past 2**53) a blank turns into rounded
     # floats. Only when the file has either, the columns are re-read as text (below).
@@ -365,12 +368,13 @@ def _read_text_table(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
 # workbook unpacking to 419 MB, read in 35 s at 1.0 GB, measured 5.8c; 5.8b review: 150 MB refused
 # 20-30 MB workbooks); a bomb packs a thousand times. Its own number, never a multiple of the
 # upload cap: 5.8c's cap rise would have let a bomb declare 2 GB (red-team).
-_MAX_UNPACKED, _MAX_PARTS, _MAX_COLUMNS = 1000 * 2**20, 10_000, 10_000
+_MAX_UNPACKED, _MAX_COLUMNS = 1000 * 2**20, 10_000
 # Cells (rows × columns) a read may build: the bytes cap alone doesn't bound one (5.8c measured: a
 # 100 MB CSV of single digits is 52M cells and peaked at 2.49 GB; 25M cells stays near 1.2 GB)
 _MAX_CELLS = 25_000_000
 _TOO_MANY_CELLS = (f"The file has more than {_MAX_CELLS // 1_000_000} million cells (rows × "
                    "columns), past what can be read. Upload fewer rows or columns.")
+_TOO_MANY_COLUMNS = f"The file has more than {_MAX_COLUMNS:,} columns, past what can be read."
 # cells a JSON read builds: the bound every JSON the connectors parse shares (bounded_json, its
 # measurements)
 _MAX_JSON_CELLS = _MAX_JSON_VALUES
@@ -406,7 +410,6 @@ class _TooWide(Exception):
 
 
 _NOT_RECORDS = "The JSON isn't a list of records (one object per row, or one per line)."
-_MAX_PATH = 1024   # a flattened JSON column name (a_b_c), in characters
 
 
 def _json_records(content: bytes) -> bool:
@@ -426,10 +429,9 @@ def _json_records(content: bytes) -> bool:
         own = set()
         for k, v in pairs:
             for p in ([f"{k}_{c}" for c in v] if isinstance(v, frozenset) else [k]):
-                # a column name, never a paragraph: long keys nested deep grew each path with
-                # its depth (security review 5); the same name shared, never built again
-                if len(p) > _MAX_PATH:
-                    raise _TooWide
+                # the same name shared, never built again. A name's length isn't counted: no
+                # ordinary file has a long one, and long keys nested deep (security review 5)
+                # are bounded by the reader's child (r2b, Q3: _MAX_PATH deleted)
                 p = sys.intern(p)
                 own.add(p)
                 paths.add(p)   # the cap as each path is added, never after (review 6)
@@ -452,7 +454,7 @@ def _json_records(content: bytes) -> bool:
             # a record a line, each at least its own dict: more lines than the bound can't read,
             # said before 8 M lines are decoded one at a time (`{}` lines: 6.7 s CPU, measured)
             if text.count("\n") > _MAX_JSON_CELLS:
-                raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
+                raise IngestionError("too many cells (json lines)", _TOO_MANY_JSON_CELLS)
             decode, top, lines, pos = (bounded_json(_MAX_JSON_CELLS, hook, count_separators=False),
                                        [], True, 0)
             while pos < len(text):   # lines end at \n only (U+2028 is a character in JSON)
@@ -464,11 +466,9 @@ def _json_records(content: bytes) -> bool:
                         raise IngestionError("json shape", _NOT_RECORDS)
                 pos = end + 1
     except JsonTooLarge:
-        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS) from None
+        raise IngestionError("too many cells (json values)", _TOO_MANY_JSON_CELLS) from None
     except _TooWide:
-        raise IngestionError("too many columns", f"The file has more than {_MAX_COLUMNS:,} "
-                             f"columns, or a column name over {_MAX_PATH:,} characters, past "
-                             "what can be read.") from None
+        raise IngestionError("too many columns (json paths)", _TOO_MANY_COLUMNS) from None
     # not JSON, not UTF-8 (JSON's own encoding), or nested past the parser's depth (a 500 before)
     except (ValueError, RecursionError) as exc:
         raise IngestionError("json", _NOT_RECORDS) from exc
@@ -476,10 +476,15 @@ def _json_records(content: bytes) -> bool:
         raise IngestionError("json shape", _NOT_RECORDS)
     # a column a path, and a dict a record: `{"a":1}` costs 341 B a record, `{}` 172 B (U6)
     if len(top) * (len(paths) + 1) > _MAX_JSON_CELLS:
-        raise IngestionError("too many cells", _TOO_MANY_JSON_CELLS)
+        raise IngestionError("too many cells (json records)", _TOO_MANY_JSON_CELLS)
     return lines
 
 
+# Not a counter but a check that the zip is a workbook's (user, r2b): real sheet XML packs 7-24
+# times (measured r2b: zeros 16.9, flags 15.3, one text everywhere 23.8, Excel's own 18.4); a
+# bomb ~1000. It reads only the sizes the zip declares (zipfile never unpacks past them), so it
+# models no parser, and refuses in 0 s a 0.9 MB file that otherwise takes the reader's child to
+# its memory limit (3.3 GB with no limit, 5 s CPU), holding the read gate meanwhile.
 _MAX_RATIO, _RATIO_FROM = 200, 10 * 2**20   # a part over 10 MB packed more than 200 times
 
 
@@ -495,13 +500,15 @@ def _readable_size(content: bytes, suffix: str) -> None:
         # to real XML's (5-10x; a bomb packs ~1000x: 5.8b security review of the raised total;
         # the whole too: a bomb spread over parts under 10 MB each, automated review of the push)
         unpacked, packed = (sum(p.file_size for p in parts), sum(p.compress_size for p in parts))
-        if unpacked > _MAX_UNPACKED or any(
-                p.file_size > _RATIO_FROM and p.file_size > _MAX_RATIO * max(p.compress_size, 1)
-                for p in parts) or (unpacked > _RATIO_FROM and unpacked > _MAX_RATIO * max(packed, 1)):
-            raise IngestionError("workbook too large", "The workbook unpacks to more than "
-                                 f"{_MAX_UNPACKED // 2**20} MB, past what can be read.")
-        if len(parts) > _MAX_PARTS or any(p.filename.startswith("/") or ".." in p.filename
-                                          for p in parts):
+        too_large = ("The workbook unpacks to more than "
+                     f"{_MAX_UNPACKED // 2**20} MB, past what can be read.")
+        if unpacked > _MAX_UNPACKED:   # a counter: an ordinary compressible workbook at the cap
+            raise IngestionError("workbook too large (unpacked)", too_large)
+        if any(p.file_size > _RATIO_FROM and p.file_size > _MAX_RATIO * max(p.compress_size, 1)
+               for p in parts) or (unpacked > _RATIO_FROM and unpacked > _MAX_RATIO * max(packed, 1)):
+            raise IngestionError("workbook too large (packing)", too_large)
+        # no count of parts (r2b, Q3: no ordinary workbook nears 10,000; the child bounds the rest)
+        if any(p.filename.startswith("/") or ".." in p.filename for p in parts):
             raise IngestionError("workbook parts", "The workbook's parts aren't an Excel "
                                  "workbook's. Save it again from Excel and upload that.")
     if suffix == ".parquet":   # its footer declares rows and columns: read before any data
@@ -520,14 +527,15 @@ def _readable_size(content: bytes, suffix: str) -> None:
             raise
         except (*_PARQUET_ERRORS, UnicodeDecodeError) as exc:   # a corrupt file
             raise _not_a_table(exc, "parquet") from exc
-        if max(values, meta.num_rows * meta.num_columns) > _MAX_CELLS or \
-                nested > _MAX_NESTED_VALUES:
-            raise IngestionError("too many cells", _TOO_MANY_CELLS)
+        if max(values, meta.num_rows * meta.num_columns) > _MAX_CELLS:
+            raise IngestionError("too many cells (parquet)", _TOO_MANY_CELLS)
+        if nested > _MAX_NESTED_VALUES:   # embeddings: 10 k rows × 384 floats
+            raise IngestionError("too many cells (parquet nested)", _TOO_MANY_CELLS)
         # the footer's unpacked size, before any page is decoded (security review 2: plain,
         # compressed text decoded before _read_parquet measured it). ponytail: a page header
         # that disagrees with its footer isn't caught; pyarrow sizes a page by its header.
         if declared > _MAX_PARQUET_UNPACKED:
-            raise IngestionError("parquet too large", _PARQUET_TOO_LARGE)
+            raise IngestionError("parquet too large (footer)", _PARQUET_TOO_LARGE)
     # A CSV's width is checked once, exactly, as the reader takes its header (_read_text_table).
     # 5.8b's cheap per-line gate counted raw delimiters, quotes included, and refused a two-column
     # file with one long quoted cell (senior audit); without it a 5M-comma line is still refused
@@ -571,11 +579,10 @@ class _BoundedReader(OpenpyxlReader):
             for i, row in enumerate(sheet.rows, 1):
                 width = max(width, len(row))   # a row is as long as its last cell's column
                 if width > _MAX_COLUMNS:
-                    raise IngestionError("too many columns", f"The file has more than "
-                                         f"{_MAX_COLUMNS:,} columns, past what can be read.")
+                    raise IngestionError("too many columns (xlsx)", _TOO_MANY_COLUMNS)
                 built[0] = i * width
                 if budget.cells + built[0] > _MAX_XLSX_CELLS:
-                    raise IngestionError("too many cells", _XLSX_TOO_MANY_CELLS)
+                    raise IngestionError("too many cells (xlsx)", _XLSX_TOO_MANY_CELLS)
                 yield row
 
         class Rows:   # what pandas' get_sheet_data reads of a sheet
@@ -640,7 +647,7 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
                 unpacked += pc.sum(lengths).as_py() or 0
         del packed
         if unpacked > _MAX_PARQUET_UNPACKED:
-            raise IngestionError("parquet too large", _PARQUET_TOO_LARGE)
+            raise IngestionError("parquet too large (decoded)", _PARQUET_TOO_LARGE)
         df = read_frame(content)
         for f in fields:
             if pa.types.is_nested(f.type):
@@ -697,8 +704,7 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     head = content[:4 * 2**20].decode("latin-1")
     if df.shape[1] == 1 and suffix in (".csv", ".tsv") and any(
             _widest_record(head, d) > _MAX_COLUMNS for d in (",", ";", "\t", "|")):
-        raise IngestionError("too many columns", f"The file has more than {_MAX_COLUMNS:,} "
-                             "columns, past what can be read.")
+        raise IngestionError("too many columns (one-column head)", _TOO_MANY_COLUMNS)
     if df.empty:
         raise IngestionError("no rows", "The file has column headers but no data rows.")
     return normalize_frame(df), info
@@ -804,6 +810,30 @@ def _runs_in_child(fn):
     return fn
 
 
+def _said(exc: BaseException) -> tuple:
+    """How the child tells the parent a read ended: a MemoryError anywhere in the chain is memory
+    (P58-39 recurrence, r2b: pandas' `_parse_sheet` raises IndexError from `err.args[0]` of an
+    arg-less MemoryError, said as a damaged file); then our refusal; else our bug. ponytail: a C
+    parser that says a failed allocation as its own error (libxml2: a syntax error) leaves no
+    MemoryError; the resident-peak share in _outcome catches it only near the limit."""
+    # Both links, unlike a traceback (which drops a suppressed context): `raise X from Y` while
+    # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
+    # wins over a later error: running out is the cause the user can act on.
+    seen, links = set(), [exc]
+    while links:
+        link = links.pop()
+        if link is None or id(link) in seen:   # a cycle ends
+            continue
+        if isinstance(link, MemoryError):
+            return ("memory", None, None)
+        seen.add(id(link))
+        links += [link.__cause__, link.__context__]
+    if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
+        return ("refused", exc.detail, exc.user_message)
+    import traceback
+    return ("bug", "".join(traceback.format_exception(exc)), None)
+
+
 @_runs_in_child
 def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, result: int,
            target=None) -> None:
@@ -824,13 +854,8 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
     try:
         out = ("ok", *(target or _read_bytes)(content, suffix))
-    except IngestionError as exc:   # plain values only: IngestionError doesn't unpickle
-        out = ("refused", exc.detail, exc.user_message)
-    except MemoryError:
-        out = ("memory", None, None)
-    except BaseException:   # noqa: BLE001 — said to the parent as our bug, with its traceback
-        import traceback
-        out = ("bug", traceback.format_exc(), None)
+    except BaseException as exc:   # noqa: BLE001 — each said below by what ended the read
+        out = _said(exc)
     del content
     usage = resource.getrusage(resource.RUSAGE_SELF)
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux
