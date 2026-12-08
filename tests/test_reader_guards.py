@@ -25,6 +25,24 @@ ROOT = Path(__file__).resolve().parent.parent
 # modules whose attributes parse a file or a body into objects, or build what does
 _PARSING_MODULES = {"pandas", "pyarrow", "json", "openpyxl", "zipfile", "xml", "yaml", "msgpack",
                     "pickle", "csv", "jwt", "sqlglot", "ast", "tomllib", "lxml", "orjson"}
+# every other module the product imports, read and judged not to parse a file or a body (a new
+# import fails test_every_imported_module_is_judged until it is put here or above, r2b review 2).
+# ponytail: judged by module; numpy's file readers are named one by one in _PARSING_ORIGINS, and
+# a client that parses its own replies (gspread, e2b, httpx, qdrant) is out of sight (see above)
+_NON_PARSING_MODULES = {
+    "__future__", "abc", "asyncio", "base64", "collections", "concurrent", "contextlib",
+    "contextvars", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "functools",
+    "hashlib", "hmac", "inspect", "io", "ipaddress", "logging", "math", "multiprocessing",
+    "numbers", "os", "pathlib", "re", "resource", "shutil", "signal", "socket", "ssl", "sys",
+    "tempfile", "threading", "time", "traceback", "typing", "unicodedata", "urllib", "uuid",
+    "warnings", "weakref", "zlib", "zoneinfo",                                       # stdlib
+    "anthropic", "anyio", "certifi", "chardet", "cryptography", "e2b_code_interpreter", "fastapi",
+    "google", "gspread", "httpcore", "httpx", "langgraph", "matplotlib", "numpy", "pptx",
+    "psycopg", "psycopg_pool", "pydantic", "pydantic_settings", "qdrant_client", "scipy",
+    "seaborn", "slowapi", "sqlalchemy", "starlette"}                                 # installed
+# parsers inside a module judged non-parsing, by origin
+_PARSING_ORIGINS = {"numpy.load", "numpy.loadtxt", "numpy.genfromtxt", "numpy.fromfile",
+                    "numpy.fromregex", "numpy.memmap"}
 # our own wrappers, by the names that parse (the rest of these modules is not a parser)
 _OWN_PARSERS = {"memory.session_data": {"read_frame", "read_arrow", "parquet_file"},
                 "connectors.base": {"bounded_json"},
@@ -44,7 +62,8 @@ _NON_PARSERS = {
     "pandas.offsets.", "json.dumps", "json.detect_encoding", "csv.writer", "pickle.dump",
     "pyarrow.Table", "pyarrow.BufferReader", "pyarrow.set_memory_pool",
     "pyarrow.system_memory_pool", "pyarrow.types.", "pyarrow.compute.", "ast.walk", "sqlglot",
-    "sqlglot.exp", "sqlglot.exp.", "sqlglot.TokenType.", "sqlglot.optimizer.scope.traverse_scope"}
+    "sqlglot.exp", "sqlglot.exp.column", "sqlglot.exp.to_identifier", "sqlglot.TokenType.",
+    "sqlglot.optimizer.scope.traverse_scope"}   # exp's node classes are derived; maybe_parse isn't
 # Why a parse outside the reader's child is bounded, one meaning each (r2b: every product file)
 OUR_FRAME = "the session's own parquet, written from a frame the reader's child already bounded"
 MODEL_REPLY = "a model reply: bounded by the call's max_tokens"
@@ -179,15 +198,17 @@ def _product_files() -> list[str]:
 
 
 def _origin_parses(origin: str) -> bool:
-    if origin.split(".")[0] in _PARSING_MODULES:
+    if origin.split(".")[0] in _PARSING_MODULES or any(
+            origin == p or origin.startswith(p + ".") for p in _PARSING_ORIGINS):
         return True
     return any(origin.startswith(mod + ".") and origin[len(mod) + 1:].split(".")[0] in names
                for mod, names in _OWN_PARSERS.items())
 
 
 def _non_parser(origin: str) -> bool:
-    """Listed (exactly, or under a family's prefix), or derived: an exception class or an `ast`
-    node class, so a new one needs no entry."""
+    """Listed (exactly, or under a family's prefix), or derived: an exception class, an `ast`
+    node class or a `sqlglot` expression class, so a new one needs no entry."""
+    from sqlglot.expressions.core import Expr   # every node's base (Func and Query skip Expression)
     if origin in _NON_PARSERS or any(p.endswith(".") and origin.startswith(p)
                                      for p in _NON_PARSERS):
         return True
@@ -202,7 +223,7 @@ def _non_parser(origin: str) -> bool:
                 obj = getattr(obj, attr)
         except AttributeError:
             return False
-        return isinstance(obj, type) and issubclass(obj, (BaseException, ast.AST))
+        return isinstance(obj, type) and issubclass(obj, (BaseException, ast.AST, Expr))
     return False
 
 
@@ -286,6 +307,34 @@ def test_every_module_attribute_is_a_bound_parser_or_a_listed_non_parser(call, c
     planted = f"\n\ndef _planted(b):\n    {call}\n"
     assert ("worker/__main__.py", "_planted", callee) in \
         _parser_calls({"worker/__main__.py": planted})
+
+
+def _unjudged_modules(planted: dict[str, str] | None = None) -> set[str]:
+    """Top-level modules the product imports that are neither ours, parsing nor judged not."""
+    planted, files = planted or {}, _product_files()
+    own = {f.split("/")[0].removesuffix(".py") for f in files}
+    mods = set()
+    for rel in files:
+        for n in ast.walk(ast.parse((ROOT / rel).read_text() + planted.get(rel, ""))):
+            if isinstance(n, ast.Import):
+                mods |= {a.name.split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                mods.add(n.module.split(".")[0])
+    return mods - own - _PARSING_MODULES - _NON_PARSING_MODULES
+
+
+def test_every_imported_module_is_judged():
+    """The parsing modules are an allow list only if every other import was judged (r2b review
+    2: `tarfile`, `np.loadtxt`, `duckdb` would have passed unseen)."""
+    assert _unjudged_modules() == set(), "judge it: _PARSING_MODULES or _NON_PARSING_MODULES"
+    assert _unjudged_modules({"worker/__main__.py": "\nimport tarfile\n"}) == {"tarfile"}
+    assert _unjudged_modules({"worker/__main__.py": "\nfrom duckdb import sql\n"}) == {"duckdb"}
+    for call, callee in [("import numpy as np\n    return np.loadtxt(b)", "np.loadtxt"),
+                         ("from sqlglot import exp\n    return exp.maybe_parse(b)",
+                          "exp.maybe_parse")]:
+        planted = f"\n\ndef _planted(b):\n    {call}\n"
+        assert ("worker/__main__.py", "_planted", callee) in \
+            _parser_calls({"worker/__main__.py": planted})
 
 
 def test_values_errors_and_syntax_nodes_are_not_parsers():
