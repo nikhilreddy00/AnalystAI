@@ -186,12 +186,15 @@ Order:
       of untrusted bytes runs in a forkserver child the OS bounds (P58-39's rule now bounds the resource,
       not a model of the parser); every caller through it; the xlsx pre-pass deleted; the guard
       `tests/test_reader_guards.py`.
-    - [ ] **1a-r2b** (next): the full parser allow list across every product directory; a test per
-      remaining counter that it fires before the OS limit on an ordinary-but-too-big shape (Q3), and the
-      same for `_readable_size`'s 200× ratio and 1000 MB unpacked total; R7 (one sheet part named by
-      many sheets) and R9 (astral characters) rebuilt from their table rows until they reproduce, then
-      claimed; the `-m perf` test holding the 20 s product bound, run alone.
-    - [ ] **1b** gains, from 1a-r2a: the REST API source and `imports.get_json` read in the child (they
+    - [x] **1a-r2b** (done 2026-12-07, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1a-r2b): the
+      parser guard an allow list by module of origin across every product file, every import judged;
+      each counter tested on its ordinary-but-too-big shape or deleted (Q3); R7 and R9 rebuilt and
+      claimed; `_said` walks the whole chain; the `-m perf` test run alone.
+    - [ ] **1b** (next) gains, from 1a-r2b: **P58-86** (open): the sandbox's stdout bounded at the stream
+      (e2b `on_stdout`, a byte budget said in words), the guaranteed briefing bounded at its source with
+      its must-pass case (the widest frame the reader admits: 2.98 MiB at 10,000 columns today), and the
+      column-name bound in the shared load path (a 5 MB CSV header name is admitted); r2b's minors
+      (baseline → Part 6c-fixes-1a-r2b → Minors). From 1a-r2a: the REST API source and `imports.get_json` read in the child (they
       keep `bounded_json(count_separators=True)` with `[` counted meanwhile); the read gate as one child
       per host (an `flock` in `session_data_dir`), fair across users; reads queued in a process hold their
       bytes (U7/U8): bound the queue; the README's host size back to 4–6 GB once the gate lands; the

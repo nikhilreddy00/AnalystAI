@@ -553,3 +553,50 @@ read at 2.5), and a red suite or mutation preflight naming a test database `dock
 OOM-killed during it (it named this part's real kill, read back from colima).
 
 **Spend:** $0. No paid run and no live check in 1a: Part 6c-fixes-2 runs both over all of 6c.
+
+## Part 6c-fixes-1a-r2b (2026-12-06 → 07): every parser named, every counter earning its place
+
+Wall clock: 23.8 h (first commit 2026-12-06 21:15 → last commit 2026-12-07 21:02, the close-out; PR pending), about 7 h of it working over two sessions (the first hung
+at the plan's approval with addendum 2 written; the second built it on the user's "finish it"), plus plan
+mode before it (grilling and plan by debate, two rounds each; addendum 2 by a red-team debate, two rounds).
+
+Plan: `~/.claude/plans/pasted-content-id-ddb4-mattpo-fizzy-star-of-069fc11f-4c8c-42d1-9b96-ff96c8e5f994.md`.
+
+Built: the parser guard across every product file (458de60); each counter tested on its
+ordinary-but-too-big shape or deleted, Q3 (3311769); R7 and R9 rebuilt until they reproduced, and P58-39's
+third recurrence (a MemoryError hidden in pandas' IndexError said as "not a table"): `_said` reads the chain
+(a58a02f); the `-m perf` 20 s bound run alone (3fca26e); `_said`'s bug trace is Python's (b2374d1).
+Review 1 (senior audit, code-review high, silent-failure hunt, security review) found D1-38 again, two guards
+built from what they were written against (addendum 2, debated two rounds, built here):
+- the sandbox's 1 MiB JSON-line cap (one recorded run) broke the 2.98 MiB briefing of a 10,000-column frame:
+  deleted, back to main (9a7cb24); its bound is **P58-86, open, for 1b** (at the stream, the briefing at its
+  source, the column-name bound); the guard holds the site by name (`SANDBOX_STDOUT`);
+- the parser guard's detector, a list of names: now an allow list by module of origin, any attribute called or
+  named (caf6d10), and after the re-review every imported module judged and sqlglot's string parsers seen
+  (b0b1c2f);
+- the csv record counter's own test on its three paths (8266b7e); P58-85, a nested pytest's environment an
+  allow list (f641012); `_said` walks both links (8e81026, then two mutation survivors killed, 89b645b).
+Re-review of 8e81026 (senior audit, silent-failure hunt; read-only beside the suite): 2 findings, both on the
+guard (the `sqlglot.exp.` family exempted `exp.maybe_parse`; the parsing modules were a list to remember),
+fixed in b0b1c2f, each red on the previous guard. The automated commit security note on 9a7cb24 (the cap
+removed) is the debated decision above: the cap guarded the wrong cost; P58-86 holds the bound.
+
+Gates: golden 64 passed; `domain_diff` identical on all 35 datasets; Linux-only tests in colima 468 passed;
+`-m perf` alone 3 passed; the full suite on 8e81026 (test DBs up) 5,404 passed, 23 skipped, 9 xfailed; the
+SIP test under the new environment proved by a real run against SQL Server (round 2's condition). Tools
+before addendum 2: semgrep, zizmor, actionlint, gitleaks 8.30.1 (1,141 commits), pip-audit clean (pip-audit's
+two are main's, for their own PR).
+
+Mutation: all 7 changed functions recorded at 1.0 on b2374d1 (e3e067a); `_said` changed again: its record at
+b0b1c2f left 2 survivors (`continue` → `break` on a missing link; the stack replaced, not extended), killed by
+89b645b (each applied in process: red), then recorded at 89b645b: 20 of 20 killed, 4 by the time bound,
+checked by hand as cycle-guard defeats (`seen.add(None)`, the seen check dropped: each never ends on the
+cycle tests). `--check main` passes.
+
+Minors, not fixed (for 1b): a MemoryError inside an ExceptionGroup isn't walked (nothing in the reader
+raises groups); `traceback.format_exception` near the memory limit could itself fail in the child's handler
+(the parent then says "ended without a result"); the guard doesn't follow relative or star imports, nor a
+module reached through an attribute (`deps.json`); `nested_pytest_env` drops `LC_ALL` and `SSL_CERT_FILE`
+(no child needs them today).
+
+**Spend:** $0 (no paid run, no live check: refusals only; Part 6c-fixes-2 runs both).
