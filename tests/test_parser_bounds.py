@@ -546,3 +546,40 @@ def test_every_format_is_refused_one_past_its_bound(monkeypatch, suffix):
     assert _refused(build(), suffix).detail == reason
 
 
+# ── Column names: one bound on their total, in the shared load path (P58-86 (c), 1b-1) ──────────
+# Measured before the bound (1b-1, _read_bytes on main): every format admitted any name length (a
+# single 5 MB name in CSV, JSON and parquet; 10,000 × 400 = 4 M characters). The widest ORDINARY
+# headers, the must-pass below: 10,000 columns × 100 characters (1.00 M, the layout sample's own
+# assumption, csv_connector._SAMPLE_CHARS), the same in CJK (1.03 M), a 300-question survey export
+# whose headers are the questions (2,000 characters each: 0.60 M).
+
+def _csv(names: list[str], rows: int = 3) -> bytes:
+    return (",".join(names) + "\n" + "\n".join(",".join("1" for _ in names)
+                                               for _ in range(rows)) + "\n").encode()
+
+
+def _wide(width: int, fill: str = "x", n: int = 10_000) -> list[str]:
+    return [f"c{i:05d}".ljust(width, fill) for i in range(n)]
+
+
+_ORDINARY_HEADERS = {
+    "10,000 × 100": _wide(100),
+    "10,000 × 100 CJK": _wide(100, "列"),
+    "survey 300 × 2,000": [f"Q{i:03d} " + "How much do you agree with this statement? " * 46
+                           for i in range(300)],
+}
+
+
+@pytest.mark.parametrize("label", sorted(_ORDINARY_HEADERS))
+def test_the_widest_ordinary_headers_read_in_every_format(label):
+    """Must-pass, committed before the bound: each ordinary wide header reads as CSV, JSON lines
+    and parquet, through the child as an upload is read."""
+    names = _ORDINARY_HEADERS[label]
+    pq = io.BytesIO()
+    pd.DataFrame([[1] * len(names)] * 3, columns=names).to_parquet(pq)
+    for content, suffix in ((_csv(names), ".csv"), (pq.getvalue(), ".parquet"),
+                            ((json.dumps(dict.fromkeys(names, 1)) + "\n").encode() * 3, ".jsonl")):
+        df, _ = asyncio.run(cc.read_untrusted(content, suffix))
+        assert list(df.columns) == names, suffix
+
+
