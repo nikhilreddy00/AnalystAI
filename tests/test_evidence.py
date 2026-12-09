@@ -643,8 +643,7 @@ MODULE_CHANGED = [("tests/test_m.py::<module>", "module changed")]
     ("import pytest\n", "import pytest\nimport json.decoder\n", MODULE_CHANGED),   # binds `json`
     ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b", "c"]', [("tests/test_m.py::test_p", "decorator changed")]),
     ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b"]', []),
-    pytest.param("from h import helper\n", "\n\ndef helper():\n    return 3\n", MODULE_CHANGED,
-                 marks=pytest.mark.xfail(strict=True, reason="F3: an import replaced by a def"), id="import-to-def"),
+    pytest.param("from h import helper\n", "\n\ndef helper():\n    return 3\n", MODULE_CHANGED, id="import-to-def"),
 ])
 def test_the_module_level_of_a_test_file(repo, old, new, want):
     _based(repo, {"tests/test_m.py": MODULE})
@@ -676,7 +675,6 @@ def test_pytest_options_are_read_only_from_the_pytest_table(repo):
     assert str(e.value).startswith(f"pyproject.toml at {head[:7]} can't be parsed: ")
 
 
-@pytest.mark.xfail(strict=True, reason="F2: pyproject's pytest options read only when it is M or R")
 @pytest.mark.parametrize("how", ["delete", "rename"])
 def test_pyproject_deleted_or_renamed_away_drops_its_pytest_options(repo, how):
     _based(repo, {"pyproject.toml": PYTEST_OPTS})
@@ -790,7 +788,6 @@ def test_an_unparsable_test_file_says_its_commit(repo):
     assert str(e.value).startswith(f"tests/test_a.py at {head[:7]} can't be parsed: ")
 
 
-@pytest.mark.xfail(strict=True, reason="F1: an old file's invalid escape warns DeprecationWarning on 3.11")
 def test_an_old_files_invalid_escape_reads_even_when_warnings_are_errors(repo):
     import warnings
     _based(repo, {"tests/test_w.py": 'def test_w():\n    assert "\\d"\n'})
@@ -827,8 +824,7 @@ NO_ROW = ["no follows row: add `| <branch> | #<PR it follows> or — | feature/f
     ("| old | — | feature |\n", "| old | — | fix |\n| work | — | feature |\n", []),   # same follows cell
     ("| a (#1) | — | feature |\n", "| a (#2) | — | feature |\n", []),
     ("|1|a|\n", "|X1|b|\n", []),
-    pytest.param("| old | — | feature |\n", "| old | — | feature |\n| | #12 | fix |\n", NO_ROW, id="empty-first-cell",
-                 marks=pytest.mark.xfail(strict=True, reason="F4: a row with no branch counts")),
+    pytest.param("| old | — | feature |\n", "| old | — | feature |\n| | #12 | fix |\n", NO_ROW, id="empty-first-cell"),
 ])
 def test_a_follows_row_is_found_by_its_first_cell(repo, base_rows, rows, want):
     _based(repo, {"docs/follows.md": FOLLOWS + base_rows})
@@ -868,7 +864,6 @@ def test_norm_leaves_the_statement_it_reads_unchanged():
     assert ast.dump(stmt) == before
 
 
-@pytest.mark.xfail(strict=True, reason="F5: a file replaced by a symlink (status T) passes silently")
 def test_a_test_or_its_data_replaced_by_a_symlink_is_a_finding(repo):
     _based(repo, {"tests/fixtures/data.json": '{"n": 1}\n', "tests/fixtures/other.json": '{"n": 2}\n',
                   "tests/test_s.py": "def test_s():\n    assert 1\n"})
@@ -881,7 +876,6 @@ def test_a_test_or_its_data_replaced_by_a_symlink_is_a_finding(repo):
                                ("tests/test_s.py::test_s", "deleted")]
 
 
-@pytest.mark.xfail(strict=True, reason="X6: an unknown status letter would shift every later path")
 def test_a_status_letter_outside_the_known_ones_is_unreadable(monkeypatch):
     import scripts.evidence as ev
     monkeypatch.setattr(ev, "git", lambda *a: "C075\0tests/a.py\0tests/b.py\0")
