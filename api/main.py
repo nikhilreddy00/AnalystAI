@@ -9,9 +9,10 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from api.config import settings
-from api.middleware import UNEXPECTED, BodyLimit, CredentialScope
+from api.middleware import UNEXPECTED, BodyLimit, CredentialScope, reader_busy
 from api.logging_scrub import install as _scrub_logs
 from api.rate_limit import limiter
+from connectors.csv_connector import ReaderBusy
 
 # Surface application INFO logs (intent classification, status changes, etc.).
 # Without this the root logger defaults to WARNING and our logger.info() calls
@@ -110,6 +111,9 @@ app.include_router(sessions.router, prefix="/api/sessions", tags=["sessions"])
 app.include_router(datasets.router, prefix="/api/datasets", tags=["datasets"])
 app.include_router(runs.router, prefix="/runs", tags=["runs"])
 app.include_router(imports.router, prefix="/api/imports", tags=["imports"])
+
+
+app.add_exception_handler(ReaderBusy, reader_busy)
 
 
 @app.exception_handler(Exception)

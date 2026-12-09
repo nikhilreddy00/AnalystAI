@@ -158,13 +158,15 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
     if session.data_contract.phi:   # the cached copy holds no names: read the raw upload
         from pathlib import Path
 
-        from connectors.csv_connector import read_untrusted
+        from connectors.csv_connector import ReaderBusy, read_untrusted
         path = session.connector_config.file_path if session.connector_config else None
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
                 return await _reread_source_pii(session)
             raw, _ = await read_untrusted(await asyncio.to_thread(Path(path).read_bytes),
                                           Path(path).suffix.lower())
+        except ReaderBusy:   # the reader's queue is full: said as 503, try again (never "can't
+            raise            # be read", which tells the user to start over)
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
             # said to the user as one refusal; logged as what it was (silent-failure review: a
             # MemoryError or a bug left no trace; r2a: the reader's reason, never only its class)

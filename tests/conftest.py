@@ -273,6 +273,18 @@ def recorded_llm(tmp_path, monkeypatch):
     set_client(None)
 
 
+def signed_in(uid: str):
+    """A route test's stand-in for api.auth.get_current_user: async and setting who the request's
+    file reads are for, as the real one does (a sync lambda left them the background user's)."""
+    from api.auth import UserProfile
+    from connectors.csv_connector import reading_for
+
+    async def user() -> UserProfile:
+        reading_for.set((uid, True))
+        return UserProfile(uid=uid)
+    return user
+
+
 @pytest.fixture(autouse=True, scope="session")
 def reader_lock(tmp_path_factory):
     """Each xdist worker its own host read lock (6c-fixes-1b-2): the gate's flock is one a host,

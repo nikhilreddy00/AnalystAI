@@ -8,11 +8,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from api.auth import UserProfile, get_current_user
+from api.auth import get_current_user
 from api.rate_limit import limiter
 from api.routes import chat, runs
 from connectors.csv_connector import user_upload_dir
 from orchestrator.runner import in_memory_deps, work
+from tests.conftest import signed_in
 from tests.test_durable_runs import replay  # noqa: F401  (the recorded-run fixture)
 
 
@@ -23,7 +24,7 @@ def _app(deps, uid="u1") -> FastAPI:
     app.state.session_store, app.state.vector_store = deps.session_store, None
     app.include_router(chat.router, prefix="/chat")
     app.include_router(runs.router, prefix="/runs")
-    app.dependency_overrides[get_current_user] = lambda: UserProfile(uid=uid)
+    app.dependency_overrides[get_current_user] = signed_in(uid)
     return app
 
 

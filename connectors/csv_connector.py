@@ -752,6 +752,26 @@ _TURNS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # scripts, tests) is the shared background user "".
 reading_for: contextvars.ContextVar[tuple[str, bool] | None] = contextvars.ContextVar(
     "reading_for", default=None)
+# The queue's bounds (U8: a waiting read holds its bytes), each above the busiest ordinary case,
+# measured first (tests/test_read_queue.py, Linux, the gate in place, the 95 MB corpus CSV): 8
+# users uploading at once read in 51.8 s with the worker idle and 77.4 s with the worker reading 4
+# of the same file between them (the processes alternate); the container peaked at 3.0 / 3.3 GB.
+# A request read past one is refused in words (`ReaderBusy`); a background read is counted and
+# waits (a run or a refresh has no one to tell).
+_QUEUE_READS = 16             # reads in a process (8 users: 2x)
+_QUEUE_BYTES = 2**30          # their bytes (8 x 95 MB = 760 MB: 1.35x)
+_QUEUE_PER_USER = 5           # one user's request reads (an xlsx, its re-upload and a link: 3)
+_QUEUE_WAIT = 120             # a request read's wait for its turn, s (8th: 71 s waited, 1.7x)
+_BUSY = "The server is reading other files right now. Try again in a minute."
+
+
+class ReaderBusy(Exception):
+    """A request read the queue can't take now: said as 503 with Retry-After (api.main). Not an
+    IngestionError: the file isn't at fault, and the routes say those as a 400."""
+
+    def __init__(self, detail: str, user_message: str = _BUSY, retry_after: int = 60) -> None:
+        super().__init__(detail)
+        self.detail, self.user_message, self.retry_after = detail, user_message, retry_after
 
 
 def _limits() -> tuple[int, int]:
@@ -951,6 +971,18 @@ class _Turns:
         self.waiting: dict[str, collections.deque] = {}   # insertion order: the round
         self.released = 0.0   # when this process last let the host's lock go
         self.last: str | None = None   # whose read had the last turn: the round goes on past them
+        self.reads, self.bytes = 0, 0   # admitted (waiting or reading), background ones included
+        self.requests: collections.Counter = collections.Counter()   # a user's request reads
+
+    def refusal(self, user: str, size: int) -> str | None:
+        """Why a request read of `size` bytes can't join the queue now, else None."""
+        if self.reads >= _QUEUE_READS:
+            return "queue full (reads)"
+        if self.bytes + size > _QUEUE_BYTES:
+            return "queue full (bytes)"
+        if self.requests[user] >= _QUEUE_PER_USER:
+            return "queue full (user)"
+        return None
 
     async def take(self, user: str) -> None:
         if not self.busy and not self.waiting:
@@ -1022,21 +1054,50 @@ async def _host_lock(turns: _Turns) -> int:
         raise
 
 
+def check_room(size: int) -> None:
+    """Refuses (ReaderBusy) a request read of `size` bytes the queue couldn't take now: the
+    upload route asks before it reads the body into memory. ponytail: requests arriving together
+    can each pass here; `_gate` counts again as each joins."""
+    user, request = reading_for.get() or ("", False)
+    if request and (why := _turns().refusal(user, size)):
+        raise ReaderBusy(why)
+
+
 @contextlib.asynccontextmanager
-async def _gate():
-    """This process's turn, then the host's lock; both let go however the read ends."""
-    user, _request = reading_for.get() or ("", False)
+async def _gate(size: int):
+    """Admission (a request read past a bound is refused), this process's turn (a request read
+    waits at most _QUEUE_WAIT), then the host's lock; each let go however the read ends."""
+    user, request = reading_for.get() or ("", False)
     turns = _turns()
-    await turns.take(user)
+    if request and (why := turns.refusal(user, size)):
+        logger.info("file read refused: %s (%d reads, %d MB waiting)", why, turns.reads,
+                    turns.bytes // 2**20)
+        raise ReaderBusy(why)
+    turns.reads, turns.bytes = turns.reads + 1, turns.bytes + size
+    turns.requests[user] += request
     try:
-        fd = await _host_lock(turns)
+        try:
+            async with asyncio.timeout(_QUEUE_WAIT if request else None):
+                await turns.take(user)
+                try:
+                    fd = await _host_lock(turns)
+                except BaseException:
+                    turns.give()
+                    raise
+        except TimeoutError:
+            logger.info("file read refused: waited %d s for its turn", _QUEUE_WAIT)
+            raise ReaderBusy("queue wait") from None
         try:
             yield
         finally:
             os.close(fd)
             turns.released = time.monotonic()
+            turns.give()
     finally:
-        turns.give()
+        turns.reads, turns.bytes = turns.reads - 1, turns.bytes - size
+        turns.requests[user] -= request
+        if turns.requests[user] <= 0:
+            del turns.requests[user]
 
 
 def lock_holds() -> bool:
@@ -1063,7 +1124,7 @@ async def read_untrusted(content: bytes, suffix: str, *, _target=None):
     IngestionError in the words of what ran out. One child a host (`_gate`), fair across users;
     a caller that leaves kills its child. `_target` lets a test run a crash in the child instead
     of the reader."""
-    async with _gate():
+    async with _gate(len(content)):
         started: list = []
         left = threading.Event()
         reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,

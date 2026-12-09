@@ -10,9 +10,16 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from connectors.base import _SCOPE as _credential_scope, credential_scope
-from connectors.csv_connector import MAX_UPLOAD_MB
+from connectors.csv_connector import MAX_UPLOAD_MB, ReaderBusy
 
 UNEXPECTED = {"detail": "An unexpected error occurred. Please try again."}
+
+
+async def reader_busy(request, exc: ReaderBusy) -> JSONResponse:
+    """The reader's queue couldn't take a request's read now (6c-fixes-1b-2): a 503 in words,
+    with when to try again (the frontend reads `detail`)."""
+    return JSONResponse(status_code=503, content={"detail": exc.user_message},
+                        headers={"Retry-After": str(exc.retry_after)})
 MAX_BODY = (MAX_UPLOAD_MB + 1) * 2**20   # the largest file plus its multipart framing
 _TOO_LARGE = f"File too large (max {MAX_UPLOAD_MB} MB)"
 

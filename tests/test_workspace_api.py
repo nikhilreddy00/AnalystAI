@@ -5,11 +5,12 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 
-from api.auth import UserProfile, get_current_user
+from api.auth import get_current_user
 from api.config import settings
 from api.rate_limit import limiter
 from api.routes import chat, connectors, dashboard, datasets, imports, runs, sessions
 from orchestrator.runner import in_memory_deps
+from tests.conftest import signed_in
 from tests.test_durable_runs import replay  # noqa: F401  (the recorded-run fixture)
 
 
@@ -22,13 +23,15 @@ def _app(deps, uid="u1") -> FastAPI:
                       (sessions, "/api/sessions"), (datasets, "/api/datasets"),
                       (dashboard, "/dashboard"), (imports, "/api/imports")):
         app.include_router(r.router, prefix=prefix)
-    app.dependency_overrides[get_current_user] = lambda: UserProfile(uid=uid)
+    app.dependency_overrides[get_current_user] = signed_in(uid)
     # production's own layers (D3-10: 5.8c's body limit sat in api.main only, which no route
     # test went through)
     # (from api.middleware, never api.main: importing it installs the process's logging)
-    from api.middleware import BodyLimit, CredentialScope
+    from api.middleware import BodyLimit, CredentialScope, reader_busy
+    from connectors.csv_connector import ReaderBusy
     app.add_middleware(CredentialScope)
     app.add_middleware(BodyLimit)
+    app.add_exception_handler(ReaderBusy, reader_busy)
     return app
 
 

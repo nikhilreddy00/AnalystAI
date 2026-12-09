@@ -13,7 +13,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from agents.errors import AgentError, IngestionError
 from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSAL,
-                                      check_upload_owner, read_untrusted, user_upload_dir)
+                                      check_room, check_upload_owner, read_untrusted,
+                                      user_upload_dir)
 from api.auth import get_current_user, UserProfile
 from api.rate_limit import limiter
 from pydantic import BaseModel, Field
@@ -76,6 +77,9 @@ async def upload_csv(
     # The body is already bounded (api.main's body limit) and spooled to an unnamed temp file by
     # Starlette; one read of at most the cap + 1 byte, never chunks plus their join (5.8c: 2×).
     max_size = MAX_UPLOAD_MB * 1024 * 1024
+    # the reader's queue asked before the body is held in memory (it is spooled to disk now):
+    # refused as busy, never read only to be refused
+    check_room(min(file.size or 0, max_size))
     content = await file.read(max_size + 1)
     if len(content) > max_size:
         raise HTTPException(status_code=413, detail=f"File too large (max {MAX_UPLOAD_MB} MB)")
