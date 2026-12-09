@@ -71,7 +71,8 @@ def whole_selection() -> list[str]:
 # grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
 # there; r2a: the reader guards failed a record's stats run before any mutant)
 SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
-                 "tests/test_evidence_history.py"}   # 1b-v-1: reads git history and clones the repo
+                 "tests/test_evidence_history.py",   # 1b-v-1: reads git history and clones the repo
+                 "tests/test_holdout.py"}            # retro 1b-v-1: clones the repo
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)

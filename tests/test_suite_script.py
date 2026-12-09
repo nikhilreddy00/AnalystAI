@@ -70,6 +70,28 @@ def test_a_script_over_its_budget_stops_and_its_output_is_kept(monkeypatch, caps
     log.unlink()
 
 
+def test_a_run_ends_on_its_result_so_a_tail_shows_it(capsys):
+    """Retro 1b-v-1: a run said only where its log was; a quiet success (`mutation.py --check`)
+    and a `| tail` left no result to read. The last line says how it ended."""
+    import pytest
+
+    from scripts.live import live
+    with live("result-test", minutes=1) as log:
+        print("work")
+    assert capsys.readouterr().out.splitlines()[-1] == f"result-test: exit 0 (log {log})"
+    assert log.read_text().splitlines()[-1] == f"result-test: exit 0 (log {log})"
+    with pytest.raises(SystemExit):
+        with live("result-test", minutes=1) as log2:
+            raise SystemExit(4)
+    assert capsys.readouterr().out.splitlines()[-1] == f"result-test: exit 4 (log {log2})"
+    with pytest.raises(ValueError, match="a crash"):
+        with live("result-test", minutes=1) as log3:
+            raise ValueError("a crash")
+    assert capsys.readouterr().out.splitlines()[-1] == f"result-test: exit 1 (log {log3})"
+    for p in {log, log2, log3}:   # one log a process: the three runs share it
+        p.unlink()
+
+
 def test_a_long_run_holds_the_mac_awake_beside_it_never_around_it(monkeypatch):
     """Retro 5.8c: macOS idle sleep paused a mutation run and its budget; wrapping the run in
     `caffeinate` (a SIP binary) stripped DYLD_LIBRARY_PATH, so the suite lost SQL Server's OpenSSL.

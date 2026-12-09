@@ -777,7 +777,7 @@ closed tab still waits out its turn; the frontend shows the 503's words but no c
 
 ## Part 6c-fixes-1b-v-1 (2026-12-09): a weakened test needs its reason, product code its proof
 
-Wall clock: 1.0 h (first commit 2026-12-09 12:24 → last commit 2026-12-09 13:25); $0. Plan mode before it
+Wall clock: 1.0 h (first commit 2026-12-09 12:24 → last commit 2026-12-09 13:23); $0. Plan mode before it
 (~1 h): grilling by debate (advocate vs 30-year expert), plan debate two rounds (round 1: 2 blockers, 7
 majors; round 2: 3 majors), research on proving a gate red (canary self-tests), a blind holdout.
 

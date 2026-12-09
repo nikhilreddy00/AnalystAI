@@ -63,14 +63,21 @@ def live(name: str, minutes: float):
         # around it: as a wrapper (a SIP binary) it strips DYLD_LIBRARY_PATH from the run
         awake = (subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
                  if sys.platform == "darwin" else None)
+        code = 0
         try:
             yield log_path
         except BaseException as exc:   # the crash's traceback into the log, before the streams go
-            if not (isinstance(exc, SystemExit) and exc.code in (0, None)):
+            if not isinstance(exc, SystemExit):
+                code = 1
+            elif exc.code is not None:
+                code = exc.code if isinstance(exc.code, int) else 1
+            if code:
                 import traceback
                 traceback.print_exc()
             raise
         finally:
+            # the last line says how it ended (retro 1b-v-1: a quiet success read as nothing)
+            print(f"{name}: exit {code} (log {log_path})", flush=True)
             if awake:
                 awake.terminate()
             signal.alarm(0)
