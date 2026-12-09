@@ -34,7 +34,9 @@ class TestConnectionResponse(BaseModel):
 
 
 @router.post("/test", response_model=TestConnectionResponse)
+@limiter.limit("10/minute")   # each an outbound connection or sign-in (a database, an API, Sheets)
 async def test_connection(
+    request: Request,
     config: ConnectorConfig,
     current_user: UserProfile = Depends(get_current_user)
 ) -> TestConnectionResponse:

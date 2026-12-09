@@ -5,6 +5,8 @@ every later test's records)."""
 from __future__ import annotations
 
 import logging
+import math
+import time
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -13,6 +15,21 @@ from connectors.base import _SCOPE as _credential_scope, credential_scope
 from connectors.csv_connector import MAX_UPLOAD_MB, ReaderBusy
 
 UNEXPECTED = {"detail": "An unexpected error occurred. Please try again."}
+
+
+async def rate_limited(request, exc) -> JSONResponse:
+    """A route's per-user limit reached (slowapi's RateLimitExceeded): a 429 in words with
+    Retry-After (6c-fixes-1b-2). slowapi's own handler said `{"error": "Rate limit exceeded: 10 per
+    1 minute"}`, which the frontend (it reads `detail`) showed as "Upload failed", with no
+    Retry-After (its headers need every limited route to return a Response)."""
+    item = exc.limit.limit
+    reset, _ = request.app.state.limiter.limiter.get_window_stats(
+        *request.state.view_rate_limit)
+    wait = max(1, math.ceil(reset - time.time()))
+    unit = item.GRANULARITY.name
+    return JSONResponse(status_code=429, headers={"Retry-After": str(wait)}, content={
+        "detail": f"That's the most for now ({item.amount} a {unit}). Try again in "
+                  f"{wait} second{'s' * (wait != 1)}."})
 
 
 async def reader_busy(request, exc: ReaderBusy) -> JSONResponse:

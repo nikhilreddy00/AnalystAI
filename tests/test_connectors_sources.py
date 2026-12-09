@@ -87,8 +87,8 @@ async def test_connectors_test_route_says_why_sqlite_is_refused(monkeypatch):
     from api.config import settings
     from api.routes.connectors import test_connection
     monkeypatch.setattr(settings, "app_env", "production")
-    r = await test_connection(ConnectorConfig(type=ConnectorType.SQL,
-                                              connection_string="sqlite:///x.db"), None)
+    r = await test_connection.__wrapped__(   # the route's words, under its rate limit
+        None, ConnectorConfig(type=ConnectorType.SQL, connection_string="sqlite:///x.db"), None)
     assert not r.success and "SQLite" in r.message and "ingestion:" not in r.message
 
 
@@ -313,7 +313,7 @@ async def test_a_password_is_never_in_a_message(url):
     route's message (the one place a connection test reaches the user) holds the password."""
     from api.routes.connectors import test_connection
     config = ConnectorConfig(type=ConnectorType.SQL, connection_string=url)
-    route = await test_connection(config, None)
+    route = await test_connection.__wrapped__(None, config, None)   # under its rate limit
     assert not route.success
     assert "w0rd" not in route.message and "s3cr" not in route.message
 

@@ -5,11 +5,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from api.config import settings
-from api.middleware import UNEXPECTED, BodyLimit, CredentialScope, reader_busy
+from api.middleware import UNEXPECTED, BodyLimit, CredentialScope, rate_limited, reader_busy
 from api.logging_scrub import install as _scrub_logs
 from api.rate_limit import limiter
 from connectors.csv_connector import ReaderBusy
@@ -86,7 +85,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, rate_limited)
 
 _UNEXPECTED = UNEXPECTED
 _CredentialScope = CredentialScope   # the names tests/test_secret_sinks.py reads
