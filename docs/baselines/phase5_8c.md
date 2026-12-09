@@ -870,6 +870,9 @@ Gates:
   `_only_values` 0.60, `check` 0.59. Not closed here: its own part (handoff → 1b-v-m), as Parts 1a/1b
   closed the reader's. Until then any change to a gated `evidence.py` function needs its survivors closed
   before `--record`.
-- full suite, push, CI: see the PR.
+- full suite (test DBs up, at 9bff6f0): 5,575 passed, 0 failed (22 min).
+- CI's first run: backend (1) red on `tests/test_holdout.py::test_prs_lists_merged_ranges_newest_first`:
+  CI's checkout has no local `main` branch (`git log main`: unknown revision); `prs()` reads `origin/main`,
+  as the evidence gate does.
 
 **Spend:** $0.

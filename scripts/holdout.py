@@ -88,9 +88,10 @@ def run(directory: Path, at: str) -> int:
 
 
 def prs(n: int, root: Path = ROOT) -> list[tuple[int, str, str]]:
-    """(PR number, base, head) of the last n PRs merged to main, base = where the branch left main."""
+    """(PR number, base, head) of the last n PRs merged to main, base = where the branch left main.
+    origin/main, never main: CI's checkout has no local main branch (its first run said so)."""
     out = []
-    for line in _git(root, "log", "--first-parent", "--merges", "main", "--format=%H %P %s").splitlines():
+    for line in _git(root, "log", "--first-parent", "--merges", "origin/main", "--format=%H %P %s").splitlines():
         sha, *parents_and_subject = line.split(" ")
         m = re.search(r"Merge pull request #(\d+)", line)
         if not m or len(parents_and_subject) < 3:
