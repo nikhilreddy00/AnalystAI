@@ -857,7 +857,10 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     try:
         out = ("ok", *(target or _read_bytes)(content, suffix))
     except BaseException as exc:   # noqa: BLE001 — each said below by what ended the read
-        out = _said(exc)
+        try:
+            out = _said(exc)
+        except MemoryError:   # walking or formatting the chain ran out too, near the limit: a
+            out = ("memory", None, None)   # memory refusal, never "ended without a result" (CI 1b-1)
     del content
     usage = resource.getrusage(resource.RUSAGE_SELF)
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux

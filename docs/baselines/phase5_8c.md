@@ -603,7 +603,7 @@ module reached through an attribute (`deps.json`); `nested_pytest_env` drops `LC
 
 ## Part 6c-fixes-1b-1 (2026-12-08): deps clean, hash-first dedup, P58-86's three bounds
 
-Wall clock: 5.6 h (first commit 2026-12-08 13:10 → last commit 2026-12-08 18:48, the close-out; PR pending), 4.5 h of it
+Wall clock: 6.2 h (first commit 2026-12-08 13:10 → last commit 2026-12-08 19:22, the CI fix; PR #45), 5.1 h of it
 working (paused 17:02 → 18:10 at the user's request), plus 1.5 h of plan mode before it.
 
 Plan: `~/.claude/plans/pasted-content-id-9e47-phase-misty-turing-of-a57d3d6b-8d8f-4a72-8ab5-f057301375a8.md`
@@ -694,7 +694,10 @@ Minors, carried to 1b-2 with their reasons:
 - The counts now come from the parquet frame, not the sandbox's CSV re-read, so "NA" text is no longer
   missing and dtypes are the frame's own. Each change was read by name in the golden and domain_diff.
 - The pre-push pip-audit needs the network.
-- r2b's four minors, unchanged: ExceptionGroup in `_said`, `format_exception` near the memory limit, the
-  guard's relative and star imports, `nested_pytest_env`'s `LC_ALL`.
+- r2b's minors, three unchanged: ExceptionGroup in `_said`, the guard's relative and star imports,
+  `nested_pytest_env`'s `LC_ALL`. The fourth, `format_exception` near the memory limit, turned up as PR #45's
+  one red CI shard (`test_what_openpyxl_builds_besides_the_rows_is_bounded_by_the_child[rows in another
+  namespace (R2)-read memory]`): the child died in its handler and the parent said "ended without a result".
+  Fixed here: a `MemoryError` while saying the error is said as memory. Red on 69fd30d.
 
 **Spend:** $0 Anthropic; E2B smokes about 3 cents (approved).

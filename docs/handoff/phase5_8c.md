@@ -203,8 +203,8 @@ Order:
       stored before a reader rule changed isn't read again); delete takes the upload lock; the executor's
       broad `except` narrowed to e2b's own errors; langgraph ≥ 1.2.25's resume break (pinned at 1.2.5);
       1a-r2a's minors (refusal words for "read interrupted", Sheets and "too large", RLIMIT_FSIZE in the clamp
-      warning, ENOSPC, soft = hard CPU) and r2b's (ExceptionGroup in `_said`, `format_exception` near the
-      memory limit, relative and star imports in the guard, `nested_pytest_env`'s `LC_ALL`).
+      warning, ENOSPC, soft = hard CPU) and r2b's (ExceptionGroup in `_said`, relative and star imports in
+      the guard, `nested_pytest_env`'s `LC_ALL`; `format_exception` near the memory limit fixed in 1b-1 by CI).
     - [x] **1b** (split 1b-1 / 1b-2 at its plan) gained, from 1a-r2b: **P58-86** (closed in 1b-1): the sandbox's stdout bounded at the stream
       (e2b `on_stdout`, a byte budget said in words), the guaranteed briefing bounded at its source with
       its must-pass case (the widest frame the reader admits: 2.98 MiB at 10,000 columns today), and the
