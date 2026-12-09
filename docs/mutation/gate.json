@@ -545,6 +545,10 @@
   "equivalents": [],
   "hash": "b8a1e0c3733078a7"
  },
+ "connectors/csv_connector.py::ReaderBusy.__init__": {
+  "equivalents": [],
+  "hash": "ddb03dbd3b2bd724"
+ },
  "connectors/csv_connector.py::_BoundedReader.__init__": {
   "equivalents": [],
   "hash": "c5dd469670b6c2f6"
@@ -552,6 +556,26 @@
  "connectors/csv_connector.py::_BoundedReader.get_sheet_data": {
   "equivalents": [],
   "hash": "85ddccb7e5dc5691"
+ },
+ "connectors/csv_connector.py::_Turns.__init__": {
+  "equivalents": [],
+  "hash": "8e75569ded8fde73"
+ },
+ "connectors/csv_connector.py::_Turns.give": {
+  "equivalents": [],
+  "hash": "7c586f62e7b741e0"
+ },
+ "connectors/csv_connector.py::_Turns.refusal": {
+  "equivalents": [],
+  "hash": "b6b8f036e7fdb982"
+ },
+ "connectors/csv_connector.py::_Turns.take": {
+  "equivalents": [],
+  "hash": "87b23c2c75cf5441"
+ },
+ "connectors/csv_connector.py::_admit": {
+  "equivalents": [],
+  "hash": "d8ab0a228612ac4f"
  },
  "connectors/csv_connector.py::_first_lines": {
   "equivalents": [
@@ -567,6 +591,10 @@
  "connectors/csv_connector.py::_gate": {
   "equivalents": [],
   "hash": "0d1ccafd6c65041c"
+ },
+ "connectors/csv_connector.py::_host_lock": {
+  "equivalents": [],
+  "hash": "69920b12713199c7"
  },
  "connectors/csv_connector.py::_json_records": {
   "equivalents": [
@@ -603,15 +631,23 @@
  },
  "connectors/csv_connector.py::_limits": {
   "equivalents": [],
-  "hash": "cfa83aae473b8216"
+  "hash": "58e0b071f9f272fc"
+ },
+ "connectors/csv_connector.py::_lock_path": {
+  "equivalents": [],
+  "hash": "04955a75be1c7447"
  },
  "connectors/csv_connector.py::_not_a_table": {
   "equivalents": [],
   "hash": "7f47c9fa605ba3ad"
  },
+ "connectors/csv_connector.py::_open_lock": {
+  "equivalents": [],
+  "hash": "95ad39ff09b33f4d"
+ },
  "connectors/csv_connector.py::_outcome": {
   "equivalents": [],
-  "hash": "77359c4ce895e1ce"
+  "hash": "3c4a96dc8c918681"
  },
  "connectors/csv_connector.py::_read_bytes": {
   "equivalents": [
@@ -644,7 +680,7 @@
  },
  "connectors/csv_connector.py::_read_in_child": {
   "equivalents": [],
-  "hash": "c38df33eb960fe8b"
+  "hash": "9e058df8cb70ba90"
  },
  "connectors/csv_connector.py::_read_parquet": {
   "equivalents": [],
@@ -682,17 +718,37 @@
   ],
   "hash": "f2738b5956d1ee85"
  },
+ "connectors/csv_connector.py::_reader": {
+  "equivalents": [],
+  "hash": "81900dceac5974d2"
+ },
+ "connectors/csv_connector.py::_result_cap": {
+  "equivalents": [],
+  "hash": "6bbb4657ec4d78b0"
+ },
  "connectors/csv_connector.py::_said": {
   "equivalents": [],
   "hash": "f7b69308a757b6fb"
  },
+ "connectors/csv_connector.py::_turns": {
+  "equivalents": [],
+  "hash": "e43f58c1729c0195"
+ },
+ "connectors/csv_connector.py::check_room": {
+  "equivalents": [],
+  "hash": "28ae2dbd54f6de4b"
+ },
+ "connectors/csv_connector.py::lock_holds": {
+  "equivalents": [],
+  "hash": "82f199ca5997821c"
+ },
  "connectors/csv_connector.py::read_untrusted": {
   "equivalents": [],
-  "hash": "faae41abccf23658"
+  "hash": "7f23f825d38dcbf2"
  },
  "connectors/csv_connector.py::start_reader": {
   "equivalents": [],
-  "hash": "9ba381c047729efa"
+  "hash": "5b653adb1153c1ac"
  },
  "connectors/imports.py::ImportFailure.__init__": {
   "equivalents": [],

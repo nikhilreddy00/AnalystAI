@@ -645,6 +645,8 @@ def test_every_paging_loop_refuses_a_cursor_that_never_moves_on():
 _NOT_PAGING = {   # (file, function): why its loop asks again without a cursor
     ("base.py", "capped_body"): "one response's body, chunk by chunk, capped by size",
     ("csv_connector.py", "read_untrusted"): "waits for its own read through repeated cancels",
+    ("csv_connector.py", "_host_lock"): "polls the host's read lock; another holder's read ends by "
+                                        "its 120 s wall clock, a process's death drops it",
     ("imports.py", "fetch"): "one retry of a 5xx (for attempt in (1, 2))",
     ("imports.py", "_gql"): "throttle retries, THROTTLE_TRIES",
     ("link.py", "download"): "redirect hops, MAX_HOPS",

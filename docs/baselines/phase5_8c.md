@@ -701,3 +701,76 @@ Minors, carried to 1b-2 with their reasons:
   Fixed here: a `MemoryError` while saying the error is said as memory. Red on 69fd30d.
 
 **Spend:** $0 Anthropic; E2B smokes about 3 cents (approved).
+
+## Part 6c-fixes-1b-2 (2026-12-08): one reader a host, the queue bounded, rate limits on an allow list
+
+Wall clock: 4.9 h (first commit 2026-12-08 20:40 → last commit 2026-12-09 01:31); $0.
+
+Plan: `~/.claude/plans/pasted-content-id-73b0-step-0-dynamic-dewdrop-of-823f2d3a-179b-4cd5-82c5-ec461cd9502c.md`
+(grilling by debate, one round; plan debate, two rounds: 2 blockers + 6 majors, then 4 majors on the
+amendments; its CHANNELS table is what the review checked). Deviations from the brief, each a plan-debate
+call: the REST API source and `imports.get_json` in the child moved to 1b-3 (a child returning the parsed
+object by pickle rebuilds it whole in the parent, U22's ~957 MB: the move protected nothing); P58-55 stays
+open; a static guard plus a per-request marker stand where the plan had a process flag (B2).
+
+Measured first (colima, Linux, the gate in place, the 95 MB corpus CSV, 8 users at once):
+| case | the 8th read done | API peak | container peak |
+|---|---|---|---|
+| worker idle | 51.8 s | 508 MB | 2,995 MB |
+| worker reading 4 more (the processes alternate strictly) | 77.4 s | 508 MB | 3,334 MB |
+
+Built:
+- **U7** (a3c5dad): one reader child a host: an flock on `<session_data_dir>/reader.lock` (the volume the API
+  and the worker share), polled on the event loop (a cancel or a timer needs no thread); a process that
+  just read waits 150 ms so a waiting process gets the next turn. In a process, `_Turns`: FIFO per user,
+  round-robin between users. `reading_for` = (user, request): get_current_user, the runner, the imports
+  refresh task.
+- **U8** (6d46e14): the queue bounded for request reads, each above the measured case: 16 reads (8: 2×),
+  1 GiB (760 MB: 1.35×), 5 a user (a burst of 3), 120 s waiting (77.4 s: 1.55×). Past one: `ReaderBusy`, a 503
+  with Retry-After and words; the upload route asks before it reads the body. Background reads are counted
+  and wait.
+- **Rate limits** (548b1b5): our 429 handler (`detail` in words, Retry-After): slowapi's said `{"error":…}`, so
+  the frontend showed "Upload failed". `api.rate_limit.ROUTES` classifies every route that changes something;
+  `READS` carry a limit and a signed-in user; `/connectors/test` limited (it had none).
+- **1a-r2a's minors** (aa45421): a request's read the server stopped or that found the disk full is a 503,
+  not the file's 400 or chat's 409; ENOSPC is "disk full", not our bug; a Sheet's refusals say make it
+  smaller; "too large" says the cap; the result cap and the CPU soft limit clamped to a host's hard limits
+  (a soft FSIZE above the hard one failed setrlimit: no bound).
+- **README** (ef8087f, 74c0084): 6 GB beside the measured 3.3 GB peak (it said 8 for two readers); the bounds;
+  a 4-minute proxy time; FORWARDED_ALLOW_IPS behind a proxy; rate limits per API process.
+
+Gates:
+- touched tests: green at every commit.
+- golden: 64 passed, unchanged (no diff to read).
+- domain_diff: identical on all 35 datasets.
+- linux tests: done in colima (the five Linux-only files plus the four new ones): 516 passed, colima stopped.
+- narrow mutation: done on 16 functions, every one 1.0 (490 killed, 0 survivors); four killed by the time bound,
+  each read and a real hang (`_host_lock` sleeping the clock's own value; `busy` never free).
+- full suite (test DBs up): first run 1 failed of 5,475 (`test_secret_sinks` called `/connectors/test`'s
+  function, now wrapped by its limiter: the touched-test grep searched the route's URL, not its function),
+  fixed in 64c830c; after the review fixes, 5,489 passed, 23 skipped, 9 xfailed.
+- review 1 (senior audit, code-review high, silent-failure-hunter, security-review; each given the CHANNELS
+  table and the diff): 1 blocker and 6 majors, fixed in 7fed3c2, each red at 64c830c:
+  - the start-up probe took the live lock: a restart while the other process read crashed (blocker);
+  - B2 built only in the table: an API read with no user ran as background (all four reviewers);
+  - the guard on the guard (every `read_untrusted` caller listed) not written;
+  - Retry-After always 1 s (the identifiers passed as one list), and its test accepted 1;
+  - background reads filled the count that refuses uploads; upload/link no per-IP ceiling; retry unlimited;
+  - a lock path that can't be opened said as a 500 or "start over".
+- re-review of 7fed3c2 (silent-failure-hunter, one agent): no major; a start race between the two probes,
+  fixed in 74c0084 (red at 7fed3c2); the proxy note.
+- mutation record (1d6304b, after the review fixes): 19 functions, every one 1.0 (418 killed, 0 survivors,
+  0 timeouts); `--check main` exits 0. The first try died in its stats run after ~50 min: test_rate_limits
+  reads the Dockerfile, which mutmut's copy lacked (60b9100 adds it to `also_copy`).
+- gitleaks full history (`gitleaks git --redact`): no leaks in 1,172 commits; rerun on this note's commit
+  before the push.
+
+Mutation: see Gates. `_gate` is an async context manager (decorated): mutmut can't reach it; it is proven by
+test_read_queue's refusals and cancels and test_read_gate's processes.
+
+Minors, carried to 1b-3 with their reasons (handoff → 1b-3): a test that two clients behind a trusted proxy get
+separate per-IP buckets; k reader slots a host and a per-user share of the wait (a few accounts with files
+built to take 30 s each can still push others past the 2-minute wait); `mem_limit` per compose service; a
+closed tab still waits out its turn; the frontend shows the 503's words but no countdown.
+
+**Spend:** $0 (no paid run, no E2B).

@@ -5,14 +5,62 @@ every later test's records)."""
 from __future__ import annotations
 
 import logging
+import math
+import time
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from connectors.base import _SCOPE as _credential_scope, credential_scope
-from connectors.csv_connector import MAX_UPLOAD_MB
+from connectors.csv_connector import MAX_UPLOAD_MB, UNSIGNED, ReaderBusy, reading_for
 
+logger = logging.getLogger(__name__)
 UNEXPECTED = {"detail": "An unexpected error occurred. Please try again."}
+
+
+class ReadsForRequests:
+    """Every request's file reads start UNSIGNED until api.auth.get_current_user names the user:
+    a route that reads without it is refused loudly (csv_connector._reader), never read as the
+    shared background user, unbounded and untimed (review of 6c-fixes-1b-2)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        token = reading_for.set(UNSIGNED)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reading_for.reset(token)
+
+
+async def rate_limited(request, exc) -> JSONResponse:
+    """A route's per-user limit reached (slowapi's RateLimitExceeded): a 429 in words with
+    Retry-After (6c-fixes-1b-2). slowapi's own handler said `{"error": "Rate limit exceeded: 10 per
+    1 minute"}`, which the frontend (it reads `detail`) showed as "Upload failed", with no
+    Retry-After (its headers need every limited route to return a Response)."""
+    item = exc.limit.limit
+    try:   # (limit, [key, scope]): the identifiers unpacked, as slowapi's own headers do (review:
+        hit, ids = request.state.view_rate_limit   # passed as one list, every wait read as 1 s)
+        reset, _ = request.app.state.limiter.limiter.get_window_stats(hit, *ids)
+        wait = max(1, math.ceil(reset - time.time()))
+    except Exception:   # noqa: BLE001 — a slowapi change must not turn every 429 into a 500
+        logger.exception("rate limit: its window couldn't be read; the whole window is said")
+        wait = item.get_expiry()
+    per = item.GRANULARITY.name if item.multiples == 1 else \
+        f"{item.multiples} {item.GRANULARITY.name}s"
+    return JSONResponse(status_code=429, headers={"Retry-After": str(wait)}, content={
+        "detail": f"That's the most for now ({item.amount} a {per}). Try again in "
+                  f"{wait} second{'s' * (wait != 1)}."})
+
+
+async def reader_busy(request, exc: ReaderBusy) -> JSONResponse:
+    """The reader's queue couldn't take a request's read now (6c-fixes-1b-2): a 503 in words,
+    with when to try again (the frontend reads `detail`)."""
+    return JSONResponse(status_code=503, content={"detail": exc.user_message},
+                        headers={"Retry-After": str(exc.retry_after)})
 MAX_BODY = (MAX_UPLOAD_MB + 1) * 2**20   # the largest file plus its multipart framing
 _TOO_LARGE = f"File too large (max {MAX_UPLOAD_MB} MB)"
 

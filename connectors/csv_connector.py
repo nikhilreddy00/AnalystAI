@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import csv
 import asyncio
+import collections
+import contextlib
+import contextvars
 import errno
+import fcntl
 import io
 import json
 import logging
@@ -733,11 +737,56 @@ _CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 
 # ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
 # preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
 # guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
-# ponytail: one read at a time an event loop (the API's, the worker's: 2 × 2.5 GiB), the others
-# queued in asyncio with no time bound (a thread waiting on a lock starved the API's executor, and
-# a "busy" refusal failed ordinary runs: r2a review); one per host, fair across users, is
-# 6c-fixes-1b's read gate (U7)
-_GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The read gate (6c-fixes-1b-2, U7): one child per host, fair across users. In a process, reads
+# wait in asyncio (no thread: r2a review), FIFO per user and round-robin between users (`_Turns`);
+# the head then takes the host's lock, an flock on one file the API and the worker share
+# (`_LOCK_POLL` on the event loop, so a cancel or a timer needs no thread: a thread blocked in
+# flock ignores both). A process that just released waits `_LOCK_BACKOFF` before its next try,
+# longer than the other's poll, so a waiting process gets the next turn.
+# ponytail: ~150 ms a read in a row; a host-wide ticket queue if that ever matters.
+_LOCK_POLL, _LOCK_BACKOFF = 0.1, 0.15
+_TURNS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# who a read is for: (user, request). A request read has a caller waiting for its answer; a
+# background one (a run, an import's refresh) has no one to tell it was refused. Set by
+# api.auth.get_current_user, orchestrator.runner and the imports refresh task; unset (evals,
+# scripts, tests) is the shared background user "".
+reading_for: contextvars.ContextVar[tuple[str, bool] | None] = contextvars.ContextVar(
+    "reading_for", default=None)
+# What every API request starts as (api.middleware.ReadsForRequests) until get_current_user names
+# its user: a read still UNSIGNED is a route reading without it, refused loudly (review: an unset
+# user silently read as background, never bounded or timed). Compared by identity.
+UNSIGNED: tuple[str, bool] = ("", True)
+
+
+def _reader() -> tuple[str, bool]:
+    """(user, request) of this read: a run's, a refresh's or a dev script's is background."""
+    who = reading_for.get()
+    if who is UNSIGNED:
+        raise RuntimeError("a file read in an API request with no signed-in user: the route must "
+                           "depend on api.auth.get_current_user")
+    return who or ("", False)
+# The queue's bounds (U8: a waiting read holds its bytes), each above the busiest ordinary case,
+# measured first (tests/test_read_queue.py, Linux, the gate in place, the 95 MB corpus CSV): 8
+# users uploading at once read in 51.8 s with the worker idle and 77.4 s with the worker reading 4
+# of the same file between them (the processes alternate); the container peaked at 3.0 / 3.3 GB.
+# A request read past one is refused in words (`ReaderBusy`); a background read is counted and
+# waits (a run or a refresh has no one to tell).
+_QUEUE_READS = 16             # reads in a process (8 users: 2x)
+_QUEUE_BYTES = 2**30          # their bytes (8 x 95 MB = 760 MB: 1.35x)
+_QUEUE_PER_USER = 5           # one user's request reads (an xlsx, its re-upload and a link: 3)
+_QUEUE_WAIT = 120             # a request read's wait for its turn, s (8th: 71 s waited, 1.7x)
+_BUSY = "The server is reading other files right now. Try again in a minute."
+_BUSY_YOURS = ("Several of your files are being read right now. Wait for one to finish, then try "
+               "again.")
+
+
+class ReaderBusy(Exception):
+    """A request read the queue can't take now: said as 503 with Retry-After (api.main). Not an
+    IngestionError: the file isn't at fault, and the routes say those as a 400."""
+
+    def __init__(self, detail: str, user_message: str = _BUSY, retry_after: int = 60) -> None:
+        super().__init__(detail)
+        self.detail, self.user_message, self.retry_after = detail, user_message, retry_after
 
 
 def _limits() -> tuple[int, int]:
@@ -746,10 +795,19 @@ def _limits() -> tuple[int, int]:
     unbounded: r2a review). The refusal words say these, the limits in force."""
     import resource
 
-    def clamp(res: int, want: int) -> int:
+    def clamp(res: int, want: int, below: int = 0) -> int:
         hard = resource.getrlimit(res)[1]
-        return want if hard == resource.RLIM_INFINITY else min(want, hard)
-    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU)
+        return want if hard == resource.RLIM_INFINITY else min(want, hard - below)
+    # CPU: the soft limit a second under a host's hard one, so SIGXCPU (said as time) comes before
+    # the hard limit's SIGKILL (said as memory: 1a-r2a re-review)
+    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU, 1)
+
+
+def _result_cap() -> int:
+    """The child's RLIMIT_FSIZE (its result's size), clamped as `_limits`' are."""
+    import resource
+    hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+    return _MAX_RESULT if hard == resource.RLIM_INFINITY else min(_MAX_RESULT, hard - 1)
 
 
 def start_reader() -> None:
@@ -758,27 +816,47 @@ def start_reader() -> None:
     if sys.platform != "linux":
         logger.warning("file reads aren't memory- or CPU-bounded here: %s enforces no "
                        "RLIMIT_DATA or RLIMIT_CPU (Linux and Docker do)", sys.platform)
-    elif (limits := _limits()) != (_READ_DATA, _READ_CPU):
+    elif (limits := (*_limits(), _result_cap())) != (_READ_DATA, _READ_CPU, _MAX_RESULT):
         logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
-                       "%d s of CPU", limits[0] / 2**30, limits[1])
-    multiprocessing.forkserver.ensure_running()
+                       "%d s of CPU, a %d MB result", limits[0] / 2**30, limits[1],
+                       limits[2] // 2**20)
+    multiprocessing.forkserver.ensure_running()   # before any lock fd: no child can hold one
+    try:   # a lock file it can't open would refuse every read: said at start, with its path
+        holds = lock_holds()
+    except OSError as exc:
+        raise RuntimeError(f"the host's read lock can't be opened at {_lock_path()}: {exc} "
+                           "(set READER_LOCK_PATH or SESSION_DATA_DIR to a writable volume)") from exc
+    if not holds:
+        logger.warning("file reads may not be gated per host: %s doesn't keep one descriptor's "
+                       "lock from another (NFS gives per-process locks)", _lock_path())
+
+
+_ADVICE = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
+SHEET_ADVICE = "Make the sheet smaller (fewer rows or columns), or connect a smaller range."
 
 
 def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
-             limits: tuple[int, int]):
+             limits: tuple[int, int], advice: str = _ADVICE, result: int = _MAX_RESULT):
     """How a child ended, as the caller hears it: (frame, info), or the refusal in the words of
-    what ran out. Our own bug, or a child that ended without a word, is a bug, never the file's
-    fault. payload: (kind, value, extra, peak bytes, CPU seconds) or None."""
+    what ran out (`advice`: what the user can do, an upload's or a sheet's). Our own bug, or a
+    child that ended without a word, is a bug, never the file's fault. payload: (kind, value,
+    extra, peak bytes, CPU seconds) or None."""
     data, cpu = limits
-    advice = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
-    memory = IngestionError("read memory", f"This file needs more memory to read than an upload "
-                            f"may use ({data / 2**30:g} GB). {advice}")
+    memory = IngestionError("read memory", f"This file needs more memory to read than a file "
+                            f"read may use ({data / 2**30:g} GB). {advice}")
     if payload is not None:
         kind, value, extra, peak, _ = payload
         if kind == "ok":
             return value, extra
-        if kind == "too large":   # the result's own size, past _MAX_RESULT
-            raise IngestionError("read result too large", memory.user_message)
+        if kind == "too large":   # the result's own size, past the cap
+            raise IngestionError("read result too large", f"This file reads into more than "
+                                 f"{result // 2**20} MB of data, past what a file read may hold. "
+                                 f"{advice}")
+        if kind == "disk":   # the server's disk, never the file: try again later
+            full = IngestionError("read disk full", "The server ran out of disk space while "
+                                  "reading this file. Try again later.")
+            full.retryable = True
+            raise full
         if kind == "memory" or (kind == "refused" and peak >= _MEMORY_SHARE * data):
             raise memory
         if kind == "refused":
@@ -871,9 +949,10 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     except MemoryError:
         said = "memory"
     except OSError as exc:
-        if exc.errno != errno.EFBIG:
+        if exc.errno not in (errno.EFBIG, errno.ENOSPC):
             raise
-        said = "too large"
+        # past its own cap, or the server's disk full (said as ours to fix, never the file's)
+        said = "too large" if exc.errno == errno.EFBIG else "disk"
     if said:
         out = None
         with open(out_path, "wb") as f:   # truncated: the word fits under the cap
@@ -882,17 +961,18 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
 
 
 def _read_in_child(content: bytes, suffix: str, target, started: list,
-                   left: threading.Event) -> tuple:
+                   left: threading.Event, advice: str = _ADVICE) -> tuple:
     """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
     put on `started` as it starts, so a caller that leaves can kill it; one that left while it
     was starting (`left` set before it was on the list) is killed here."""
-    limits = _limits()
+    limits, result = _limits(), _result_cap()
     fd, out = tempfile.mkstemp(prefix="analystai-read-")
     os.close(fd)
     began, payload = time.monotonic(), None
     try:
-        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, _MAX_RESULT,
-                                                  target))
+        # the result cap clamped to the host's hard FSIZE: one above it failed setrlimit in the
+        # child, which then wrote unbounded (1a-r2a re-review)
+        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, result, target))
         child.start()
         started.append(child)
         if left.is_set():   # the caller sets `left`, then kills what is on the list: one of us
@@ -906,44 +986,224 @@ def _read_in_child(content: bytes, suffix: str, target, started: list,
             child.kill()
             child.join()
         size = os.path.getsize(out)
-        if child.exitcode == 0 and size > _MAX_RESULT:   # never read into memory
+        if child.exitcode == 0 and size > result:   # never read into memory
             payload = ("too large", size, None, None, None)
         elif child.exitcode == 0 and size:
-            with open(out, "rb") as f:   # our own child's, ≤ _MAX_RESULT: no privilege boundary
+            with open(out, "rb") as f:   # our own child's, ≤ the cap: no privilege boundary
                 payload = pickle.load(f)  # noqa: S301
         try:
-            return _outcome(child.exitcode, payload, killed, limits)
+            return _outcome(child.exitcode, payload, killed, limits, advice, result)
         except IngestionError as exc:
-            peak, cpu = payload[3:] if payload and payload[0] != "too large" else (None, None)
-            logger.info("file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s, result "
-                        "%d MB)", exc.detail, child.exitcode,
+            peak, cpu = payload[3:] if payload else (None, None)
+            # the result: its size, or past the cap when the child stopped writing at it
+            written = (f"past {result // 2**20}" if payload and payload[0] == "too large"
+                       else size // 2**20)
+            # the server's own trouble (a stop, a full disk) is a warning: ours to see and fix
+            logger.log(logging.WARNING if exc.retryable else logging.INFO,
+                       "file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s, result "
+                        "%s MB)", exc.detail, child.exitcode,
                         "unknown" if peak is None else peak // 2**20,
                         "unknown" if cpu is None else f"{cpu:.1f}", time.monotonic() - began,
-                        size // 2**20)
+                        written)
             raise
     finally:
         os.unlink(out)
 
 
-def _gate() -> asyncio.Semaphore:
+class _Turns:
+    """One event loop's reads: one at a time, the waiting ones FIFO per user and round-robin
+    between users (a user's tenth upload never goes before another user's first)."""
+
+    def __init__(self) -> None:
+        self.busy = False
+        self.waiting: dict[str, collections.deque] = {}   # insertion order: the round
+        self.released = 0.0   # when this process last let the host's lock go
+        self.last: str | None = None   # whose read had the last turn: the round goes on past them
+        self.reads, self.bytes = 0, 0   # admitted (waiting or reading), background ones included
+        self.asked: collections.Counter = collections.Counter()   # a user's request reads
+
+    def refusal(self, user: str, size: int) -> str | None:
+        """Why a request read of `size` bytes can't join the queue now, else None. The count is of
+        request reads only: background reads (runs, refreshes, retries) filling it would refuse
+        every upload (security review); their bytes still count, the memory is real."""
+        if sum(self.asked.values()) >= _QUEUE_READS:
+            return "queue full (reads)"
+        if self.bytes + size > _QUEUE_BYTES:
+            return "queue full (bytes)"
+        if self.asked[user] >= _QUEUE_PER_USER:
+            return "queue full (user)"
+        return None
+
+    async def take(self, user: str) -> None:
+        if not self.busy and not self.waiting:
+            self.busy, self.last = True, user
+            return
+        turn = asyncio.get_running_loop().create_future()
+        self.waiting.setdefault(user, collections.deque()).append(turn)
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():   # handed the turn as it left: pass it on
+                self.give()
+            else:
+                queue = self.waiting.get(user)
+                if queue is not None and turn in queue:
+                    queue.remove(turn)
+                    if not queue:
+                        del self.waiting[user]
+            raise
+
+    def give(self) -> None:
+        """The turn to the next user in the round (the one after the last served), else free."""
+        while self.waiting:
+            users = iter(self.waiting)
+            user = next(users)
+            if user == self.last and len(self.waiting) > 1:
+                user = next(users)
+            queue = self.waiting.pop(user)
+            turn = queue.popleft()
+            if queue:
+                self.waiting[user] = queue   # to the end of the round
+            if not turn.done():
+                self.last = user
+                turn.set_result(None)
+                return
+        self.busy = False
+
+
+def _turns() -> _Turns:
     loop = asyncio.get_running_loop()
-    if (gate := _GATES.get(loop)) is None:
-        gate = _GATES[loop] = asyncio.Semaphore(1)
-    return gate
+    if (turns := _TURNS.get(loop)) is None:
+        turns = _TURNS[loop] = _Turns()
+    return turns
 
 
-async def read_untrusted(content: bytes, suffix: str, *, _target=None):
+def _lock_path() -> Path:
+    """The host's read lock: on the session data volume the API and the worker share."""
+    from api.config import settings
+    return Path(settings.reader_lock_path or Path(settings.session_data_dir) / "reader.lock")
+
+
+def _open_lock(path: Path) -> int:
+    """The lock file's descriptor; never through a symlink (one planted in the shared volume
+    would lock, or create, whatever it names: security review)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+
+
+async def _host_lock(turns: _Turns) -> int:
+    """The host's lock, polled on the event loop: the fd holding it (closing it lets it go; so
+    does the process ending)."""
+    if (wait := turns.released + _LOCK_BACKOFF - time.monotonic()) > 0:
+        await asyncio.sleep(wait)   # the other process's turn, if it is waiting
+    try:
+        fd = _open_lock(_lock_path())
+    except OSError as exc:   # a read-only or missing volume: ours to fix, never the file's
+        logger.error("the host's read lock can't be opened (%s): %s", _lock_path(), exc)
+        raise ReaderBusy(f"reader lock: {exc.strerror}") from exc
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                await asyncio.sleep(_LOCK_POLL)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def check_room(size: int) -> None:
+    """Refuses (ReaderBusy) a request read of `size` bytes the queue couldn't take now: the
+    upload route asks before it reads the body into memory. ponytail: requests arriving together
+    can each pass here; `_gate` counts again as each joins."""
+    _admit(*_reader(), size)
+
+
+def _admit(user: str, request: bool, size: int) -> None:
+    """A request read past a bound: refused in words, logged (its reason, no data)."""
+    turns = _turns()
+    if request and (why := turns.refusal(user, size)):
+        logger.info("file read refused: %s (%d reads, %d MB waiting)", why, turns.reads,
+                    turns.bytes // 2**20)
+        raise ReaderBusy(why, _BUSY_YOURS if why == "queue full (user)" else _BUSY)
+
+
+@contextlib.asynccontextmanager
+async def _gate(size: int):
+    """Admission (a request read past a bound is refused), this process's turn (a request read
+    waits at most _QUEUE_WAIT), then the host's lock; each let go however the read ends."""
+    user, request = _reader()
+    turns = _turns()
+    _admit(user, request, size)
+    turns.reads, turns.bytes = turns.reads + 1, turns.bytes + size
+    turns.asked[user] += request
+    try:
+        try:
+            async with asyncio.timeout(_QUEUE_WAIT if request else None):
+                await turns.take(user)
+                try:
+                    fd = await _host_lock(turns)
+                except BaseException:
+                    turns.give()
+                    raise
+        except TimeoutError:
+            logger.info("file read refused: waited %d s for its turn", _QUEUE_WAIT)
+            raise ReaderBusy("queue wait") from None
+        try:
+            yield
+        finally:
+            os.close(fd)
+            turns.released = time.monotonic()
+            turns.give()
+    finally:
+        turns.reads, turns.bytes = turns.reads - 1, turns.bytes - size
+        turns.asked[user] -= request
+        if turns.asked[user] <= 0:
+            del turns.asked[user]
+
+
+def lock_holds() -> bool:
+    """Whether the host lock's filesystem keeps one descriptor's lock from another (NFS gives
+    per-process locks; a mount may ignore them). Probed on a file beside the lock, never the lock
+    itself: the other process may be reading (review: a restart mid-read crashed at start)."""
+    path = _lock_path()
+    probe = path.with_name(path.name + ".probe")
+    a = _open_lock(probe)
+    b = os.open(probe, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(a, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:   # the other process probing at the same start: locks hold
+            return True           # (re-review: it crashed the start as "can't be opened")
+        try:
+            fcntl.flock(b, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(b)
+        os.close(a)
+
+
+async def read_untrusted(content: bytes, suffix: str, *, advice: str = _ADVICE, _target=None):
     """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
-    IngestionError in the words of what ran out. One at a time an event loop, the rest queued in
-    asyncio (no thread waits); a caller that leaves kills its child. `_target` lets a test run a
-    crash in the child instead of the reader."""
-    async with _gate():
+    IngestionError in the words of what ran out (`advice`: what the user can do about a file too
+    big, an upload's by default). One child a host (`_gate`), fair across users; a caller that
+    leaves kills its child. A request's read that ended for the server's reason (a stop, a full
+    disk) is ReaderBusy: a 503, try again, never the file's 400. `_target` lets a test run a crash
+    in the child instead of the reader."""
+    async with _gate(len(content)):
         started: list = []
         left = threading.Event()
         reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
-                                                          _target, started, left))
+                                                          _target, started, left, advice))
         try:
             return await asyncio.shield(reading)
+        except IngestionError as exc:
+            if exc.retryable and _reader()[1]:
+                raise ReaderBusy(exc.detail, exc.user_message) from exc
+            raise
         except asyncio.CancelledError:   # the caller left: stop the read, then free the gate
             left.set()
             for child in started:

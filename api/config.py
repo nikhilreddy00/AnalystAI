@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"   # comma-separated
     session_data_dir: str = "./session_data"
+    # 6c-fixes-1b-2: the host's one-reader lock (an flock); empty = <session_data_dir>/reader.lock,
+    # on the volume the API and the worker share
+    reader_lock_path: str = ""
     # Phase 5.6b: threads idle (and datasets unused) this many days are deleted, every store
     # included. 0 keeps everything forever.
     retention_days: int = 0

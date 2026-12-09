@@ -151,6 +151,19 @@ async def _baseline(replay_fixture, recorded_llm):
     return deps, run_id, status
 
 
+async def test_a_runs_file_read_is_its_users_background_read(replay, recorded_llm, monkeypatch):
+    """6c-fixes-1b-2: a run's read waits its fair turn as its user's and is never refused as busy
+    (no one waits on it to be told)."""
+    real, seen = csv_connector.read_untrusted, []
+
+    async def spy(*a, **k):
+        seen.append(csv_connector.reading_for.get())
+        return await real(*a, **k)
+    monkeypatch.setattr(csv_connector, "read_untrusted", spy)
+    _, _, status = await _baseline(replay, recorded_llm)
+    assert status == "completed" and seen and set(seen) == {("u1", False)}
+
+
 async def test_uninterrupted_replay_completes(replay, recorded_llm):
     deps, run_id, status = await _baseline(replay, recorded_llm)
     assert status == "completed" and not recorded_llm.responses   # every recorded reply used

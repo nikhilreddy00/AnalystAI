@@ -19,6 +19,7 @@ from api.rate_limit import limiter
 from api.routes.connectors import readable_file
 from connectors import imports as imp
 from connectors.base import _SCOPE, credential_scope, register_secrets
+from connectors.csv_connector import reading_for
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -128,9 +129,13 @@ def _start(request: Request, rec, token: str) -> None:
     store = request.app.state.session_store
     tasks = request.app.state.__dict__.setdefault("import_tasks", set())
     scope = credential_scope()   # a fresh registry the task copies: never this request's
+    # its table reads are the owner's background reads: they wait their turn, never refused as
+    # busy (no one waits on a refresh to be told; it would read as "store failed")
+    reading = reading_for.set((rec.user_id, False))
     try:
         task = asyncio.create_task(imp.refresh(store, rec, token, _file_table(store)))
     finally:
+        reading_for.reset(reading)
         _SCOPE.reset(scope)
     tasks.add(task)
     task.add_done_callback(tasks.discard)

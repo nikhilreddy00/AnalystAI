@@ -1,0 +1,263 @@
+"""The reader's queue bounds (6c-fixes-1b-2, U8: a waiting read holds its bytes). Each bound sits above
+the busiest ordinary case, measured first on Linux with the gate in place (colima, the 95 MB corpus
+CSV, `tests/test_big_uploads.py`'s "csv 16 …" shape):
+- 8 users uploading it at once: the last read done at 51.8 s with the worker idle, 77.4 s with the
+  worker reading 4 of the same file between them (strict alternation); the API's own peak 508 MB,
+  the container's 2,995 / 3,334 MB;
+- one user's burst: an xlsx, its re-upload (still reading, so not yet known by its hash) and a link:
+  3 request reads at once.
+A request read past a bound is refused in words (`ReaderBusy`, 503 with Retry-After); a background
+read (a run, an import's refresh) is counted and waits. Each refusal below is an ordinary input that
+is just too much. Red on 4c1c766: nothing was bounded."""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import os
+
+import pandas as pd
+import pytest
+
+from connectors import csv_connector as cc
+
+MB = 2**20
+CORPUS = 95 * MB   # the measured file's size
+
+
+def _quick(content, suffix):
+    return pd.DataFrame({"a": [1]}), {}
+
+
+async def _read(user: str, content: bytes, request: bool = True):
+    cc.reading_for.set((user, request))
+    return await cc.read_untrusted(content, ".csv", _target=_quick)
+
+
+@pytest.fixture
+def held(reader_lock):
+    """The host's lock held by another process's read: every read here waits at the gate (no
+    child runs), so the queue fills at once."""
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    yield
+    os.close(fd)
+
+
+async def _waiting(n: int, *, size: int = 1, request: bool = True, user=None) -> list:
+    tasks = [asyncio.ensure_future(_read(user or f"u{i}", b"x" * size, request)) for i in range(n)]
+    await asyncio.sleep(0.2)
+    return tasks
+
+
+async def _end(tasks: list) -> None:
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert cc._turns().reads == 0 and cc._turns().bytes == 0 and not cc._turns().asked
+
+
+def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
+    """The host size beside its measurement (the container's peak, alternation case), and the
+    proxy time covers a request's wait plus its read."""
+    from pathlib import Path
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    assert "peaked at\n  **3.3 GB**" in readme and "plan **6 GB of RAM**" in readme
+    assert 3.3 + 1.5 <= 6   # Postgres, Qdrant, Ollama, the frontend: ~1.5 GB beside them
+    assert f"Past {cc._QUEUE_READS} files waiting, {cc._QUEUE_BYTES // 2**30} GB of them, " \
+           f"{cc._QUEUE_PER_USER}\n  of one user's, or {cc._QUEUE_WAIT // 60} minutes' wait" in readme
+    assert (cc._QUEUE_WAIT + cc._READ_WALL) / 60 <= 4 and "requests of\n  4 minutes" in readme
+
+
+def test_the_bounds_sit_above_the_measured_cases():
+    assert cc._QUEUE_READS >= 2 * 8
+    assert cc._QUEUE_BYTES >= 1.3 * 8 * CORPUS
+    assert cc._QUEUE_PER_USER >= 3 + 2
+    assert cc._QUEUE_WAIT >= 1.5 * 77.4
+
+
+async def test_eight_users_uploading_the_corpus_file_at_once_all_read():
+    """Must-pass (a), at its real sizes: 8 × 95 MB waiting together."""
+    content = b"x" * CORPUS
+    got = await asyncio.gather(*(_read(f"u{i}", content) for i in range(8)))
+    assert len(got) == 8
+
+
+async def test_one_users_burst_reads():
+    """Must-pass (b): an xlsx, its re-upload and a link, at once."""
+    got = await asyncio.gather(*(_read("u1", b"x" * MB) for _ in range(3)))
+    assert len(got) == 3
+
+
+async def test_the_seventeenth_read_waiting_is_refused_in_words(held):
+    tasks = await _waiting(16)
+    try:
+        with pytest.raises(cc.ReaderBusy) as e:
+            await _read("u99", b"x")
+        assert e.value.detail == "queue full (reads)" and "Try again in a minute" in \
+            e.value.user_message
+    finally:
+        await _end(tasks)
+
+
+async def test_eleven_users_uploading_the_corpus_file_at_once_is_refused_at_the_eleventh(held):
+    tasks = await _waiting(10, size=CORPUS)   # 950 MB waiting
+    try:
+        with pytest.raises(cc.ReaderBusy) as e:
+            await _read("u99", b"x" * CORPUS)
+        assert e.value.detail == "queue full (bytes)"
+    finally:
+        await _end(tasks)
+
+
+async def test_a_users_sixth_read_at_once_is_refused_another_users_first_isnt(held):
+    tasks = await _waiting(5, user="u1")
+    try:
+        with pytest.raises(cc.ReaderBusy) as e:
+            await _read("u1", b"x")
+        assert e.value.detail == "queue full (user)"
+        other = asyncio.ensure_future(_read("u2", b"x"))
+        await asyncio.sleep(0.2)
+        assert not other.done()   # waiting, not refused
+        tasks.append(other)
+    finally:
+        await _end(tasks)
+
+
+async def test_a_request_read_that_waits_past_its_bound_is_refused(held, monkeypatch):
+    monkeypatch.setattr(cc, "_QUEUE_WAIT", 0.5)
+    with pytest.raises(cc.ReaderBusy) as e:
+        await _read("u1", b"x")
+    assert e.value.detail == "queue wait"
+    turns = cc._turns()
+    assert turns.reads == 0 and not turns.busy and not turns.waiting
+
+
+async def test_a_background_read_is_never_refused_and_waits(held, monkeypatch):
+    monkeypatch.setattr(cc, "_QUEUE_WAIT", 0.5)
+    tasks = await _waiting(16)
+    late = asyncio.ensure_future(_read("run-user", b"x" * CORPUS, request=False))
+    await asyncio.sleep(0.1)
+    assert cc._turns().reads == 17   # joined a full queue
+    await asyncio.sleep(1)
+    assert not late.done()   # past the requests' wait (they were refused): still waiting
+    assert all(isinstance(t.exception(), cc.ReaderBusy) for t in tasks)
+    assert cc._turns().reads == 1
+    await _end([late])
+
+
+async def test_background_reads_never_fill_the_requests_count(held):
+    """Security review: retries and refreshes (never refused) filling the 16 refused every upload;
+    the count is of request reads, so a small upload still joins."""
+    tasks = await _waiting(16, request=False)
+    try:
+        late = asyncio.ensure_future(_read("u1", b"x"))
+        await asyncio.sleep(0.2)
+        assert not late.done()   # waiting its turn, not refused
+        tasks.append(late)
+    finally:
+        await _end(tasks)
+
+
+async def test_a_users_own_reads_past_their_share_are_said_as_theirs(held, caplog):
+    caplog.set_level("INFO", logger=cc.__name__)
+    tasks = await _waiting(5, user="u1")
+    try:
+        with pytest.raises(cc.ReaderBusy) as e:
+            cc.reading_for.set(("u1", True))
+            cc.check_room(10)   # the upload route asks before reading the body
+        assert e.value.user_message == cc._BUSY_YOURS and "queue full (user)" in caplog.text
+    finally:
+        await _end(tasks)
+
+
+async def test_a_background_reads_bytes_count_against_a_requests_room(held):
+    tasks = await _waiting(10, size=CORPUS, request=False)
+    try:
+        with pytest.raises(cc.ReaderBusy):
+            await _read("u1", b"x" * CORPUS)
+    finally:
+        await _end(tasks)
+
+
+async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(reader_lock):
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    tasks = await _waiting(3, size=MB)
+    assert cc._turns().reads == 3 and cc._turns().bytes == 3 * MB
+    os.close(fd)
+    await asyncio.gather(*tasks)
+    turns = cc._turns()
+    assert (turns.reads, turns.bytes, dict(turns.asked), turns.busy) == (0, 0, {}, False)
+
+
+# ── the routes say it ──────────────────────────────────────────────────────────────────────────
+
+async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_is_read(
+        held, monkeypatch):
+    from starlette.datastructures import UploadFile
+
+    from api.rate_limit import limiter
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _client
+    reads = []
+    real = UploadFile.read
+
+    async def counted(self, size=-1):
+        reads.append(size)
+        return await real(self, size)
+    monkeypatch.setattr(UploadFile, "read", counted)
+    limiter.reset()
+    tasks = await _waiting(16)
+    try:
+        async with _client(in_memory_deps()) as client:
+            r = await client.post("/connectors/upload", files={"file": ("a.csv", b"a\n1\n")})
+        assert r.status_code == 503 and r.headers["retry-after"] == "60"
+        assert r.json()["detail"] == cc._BUSY and reads == []
+    finally:
+        await _end(tasks)
+
+
+async def test_a_link_the_queue_cant_take_is_a_503_never_a_400(held, monkeypatch):
+    from api.rate_limit import limiter
+    from api.routes import connectors as route
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _client
+
+    async def download(url):
+        return b"a\n1\n", ".csv", "a.csv"
+    monkeypatch.setattr(route, "download", download)
+    limiter.reset()
+    tasks = await _waiting(16)
+    try:
+        async with _client(in_memory_deps()) as client:
+            r = await client.post("/connectors/link", json={"url": "https://example.com/a.csv"})
+        assert r.status_code == 503 and r.json()["detail"] == cc._BUSY
+    finally:
+        await _end(tasks)
+
+
+async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_over(
+        tmp_path, monkeypatch):
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes.chat import _last_turn_pii
+    from evals import datagen
+    from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
+    df, _ = datagen.make("encounters", 1)
+    _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    path = tmp_path / "old.csv"
+    path.write_bytes(df.to_csv(index=False).encode())
+    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
+                        connector_config=ConnectorConfig(type=ConnectorType.CSV,
+                                                         file_path=str(path)))
+
+    async def busy(*_a, **_k):
+        raise cc.ReaderBusy("queue full (reads)")
+    monkeypatch.setattr(cc, "read_untrusted", busy)
+    with pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
+        await _last_turn_pii(s)
+    # a live source (a Sheet): read again through ingestion, the same refusal reaches the route
+    import agents.ingestion_agent as ingestion
+    monkeypatch.setattr(ingestion, "seed_phi_guard", busy)
+    s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
+    with pytest.raises(cc.ReaderBusy):
+        await _last_turn_pii(s)

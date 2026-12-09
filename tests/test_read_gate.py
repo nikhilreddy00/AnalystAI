@@ -1,0 +1,281 @@
+"""The read gate (6c-fixes-1b-2, U7): one reader child a host, fair across users. In a process, reads
+take turns FIFO per user and round-robin between users; across processes (the API and the worker
+share `session_data`), an flock on one file. Each test here was red on 4c1c766 (one read at a time an
+event loop, FIFO across users, no host lock)."""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import inspect
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from connectors import csv_connector as cc
+from tests.conftest import nested_pytest_env
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _quick(content, suffix):
+    time.sleep(0.2)
+    return pd.DataFrame({"a": [1]}), {}
+
+
+def _mark(content, suffix):
+    """Writes when it read, by whom: `<log>|<tag>`."""
+    log, tag = content.decode().split("|")
+    start = time.time()
+    time.sleep(0.4)
+    with open(log, "a") as f:
+        f.write(f"{tag} {start} {time.time()}\n")
+    return pd.DataFrame({"a": [1]}), {}
+
+
+async def _read_as(user: str, tag: str, order: list) -> None:
+    cc.reading_for.set((user, False))
+    await cc.read_untrusted(b"x", ".csv", _target=_quick)
+    order.append(tag)
+
+
+async def test_users_take_turns_never_one_users_queue_first():
+    """A1 reading, then A2, A3 and B1 queued in that order: B1 goes next (old: A1 A2 A3 B1)."""
+    order: list = []
+    tasks = []
+    for user, tag in (("a", "A1"), ("a", "A2"), ("a", "A3"), ("b", "B1")):
+        tasks.append(asyncio.ensure_future(_read_as(user, tag, order)))
+        await asyncio.sleep(0.05)
+    await asyncio.gather(*tasks)
+    assert order == ["A1", "B1", "A2", "A3"]
+
+
+async def test_a_user_who_leaves_the_queue_frees_its_place():
+    order: list = []
+    first = asyncio.ensure_future(_read_as("a", "A1", order))
+    await asyncio.sleep(0.05)
+    gone = asyncio.ensure_future(_read_as("b", "B1", order))
+    then = asyncio.ensure_future(_read_as("c", "C1", order))
+    await asyncio.sleep(0.05)
+    gone.cancel()
+    await asyncio.gather(first, then)
+    with pytest.raises(asyncio.CancelledError):
+        await gone
+    assert order == ["A1", "C1"] and not cc._turns().waiting
+
+
+_TWO_READERS = """
+import asyncio, sys, time
+from connectors import csv_connector as cc
+from tests.test_read_gate import _mark
+
+async def main(log, tag, at):
+    await asyncio.sleep(max(0.0, at - time.time()))
+    for _ in range(3):
+        await cc.read_untrusted(f"{log}|{tag}".encode(), ".csv", _target=_mark)
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1], sys.argv[2], float(sys.argv[3])))
+"""
+
+
+def test_two_processes_on_one_host_never_read_at_once_and_take_turns(tmp_path):
+    """The API and the worker: one child at a time between them, and neither gets more than two
+    turns in a row while the other waits (red on 4c1c766: the two read at once)."""
+    script, log = tmp_path / "reader.py", tmp_path / "reads.log"
+    script.write_text(_TWO_READERS)
+    env = nested_pytest_env(READER_LOCK_PATH=str(tmp_path / "reader.lock"), PYTHONPATH=str(ROOT))
+    at = time.time() + 4   # both past their imports before either reads
+    procs = [subprocess.Popen([sys.executable, str(script), str(log), tag, str(at)], cwd=ROOT,
+                              env=env) for tag in ("api", "worker")]
+    assert [p.wait(90) for p in procs] == [0, 0]
+    reads = sorted((float(s), float(e), tag) for tag, s, e in
+                   (line.split() for line in log.read_text().splitlines()))
+    assert len(reads) == 6
+    assert all(b[0] >= a[1] for a, b in zip(reads, reads[1:])), reads   # never two at once
+    tags = [t for _, _, t in reads]
+    for i in range(len(tags) - 2):   # three in a row only once the other is done
+        if tags[i] == tags[i + 1] == tags[i + 2]:
+            assert tags.count("api" if tags[i] == "worker" else "worker") == tags[:i].count(
+                "api" if tags[i] == "worker" else "worker"), tags
+
+
+_HOLDER = """
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(120)
+"""
+
+
+async def test_a_process_killed_holding_the_lock_lets_the_next_read_go(reader_lock):
+    """The kernel drops a dead process's flock (red on 4c1c766: the read never waited for it)."""
+    holder = subprocess.Popen([sys.executable, "-c", _HOLDER, reader_lock], stdout=subprocess.PIPE,
+                              text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        reading = asyncio.ensure_future(cc.read_untrusted(b"a\n1\n", ".csv"))
+        await asyncio.sleep(1)
+        assert not reading.done()   # waiting on the other process's read
+        os.kill(holder.pid, signal.SIGKILL)
+        df, _ = await asyncio.wait_for(reading, 30)
+        assert len(df) == 1
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+async def test_a_caller_that_leaves_while_waiting_for_the_host_frees_the_process(reader_lock):
+    """Waiting on another process's lock is polled on the loop: a cancel ends it at once and the
+    process's next read goes when the lock does."""
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        reading = asyncio.ensure_future(cc.read_untrusted(b"a\n1\n", ".csv"))
+        await asyncio.sleep(0.5)
+        t = time.monotonic()
+        reading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reading
+        assert time.monotonic() - t < 1
+        nxt = asyncio.ensure_future(cc.read_untrusted(b"a\n1\n", ".csv"))
+        await asyncio.sleep(0.3)
+        assert not nxt.done()
+    finally:
+        os.close(fd)
+    df, _ = await asyncio.wait_for(nxt, 30)
+    assert len(df) == 1
+
+
+def test_the_lock_is_on_the_volume_the_api_and_the_worker_share(monkeypatch):
+    from api.config import settings
+    monkeypatch.setattr(settings, "reader_lock_path", "")
+    monkeypatch.setattr(settings, "session_data_dir", "/data/session")
+    assert cc._lock_path() == Path("/data/session/reader.lock")
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert compose.count("./session_data:/app/session_data") == 2   # the api and the worker
+
+
+def test_a_filesystem_whose_locks_dont_hold_is_said_at_start(monkeypatch, caplog):
+    assert cc.lock_holds()
+    monkeypatch.setattr(cc.fcntl, "flock", lambda fd, op: None)   # every lock granted (NFS-like)
+    assert not cc.lock_holds()
+    cc.start_reader()
+    assert "may not be gated per host" in caplog.text
+
+
+def test_a_restart_while_the_other_process_reads_starts(reader_lock, caplog):
+    """Review (blocker): the probe took the live lock, so restarting the API while the worker
+    read crashed its start with BlockingIOError."""
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # the other process, mid-read
+    try:
+        cc.start_reader()
+    finally:
+        os.close(fd)
+    assert "may not be gated" not in caplog.text
+
+
+def test_the_api_and_the_worker_starting_together_both_start(reader_lock, caplog):
+    """Re-review: the other process's probe holding the probe file crashed this one's start."""
+    fd = os.open(reader_lock + ".probe", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # the other process, probing at the same moment
+    try:
+        cc.start_reader()
+    finally:
+        os.close(fd)
+    assert "may not be gated" not in caplog.text
+
+
+def test_a_lock_path_that_cant_be_opened_stops_the_start_with_its_path(monkeypatch, tmp_path):
+    from api.config import settings
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        monkeypatch.setattr(settings, "reader_lock_path", str(ro / "reader.lock"))
+        with pytest.raises(RuntimeError, match="read lock can't be opened at .*ro/reader.lock"):
+            cc.start_reader()
+    finally:
+        ro.chmod(0o700)
+
+
+async def test_a_lock_that_cant_be_opened_is_the_servers_503_never_the_files_fault(
+        monkeypatch, tmp_path, caplog):
+    """Review: a raw OSError was a 500, and chat's switch said "can't be read: start over"."""
+    from api.config import settings
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    (tmp_path / "reader.lock").symlink_to(target)   # planted in the shared volume
+    monkeypatch.setattr(settings, "reader_lock_path", str(tmp_path / "reader.lock"))
+    cc.reading_for.set(("u1", True))
+    with pytest.raises(cc.ReaderBusy):
+        await cc.read_untrusted(b"a\n1\n", ".csv")
+    assert "read lock can't be opened" in caplog.text
+
+
+async def test_a_route_that_reads_without_a_signed_in_user_is_refused_loudly(caplog):
+    """Review (B2): an API read with no user ran as the background user: unbounded, untimed.
+    Now our bug, logged and answered 500 (CredentialScope), never a read."""
+    import httpx
+    from fastapi import APIRouter
+
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _app
+    app, router = _app(in_memory_deps()), APIRouter()
+
+    @router.post("/sneaky")   # a plant: another auth dependency, or none
+    async def sneaky():
+        await cc.read_untrusted(b"a\n1\n", ".csv")
+        return {}
+    app.include_router(router)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        r = await client.post("/sneaky")
+    assert r.status_code == 500 and "no signed-in user" in caplog.text
+
+
+async def test_outside_a_request_a_read_is_the_background_users():
+    """The worker, the embedded worker's runs, evals and scripts: no request, never refused."""
+    assert cc.reading_for.get() is None
+    df, _ = await cc.read_untrusted(b"a\n1\n", ".csv")
+    assert len(df) == 1
+
+
+# ── who a read is for ───────────────────────────────────────────────────────────────────────
+
+def test_the_user_is_set_in_an_async_dependency():
+    """A sync dependency runs in a copied context: the endpoint wouldn't see the user."""
+    from api.auth import get_current_user
+    assert inspect.iscoroutinefunction(get_current_user)
+
+
+async def test_a_signed_in_request_reads_as_its_user(monkeypatch):
+    import api.auth as auth
+    monkeypatch.setattr(auth, "_decode_token", lambda token: {"sub": "u9"})
+    request = SimpleNamespace(state=SimpleNamespace())
+    await auth.get_current_user(request, SimpleNamespace(scheme="Bearer", credentials="t"))
+    assert cc.reading_for.get() == ("u9", True)
+
+
+async def test_an_import_refresh_reads_as_its_owner_in_the_background(monkeypatch):
+    from api.routes import imports as route
+    seen = []
+
+    async def refresh(*a, **k):
+        seen.append(cc.reading_for.get())
+    monkeypatch.setattr(route.imp, "refresh", refresh)
+    cc.reading_for.set(("requester", True))
+    state = SimpleNamespace(session_store=None)
+    route._start(SimpleNamespace(app=SimpleNamespace(state=state)),
+                 SimpleNamespace(user_id="owner"), "tok")
+    await asyncio.gather(*state.import_tasks)
+    assert seen == [("owner", False)] and cc.reading_for.get() == ("requester", True)
+    # a run's read: tests/test_durable_runs.py::test_a_runs_file_read_is_its_users_background_read

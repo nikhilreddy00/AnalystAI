@@ -244,7 +244,7 @@ def test_an_api_key_in_the_sources_url_is_registered():
 
 async def test_the_connect_forms_answer_is_redacted():
     from api.routes.connectors import test_connection
-    r = await test_connection(_sql_config(), None)
+    r = await test_connection.__wrapped__(None, _sql_config(), None)   # under its rate limit
     assert not r.success and CANARY not in r.message
 
 

@@ -138,15 +138,16 @@ async def test_connection_test_never_probes_another_users_folder(tmp_path, monke
     from fastapi import FastAPI
 
     import connectors.csv_connector as csvc
-    from api.auth import UserProfile, get_current_user
+    from api.auth import get_current_user
     from api.routes import connectors
+    from tests.conftest import signed_in
     monkeypatch.setattr(csvc, "_UPLOADS_DIR", tmp_path.resolve())
     other = tmp_path / "u2" / "secret.csv"
     other.parent.mkdir()
     other.write_text("a\n1\n")
     app = FastAPI()
     app.include_router(connectors.router, prefix="/connectors")
-    app.dependency_overrides[get_current_user] = lambda: UserProfile(uid="u1")
+    app.dependency_overrides[get_current_user] = signed_in("u1")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.post("/connectors/test", json={"type": "csv", "file_path": str(other)})
     assert r.json() == {"success": False, "message": "File not found."}
@@ -475,9 +476,10 @@ async def test_a_retry_is_refused_for_a_final_failure():
     import httpx
     from fastapi import FastAPI
 
-    from api.auth import UserProfile, get_current_user
+    from api.auth import get_current_user
     from api.routes import runs
     from memory.run_store import InMemoryRunStore
+    from tests.conftest import signed_in
     store = InMemoryRunStore()
     run, _ = await store.create(session_id="s", user_id="u", input={"message": "q"})
     await store.claim()
@@ -490,7 +492,7 @@ async def test_a_retry_is_refused_for_a_final_failure():
     app.state.session_store = InMemorySessionStore()
     await app.state.session_store.create(AnalysisSession(session_id="s", user_id="u"))
     app.include_router(runs.router, prefix="/runs")
-    app.dependency_overrides[get_current_user] = lambda: UserProfile(uid="u")
+    app.dependency_overrides[get_current_user] = signed_in("u")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.post(f"/runs/{run.id}/retry")
     assert r.status_code == 409 and "can't" in r.json()["detail"]

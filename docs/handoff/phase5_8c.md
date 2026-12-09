@@ -194,7 +194,39 @@ Order:
       pip-audit blocking in CI and the hook), U21 (a re-upload answered from its hash, never read), P58-86's
       three bounds (the sandbox's output at the stream on every channel plus a kernel guard; the briefing built
       in the API; column names bounded in total), each above a measured must-pass case.
-    - [ ] **1b-2** (next, plan mode first): the read gate as one child per host (an `flock` in
+    - [x] **1b-2** (done 2026-12-08, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-2): one reader child
+      a host (an `flock` in `session_data/`, polled on the loop), fair across users (FIFO per user,
+      round-robin); the queue bounded for request reads (16 reads, 1 GiB, 5 a user, 120 s wait: a 503
+      in words), background reads counted and waiting; rate limits on an allow list (`ROUTES`), a 429
+      in words with Retry-After; 1a-r2a's minors; README 6 GB beside the measured 3.3 GB peak.
+    - [ ] **1b-3** (next, plan mode first), carried from 1b-2 with their reasons:
+      - the REST API source and `imports.get_json` read in the child (the brief's 1b-2 item 4, moved
+        at the plan debate: a child returning the parsed object by pickle rebuilds it whole in the
+        parent, U22's ~957 MB, so the move as planned protected nothing). The child must return a
+        bounded frame chunk and the next cursor, with the values budget kept in the child;
+        `bounded_json(count_separators=True)` stays until then;
+      - disk readers (CSVConnector, chat's switch) pass a Path the child opens, and `_shape` gets
+        (columns, rows) from the child, not the frame (no bytes held waiting; up to 512 MiB kept out
+        of the API);
+      - P58-55 (still open): import refreshes per process are unbounded; their reads now take the
+        gate and count toward the bytes, but the number of refreshes needs its cap;
+      - the per-IP ceilings behind a proxy (1b-2's automated security review): uvicorn reads the
+        client from `X-Forwarded-For` only from `FORWARDED_ALLOW_IPS` (README says to set it); a test
+        that two clients behind a trusted proxy get separate buckets;
+      - k reader slots a host (k lock files) and a per-user share of the wait: with one reader, a
+        few accounts uploading files built to take 30 s each can push others past the 2-minute wait
+        (1b-2 security review; per-IP ceilings and the request-only count narrow it);
+      - `mem_limit` per compose service, so the OOM killer picks the reader's container, never
+        Postgres; polling `is_disconnected` for a request whose tab closed while it waited;
+      - the briefing as one map of column records, then reconsider the 2 Mi name bound;
+      - a reader version per dataset version;
+      - delete takes the upload lock;
+      - imports' hash-first refresh;
+      - narrow the executor's broad `except` to e2b's errors;
+      - langgraph ≥ 1.2.25's resume break (pinned at 1.2.5);
+      - r2b's 3 remaining minors (ExceptionGroup in `_said`, the guard's relative and star imports,
+        `nested_pytest_env`'s `LC_ALL`).
+    - [x] **1b-2 as first written** (kept for its list): the read gate as one child per host (an `flock` in
       `session_data_dir`), fair across users, and the queue of reads holding their bytes bounded (U7/U8);
       per-user rate limits; the REST API source and `imports.get_json` read in the child; the README's host
       size back to 4–6 GB once the gate lands; imports' refresh hash-first ("equal to latest"); the briefing

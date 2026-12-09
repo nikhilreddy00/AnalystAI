@@ -142,7 +142,7 @@ def test_running_out_of_memory_says_so_in_memory_words(exitcode, payload, killed
     with pytest.raises(IngestionError) as e:
         cc._outcome(exitcode, payload, killed, LIMITS)
     assert e.value.detail == "read memory"
-    assert "more memory to read than an upload may use (2.5 GB)" in _words(e.value)
+    assert "more memory to read than a file read may use (2.5 GB)" in _words(e.value)
 
 
 def test_a_refusal_well_under_the_limit_keeps_its_own_words():
@@ -180,7 +180,7 @@ def test_a_result_past_its_cap_says_so_in_its_detail():
     with pytest.raises(IngestionError) as e:
         cc._outcome(0, ("too large", 600 * 2**20, None, None, None), False, LIMITS)
     assert e.value.detail == "read result too large"
-    assert "more memory to read" in _words(e.value)
+    assert "more than 512 MB of data" in _words(e.value)   # the cap's words, not memory's (1b-2)
 
 
 def test_the_words_say_the_limit_in_force():
