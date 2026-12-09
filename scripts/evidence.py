@@ -23,6 +23,7 @@ that folder) before it is trusted, and every branch says which PR it follows (do
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
 import difflib
 import posixpath
@@ -30,6 +31,7 @@ import re
 import subprocess
 import tomllib
 import warnings
+from collections import Counter
 
 from scripts.ledger import product
 
@@ -44,6 +46,7 @@ PLACEHOLDER = "<why>"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 FOLLOWS = "docs/follows.md"
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+BUILTINS = set(dir(builtins))
 
 
 class Unreadable(Exception):
@@ -226,8 +229,11 @@ def _pair_kind(old: ast.AST, new: ast.AST) -> str | None:
 def _stmt_kind(old: ast.AST | None, new: ast.AST | None) -> str | None:
     """One statement of an existing function, replaced (old and new), added (old None) or
     removed (new None): None when free, else the finding's kind."""
-    if old is None:
-        return None if _new_check(new) else ("early exit" if _exits(new) else "body changed")
+    if old is None:   # free only when inert: no exit in it (a raises block's body), nothing bound
+        if _exits(new):
+            return "early exit"
+        binds = any(isinstance(n, ast.NamedExpr) for n in ast.walk(new))
+        return None if _new_check(new) and not binds else "body changed"
     if new is None:
         return "check removed" if _has_check(old) else "body changed"
     if _exits(new) > _exits(old):
@@ -291,8 +297,8 @@ def _functions(tree: ast.Module) -> dict[str, ast.AST]:
 
 def _classes(tree: ast.Module) -> dict[str, list[str]]:
     """Each class's decorators and the statements of its body that are not methods."""
-    return {n.name: [ast.dump(d) for d in n.decorator_list] + [_norm(s) for s in n.body
-                                                               if not isinstance(s, DEFS) and not _doc(s)]
+    return {n.name: [ast.dump(x) for x in n.decorator_list + n.bases + n.keywords]
+            + [_norm(s) for s in n.body if not isinstance(s, DEFS) and not _doc(s)]
             for n in tree.body if isinstance(n, ast.ClassDef)}
 
 
@@ -304,20 +310,47 @@ def _module(tree: ast.Module) -> list[ast.AST]:
 def _runs_itself(fn: ast.AST) -> bool:
     """A function pytest runs before tests (it can skip them): a hook, a setup or teardown, a
     class's __init__ (the class is then never collected), an autouse fixture."""
-    return (fn.name.startswith(("pytest_", "setup", "teardown")) or fn.name in ("__init__", "__new__")
+    return (fn.name.lower().startswith(("pytest_", "setup", "teardown")) or fn.name in ("__init__", "__new__")
             or any("autouse" in ast.dump(d) for d in fn.decorator_list))
 
 
+def _bindings(tree: ast.Module) -> Counter:
+    """How many module-level statements bind each name (defs, classes, imports, assignments);
+    `*` counts star imports."""
+    out = Counter()
+    for s in tree.body:
+        if isinstance(s, DEFS):
+            out[s.name] += 1
+        elif isinstance(s, (ast.Import, ast.ImportFrom)):
+            out.update(a.asname or a.name.split(".")[0] for a in s.names)
+        else:
+            out.update(t.id for t in _targets(s) if isinstance(t, ast.Name))
+    return out
+
+
+def _targets(stmt: ast.AST) -> list:
+    return getattr(stmt, "targets", None) or [getattr(stmt, "target", None)]
+
+
 def _module_kinds(path: str, old: ast.Module | None, new: ast.Module) -> set[tuple[str, str]]:
-    """A test file's module level: any statement changed (constants, rebinding a test, skips) and any
-    new function that runs itself. A new conftest is judged against nothing."""
+    """A test file's module level: any statement changed (constants, rebinding a test, skips), a new
+    def, class or import rebinding a name already bound (a test, a helper, a builtin like `len`),
+    and any new function that runs itself. A new conftest or helper file is judged against nothing,
+    for what skips only (its constants are new, not changed)."""
     key, out = f"{path}::<module>", set()
     old_stmts = {_norm(s) for s in _module(old)} if old else set()
     changed = [s for s in _module(new) if _norm(s) not in old_stmts]
     gone = len(old_stmts - {_norm(s) for s in _module(new)})
-    if changed or gone:
-        names = {x.id for s in changed for x in ast.walk(s) if isinstance(x, ast.Name)}
-        out.add((key, "module skip" if names & SKIP_NAMES or any(_exits(s) for s in changed) else "module changed"))
+    names = {x.id for s in changed for x in ast.walk(s) if isinstance(x, ast.Name)}
+    if names & SKIP_NAMES or any(_exits(s) for s in changed):
+        out.add((key, "module skip"))
+    elif old and (changed or gone):
+        out.add((key, "module changed"))
+    if old:
+        before, after = _bindings(old), _bindings(new)
+        if any(n > before[name] and (before[name] or name in BUILTINS or name == "*")
+               for name, n in after.items()):
+            out.add((key, "module changed"))
     old_fns = _functions(old) if old else {}
     if any(_runs_itself(fn) for q, fn in _functions(new).items() if q not in old_fns):
         out.add((key, "module skip"))
@@ -364,7 +397,7 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
                            for q, fn in _functions(new_tree).items())
         if status in "MR":
             pairs.append((old_path, new_path, _parse(base, old_path), new_tree))
-        elif posixpath.basename(new_path) == "conftest.py":   # a new conftest reaches other files' tests
+        elif not collected(new_path):   # a new conftest or helper reaches other files' tests
             out |= _module_kinds(new_path, None, new_tree)
     for old_path, new_path, old_tree, new_tree in pairs:
         out |= _module_kinds(new_path, old_tree, new_tree)

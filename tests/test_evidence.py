@@ -153,6 +153,17 @@ def _findings(repo: Repo) -> list[tuple[str, str]]:
     ('        assert x < 9\n', '', [("tests/test_a.py::test_maybe", "check removed")]),   # one of a loop's checks
     ('for x in [2, 3]:', 'for x in [2]:', [("tests/test_a.py::test_maybe", "check changed")]),
     ('def test_moves():\n', 'def test_moves():\n    """Two."""\n', []),   # a docstring too
+    # re-review 2: a free item must be inert
+    ('def test_moves():\n', 'def test_moves():\n    with pytest.raises(ValueError):\n        pytest.skip("x")\n',
+     [("tests/test_a.py::test_moves", "early exit")]),
+    ('    got = sum([1, 2])\n', '    got = sum([1, 2])\n    assert (got := 3)\n',
+     [("tests/test_a.py::test_maybe", "body changed")]),
+    ('import pytest\n', 'import pytest\n\n\ndef len(x):\n    return 3\n', [("tests/test_a.py::<module>", "module changed")]),
+    ('import pytest\n', 'import pytest\nfrom os import *\n', [("tests/test_a.py::<module>", "module changed")]),
+    ('    assert 1 + 1 == 2\n', '    assert 1 + 1 == 2\n\n\nclass test_moves:\n    pass\n',
+     [("tests/test_a.py::<module>", "module changed")]),
+    ('    assert 1 + 1 == 2\n', '    assert 1 + 1 == 2\n\n\nfrom os import path as test_frame\n',
+     [("tests/test_a.py::<module>", "module changed")]),
     # review R6: a parametrize case added asks for more
     ('"n", [1, 2])', '"n", [1, 2, 3])', []),
     ('"n", [1, 2])', '"n", [1, 3])', [("tests/test_a.py::test_counts", "decorator changed")]),
@@ -245,6 +256,14 @@ def test_a_skip_on_a_class_or_in_collection_is_a_finding(repo):
     repo.write("tests/test_a.py", BASE_TEST)
     repo.edit("tests/test_k.py", "class TestK:\n", "class TestK:\n    def __init__(self):\n        pass\n\n")
     assert _findings(repo) == [("tests/test_k.py::<module>", "module skip")]
+    repo.edit("tests/test_k.py", "    def __init__(self):\n        pass\n\n", "    def setUp(self):\n        pass\n\n")
+    assert _findings(repo) == [("tests/test_k.py::<module>", "module skip")]   # unittest's spelling
+    repo.edit("tests/test_k.py", "    def setUp(self):\n        pass\n\n", "")
+    repo.edit("tests/test_k.py", "class TestK:\n", "class TestK(object):\n")
+    assert _findings(repo) == [("tests/test_k.py::TestK", "decorator changed")]   # its bases decide collection
+    repo.edit("tests/test_k.py", "class TestK(object):\n", "class TestK:\n")
+    repo.write("tests/off.py", "import pytest\npytest.skip('x', allow_module_level=True)\n")
+    assert _findings(repo) == [("tests/off.py::<module>", "module skip")]   # a new helper that skips importers
 
 
 def test_binary_data_renamed_or_changed(repo):
