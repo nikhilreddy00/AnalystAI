@@ -71,7 +71,7 @@ def whole_selection() -> list[str]:
 # grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
 # there; r2a: the reader guards failed a record's stats run before any mutant)
 SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
-                 "tests/test_evidence.py"}   # 1b-v-1: reads git history and clones the repo
+                 "tests/test_evidence_history.py"}   # 1b-v-1: reads git history and clones the repo
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -86,7 +86,10 @@ GATED = ("domain_pack/spell.py", "domain_pack/ledger.py", "domain_pack/columns.p
          # 5.8b: the share-link download (its hops, cap and refusals)
          "connectors/link.py",
          # 5.8c: the import engine (hosts, failures, typing, refresh) and the file reader's bounds
-         "connectors/imports.py", "connectors/csv_connector.py")
+         "connectors/imports.py", "connectors/csv_connector.py",
+         # retro 1b-v-1: the gate that guards tests had none of its own (a review's 16 hand
+         # mutations: 9 survived the suite called green); ledger.product is the rule it shares
+         "scripts/evidence.py", "scripts/ledger.py")
 GATE = "docs/mutation/gate.json"
 
 
