@@ -120,6 +120,13 @@ def test_the_hook_reads_the_e2e_and_gitleaks_answers_and_a_crash_stops_it(monkey
     assert '[ "$e2e" = yes ]' in hook
 
 
+def test_a_venv_symlink_is_ignored_like_the_directory():
+    """Retro 1b-v-1: `.venv/` matches only a directory, so a worktree's `.venv` symlink (the way a
+    scratch worktree borrows the environment) went in with `git add -A` and read as product code."""
+    lines = (ROOT / ".gitignore").read_text().splitlines()
+    assert ".venv" in lines and ".venv/" not in lines
+
+
 def test_every_ci_check_runs_in_the_hook_or_says_why():
     """Retro 5.8c Part 6b (P58-33, third time): gitleaks ran only in CI, so a made-up key in a
     test failed CI after the push. Each CI step runs in the pre-push hook or says why it can't."""

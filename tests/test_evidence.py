@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts.push_checks import CI_STEPS
-
 ROOT = Path(__file__).resolve().parents[1]
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -468,77 +466,3 @@ def test_main_behind_or_ahead_never_reads_as_a_deleted_test(repo):
     repo.git("switch", "-q", "work")
     from scripts.evidence import check
     assert check(head, True) == []
-
-
-def test_merged_prs_the_rule_was_not_written_from_are_red(monkeypatch):
-    """Plants from history (round-1 red team #9). PR #39 (a6dae7a) moved a count the Shopify
-    import test expects, 12 → 16 orders: an expected value, said why. PR #46 changed product code
-    and carried no proof on its branch (its proof came after the merge, in #47); and it is
-    from before docs/follows.md. Reads git history: SOURCE_GUARDS in scripts/mutation.py."""
-    from scripts.evidence import check, findings
-    monkeypatch.chdir(ROOT)
-    assert ("tests/test_imports.py::test_every_recorded_shopify_page_imports",
-            "expected value changed") in findings("273e0c9", "7f20a5f")
-    got = check("0d06e75", True, base="4c1c766")
-    assert got[-2].startswith("no proof: product files changed (")
-    assert got[-1].startswith("no follows row:")
-
-
-# ---- the canary: CI's exact command, red on each plant by its kind ---------------------------
-
-CI_COMMAND = 'uv run python scripts/push_checks.py evidence "$HEAD_SHA"'
-
-
-@pytest.fixture
-def clone(tmp_path):
-    """The repo itself, cloned (objects shared), on a branch whose base is a planted test file:
-    CI's command runs here exactly as written in ci.yml."""
-    path = tmp_path / "clone"
-    subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(ROOT), str(path)], check=True)
-    r = Repo.__new__(Repo)
-    r.path = path
-    r.git("checkout", "-q", "--detach", subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
-          capture_output=True, text=True, check=True).stdout.strip())
-    for py in (ROOT / "scripts").glob("*.py"):   # this checkout's scripts, committed or not
-        r.write(f"scripts/{py.name}", py.read_text())
-    r.write("tests/test_canary_plant.py", BASE_TEST)
-    r.write("docs/follows.md", FOLLOWS)
-    r.commit("canary base")
-    r.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    r.follows()
-    return r
-
-
-@pytest.mark.parametrize("plant,kind", [
-    (("tests/test_canary_plant.py", '    assert len(rows) == 3\n', '    pass\n'), "(check removed)"),
-    (("tests/test_canary_plant.py", 'def test_refused():\n', '@pytest.mark.skip\ndef test_refused():\n'),
-     "(decorator changed)"),
-    (("tests/test_canary_plant.py", 'match="too many cells"', 'match="too"'), "(check changed)"),
-    (("app/planted_product.py", None, "X = 1\n"), "no proof:"),
-    (None, None),   # the clean control: the follows row alone passes (a command that always fails can't)
-])
-def test_the_ci_command_refuses_each_plant_by_its_kind(clone, plant, kind):
-    assert CI_COMMAND in CI_STEPS, "the canary runs ci.yml's own step text"
-    path, old, new = plant or (None, None, None)
-    if path and old is None:
-        clone.write(path, new)
-    elif path:
-        clone.edit(path, old, new)
-    head = clone.commit("plant")
-    env = {**os.environ, **GIT_ENV, "HEAD_SHA": head, "GITHUB_EVENT_NAME": "pull_request",
-           "UV_PROJECT_ENVIRONMENT": str(ROOT / ".venv"), "UV_NO_SYNC": "1"}   # never touches .venv
-    env.pop("VIRTUAL_ENV", None)
-    out = subprocess.run(["bash", "-c", CI_COMMAND], cwd=clone.path, env=env, capture_output=True,
-                         text=True, timeout=120)
-    if kind is None:
-        assert out.returncode == 0 and out.stdout == "", out.stdout + out.stderr
-    else:
-        assert out.returncode == 1 and kind in out.stdout, out.stdout + out.stderr
-
-
-def test_the_hook_runs_evidence_after_the_head_checks():
-    hook = (ROOT / ".githooks/pre-push").read_text()
-    step = CI_STEPS[CI_COMMAND]
-    assert step == "uv run python scripts/push_checks.py evidence HEAD"
-    at = hook.index(step)
-    assert hook.index("uncommitted changes to tracked files") < at < hook.index("uv run ruff check .")

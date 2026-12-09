@@ -387,6 +387,15 @@ def test_a_changed_product_file_outside_source_paths_is_named_never_silently_ski
     assert outside_source_paths(changed, paths) == ["agents/x.py", "guardrails.py"]
 
 
+def test_the_gate_that_guards_tests_is_itself_gated():
+    """Retro 1b-v-1: scripts/evidence.py had no mutation gate; a review's 16 hand mutations, 9
+    survived the suite called green. Its tests that build their own repos stay out of
+    SOURCE_GUARDS, so mutmut's copy (no git repo) can still reach it."""
+    from scripts.mutation import SOURCE_GUARDS
+    assert {"scripts/evidence.py", "scripts/ledger.py"} <= set(GATED)
+    assert "tests/test_evidence.py" not in SOURCE_GUARDS
+
+
 def test_every_gated_file_is_one_mutmut_mutates():
     import tomllib
     paths = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]["source_paths"]
