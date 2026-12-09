@@ -1172,7 +1172,10 @@ def lock_holds() -> bool:
     a = _open_lock(probe)
     b = os.open(probe, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
     try:
-        fcntl.flock(a, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(a, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:   # the other process probing at the same start: locks hold
+            return True           # (re-review: it crashed the start as "can't be opened")
         try:
             fcntl.flock(b, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

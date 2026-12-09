@@ -210,6 +210,12 @@ Order:
         of the API);
       - P58-55 (still open): import refreshes per process are unbounded; their reads now take the
         gate and count toward the bytes, but the number of refreshes needs its cap;
+      - the per-IP ceilings behind a proxy (1b-2's automated security review): uvicorn reads the
+        client from `X-Forwarded-For` only from `FORWARDED_ALLOW_IPS` (README says to set it); a test
+        that two clients behind a trusted proxy get separate buckets;
+      - k reader slots a host (k lock files) and a per-user share of the wait: with one reader, a
+        few accounts uploading files built to take 30 s each can push others past the 2-minute wait
+        (1b-2 security review; per-IP ceilings and the request-only count narrow it);
       - `mem_limit` per compose service, so the OOM killer picks the reader's container, never
         Postgres; polling `is_disconnected` for a request whose tab closed while it waited;
       - the briefing as one map of column records, then reconsider the 2 Mi name bound;

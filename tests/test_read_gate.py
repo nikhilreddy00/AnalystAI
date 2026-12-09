@@ -183,6 +183,17 @@ def test_a_restart_while_the_other_process_reads_starts(reader_lock, caplog):
     assert "may not be gated" not in caplog.text
 
 
+def test_the_api_and_the_worker_starting_together_both_start(reader_lock, caplog):
+    """Re-review: the other process's probe holding the probe file crashed this one's start."""
+    fd = os.open(reader_lock + ".probe", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # the other process, probing at the same moment
+    try:
+        cc.start_reader()
+    finally:
+        os.close(fd)
+    assert "may not be gated" not in caplog.text
+
+
 def test_a_lock_path_that_cant_be_opened_stops_the_start_with_its_path(monkeypatch, tmp_path):
     from api.config import settings
     ro = tmp_path / "ro"

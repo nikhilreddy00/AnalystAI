@@ -168,7 +168,9 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   none (it says so at start). One process run outside Docker beside the stack doesn't share its
   lock (a dev script shares a dev server's). A proxy in front of the API should allow requests of
   4 minutes: a read waits up to 2 minutes for its turn, then reads. Rate limits count per API
-  process: the image runs one.
+  process: the image runs one. Uploads, links and chat also have a per-address ceiling: behind a
+  proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then reads the client's from
+  `X-Forwarded-For`), or every user shares the proxy's.
 
 ---
 
