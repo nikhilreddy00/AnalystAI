@@ -40,6 +40,16 @@ def test_frame():
 
 def test_moves():
     assert 1 + 1 == 2
+
+
+def test_maybe():
+    if not sum([1]):
+        pytest.skip("empty")
+    got = sum([1, 2])
+    assert got > 1
+    for x in [2, 3]:
+        assert x > 1, "x"
+        assert x < 9
 '''
 FOLLOWS = "| branch | follows | kind |\n|---|---|---|\n"
 
@@ -128,6 +138,21 @@ def _findings(repo: Repo) -> list[tuple[str, str]]:
     ('assert len(rows) == 3', 'assert len(rows) is 3', [("tests/test_a.py::_check", "check changed")]),
     ('def test_moves():\n    assert 1 + 1 == 2\n', 'def test_moves():\n    return\n    assert 1 + 1 == 2\n',
      [("tests/test_a.py::test_moves", "early exit")]),
+    # re-review: one rule, any other statement changed in an existing test is a finding
+    ('    got = sum([1, 2])\n    assert got > 1\n', '    got = sum([1, 2])\n    return\n    assert got > 1\n',
+     [("tests/test_a.py::test_maybe", "early exit")]),   # a second exit after one already there
+    ('def test_moves():\n', 'def test_moves():\n    raise RuntimeError("skip")\n',
+     [("tests/test_a.py::test_moves", "early exit")]),
+    ('def test_moves():\n', 'def test_moves():\n    skip("x")\n', [("tests/test_a.py::test_moves", "early exit")]),
+    ('got = sum([1, 2])', 'got = 3', [("tests/test_a.py::test_maybe", "body changed")]),   # Retry-After
+    ('    assert 1 + 1 == 2\n', '    assert 1 + 1 == 2\n\n\ntest_moves = lambda: None\n',
+     [("tests/test_a.py::<module>", "module changed")]),
+    ('import pytest\n', 'import pytest\n\n__test__ = False\n', [("tests/test_a.py::<module>", "module skip")]),
+    ('import pytest\n', 'import os\nimport pytest\n', []),   # an import is free
+    ('assert x > 1, "x"', 'assert x > 1, f"{x} is small"', []),   # a message inside a loop: free
+    ('        assert x < 9\n', '', [("tests/test_a.py::test_maybe", "check removed")]),   # one of a loop's checks
+    ('for x in [2, 3]:', 'for x in [2]:', [("tests/test_a.py::test_maybe", "check changed")]),
+    ('def test_moves():\n', 'def test_moves():\n    """Two."""\n', []),   # a docstring too
     # review R6: a parametrize case added asks for more
     ('"n", [1, 2])', '"n", [1, 2, 3])', []),
     ('"n", [1, 2])', '"n", [1, 3])', [("tests/test_a.py::test_counts", "decorator changed")]),
@@ -211,6 +236,28 @@ def test_a_skip_on_a_class_or_in_collection_is_a_finding(repo):
     (repo.path / "tests/conftest.py").unlink()
     repo.write("tox.ini", "[pytest]\naddopts = -k nothing\n")
     assert _findings(repo) == [("tox.ini", "pytest options")]
+    (repo.path / "tox.ini").unlink()
+    # re-review: what runs before a test can skip it: autouse, setup_*, a class __init__
+    for new in ("\n\n@pytest.fixture(autouse=True)\ndef _off():\n    pytest.skip('x')\n",
+                "\n\ndef setup_module():\n    pytest.skip('x')\n"):
+        repo.write("tests/test_a.py", BASE_TEST + new)
+        assert _findings(repo) == [("tests/test_a.py::<module>", "module skip")]
+    repo.write("tests/test_a.py", BASE_TEST)
+    repo.edit("tests/test_k.py", "class TestK:\n", "class TestK:\n    def __init__(self):\n        pass\n\n")
+    assert _findings(repo) == [("tests/test_k.py::<module>", "module skip")]
+
+
+def test_binary_data_renamed_or_changed(repo):
+    """Re-review: a renamed parquet crashed the check (read as text)."""
+    repo.write("tests/fixtures/a.parquet", "")
+    (repo.path / "tests/fixtures/a.parquet").write_bytes(b"PAR1\xff\xfe\x00" * 50)
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.git("mv", "tests/fixtures/a.parquet", "tests/fixtures/b.parquet")
+    assert _findings(repo) == []
+    repo.git("mv", "tests/fixtures/b.parquet", "tests/fixtures/a.parquet")
+    (repo.path / "tests/fixtures/a.parquet").write_bytes(b"PAR1\xff\xfe\x00" * 49 + b"PAR1\xff\xfe\x01")
+    assert _findings(repo) == [("tests/fixtures/a.parquet", "expected value changed")]
 
 
 def test_expected_data_a_test_reads_is_a_finding_when_it_changes(repo):

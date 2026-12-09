@@ -3,43 +3,47 @@
     uv run python scripts/push_checks.py evidence <head>   # exit 1 with what to paste, 2 unreadable, or 0
 
 Tan ("All Code Is Slop (Except Mine)", AI Engineer 2026): agents write tests that pass on their own
-bugs; in 1b-2 a Retry-After test compared against the same wrong number it checked. So a change
-to a check that was already there is free only when it is on the list below; any other needs a
-reason line the branch adds to a `docs/proof/<part>/README.md` `## Tests changed` section, which
-the reviewers read. Product code is shown working (a file in that folder the branch added) before
-it is trusted, and every branch says which PR it follows (docs/follows.md: the revert-or-fix rate).
+bugs; in 1b-2 a Retry-After test compared against the same wrong number it checked. So in a test
+file that was already there, ONE rule: a change is free only when it is on the list below; any
+other changed statement is a finding, explained by a reason line the branch adds to a
+`docs/proof/<part>/README.md` `## Tests changed` section, which the reviewers read. (Two review
+rounds modelled what weakens a test, exits, headers, skips, and each round found the next
+spelling: the list of what is free is short and closed; what weakens is not.)
 
-Free (an allow list): an identical check under the same if/for/while/with/try headers, a new
-check, an assert's message, a longer string on the needle side of `in`, an operand added to an
-`and`, a parametrize case added, a test moved with an identical body to where pytest still
-collects it as a test, new expected data. Findings, by kind: deleted · file deleted · check
-removed · check changed · expected value changed (an exact comparison's literal, or expected data
-a test or an eval case reads: the Retry-After class, said why) · decorator changed · early exit ·
-module skip · pytest options.
+Free: a new assert or `with pytest.raises/warns` block; an assert's message; a check that asks for
+more (a longer needle on the left of `in`, an operand added to an `and`); a parametrize case
+added; a docstring; an import; a new test or helper (not a fixture that runs itself, a hook or a
+setup); a test moved with an identical body to where pytest still collects it; new expected data.
+Findings, by kind: deleted · file deleted · check removed · check changed · expected value changed
+(an exact comparison's literal, or expected data a test or eval case reads, said why) · body
+changed · early exit (a return, raise or skip where there was none) · decorator changed · module
+changed · module skip · pytest options. Product code is shown working (a file this branch added to
+that folder) before it is trusted, and every branch says which PR it follows (docs/follows.md).
 """
 from __future__ import annotations
 
 import ast
+import copy
 import difflib
 import posixpath
 import re
 import subprocess
 import tomllib
+import warnings
 
 from scripts.ledger import product
 
 TS_TEST = re.compile(r"(^frontend/e2e/|\.(test|spec)\.[jt]sx?$)")
 DATA = re.compile(r"^(tests/.*(?<!\.py)|evals/cases/.*)$")   # expected values a test or a case reads
 INI = ("pytest.ini", "tox.ini", "setup.cfg")
-EXITS = {"skip", "xfail", "importorskip"}
-SKIP_NAMES = {"pytestmark", "collect_ignore", "collect_ignore_glob"}
+EXITS = {"skip", "xfail", "importorskip", "exit"}
+SKIP_NAMES = {"pytestmark", "collect_ignore", "collect_ignore_glob", "__test__"}
 PROOF = re.compile(r"^docs/proof/[^/]+/README\.md$")
 REASON = re.compile(r"^- `(?P<key>[^`]+)` \((?P<kind>[^)]+)\): (?P<why>\S.*)$")
 PLACEHOLDER = "<why>"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 FOLLOWS = "docs/follows.md"
-SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
-BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
 class Unreadable(Exception):
@@ -55,6 +59,11 @@ def _show(rev: str, path: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
+def _blob(rev: str, path: str) -> str:
+    """The file's blob id: equal bytes, equal id (binary data is never read as text)."""
+    return git("rev-parse", f"{rev}:{path}").strip()
+
+
 def _exists(rev: str, path: str) -> bool:
     return subprocess.run(["git", "cat-file", "-e", f"{rev}:{path}"], capture_output=True).returncode == 0
 
@@ -62,8 +71,7 @@ def _exists(rev: str, path: str) -> bool:
 def changes(base: str, head: str) -> list[tuple[str, str, str]]:
     """(status letter, old path, new path) of each file the branch changed, renames paired; -z so
     a path git would quote (non-ASCII, a tab) reads as itself."""
-    fields, out = git("diff", "--name-status", "-z", "-M", f"{base}...{head}").split("\0"), []
-    i = 0
+    fields, out, i = git("diff", "--name-status", "-z", "-M", f"{base}...{head}").split("\0"), [], 0
     while i < len(fields) - 1:
         status = fields[i]
         if status[0] in "RC":
@@ -77,7 +85,9 @@ def changes(base: str, head: str) -> list[tuple[str, str, str]]:
 
 def _parse(rev: str, path: str) -> ast.Module:
     try:
-        return ast.parse(_show(rev, path) or "")
+        with warnings.catch_warnings():   # an old file's invalid escape is not this check's news
+            warnings.simplefilter("ignore", SyntaxWarning)
+            return ast.parse(_show(rev, path) or "")
     except (SyntaxError, ValueError) as e:
         raise Unreadable(f"{path} at {rev[:7]} can't be parsed: {e}") from e
 
@@ -86,7 +96,7 @@ def _parse(rev: str, path: str) -> ast.Module:
 
 def collected(path: str) -> bool:
     name = posixpath.basename(path)
-    return path.startswith("tests/") and (re.fullmatch(r"test_.*\.py|.*_test\.py", name) is not None)
+    return path.startswith("tests/") and re.fullmatch(r"test_.*\.py|.*_test\.py", name) is not None
 
 
 def _role(path: str, qualname: str) -> str:
@@ -103,7 +113,7 @@ def _file_role(path: str) -> str | None:
     return "tests helper" if path.startswith("tests/") and path.endswith(".py") else None
 
 
-# ---- what a function checks ------------------------------------------------------------------
+# ---- one changed statement -------------------------------------------------------------------
 
 def _pytest_call(node: ast.AST, names: set[str] | None = None) -> str | None:
     """`pytest.<name>(...)` → name."""
@@ -114,61 +124,40 @@ def _pytest_call(node: ast.AST, names: set[str] | None = None) -> str | None:
     return None
 
 
-def _head(node: ast.AST) -> str:
-    """A block statement without its blocks: the condition, loop, context or handlers a check sits under."""
-    if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-        return "".join(ast.dump(h.type) if h.type else "bare" for h in node.handlers)
-    return "".join(ast.dump(v) if isinstance(v, ast.AST) else "".join(ast.dump(x) for x in v)
-                   for f, v in ast.iter_fields(node) if f not in BLOCKS and isinstance(v, (ast.AST, list)))
+class _NoMessages(ast.NodeTransformer):
+    def visit_Assert(self, node: ast.Assert) -> ast.Assert:
+        return ast.Assert(test=node.test, msg=None)
 
 
-def _nodes(fn: ast.AST) -> list[tuple[tuple[str, ...], ast.AST]]:
-    """(the block headers above it, node) for every node of a function, in source order, not inside
-    a nested def, class or lambda (their own units)."""
-    out = []
-
-    def visit(node: ast.AST, ctx: tuple[str, ...]) -> None:
-        for field, value in ast.iter_fields(node):
-            for kid in value if isinstance(value, list) else [value]:
-                if not isinstance(kid, ast.AST) or isinstance(kid, SCOPES):
-                    continue
-                c = ctx + (f"{type(node).__name__}.{field}:{_head(node)}",) \
-                    if field in BLOCKS and node is not fn else ctx
-                out.append((c, kid))
-                visit(kid, c)
-    visit(fn, ())
-    return sorted(out, key=lambda p: (getattr(p[1], "lineno", 0), getattr(p[1], "col_offset", 0)))
+def _norm(stmt: ast.AST) -> str:
+    """A statement's identity: an assert's message is free, at any depth (a loop's asserts too)."""
+    return ast.dump(_NoMessages().visit(copy.deepcopy(stmt)))
 
 
-def _checks(fn: ast.AST) -> list[tuple[tuple[str, ...], ast.AST]]:
-    """A function's checks in source order, each with its block headers: assert tests (the message
-    is free), pytest.raises / warns contexts, the other pytest.* calls that are not early exits."""
-    found = []
-    for ctx, n in _nodes(fn):
-        if isinstance(n, ast.Assert):
-            found.append((ctx, n.test))
-        elif isinstance(n, (ast.With, ast.AsyncWith)):
-            found.extend((ctx, i.context_expr) for i in n.items if _pytest_call(i.context_expr))
-        elif (name := _pytest_call(n)) and name not in EXITS | {"raises", "warns", "approx", "param"}:
-            found.append((ctx, n))
-    return found
+def _count_checks(stmt: ast.AST) -> int:
+    return sum(1 for n in ast.walk(stmt) if isinstance(n, ast.Assert) or (
+        isinstance(n, (ast.With, ast.AsyncWith)) and _new_check(n)))
 
 
-def _first_exit(fn: ast.AST) -> tuple[int, int]:
-    """(checks before the first exit, checks in all): an exit is a return or pytest.skip / xfail /
-    importorskip; one with no check after it skips nothing."""
-    checks = {id(n) for _, n in _checks(fn)}
-    seen, first = 0, None
-    for _, n in _nodes(fn):
-        if first is None and (isinstance(n, ast.Return) or _pytest_call(n, EXITS)):
-            first = seen
-        seen += id(n) in checks
-    return (seen if first is None else first, seen)
+def _doc(stmt: ast.AST) -> bool:
+    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
 
 
-def _early_exit(old_fn: ast.AST, new_fn: ast.AST) -> bool:
-    (old_at, _), (new_at, new_total) = _first_exit(old_fn), _first_exit(new_fn)
-    return new_at < old_at and new_at < new_total
+def _new_check(stmt: ast.AST) -> bool:
+    """A statement that only adds a check: an assert, a `with pytest.raises/warns` block."""
+    return isinstance(stmt, ast.Assert) or (isinstance(stmt, (ast.With, ast.AsyncWith)) and all(
+        _pytest_call(i.context_expr, {"raises", "warns"}) for i in stmt.items))
+
+
+def _has_check(stmt: ast.AST) -> bool:
+    return any(isinstance(n, ast.Assert) or (isinstance(n, (ast.With, ast.AsyncWith)) and _new_check(n))
+               for n in ast.walk(stmt))
+
+
+def _exits(stmt: ast.AST) -> int:
+    """Returns, raises and skips in a statement, by any spelling (`skip()`, `pytest.skip()`)."""
+    return sum(1 for n in ast.walk(stmt) if isinstance(n, (ast.Return, ast.Raise)) or (
+        isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", None)) in EXITS))
 
 
 def _literal(node: ast.AST) -> bool:
@@ -206,35 +195,20 @@ def _only_values(a: ast.AST, b: ast.AST) -> bool:
 SEVERITY = ["expected value changed", "check changed", "check removed"]
 
 
-def _kinds(old: list, new: list) -> set[str]:
-    """Align two lists of (headers, check) (or one `and`'s operands, headers empty): a deleted one
-    is removed, an added one free, a replaced one judged as a pair."""
-    out = set()
-    a = [(c, ast.dump(x)) for c, x in old]
-    b = [(c, ast.dump(x)) for c, x in new]
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if tag == "delete":
-            out.add("check removed")
-        elif tag == "replace":
-            for k in range(i2 - i1):
-                if j1 + k >= j2:
-                    out.add("check removed")
-                elif old[i1 + k][0] != new[j1 + k][0]:   # moved under another if/for/with/try
-                    out.add("check changed")
-                elif kind := _pair_kind(old[i1 + k][1], new[j1 + k][1]):
-                    out.add(kind)
-    return out
-
-
-def _and(node: ast.AST) -> list:
-    vals = node.values if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And) else [node]
-    return [((), v) for v in vals]
+def _and(node: ast.AST) -> list[ast.AST]:
+    return node.values if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And) else [node]
 
 
 def _pair_kind(old: ast.AST, new: ast.AST) -> str | None:
-    """None when `new` is a free change of `old`, else the finding's kind."""
+    """Two check expressions at one place: None when `new` asks for at least as much, else the kind."""
     if len(_and(old)) > 1 or len(_and(new)) > 1:   # `a and b`: each operand on its own
-        return max(_kinds(_and(old), _and(new)), default=None, key=SEVERITY.index)
+        a, b = [ast.dump(x) for x in _and(old)], [ast.dump(x) for x in _and(new)]
+        kinds = set()
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag in ("delete", "replace"):
+                for k in range(i2 - i1):
+                    kinds.add(_pair_kind(_and(old)[i1 + k], _and(new)[j1 + k]) if j1 + k < j2 else "check removed")
+        return max(kinds - {None}, default=None, key=SEVERITY.index)
     if (isinstance(old, ast.Compare) and isinstance(new, ast.Compare) and len(old.ops) == len(new.ops) == 1
             and type(old.ops[0]) is type(new.ops[0])):
         (ol, orr), (nl, nr), op = (old.left, old.comparators[0]), (new.left, new.comparators[0]), old.ops[0]
@@ -249,6 +223,38 @@ def _pair_kind(old: ast.AST, new: ast.AST) -> str | None:
     return "check changed"
 
 
+def _stmt_kind(old: ast.AST | None, new: ast.AST | None) -> str | None:
+    """One statement of an existing function, replaced (old and new), added (old None) or
+    removed (new None): None when free, else the finding's kind."""
+    if old is None:
+        return None if _new_check(new) else ("early exit" if _exits(new) else "body changed")
+    if new is None:
+        return "check removed" if _has_check(old) else "body changed"
+    if _exits(new) > _exits(old):
+        return "early exit"
+    if isinstance(old, ast.Assert) and isinstance(new, ast.Assert):
+        return _pair_kind(old.test, new.test)
+    if (isinstance(old, (ast.With, ast.AsyncWith)) and type(old) is type(new) and _new_check(old)
+            and _new_check(new) and len(old.items) == len(new.items)
+            and [ast.dump(s) for s in old.body] == [ast.dump(s) for s in new.body]):
+        kinds = {_pair_kind(a.context_expr, b.context_expr) for a, b in zip(old.items, new.items)}
+        return max(kinds - {None}, default=None, key=SEVERITY.index)
+    if _has_check(old):   # a block holding checks: fewer of them is a removal
+        return "check removed" if _count_checks(new) < _count_checks(old) else "check changed"
+    return "body changed"
+
+
+def _body_kinds(old: list[ast.AST], new: list[ast.AST]) -> set[str]:
+    old, new = [s for s in old if not _doc(s)], [s for s in new if not _doc(s)]
+    out = set()
+    a, b = [_norm(s) for s in old], [_norm(s) for s in new]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            for k in range(max(i2 - i1, j2 - j1)):
+                out.add(_stmt_kind(old[i1 + k] if i1 + k < i2 else None, new[j1 + k] if j1 + k < j2 else None))
+    return out - {None}
+
+
 def _more_cases(old: ast.AST, new: ast.AST) -> bool:
     """`@pytest.mark.parametrize(names, [..])` that keeps every old case, in order, and adds some."""
     if not (isinstance(old, ast.Call) and isinstance(new, ast.Call) and ast.dump(old.func) == ast.dump(new.func)
@@ -257,22 +263,16 @@ def _more_cases(old: ast.AST, new: ast.AST) -> bool:
             and [ast.dump(k) for k in old.keywords] == [ast.dump(k) for k in new.keywords]
             and isinstance(old.args[1], (ast.List, ast.Tuple)) and isinstance(new.args[1], (ast.List, ast.Tuple))):
         return False
-    a, b = [ast.dump(x) for x in old.args[1].elts], [ast.dump(x) for x in new.args[1].elts]
-    it = iter(b)
-    return all(x in it for x in a)
-
-
-def _decorators_free(old: list[ast.AST], new: list[ast.AST]) -> bool:
-    return len(old) == len(new) and all(
-        ast.dump(x) == ast.dump(y) or _more_cases(x, y) for x, y in zip(old, new))
+    it = iter([ast.dump(x) for x in new.args[1].elts])
+    return all(ast.dump(x) in it for x in old.args[1].elts)
 
 
 def _compare(old_fn: ast.AST, new_fn: ast.AST) -> set[str]:
-    kinds = _kinds(_checks(old_fn), _checks(new_fn))
-    if not _decorators_free(old_fn.decorator_list, new_fn.decorator_list):
+    kinds = _body_kinds(old_fn.body, new_fn.body)
+    old_d, new_d = old_fn.decorator_list, new_fn.decorator_list
+    if not (len(old_d) == len(new_d) and all(ast.dump(x) == ast.dump(y) or _more_cases(x, y)
+                                             for x, y in zip(old_d, new_d))):
         kinds.add("decorator changed")
-    if _early_exit(old_fn, new_fn):
-        kinds.add("early exit")
     return kinds
 
 
@@ -290,31 +290,37 @@ def _functions(tree: ast.Module) -> dict[str, ast.AST]:
 
 
 def _classes(tree: ast.Module) -> dict[str, list[str]]:
-    """Each class's decorators and its body's `pytestmark`: what skips every test in it."""
-    return {n.name: [ast.dump(d) for d in n.decorator_list] + [
-        ast.dump(s) for s in n.body if isinstance(s, (ast.Assign, ast.AnnAssign, ast.AugAssign))
-        and any(isinstance(t, ast.Name) and t.id in SKIP_NAMES for t in _targets(s))]
-        for n in tree.body if isinstance(n, ast.ClassDef)}
+    """Each class's decorators and the statements of its body that are not methods."""
+    return {n.name: [ast.dump(d) for d in n.decorator_list] + [_norm(s) for s in n.body
+                                                               if not isinstance(s, DEFS) and not _doc(s)]
+            for n in tree.body if isinstance(n, ast.ClassDef)}
 
 
-def _targets(stmt: ast.AST) -> list[ast.AST]:
-    return getattr(stmt, "targets", None) or [getattr(stmt, "target", None)]
+def _module(tree: ast.Module) -> list[ast.AST]:
+    """Module-level statements that are not defs, imports or the docstring."""
+    return [s for s in tree.body if not isinstance(s, (*DEFS, ast.Import, ast.ImportFrom)) and not _doc(s)]
 
 
-def _module_skips(tree: ast.Module) -> list[str]:
-    """What decides, at module level, whether tests run: `pytestmark`, `collect_ignore(_glob)`
-    (assigned or appended), pytest.skip / importorskip, and every `pytest_*` hook."""
-    out = []
-    for n in tree.body:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if n.name.startswith("pytest_"):
-                out.append(ast.dump(n))
-            continue
-        if isinstance(n, ast.ClassDef):
-            continue
-        names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
-        if names & SKIP_NAMES or any(_pytest_call(x, EXITS) for x in ast.walk(n)):
-            out.append(ast.dump(n))
+def _runs_itself(fn: ast.AST) -> bool:
+    """A function pytest runs before tests (it can skip them): a hook, a setup or teardown, a
+    class's __init__ (the class is then never collected), an autouse fixture."""
+    return (fn.name.startswith(("pytest_", "setup", "teardown")) or fn.name in ("__init__", "__new__")
+            or any("autouse" in ast.dump(d) for d in fn.decorator_list))
+
+
+def _module_kinds(path: str, old: ast.Module | None, new: ast.Module) -> set[tuple[str, str]]:
+    """A test file's module level: any statement changed (constants, rebinding a test, skips) and any
+    new function that runs itself. A new conftest is judged against nothing."""
+    key, out = f"{path}::<module>", set()
+    old_stmts = {_norm(s) for s in _module(old)} if old else set()
+    changed = [s for s in _module(new) if _norm(s) not in old_stmts]
+    gone = len(old_stmts - {_norm(s) for s in _module(new)})
+    if changed or gone:
+        names = {x.id for s in changed for x in ast.walk(s) if isinstance(x, ast.Name)}
+        out.add((key, "module skip" if names & SKIP_NAMES or any(_exits(s) for s in changed) else "module changed"))
+    old_fns = _functions(old) if old else {}
+    if any(_runs_itself(fn) for q, fn in _functions(new).items() if q not in old_fns):
+        out.add((key, "module skip"))
     return out
 
 
@@ -348,7 +354,7 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
                 out.add((old_path, "file deleted"))
             continue
         if status in "MR" and DATA.match(new_path) and not new_path.endswith(".py"):
-            if status == "M" or _show(base, old_path) != _show(head, new_path):
+            if _blob(base, old_path) != _blob(head, new_path):
                 out.add((new_path, "expected value changed"))
             continue
         if not (new_path.startswith("tests/") and new_path.endswith(".py")):
@@ -358,11 +364,10 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
                            for q, fn in _functions(new_tree).items())
         if status in "MR":
             pairs.append((old_path, new_path, _parse(base, old_path), new_tree))
-        elif posixpath.basename(new_path) == "conftest.py" and _module_skips(new_tree):
-            out.add((f"{new_path}::<module>", "module skip"))   # a new conftest that skips
+        elif posixpath.basename(new_path) == "conftest.py":   # a new conftest reaches other files' tests
+            out |= _module_kinds(new_path, None, new_tree)
     for old_path, new_path, old_tree, new_tree in pairs:
-        if _module_skips(old_tree) != _module_skips(new_tree):
-            out.add((f"{new_path}::<module>", "module skip"))
+        out |= _module_kinds(new_path, old_tree, new_tree)
         new_classes = _classes(new_tree)
         out.update((f"{new_path}::{c}", "decorator changed") for c, sig in _classes(old_tree).items()
                    if c in new_classes and new_classes[c] != sig)
