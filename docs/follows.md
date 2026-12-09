@@ -53,4 +53,5 @@ Rows up to #47 are backfilled from the merge history (each branch's first and la
 | 5.8c-6c-fixes-1b-1 (#45) | — | feature |
 | 5.8c-6c-fixes-1b-2 (#46) | — | feature |
 | 5.8c-verification-part (#47) | #46 | proof |
-| 5.8c-1b-v-1 | — | feature |
+| 5.8c-1b-v-1 (#48) | — | feature |
+| retro-5.8c-1b-v-1 | #48 | retro |
