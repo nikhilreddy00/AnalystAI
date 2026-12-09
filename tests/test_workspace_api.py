@@ -29,9 +29,11 @@ def _app(deps, uid="u1") -> FastAPI:
     # (from api.middleware, never api.main: importing it installs the process's logging)
     from slowapi.errors import RateLimitExceeded
 
-    from api.middleware import BodyLimit, CredentialScope, rate_limited, reader_busy
+    from api.middleware import (BodyLimit, CredentialScope, ReadsForRequests, rate_limited,
+                                reader_busy)
     from connectors.csv_connector import ReaderBusy
     app.add_middleware(CredentialScope)
+    app.add_middleware(ReadsForRequests)
     app.add_middleware(BodyLimit)
     app.add_exception_handler(ReaderBusy, reader_busy)
     app.add_exception_handler(RateLimitExceeded, rate_limited)

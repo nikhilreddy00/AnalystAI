@@ -33,7 +33,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/api/imports/{import_id}/key"): "10/minute",   # a vendor key test, then a refresh
     ("POST", "/api/imports/{import_id}/refresh"):
         "no limiter: the store's claim_refresh allows three an hour an import",
-    ("POST", "/runs/{run_id}/retry"): "no limiter: retries only a failed run, one claim at a time",
+    ("POST", "/runs/{run_id}/retry"): "10/minute",  # a run's read again: background, never refused
     ("POST", "/runs/{run_id}/cancel"): "no read: marks the run",
     ("PUT", "/api/imports/{import_id}/window"): "no read: stores the window for the next refresh",
     ("DELETE", "/api/imports/{import_id}"): "no read: deletes the import's row",
@@ -49,7 +49,11 @@ ROUTES: dict[tuple[str, str], str] = {
 }
 # the routes that start a read: each must carry a limit (a reason isn't enough)
 READS = {("POST", "/connectors/upload"), ("POST", "/connectors/link"), ("POST", "/connectors/test"),
-         ("POST", "/chat"), ("POST", "/api/imports"), ("PUT", "/api/imports/{import_id}/key")}
+         ("POST", "/chat"), ("POST", "/api/imports"), ("PUT", "/api/imports/{import_id}/key"),
+         ("POST", "/runs/{run_id}/retry")}
+# the reads of a file a user sends: a per-IP ceiling too, so many sign-ups from one host can't
+# multiply their share of the one reader (security review of 6c-fixes-1b-2)
+IP_CAPPED = {("POST", "/connectors/upload"), ("POST", "/connectors/link"), ("POST", "/chat")}
 
 # Per-IP ceiling stacked on top of per-user limits for expensive routes, so one
 # client rotating many sign-up accounts can't multiply its quota.

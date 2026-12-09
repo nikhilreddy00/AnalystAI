@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
 from api.auth import UserProfile, get_current_user
+from api.rate_limit import limiter
 from memory.run_store import Run, cancel_events
 
 router = APIRouter()
@@ -93,6 +94,7 @@ def run_retryable(events: list) -> bool:
 
 
 @router.post("/{run_id}/retry")
+@limiter.limit("10/minute")   # each a background read the reader's queue never refuses (1b-2 review)
 async def retry_run(run_id: str, request: Request,
                     current_user: UserProfile = Depends(get_current_user)) -> dict:  # noqa: B008
     """Retry from where it failed: resumes from the checkpoint before the failed step."""

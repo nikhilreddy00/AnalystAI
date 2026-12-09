@@ -16,7 +16,7 @@ from connectors.csv_connector import (MAX_UPLOAD_MB, UPLOAD_SUFFIXES, XLS_REFUSA
                                       check_room, check_upload_owner, read_untrusted,
                                       user_upload_dir)
 from api.auth import get_current_user, UserProfile
-from api.rate_limit import limiter
+from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
 from connectors.base import get_connector, without_secrets
@@ -58,6 +58,7 @@ async def test_connection(
 
 @router.post("/upload")
 @limiter.limit("10/minute")   # each holds the reader for up to 120 s, one read at a time (r2a)
+@ip_limit   # one host's sign-ups can't multiply the reader's share (security review, 1b-2)
 async def upload_csv(
     request: Request,
     file: UploadFile = File(...),
@@ -94,6 +95,7 @@ class LinkRequest(BaseModel):
 
 @router.post("/link")
 @limiter.limit("10/minute")   # each holds up to 50 MB for up to 120 s (code review, audit pass 2)
+@ip_limit
 async def link_file(
     request: Request,
     body: LinkRequest,

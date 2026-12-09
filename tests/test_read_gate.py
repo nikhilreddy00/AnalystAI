@@ -171,6 +171,73 @@ def test_a_filesystem_whose_locks_dont_hold_is_said_at_start(monkeypatch, caplog
     assert "may not be gated per host" in caplog.text
 
 
+def test_a_restart_while_the_other_process_reads_starts(reader_lock, caplog):
+    """Review (blocker): the probe took the live lock, so restarting the API while the worker
+    read crashed its start with BlockingIOError."""
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # the other process, mid-read
+    try:
+        cc.start_reader()
+    finally:
+        os.close(fd)
+    assert "may not be gated" not in caplog.text
+
+
+def test_a_lock_path_that_cant_be_opened_stops_the_start_with_its_path(monkeypatch, tmp_path):
+    from api.config import settings
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        monkeypatch.setattr(settings, "reader_lock_path", str(ro / "reader.lock"))
+        with pytest.raises(RuntimeError, match="read lock can't be opened at .*ro/reader.lock"):
+            cc.start_reader()
+    finally:
+        ro.chmod(0o700)
+
+
+async def test_a_lock_that_cant_be_opened_is_the_servers_503_never_the_files_fault(
+        monkeypatch, tmp_path, caplog):
+    """Review: a raw OSError was a 500, and chat's switch said "can't be read: start over"."""
+    from api.config import settings
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    (tmp_path / "reader.lock").symlink_to(target)   # planted in the shared volume
+    monkeypatch.setattr(settings, "reader_lock_path", str(tmp_path / "reader.lock"))
+    cc.reading_for.set(("u1", True))
+    with pytest.raises(cc.ReaderBusy):
+        await cc.read_untrusted(b"a\n1\n", ".csv")
+    assert "read lock can't be opened" in caplog.text
+
+
+async def test_a_route_that_reads_without_a_signed_in_user_is_refused_loudly(caplog):
+    """Review (B2): an API read with no user ran as the background user: unbounded, untimed.
+    Now our bug, logged and answered 500 (CredentialScope), never a read."""
+    import httpx
+    from fastapi import APIRouter
+
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _app
+    app, router = _app(in_memory_deps()), APIRouter()
+
+    @router.post("/sneaky")   # a plant: another auth dependency, or none
+    async def sneaky():
+        await cc.read_untrusted(b"a\n1\n", ".csv")
+        return {}
+    app.include_router(router)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        r = await client.post("/sneaky")
+    assert r.status_code == 500 and "no signed-in user" in caplog.text
+
+
+async def test_outside_a_request_a_read_is_the_background_users():
+    """The worker, the embedded worker's runs, evals and scripts: no request, never refused."""
+    assert cc.reading_for.get() is None
+    df, _ = await cc.read_untrusted(b"a\n1\n", ".csv")
+    assert len(df) == 1
+
+
 # ── who a read is for ───────────────────────────────────────────────────────────────────────
 
 def test_the_user_is_set_in_an_async_dependency():

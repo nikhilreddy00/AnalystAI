@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
 from api.config import settings
-from api.middleware import UNEXPECTED, BodyLimit, CredentialScope, rate_limited, reader_busy
+from api.middleware import (UNEXPECTED, BodyLimit, CredentialScope, ReadsForRequests,
+                            rate_limited, reader_busy)
 from api.logging_scrub import install as _scrub_logs
 from api.rate_limit import limiter
 from connectors.csv_connector import ReaderBusy
@@ -91,6 +92,7 @@ _UNEXPECTED = UNEXPECTED
 _CredentialScope = CredentialScope   # the names tests/test_secret_sinks.py reads
 
 app.add_middleware(CredentialScope)
+app.add_middleware(ReadsForRequests)
 app.add_middleware(BodyLimit)
 app.add_middleware(
     CORSMiddleware,

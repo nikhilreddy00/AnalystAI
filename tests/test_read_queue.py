@@ -53,7 +53,7 @@ async def _end(tasks: list) -> None:
     for t in tasks:
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
-    assert cc._turns().reads == 0 and cc._turns().bytes == 0 and not cc._turns().requests
+    assert cc._turns().reads == 0 and cc._turns().bytes == 0 and not cc._turns().asked
 
 
 def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
@@ -145,6 +145,31 @@ async def test_a_background_read_is_never_refused_and_waits(held, monkeypatch):
     await _end([late])
 
 
+async def test_background_reads_never_fill_the_requests_count(held):
+    """Security review: retries and refreshes (never refused) filling the 16 refused every upload;
+    the count is of request reads, so a small upload still joins."""
+    tasks = await _waiting(16, request=False)
+    try:
+        late = asyncio.ensure_future(_read("u1", b"x"))
+        await asyncio.sleep(0.2)
+        assert not late.done()   # waiting its turn, not refused
+        tasks.append(late)
+    finally:
+        await _end(tasks)
+
+
+async def test_a_users_own_reads_past_their_share_are_said_as_theirs(held, caplog):
+    caplog.set_level("INFO", logger=cc.__name__)
+    tasks = await _waiting(5, user="u1")
+    try:
+        with pytest.raises(cc.ReaderBusy) as e:
+            cc.reading_for.set(("u1", True))
+            cc.check_room(10)   # the upload route asks before reading the body
+        assert e.value.user_message == cc._BUSY_YOURS and "queue full (user)" in caplog.text
+    finally:
+        await _end(tasks)
+
+
 async def test_a_background_reads_bytes_count_against_a_requests_room(held):
     tasks = await _waiting(10, size=CORPUS, request=False)
     try:
@@ -162,7 +187,7 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
     os.close(fd)
     await asyncio.gather(*tasks)
     turns = cc._turns()
-    assert (turns.reads, turns.bytes, dict(turns.requests), turns.busy) == (0, 0, {}, False)
+    assert (turns.reads, turns.bytes, dict(turns.asked), turns.busy) == (0, 0, {}, False)
 
 
 # ── the routes say it ──────────────────────────────────────────────────────────────────────────
@@ -229,4 +254,10 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
         raise cc.ReaderBusy("queue full (reads)")
     monkeypatch.setattr(cc, "read_untrusted", busy)
     with pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
+        await _last_turn_pii(s)
+    # a live source (a Sheet): read again through ingestion, the same refusal reaches the route
+    import agents.ingestion_agent as ingestion
+    monkeypatch.setattr(ingestion, "seed_phi_guard", busy)
+    s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
+    with pytest.raises(cc.ReaderBusy):
         await _last_turn_pii(s)

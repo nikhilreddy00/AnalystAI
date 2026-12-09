@@ -386,9 +386,9 @@ _IN_PROCESS = {
 }
 
 
-def _reader_references(planted: str = "") -> set[tuple[str, str]]:
-    """(file, innermost function) of every reference to `_read_bytes` outside tests/, by name,
-    by alias or by a getattr naming it; `planted` is code added to evals/run.py."""
+def _reader_references(planted: str = "", name: str = "_read_bytes") -> set[tuple[str, str]]:
+    """(file, innermost function) of every reference to `name` outside tests/, by name, by alias
+    or by a getattr naming it; `planted` is code added to evals/run.py."""
     files = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True,
                            check=True).stdout.split()
     assert files, "git lists no files here: this guard can't run in mutmut's copy (SOURCE_GUARDS)"
@@ -397,18 +397,18 @@ def _reader_references(planted: str = "") -> set[tuple[str, str]]:
         if rel.startswith("tests/"):
             continue
         src = (ROOT / rel).read_text() + (planted if rel == "evals/run.py" else "")
-        if "_read_bytes" not in src:
+        if name not in src:
             continue
         tree = ast.parse(src)
-        names = {"_read_bytes"} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                                   for a in n.names if a.name == "_read_bytes" and a.asname}
+        names = {name} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                          for a in n.names if a.name == name and a.asname}
 
         def visit(node, where):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 where = node.name
             named = ((isinstance(node, ast.Name) and node.id in names)
-                     or (isinstance(node, ast.Attribute) and node.attr == "_read_bytes")
-                     or (isinstance(node, ast.Constant) and node.value == "_read_bytes"
+                     or (isinstance(node, ast.Attribute) and node.attr == name)
+                     or (isinstance(node, ast.Constant) and node.value == name
                          and where is not None))
             if named and not (rel == "connectors/csv_connector.py" and where is None):
                 found.add((rel, where))
@@ -432,3 +432,29 @@ def test_untrusted_bytes_are_read_only_in_the_child():
 ])
 def test_the_guard_sees_every_way_to_name_the_reader(planted):
     assert ("evals/run.py", "_planted") in _reader_references("\n\n" + planted + "\n")
+
+
+# Every path into the reader's child, as the plan's CHANNELS table lists it (6c-fixes-1b-2 review:
+# a new caller joined the gate with whatever `reading_for` it inherited and failed no test). A new
+# one is added here only with its CHANNELS row: who it reads for, request or background.
+_READ_UNTRUSTED_CALLERS = {
+    ("api/routes/connectors.py", "_shape"): "upload, link, an import's table (request / refresh)",
+    ("api/routes/chat.py", "_last_turn_pii"): "the dataset switch's earlier upload (request)",
+    ("connectors/csv_connector.py", "_read"): "a run's upload (background, the runner's user)",
+    ("connectors/sheets_connector.py", "_read"): "a run's or a live switch's Sheet",
+}
+
+
+def test_every_way_into_the_readers_child_is_on_the_channels_list():
+    assert _reader_references(name="read_untrusted") == set(_READ_UNTRUSTED_CALLERS)
+
+
+@pytest.mark.parametrize("planted", [
+    "async def _planted(b):\n    from connectors.csv_connector import read_untrusted\n"
+    "    return await read_untrusted(b, '.csv')",
+    "async def _planted(b):\n    from connectors import csv_connector as m\n"
+    "    return await m.read_untrusted(b, '.csv')",
+])
+def test_a_new_way_into_the_readers_child_is_seen(planted):
+    assert ("evals/run.py", "_planted") in _reader_references("\n\n" + planted + "\n",
+                                                              name="read_untrusted")

@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute
 from limits import parse
 
 from api.auth import get_current_user
-from api.rate_limit import READS, ROUTES, limiter
+from api.rate_limit import IP_CAPPED, READS, ROUTES, limiter
 from orchestrator.runner import in_memory_deps
 from tests.test_workspace_api import _app, _client
 
@@ -84,7 +84,9 @@ async def test_an_eleventh_upload_in_a_minute_is_a_429_in_words_with_when_to_try
     r = codes[10]
     assert r.status_code == 429
     wait = int(r.headers["retry-after"])
-    assert 1 <= wait <= 60
+    # the window's real end: the 11 uploads took seconds (review: the identifiers passed as one
+    # list read a key that didn't exist, and every wait was 1 s)
+    assert 45 < wait <= 60
     assert r.json()["detail"] == (f"That's the most for now (10 a minute). Try again in {wait} "
                                   f"second{'s' * (wait != 1)}.")
 
@@ -95,6 +97,46 @@ async def test_a_connection_test_is_limited_too():
     async with _client(in_memory_deps()) as client:
         codes = [(await client.post("/connectors/test", json=body)).status_code for _ in range(11)]
     assert codes == [200] * 10 + [429]
+
+
+def test_the_lists_name_only_classified_routes_and_the_ip_capped_carry_an_ip_limit():
+    from slowapi.util import get_remote_address
+    assert READS <= ROUTES.keys() and IP_CAPPED <= READS
+    app = _app(in_memory_deps())
+    for r in app.routes:
+        if isinstance(r, APIRoute) and any((m, r.path) in IP_CAPPED for m in r.methods):
+            limits = limiter._route_limits[f"{r.endpoint.__module__}.{r.endpoint.__name__}"]
+            assert any(lim.key_func is get_remote_address for lim in limits), r.path
+
+
+def _limited(hit: str, view):
+    from types import SimpleNamespace
+
+    from slowapi.errors import RateLimitExceeded
+    from slowapi.wrappers import Limit
+    item = parse(hit)
+    exc = RateLimitExceeded(Limit(item, lambda r: "k", None, False, None, None, None, 1, False))
+    state = SimpleNamespace() if view is None else SimpleNamespace(view_rate_limit=view)
+    return SimpleNamespace(state=state, app=SimpleNamespace(state=SimpleNamespace(limiter=limiter))), exc
+
+
+async def test_a_429_whose_window_cant_be_read_says_the_whole_window_never_a_500():
+    import json
+
+    from api.middleware import rate_limited
+    request, exc = _limited("10/minute", None)   # another raiser, or slowapi changed
+    r = await rate_limited(request, exc)
+    assert r.status_code == 429 and r.headers["retry-after"] == "60"
+    assert json.loads(r.body)["detail"].endswith("Try again in 60 seconds.")
+
+
+async def test_a_limit_over_several_units_is_said_with_them():
+    import json
+
+    from api.middleware import rate_limited
+    request, exc = _limited("3/2 hours", None)
+    r = await rate_limited(request, exc)
+    assert "(3 a 2 hours)" in json.loads(r.body)["detail"]
 
 
 def test_the_api_runs_one_worker_so_its_limits_are_the_hosts():
