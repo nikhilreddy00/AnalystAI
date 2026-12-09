@@ -45,6 +45,16 @@ def _our_bug(content, suffix):
     raise KeyError("a bug of ours")
 
 
+class _Unsayable(Exception):
+    @property
+    def __cause__(self):   # saying it runs out, as format_exception did near the limit (CI)
+        raise MemoryError
+
+
+def _unsayable(content, suffix):
+    raise _Unsayable
+
+
 def _refuse(content, suffix):
     raise IngestionError("too many cells", "The file has too many cells.")
 
@@ -268,6 +278,14 @@ async def test_a_read_past_the_wall_clock_is_killed(monkeypatch):
 async def test_our_bug_in_the_child_is_raised_as_a_bug():
     with pytest.raises(RuntimeError, match="a bug of ours"):
         await cc.read_untrusted(b"x", ".csv", _target=_our_bug)
+
+
+async def test_an_error_the_child_runs_out_of_memory_saying_is_said_as_memory():
+    """CI, 1b-1 (r2b's minor, then a red shard): near the limit `_said`'s format_exception ran
+    out itself, so the child died in its handler and the parent said "ended without a result"."""
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"x", ".csv", _target=_unsayable)
+    assert "more memory" in e.value.user_message
 
 
 async def test_a_result_past_its_cap_is_refused_before_it_is_unpickled(monkeypatch):

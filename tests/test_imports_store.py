@@ -114,6 +114,9 @@ async def test_an_upload_never_lands_in_an_imports_dataset(store, uploads):
     did = imp.tables["subscriptions"]
     await store.add_import_version("u1", did, content_hash="c" * 64, columns=["id"], rows=1,
                                    write_file=_writer(uploads))
+    # U21: asked by hash before the read, the same rule (one scope helper): never the import's
+    assert await store.existing_upload("u1", content_hash="c" * 64) is None
+    assert await store.existing_upload("u1", content_hash="c" * 64, dataset_id=did) is None
     ds, v, status = await store.register_upload(
         "u1", name="Stripe · Subscriptions", content_hash="c" * 64, columns=["id"], rows=1,
         write_file=_writer(uploads))

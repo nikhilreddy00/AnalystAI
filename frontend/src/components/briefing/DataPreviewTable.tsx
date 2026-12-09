@@ -53,6 +53,8 @@ export default function DataPreviewTable({ rows, dtypes }: Props) {
   if (!rows || rows.length === 0) return null;
 
   const allCols = Object.keys(rows[0]);
+  // the preview carries the first 50 columns (bounded at its source, P58-86); dtypes names all
+  const total = Math.max(allCols.length, Object.keys(dtypes || {}).length);
   const tooMany = allCols.length > 8;
   const head = tooMany ? allCols.slice(0, VISIBLE_COLS_WHEN_TRUNCATED.head) : allCols;
   const tail = tooMany ? allCols.slice(-VISIBLE_COLS_WHEN_TRUNCATED.tail) : [];
@@ -63,7 +65,10 @@ export default function DataPreviewTable({ rows, dtypes }: Props) {
       <div className="flex items-baseline justify-between">
         <h4 className="text-foreground text-sm font-semibold">First 5 rows</h4>
         <span className="text-muted-foreground text-xs">
-          {rows.length} preview row{rows.length === 1 ? "" : "s"} · {allCols.length} column{allCols.length === 1 ? "" : "s"}
+          {rows.length} preview row{rows.length === 1 ? "" : "s"} ·{" "}
+          {total > allCols.length
+            ? `the first ${allCols.length} of ${total} columns`
+            : `${total} column${total === 1 ? "" : "s"}`}
         </span>
       </div>
       <div className="overflow-x-auto -mx-1 px-1">

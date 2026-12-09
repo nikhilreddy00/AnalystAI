@@ -72,7 +72,7 @@ from orchestrator.state import (
     StatisticalResult,
     TrendResult,
 )
-from sandbox.executor import run_code
+from sandbox.executor import OUTPUT_BUDGET, run_code
 
 PROMPT_VERSION = "v9"
 
@@ -123,6 +123,42 @@ result = {
 
 _CODE_FOOTER = "\nprint(json.dumps(result, default=str))"
 
+
+def stdout_guard(budget: int) -> str:
+    """Code the kernel runs before the model's: stdout and stderr (a warning) share one budget
+    of `budget` bytes, and once tripped refuse every later write (the footer's too, so a model's
+    `try` swallowing the first can't let a result through); an uncaught exception's text is cut
+    to 2,000 characters, its type kept (IPython's custom exception hook). Defence in depth for
+    one oversized message, which e2b builds whole in the API before the stream's budget sees it
+    (sandbox.executor). ponytail: code that reaches `sys` through an allowed module
+    (`statistics.sys`) can bypass it; the stream's budget still holds. `display()` needs IPython,
+    an import check_code refuses. Never in _CODE_HEADER: the eval harness execs that locally."""
+    return f"""
+import sys as _sys
+class SandboxOutputTooLarge(Exception):
+    pass
+class _Capped:
+    _left, _tripped = {budget}, False   # class-wide: one budget for both streams
+    def __init__(self, out):
+        self._out = out
+    def write(self, s):
+        n = len(s.encode("utf-8", "replace"))
+        if _Capped._tripped or n > _Capped._left:
+            _Capped._tripped = True
+            raise SandboxOutputTooLarge("output past {budget:,} bytes")
+        _Capped._left -= n
+        return self._out.write(s)
+    def __getattr__(self, name):
+        return getattr(self._out, name)
+_sys.stdout, _sys.stderr = _Capped(_sys.stdout), _Capped(_sys.stderr)
+def _cut(shell, etype, value, tb, tb_offset=None):
+    short = type(etype.__name__, (Exception,), {{}})(str(value)[:2000])
+    shell.showtraceback((type(short), short, tb), tb_offset=tb_offset)
+if "get_ipython" in globals():
+    get_ipython().set_custom_exc((Exception,), _cut)
+del _sys
+"""
+
 _PROMPT_FILE = Path(__file__).resolve().parents[1] / "prompts" / "analysis" / f"{PROMPT_VERSION}.md"
 _SYSTEM = "\n\n".join([ANALYSIS_CARD.render(), _PROMPT_FILE.read_text().strip(), UNTRUSTED_NOTE])
 
@@ -141,28 +177,9 @@ def _build_guaranteed_code(contract: DataContract) -> str:
         if not c.is_metric and not c.is_id and not c.is_date
     ][:5]
 
-    lines = ["\n# ─── Guaranteed EDA + chart distributions + briefing (always runs) ───"]
-
-    # Briefing payload: head(5), dtypes, missing %. Deterministic — no Claude needed.
-    lines.append("""
-try:
-    _head_df = df.head(5).replace({float('nan'): None})
-    result['head_preview'] = _head_df.to_dict('records')
-except Exception:
-    pass
-
-try:
-    result['dtypes_summary'] = {str(k): str(v) for k, v in df.dtypes.items()}
-    result['non_null'] = {str(k): int(v) for k, v in df.notna().sum().items()}
-    result['n_rows'] = int(len(df))
-except Exception:
-    pass
-
-try:
-    _miss = df.isna().mean() * 100
-    result['missing_pct'] = {str(k): round(float(v), 2) for k, v in _miss.items()}
-except Exception:
-    pass""")
+    # The briefing (first rows, dtypes, counts) is built in this process, bounded at its source
+    # (P58-86, 1b-1: `briefing`, `standard_stats`); only the charts' EDA runs here.
+    lines = ["\n# ─── Guaranteed EDA + chart distributions (always runs) ───"]
 
     # EDA summary for metric columns (only if not already filled by Claude)
     for col in metric_cols:
@@ -551,8 +568,23 @@ def builtin_result(df: pd.DataFrame, contract: DataContract, task: AnalysisTask,
         "eda_summary": {}, "correlations": {}, "trends": [], "segments": [], "anomalies": [],
         "statistical_tests": [], "forecast_points": [], "distributions": {}, "head_preview": [],
         "dtypes_summary": {}, "missing_pct": {}, "assumptions": []}
+    raw.update(briefing_counts(df, contract))
     standard_stats(raw, df, contract, task)
     return raw
+
+
+def briefing_counts(df: pd.DataFrame, contract: DataContract) -> dict:
+    """The briefing's counts over every column of the data, built here (P58-86 (b), 1b-1: they
+    were code text run in the sandbox and held whole on stdout): evidence reads `n_rows` and
+    `non_null`, the UI's column list `dtypes_summary`. The preview: head_preview. The data's
+    columns only (the contract's), never the model frame's derived ones: a run hands the model's
+    frame, the golden the plain one, and both give one answer (tests/test_production_path.py)."""
+    df = df[[c.name for c in contract.columns if c.name in df.columns]]
+    return {"n_rows": len(df),
+            "non_null": {str(c): int(n) for c, n in df.notna().sum().items()},
+            "dtypes_summary": {str(c): str(t) for c, t in df.dtypes.items()},
+            "missing_pct": {str(c): round(float(v), 2)
+                            for c, v in (df.isna().mean() * 100).items()}}
 
 
 def standard_code_evidence() -> str:
@@ -884,6 +916,34 @@ def pseudonymize_id_literals(code: str, present: dict[str, set[str]], key: bytes
     return "\n".join(line(t) for t in code.split("\n"))
 
 
+# The preview's bound at its source (P58-86 (b), 1b-1): the UI shows 8 columns of 30 characters;
+# the rest of the briefing is one entry a column. 50 × 200 keeps the "show first rows" table
+# useful and the preview ≤ 5 × 50 × (name + 200) whatever the frame's width or cell text.
+_PREVIEW_COLUMNS, _PREVIEW_CHARS = 50, 200
+
+
+def head_preview(upload: bytes, back: dict, columns: list[str]) -> list[dict]:
+    """The first 5 rows of the frame E2B received (personal values masked as there, a birth date
+    as its year), restored for the owner, as JSON values: the data's columns (`columns`, the
+    contract's: never the model frame's derived ones, as briefing_counts), the first 50 whose
+    names fit 50 × 200 characters together, text cut to 200 characters. dtypes_summary still
+    names every column (the UI says "50 of N"). Dates as written: midnight-only ones as dates."""
+    from itertools import accumulate
+
+    from memory.session_data import parquet_file
+    keep = set(columns)
+    names = [n for n in parquet_file(upload).schema_arrow.names if n in keep][:_PREVIEW_COLUMNS]
+    names = [n for n, upto in zip(names, accumulate(map(len, names)))
+             if upto <= _PREVIEW_COLUMNS * _PREVIEW_CHARS]
+    head = read_frame(upload, columns=names).head(5)
+    for c in head.select_dtypes(["datetime", "datetimetz"]):
+        head[c] = head[c].astype(str).where(head[c].notna())
+    rows = json.loads(json.dumps(head.astype(object).where(head.notna(), None)
+                                 .to_dict("records"), default=str))
+    return [{k: v[:_PREVIEW_CHARS] if isinstance(v, str) else v for k, v in r.items()}
+            for r in restore_pseudonyms(rows, back)]
+
+
 def restore_pseudonyms(obj, back: dict):
     """E2B's output with pseudonyms turned back into the original values, in keys and values
     alike (a breakdown by person is keyed by the person), for the data's owner. Only this run's
@@ -979,7 +1039,8 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
                 others = {c.name for c in contract.columns if c.name not in ids and not c.is_id}
                 code = pseudonymize_id_literals(code, present, pseudonym_key(session.user_id),
                                                 others)
-            execution = await run_code(code, upload)
+            # the kernel guard first (never in the evidence: full_code stays the analysis')
+            execution = await run_code(stdout_guard(OUTPUT_BUDGET) + code, upload)
             # Never return empty findings for a failed run: no JSON on stdout means the code died.
             try:
                 raw = json.loads(execution.output_json or "")
@@ -995,7 +1056,10 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
                            "SandboxUnavailable": "The code sandbox is unavailable right now. "
                                                  "Try again in a few minutes.",
                            "SandboxTimeout": "The analysis took too long in the sandbox and was "
-                                             "stopped. Try a narrower question."}.get(
+                                             "stopped. Try a narrower question.",
+                           "SandboxOutputTooLarge": f"The analysis code produced more than "
+                                                    f"{OUTPUT_BUDGET // 2**20} MB of output, so "
+                                                    "it was stopped. Try a narrower question."}.get(
                     kind, f"The analysis code failed in the sandbox ({kind}).")
                 err = SandboxError("analysis", detail, message)   # retryable: new code
                 if kind == "SandboxNotConfigured":   # a setup problem: no retry can fix it
@@ -1005,6 +1069,11 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
             # the built-ins on the frame as loaded (never after the model's code changed it), by
             # the shared functions; the LLM client still tokenizes personal values in any prompt
             frame = await asyncio.to_thread(read_frame, df_parquet)
+            raw.update(await asyncio.to_thread(briefing_counts, frame, contract),
+                       # the data's columns, as briefing_counts: never `known`, which holds the
+                       # model frame's derived ones on a domain run (re-review 1b-1)
+                       head_preview=await asyncio.to_thread(
+                           head_preview, upload, back, [c.name for c in contract.columns]))
             await asyncio.to_thread(standard_stats, raw, frame, contract, session.task_plan)
             findings = _parse_findings(raw, full_code, execution.figures_base64)
             if dropped := drop_formula_correlations(findings, contract):

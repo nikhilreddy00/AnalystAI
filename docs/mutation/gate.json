@@ -463,7 +463,7 @@
     "reason": "numpy reads a dtype of None as float64, so astype(None) is astype('float64')"
    }
   ],
-  "hash": "d819e6b9f1a3f225"
+  "hash": "3651da5dac638ae1"
  },
  "connectors/base.py::parse_text_dates": {
   "equivalents": [],
@@ -640,7 +640,7 @@
     "reason": "_json_records admits only a list of records, and pandas' frame parser reads a list of records the same under its default orient and under any name but split, index, values and table (5.8c, measured with and without lines)"
    }
   ],
-  "hash": "be03626070a07435"
+  "hash": "d52df3a5115d78d2"
  },
  "connectors/csv_connector.py::_read_in_child": {
   "equivalents": [],

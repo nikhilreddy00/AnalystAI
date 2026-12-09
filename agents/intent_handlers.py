@@ -35,9 +35,11 @@ def handle_meta_question(session: AnalysisSession) -> TargetedResponse:
     if any(kw in raw for kw in ("preview", "first rows", "first 5", "sample row", "head")):
         findings = session.analysis_findings
         if findings and findings.head_preview:
+            shown, total = len(findings.head_preview[0]), len(findings.dtypes_summary)
+            cut = f" (the first {shown} of {total} columns)" if total > shown else ""
             return TargetedResponse(
                 intent=QuestionIntent.META_QUESTION,
-                answer_text=f"Here are the first {len(findings.head_preview)} rows.",
+                answer_text=f"Here are the first {len(findings.head_preview)} rows{cut}.",
                 table_data=findings.head_preview,
                 table_columns=list(findings.head_preview[0].keys()) if findings.head_preview else [],
             )

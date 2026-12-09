@@ -113,8 +113,7 @@ jobs:
           CI_SHARD: ""
 
   # Phase 5.8a: no secret (a connection string with a password, a key) enters the history;
-  # dependencies with a known vulnerability are listed (pip-audit reports, not yet blocking:
-  # 14 locked packages had advisories at 5.8a; the upgrade is its own PR before v0.1).
+  # no locked dependency has a known vulnerability (pip-audit, blocking since 6c-fixes-1b-1).
   security:
     runs-on: ubuntu-latest
     permissions:
@@ -134,8 +133,9 @@ jobs:
         with:
           python-version: "3.11"
       - run: uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt
-      - run: uvx pip-audit -r req.txt --disable-pip --no-deps
-        continue-on-error: true
+      # blocking (6c-fixes-1b-1, U20): report-only let 14 vulnerable packages sit on main. A new
+      # advisory with no fix yet: `--ignore-vuln <ID>` here, with its reason and a review date
+      - run: uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps
 
   # Phase 5.7: every finished domain's deterministic suites, $0 (no model call), on every push.
   zero-suites:

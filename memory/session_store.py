@@ -172,6 +172,42 @@ def _same_columns(a: list[str], b: list[str]) -> bool:
     return sorted(c.strip().lower() for c in a) == sorted(c.strip().lower() for c in b)
 
 
+def _dedup_scope(live: "list[Dataset]", dataset_id: str | None) -> "list[Dataset] | None":
+    """The datasets an upload's bytes dedup into, THE rule for both stores: an explicit dataset
+    ("Upload new version") only itself, and never an import's or a live source's (5.8c red-team
+    3); else each of the user's live uploads. None: `dataset_id` isn't one of this user's
+    uploads."""
+    if dataset_id is None:
+        return [d for d in live if d.kind == "upload"]
+    return next(([d] for d in live if d.id == dataset_id and d.kind == "upload"), None)
+
+
+def _hit(live: "list[Dataset]", dataset_id: str | None,
+         content_hash: str) -> "tuple[Dataset, DatasetVersion] | None":
+    """The version already holding these bytes in the upload's scope; None if they are new there."""
+    return next(((d, v) for d in _dedup_scope(live, dataset_id) or [] for v in d.versions
+                 if v.content_hash == content_hash), None)
+
+
+async def _existing(live: "list[Dataset]", dataset_id: str | None, content_hash: str,
+                    write_file: Callable[[], str]) -> "tuple[Dataset, DatasetVersion, str] | None":
+    """_hit, its file restored if it was lost (under the upload lock: register_upload)."""
+    if (hit := _hit(live, dataset_id, content_hash)) is None:
+        return None
+    await asyncio.to_thread(_restore_file, hit[1].file_path, write_file)
+    return *hit, "existing"
+
+
+def _existing_unlocked(live: "list[Dataset]", dataset_id: str | None,
+                       content_hash: str) -> "tuple[Dataset, DatasetVersion, str] | None":
+    """existing_upload's answer, outside the lock: a hit whose file is still there. Never a
+    restore here: a delete racing it would have its file written back with no dataset left
+    (1b-1 review); a lost file is restored by register_upload, under the lock, after the read."""
+    hit = _hit(live, dataset_id, content_hash)
+    return (*hit, "existing") if hit and hit[1].file_path and Path(hit[1].file_path).is_file() \
+        else None
+
+
 def _delete_upload(path: str | None, user_id: str) -> None:
     """Remove an upload file, only if it is inside this user's upload folder."""
     from connectors.csv_connector import check_upload_owner
@@ -678,30 +714,29 @@ class InMemorySessionStore:
         """Place an upload: (dataset, version, "existing" | "new_version" | "new_dataset").
         `write_file` is called only when the bytes are new. None: `dataset_id` isn't the user's."""
         async with self._upload_lock:
-            live = self._live_datasets(user_id)
-            if dataset_id is not None and (dataset_id not in live
-                                           or self._datasets[dataset_id]["kind"] != "upload"):
+            live = [self._dataset(did) for did in self._live_datasets(user_id)]
+            if _dedup_scope(live, dataset_id) is None:
                 return None
-            # An explicit dataset ("Upload new version") only dedups within itself; never into
-            # an import's or a live source's dataset (5.8c red-team 3)
-            uploads = [d for d in live if self._datasets[d]["kind"] == "upload"]
-            for v in self._versions.values():
-                if v.dataset_id in ([dataset_id] if dataset_id else uploads) \
-                        and v.content_hash == content_hash:
-                    await asyncio.to_thread(_restore_file, v.file_path, write_file)
-                    return self._dataset(v.dataset_id), v, "existing"
+            if placed := await _existing(live, dataset_id, content_hash, write_file):
+                return placed
             target = dataset_id or next(
-                (did for did in sorted(live, key=lambda d: self._datasets[d]["created_at"],
-                                       reverse=True)
-                 if self._datasets[did]["kind"] == "upload"
-                 and self._datasets[did]["name"].lower() == name.lower()
-                 and (latest := self._dataset(did).latest)
-                 and _same_columns(latest.columns, columns)), None)
+                (d.id for d in sorted(live, key=lambda d: d.created_at, reverse=True)
+                 if d.kind == "upload" and d.name.lower() == name.lower()
+                 and d.latest and _same_columns(d.latest.columns, columns)), None)
             path = await asyncio.to_thread(write_file)   # up to 50 MB: off the event loop
             status = "new_version" if target else "new_dataset"
             did = target or self._new_dataset(user_id, name, "upload")
             v = self._add_version(did, content_hash, path, rows, columns, user_id)
             return self._dataset(did), v, status
+
+    async def existing_upload(self, user_id: str, *, content_hash: str,
+                              dataset_id: str | None = None,
+                              ) -> tuple[Dataset, DatasetVersion, str] | None:
+        """register_upload's "existing", asked by hash before the file is read (U21); None when
+        the bytes are new to that scope or the dataset isn't the user's (register_upload says
+        which, after the read)."""
+        live = [self._dataset(did) for did in self._live_datasets(user_id)]
+        return _existing_unlocked(live, dataset_id, content_hash)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:
@@ -1211,17 +1246,11 @@ class SessionStore:
             await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                              {"k": f"upload:{user_id}"})
             live = await self._datasets(db, self._live_ds(user_id))
-            by_id = {d.id: d for d in live}
-            if dataset_id is not None and (dataset_id not in by_id
-                                           or by_id[dataset_id].kind != "upload"):
+            if _dedup_scope(live, dataset_id) is None:
                 return None
-            # explicit: only itself; never into an import's or a live source's (5.8c red-team 3)
-            for d in ([by_id[dataset_id]] if dataset_id else
-                      [d for d in live if d.kind == "upload"]):
-                for v in d.versions:
-                    if v.content_hash == content_hash:
-                        await asyncio.to_thread(_restore_file, v.file_path, write_file)
-                        return d, v, "existing"
+            if placed := await _existing(live, dataset_id, content_hash, write_file):
+                return placed
+            by_id = {d.id: d for d in live}
             target = by_id.get(dataset_id) if dataset_id else next(
                 (d for d in live if d.kind == "upload" and d.name.lower() == name.lower()
                  and d.latest and _same_columns(d.latest.columns, columns)), None)
@@ -1249,6 +1278,17 @@ class SessionStore:
                 raise
             target.versions.append(v)
             return target, v, status
+
+    async def existing_upload(self, user_id: str, *, content_hash: str,
+                              dataset_id: str | None = None,
+                              ) -> tuple[Dataset, DatasetVersion, str] | None:
+        """register_upload's "existing", asked by hash before the file is read (U21). Outside
+        the upload lock: a dataset deleted meanwhile can still answer "existing" once (accepted:
+        a re-upload makes it again), but its file is never written back; register_upload
+        re-checks under the lock."""
+        async with self._session_factory() as db:
+            live = await self._datasets(db, self._live_ds(user_id))
+        return _existing_unlocked(live, dataset_id, content_hash)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:

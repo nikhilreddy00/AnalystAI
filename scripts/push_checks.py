@@ -41,9 +41,9 @@ CI_STEPS = {
     "actions/upload-artifact": "CI only: the manual eval's report",
     "gitleaks/gitleaks-action": "gitleaks git",
     "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt":
-        "CI only: pip-audit's input",
-    "uvx pip-audit -r req.txt --disable-pip --no-deps":
-        "CI only: report-only (continue-on-error) until the dependency upgrade PR",
+        "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o .live/req.txt",
+    "uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps":   # blocking since 1b-1 (U20)
+        "uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
     "uv run pytest -q -n auto": "uv run pytest -q -n 8",   # touched + gates; PREPUSH_FULL=1 all

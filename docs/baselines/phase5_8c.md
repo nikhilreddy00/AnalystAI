@@ -600,3 +600,104 @@ module reached through an attribute (`deps.json`); `nested_pytest_env` drops `LC
 (no child needs them today).
 
 **Spend:** $0 (no paid run, no live check: refusals only; Part 6c-fixes-2 runs both).
+
+## Part 6c-fixes-1b-1 (2026-12-08): deps clean, hash-first dedup, P58-86's three bounds
+
+Wall clock: 6.2 h (first commit 2026-12-08 13:10 → last commit 2026-12-08 19:22, the CI fix; PR #45), 5.1 h of it
+working (paused 17:02 → 18:10 at the user's request), plus 1.5 h of plan mode before it.
+
+Plan: `~/.claude/plans/pasted-content-id-9e47-phase-misty-turing-of-a57d3d6b-8d8f-4a72-8ab5-f057301375a8.md`
+(grilling by debate, one round; plan debate, two rounds: 5 + 2 majors, each an amendment).
+
+Built:
+- **U20** (74eb82b): all 14 packages pip-audit flagged, not the brief's 4, bumped to their first fixed versions.
+  e2b 2.21 → 2.67 is forced by wcmatch, so e2b-code-interpreter went 2.6 → 2.11 too: the plan's E2B-only smoke
+  caught the break the offline tests can't see (P58-89). langgraph was held at 1.2.5 because 1.2.25 broke the
+  kill-at-a-boundary resume. pip-audit 2.10.1 is pinned and blocking in CI and in the pre-push hook (674565f).
+- **U21** (28e13a3, df04a19): a re-upload is hashed before it is read. Bytes the user already has are answered
+  "existing" with no read (a spy counts 1 read for 3 identical uploads). The scope is one rule for both
+  stores (`_dedup_scope`). The lookup outside the lock never writes; a lost file is restored by
+  `register_upload` under the lock.
+- **P58-86 (c)** (65df73a must-pass first, then 3c8f6a5):
+  - Column names are bounded at 2 Mi characters in total in `normalize_frame`, which every source passes
+    through. The bound sits above the widest ordinary headers (10,000 × 100 = 1.0 M; a CJK set; a
+    300-question survey at 0.59 M).
+  - Refused in words: 10,000 × 256-character names, or one 5 MB name.
+  - JSON keys are now read as written (P58-87).
+- **P58-86 (b)** (90f8ebd, 23b2d4a, 674565f, df04a19): the briefing is built in the API, not printed by sandbox
+  code.
+  - Counts and dtypes cover the data's columns (`briefing_counts`).
+  - The preview (`head_preview`) is 5 rows of the first 50 data columns whose names fit 10,000 characters
+    together, with cells cut to 200 characters. It is restored for the owner, so masked emails stay masked
+    and a birth date stays a year.
+  - The UI and the "first rows" answer say "the first N of M columns".
+  - Measured: the whole briefing event at 10,000 columns is 1.62 MiB for ordinary names and 15.2 MiB with
+    names at the bound. Emoji names at the bound reach 57 MiB, because each name is repeated about 7 times
+    (carried to 1b-2).
+- **P58-86 (a)** (cc71781, df04a19): one 64 MiB budget, counted in e2b's callbacks, covers stdout, stderr,
+  results (charts included) and errors, so a flood stops the stream.
+  - The budget is 2× the widest measured result: 25.5 MiB, a model's `describe()` over 10,000 emoji names at
+    the bound.
+  - A kernel guard refuses one oversized write to stdout or stderr before it leaves, and stays tripped.
+  - It cuts an uncaught exception's text to 2,000 characters and keeps its type.
+  - A tripped run never has a result.
+  - Said in words: "produced more than 64 MB of output".
+  - stdout chunks are joined as sent (P58-88).
+
+Gates:
+- touched tests: green at every commit.
+- golden: re-pinned once (90f8ebd); builtin_result now carries the four count maps, read by `evals.snapshot
+  text main`. 64 passed after each later commit.
+- domain_diff: only builtin `dtypes_summary`, `missing_pct`, `n_rows`, `non_null` go from absent to a value,
+  on all 35 datasets.
+- linux tests: done in colima, 474 passed, colima stopped.
+- narrow mutation: done; `normalize_frame` 41/41, `_read_bytes` 175/175, `briefing_counts` 21/21,
+  `head_preview` 27 plus 1 named equivalent (`to_dict("RECORDS")`: pandas lowercases orient).
+- mutation record: done, 614142e. `normalize_frame` 8/8 and `_read_bytes` 6/6 on the changed lines. `--check
+  main` passes at df04a19.
+- full suite (test DBs up): first run 34 failed:
+  - 28 were test_production_path, the briefing counts reading the model frame's derived columns;
+  - 1 was pip-audit not in the hook;
+  - fixed in 674565f.
+  Re-run on 674565f: 5,427 passed, 23 skipped, 9 xfailed.
+- E2B-only smokes (about 3 cents, $0 Anthropic), after U20, after (a), and after review 1:
+  - an 0.8 MB result read whole;
+  - a flood stopped at the budget;
+  - the kernel guard refusing inside the model's `try`;
+  - a 10 MB `ValueError` arriving as 4.5 KB;
+  - a 2 MiB warning refused;
+  - kill reached every time.
+- review 1 (senior audit, code-review high, silent-failure hunt, security review): 4 at major or above.
+  - The kernel guard wrapped stdout only (security).
+  - An earlier JSON line beat a tripped guard (silent failure).
+  - The unlocked lookup restored a deleted dataset's file (code review).
+  - A re-upload skips reader rules added later (code review): carried, see Minors.
+  - Each fixed in df04a19 was red on 674565f in a scratch worktree.
+  - pip-audit, zizmor and actionlint clean.
+- re-review of 674565f..df04a19 (silent-failure hunt, read-only): 1 finding. On a domain run the preview was
+  handed `known`, which holds the model frame's derived columns. Fixed in 6deb98f, red on df04a19 through the
+  domain path. The rest was checked clean: the exception's type is kept, SystemExit and timeouts are
+  untouched, the PHI column names are right, and the status after a lost file is correct.
+- gitleaks full history (8.30.1, 1,160 commits, on 6deb98f): no leaks.
+
+Mutation: see Gates. The kernel guard (`stdout_guard`) is a template string, so mutmut can't reach it. It is
+proven by the kernel tests and the E2B smokes.
+
+Minors, carried to 1b-2 with their reasons:
+- A re-upload of bytes stored before a reader rule changed isn't read again, so the new rule (the name bound)
+  doesn't reach it. That needs a reader version per version (`ponytail:` in `_register`).
+- Deleting a dataset doesn't take the upload lock, so `register_upload` can still race a delete. This is on
+  main too.
+- The executor's broad `except` reads a bug in our own budget code as a sandbox failure.
+- The 2 Mi name bound may be tight for exports of more than 1,000 long survey questions. Raising it waits for
+  the briefing event's one-map-of-column-records fix.
+- The counts now come from the parquet frame, not the sandbox's CSV re-read, so "NA" text is no longer
+  missing and dtypes are the frame's own. Each change was read by name in the golden and domain_diff.
+- The pre-push pip-audit needs the network.
+- r2b's minors, three unchanged: ExceptionGroup in `_said`, the guard's relative and star imports,
+  `nested_pytest_env`'s `LC_ALL`. The fourth, `format_exception` near the memory limit, turned up as PR #45's
+  one red CI shard (`test_what_openpyxl_builds_besides_the_rows_is_bounded_by_the_child[rows in another
+  namespace (R2)-read memory]`): the child died in its handler and the parent said "ended without a result".
+  Fixed here: a `MemoryError` while saying the error is said as memory. Red on 69fd30d.
+
+**Spend:** $0 Anthropic; E2B smokes about 3 cents (approved).

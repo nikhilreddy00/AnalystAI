@@ -53,6 +53,10 @@ fi
 
 uv run ruff check .
 uv run lint-imports   # the domain_pack layers + the reference oracle's independence (pyproject)
+# CI's pip-audit, blocking since 1b-1 (U20): a new advisory stops the push here, not in CI
+mkdir -p .live
+uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o .live/req.txt
+uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps
 # CI's secret scan on the commits this push sends, with CI's version and the repo's config and
 # fingerprints (retro 5.8c Part 6b, P58-33 third time: a made-up test key failed CI after the push)
 command -v gitleaks > /dev/null || { echo "pre-push: install gitleaks (brew install gitleaks)"; exit 1; }

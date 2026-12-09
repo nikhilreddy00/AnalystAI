@@ -532,12 +532,26 @@ def exact_whole_numbers(values: pd.Series) -> pd.Series | None:
     return digits.reindex(values.index).astype(object).where(values.notna(), None)
 
 
+# The column names' total, in characters (P58-86 (c), 1b-1): every name is copied into the
+# contract, the prompts, the briefing and its event. 2x the widest ordinary header measured
+# (10,000 columns × 100 characters, CJK alike; a 300-question survey export: 0.59 M); one total,
+# not a cap a name: a survey question can be thousands of characters long. Characters, not bytes:
+# CJK headers aren't refused at a third of the size.
+_MAX_NAME_CHARS = 2 * 2**20
+_NAMES_TOO_LONG = ("The column names add up to more than 2 million characters, past what can be "
+                   "read. Shorten the headers, or upload fewer columns.")
+
+
 def normalize_frame(df: pd.DataFrame) -> pd.DataFrame:
     """The one load rule after any source's read (ADR-0010), so a table reads the same from each:
-    '' is a blank; a text column whose values are all dates becomes datetimes (5.8a: dates read
-    from SQL and the API stayed text), at one resolution (us); -0.0 is 0.0. The file reader, the
-    databases, the Sheet and the API all end here. Columns by position: names are made unique
-    later (ingestion), and a SQL join can return two `id` columns (audit pass 2)."""
+    the column names are bounded in total; '' is a blank; a text column whose values are all
+    dates becomes datetimes (5.8a: dates read from SQL and the API stayed text), at one resolution
+    (us); -0.0 is 0.0. The file reader, the databases, the Sheet and the API all end here. Columns
+    by position: names are made unique later (ingestion), and a SQL join can return two `id`
+    columns (audit pass 2)."""
+    if sum(len(str(c)) for c in df.columns) > _MAX_NAME_CHARS:
+        from agents.errors import IngestionError
+        raise IngestionError("column names too long", _NAMES_TOO_LONG)
     for i in range(df.shape[1]):
         s = df.iloc[:, i]
         if not pd.api.types.is_numeric_dtype(s) and (blank := s.eq("")).any():

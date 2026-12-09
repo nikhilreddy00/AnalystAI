@@ -4,6 +4,7 @@ Connector endpoints — test data source connections and handle CSV file uploads
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
@@ -105,16 +106,25 @@ async def link_file(
     return await _register(request, current_user, content, name, suffix, None)
 
 
-async def readable_file(content: bytes, suffix: str, uid: str):
-    """(hash, (columns, rows), write_file): a file's bytes read exactly as a run will read them
-    (IngestionError if they aren't a table: a file that passes here can be analysed; r2a review:
-    a shape-only check passed a file every run then refused), and how to store them, once a store
-    says they are new. THE path every file takes to a dataset version: an upload's, a link's, an
-    import's table."""
+async def _shape(content: bytes, suffix: str) -> tuple[list, int]:
+    """(columns, rows) of a file's bytes read exactly as a run will read them (IngestionError if
+    they aren't a table: a file that passes here can be analysed; r2a review: a shape-only check
+    passed a file every run then refused). THE read before any new dataset version: an upload's,
+    a link's, an import's table."""
     df, _ = await read_untrusted(content, suffix)
     shape = (list(df.columns), len(df))
     del df
+    return shape
 
+
+async def readable_file(content: bytes, suffix: str, uid: str):
+    """(hash, (columns, rows), write_file): `_shape`, and how to store the bytes once a store says
+    they are new (an import's table)."""
+    return hashlib.sha256(content).hexdigest(), await _shape(content, suffix), \
+        _file_writer(content, suffix, uid)
+
+
+def _file_writer(content: bytes, suffix: str, uid: str):
     def write_file() -> str:
         # Use a stable absolute path anchored to the repo (not CWD) so all
         # workers/processes agree on the uploads location and the connector's
@@ -124,28 +134,36 @@ async def readable_file(content: bytes, suffix: str, uid: str):
         save_path = upload_dir / f"{uuid.uuid4()}{suffix}"
         save_path.write_bytes(content)
         return str(save_path)
-    return hashlib.sha256(content).hexdigest(), shape, write_file
+    return write_file
 
 
 async def _register(request: Request, current_user: UserProfile, content: bytes, filename: str,
                     suffix: str, dataset_id: str | None) -> dict:
-    """An upload's or a link's bytes to a dataset version: read (refused now if they aren't a
-    table), hashed, stored, versioned."""
+    """An upload's or a link's bytes to a dataset version: hashed; bytes the user already has are
+    that version, never read again (U21: a 95 MB re-upload parsed for 5 s, ~1.3 GB); new bytes
+    read (refused now if they aren't a table), stored, versioned."""
     # a name only ever names the dataset (the file is stored as <uuid><suffix>): its base name,
     # whoever wrote it (the browser's, or a link server's Content-Disposition, '\' included)
     safe_name = Path(filename.replace("\\", "/")).name
     filename = safe_name
-    try:   # the same reader ingestion uses: a file that isn't a table is refused now, not later
-        file_hash, (columns, rows), write_file = await readable_file(content, suffix,
-                                                                     current_user.uid)
-    except IngestionError as exc:   # its reason logged (U19: a refusal left no trace), never
-        logger.info("upload refused: %s (%s, %d bytes)", exc.detail, suffix, len(content))  # data
-        raise HTTPException(status_code=400, detail=exc.user_message) from exc
-
-    placed = await request.app.state.session_store.register_upload(
-        current_user.uid, name=Path(safe_name).stem or "dataset", content_hash=file_hash,
-        columns=[str(c) for c in columns], rows=rows, write_file=write_file,
-        dataset_id=dataset_id)
+    store = request.app.state.session_store
+    file_hash = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()   # 95 MB: ~0.2 s
+    write_file = _file_writer(content, suffix, current_user.uid)
+    # ponytail: a hit isn't read again, so a reader rule added after its version was stored
+    # (1b-1's name bound) isn't applied to it; a reader version per version: 1b-2
+    placed = await store.existing_upload(current_user.uid, content_hash=file_hash,
+                                         dataset_id=dataset_id)
+    if placed is None:
+        try:   # the reader ingestion uses: a file that isn't a table is refused now, not later
+            columns, rows = await _shape(content, suffix)
+        except IngestionError as exc:   # its reason logged (U19: a refusal left no trace),
+            logger.info("upload refused: %s (%s, %d bytes)", exc.detail, suffix,  # never data
+                        len(content))
+            raise HTTPException(status_code=400, detail=exc.user_message) from exc
+        placed = await store.register_upload(
+            current_user.uid, name=Path(safe_name).stem or "dataset", content_hash=file_hash,
+            columns=[str(c) for c in columns], rows=rows, write_file=write_file,
+            dataset_id=dataset_id)
     if placed is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     ds, version, status = placed
