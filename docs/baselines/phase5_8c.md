@@ -774,3 +774,72 @@ built to take 30 s each can still push others past the 2-minute wait); `mem_limi
 closed tab still waits out its turn; the frontend shows the 503's words but no countdown.
 
 **Spend:** $0 (no paid run, no E2B).
+
+## Part 6c-fixes-1b-v-1 (2026-12-09): a weakened test needs its reason, product code its proof
+
+Wall clock: 1.1 h (first commit 2026-12-09 12:24 → last commit 2026-12-09 13:30); $0. Plan mode before it
+(~1 h): grilling by debate (advocate vs 30-year expert), plan debate two rounds (round 1: 2 blockers, 7
+majors; round 2: 3 majors), research on proving a gate red (canary self-tests), a blind holdout.
+
+Plan: `~/.claude/plans/pasted-content-id-4667-part-6-ethereal-papert-of-52cdce0f-89d5-4b6e-a887-2ac93df4c67d.md`.
+Deviations, each a plan call: 1b-v split up front into 1b-v-1 (items 1–2, the follows rows, the wiring)
+and 1b-v-2 (CHANNELS, the rate printed, the prose audit), both estimated past the 6 h budget together; the
+CHANNELS check is one living `docs/channels.md`, not a file per part (a per-part table goes stale); the
+canary is a pytest running ci.yml's exact command, not a second CI step; no `scripts/live_check` run (no
+product code), the proof is the hook and CI's command run for real (`docs/proof/1b-v-1/`).
+
+Measured first (the draft rule over the last 11 merged PRs, #33–#46): ≤ 0.8 s a PR (the limit 10 s: 12×);
+the plan's target of ≤ 2 reason lines a PR is missed: ~11 (124 lines, one per file and kind), because the
+closed rule asks a reason for every edit to an existing test's setup or constants too (the Retry-After
+class: an expected value rewritten to match). The noise is real change, not false findings; the reviewers
+read it.
+
+Built:
+- `scripts/evidence.py` (`push_checks.py evidence <head>`): in a test file that already existed a change is
+  free only on a closed list (a new inert assert or raises block, an assert's message at any depth, a check
+  asking for more, a parametrize case added, a docstring, an import or def binding a new name, a test moved
+  with an identical body to where pytest still collects it, new data); any other changed statement is a
+  finding by kind (deleted, file deleted, check removed/changed, expected value changed, body changed,
+  early exit, decorator changed, module changed/skip, pytest options), data by blob id. Reasons: lines the
+  branch adds to a `docs/proof/<part>/README.md` `## Tests changed` section, an exact set (`file::*` covers
+  a kind in a file; `<why>` is no reason). Product code (`ledger.product`, now without named dotfiles and
+  test files) needs a file the branch added to that folder, linked, newer than the code by ancestry. Every
+  branch adds a `docs/follows.md` row (backfilled #5–#47 from the merge history).
+- Wired: first in `.githooks/pre-push` (after the HEAD and clean-tree checks); CI zero-suites on the PR's
+  own head (`HEAD_SHA` through env: CI checks out a merge commit); `CI_STEPS`, and every `CI_STEPS` key must
+  be in ci.yml; `tests/test_evidence.py` in `SOURCE_GUARDS`.
+
+Gates:
+- touched tests: green at every commit (`tests/test_evidence.py` 76, with test_push_checks, test_retro_ledger, test_mutation_script).
+- golden: 64 passed, unchanged (no diff to read).
+- domain_diff: identical on all 35 datasets.
+- linux tests: not run (no Linux path touched: scripts/, tests/, docs/, the hook, ci.yml).
+- narrow mutation: not applicable (`--check main` exits 0: `scripts/` is outside the gate); the plants
+  stand in: 76 cases, 12 blind holdout cases, 2 history replays, and the test analyzer's 16 hand mutations
+  (9 survived at first, each now killed by a row).
+- full suite (test DBs up, logged to `.live/suite-d6f0157-43155.log`, FAILED grepped: 0): 5,565 passed, 23
+  skipped, 9 xfailed, 18 min.
+- live browser at 1440 px: not done (no product code changed; the proof is the hook and CI's command run for real)
+- finished domains' filter reads: not done (no product code changed)
+- all-domain answer probe: not done (no product code changed)
+- playwright specs: not done (no frontend change; CI runs them)
+- review 1 (senior audit, silent-failure-hunter, pr-test-analyzer, security-review; given the CHANNELS
+  table and the diff): 1 blocker + 8 majors (R1–R9), fixed in 741dcca, each red first.
+- re-review 1 (one agent): 6 majors: the modelling of "what weakens" was the cause (P58-94); rewritten as
+  one closed rule in 980a5dd. Re-review 2: 7 majors, all adversarial (a free item that wasn't inert),
+  fixed in d6f0157. The blind holdout 12/12 at every commit.
+- gitleaks full history and the push: see the PR.
+
+Mutation: see Gates.
+
+Retro:
+- the CHANNELS table listed the paths the check was written from; reviewers found three more → D1-38 (recurrence: 18th; channels a weakened test reaches main by, now red tests)
+- a list of what weakens a test leaked a new spelling each review round → P58-94 (new)
+
+Minors, carried to 1b-v-2 (handoff → 1b-v-2): a modified frontend `.ts` test isn't analysed (a deleted one
+is); a new assert calling a function with side effects is free; the gate's own files can be edited by the
+PR it checks (CODEOWNERS, or run main's copy); the hook reads the local `origin/main`; pandas/numpy assert
+calls read as "body changed", not "check changed"; a reason naming a test isn't checked to exist (1b-v-2's
+CHANNELS check gives the rule).
+
+**Spend:** $0.

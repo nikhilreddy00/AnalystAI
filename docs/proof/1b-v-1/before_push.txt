@@ -1,0 +1,22 @@
+BEFORE: main at 864a4b0, its own pre-push hook. A branch deletes the assert that catches an
+ungrounded number (tests/test_guardrails.py::test_ungrounded_numbers):
+
+-    assert g.ungrounded_numbers("Revenue doubled to 9,999.", evidence) == ["9,999"]
+
+pushed to a local bare remote in the scratchpad (GitHub never saw it). Key lines of the 547-line
+run (colour codes stripped; full run 5 min 56 s):
+
+$ git push <local bare remote> plant-before    # the hook as on main 864a4b0
+All checks passed!                                  ← ruff
+No known vulnerabilities found                      ← pip-audit
+INF 1 commits scanned. … INF no leaks found         ← gitleaks
+mutation: full output in …/mutation-bc8c804-….log   ← the mutation gate, passed
+365 passed, 40 warnings in 283.05s (0:04:43)        ← the touched tests + contract gates,
+                                                      the weakened test among them, green
+… $0 eval suites passed …
+This is not the tsc command you are looking for     ← the frontend step: the scratch worktree
+error: failed to push some refs …                     has no frontend/node_modules (a setup
+exit 1                                                artifact, not a refusal of the plant)
+
+Every check that reads tests let the deleted assert through: nothing on main notices a weakened
+test. (On a full clone the push would have gone on to Playwright and been sent.)
