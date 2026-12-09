@@ -149,6 +149,11 @@ jobs:
         with:
           python-version: "3.11"
       - run: uv sync --frozen --extra dev
+      # weakened tests, missing proof, the follows row (1b-v-1): the hook's first check again.
+      # A PR is checked out as a merge commit: the PR's own head, through env (never `${{ }}` in run)
+      - env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: uv run python scripts/push_checks.py evidence "$HEAD_SHA"
       # the pre-push hook's mutation gate again: the hook is opt-in and --no-verify skips it
       - run: uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"
       - run: uv run python -m evals.run visualization --k 1 --max-usd 0.01 --fail-under 1.0

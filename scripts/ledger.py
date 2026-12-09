@@ -58,9 +58,16 @@ NOT_PRODUCT = ("docs/", "tests/", "scripts/", "evals/cases/", "evals/reports/", 
 SITES = ("Readers", "Producers", "Removers", "Default")
 
 
+# 1b-v-1 (round-1 red team #10): files that never change what the product does, by name (never a
+# pattern: `.dockerignore` changes the image), and test files wherever they live
+NOT_PRODUCT_FILES = (".gitignore", ".gitleaksignore", ".env.example")
+TEST_FILE = re.compile(r"(^frontend/e2e/|\.(test|spec)\.[jt]sx?$)")
+
+
 def product(path: str) -> bool:
     """A path whose change can move what the product does (a root-level .md is a doc)."""
-    return not (path.startswith(NOT_PRODUCT) or ("/" not in path and path.endswith(".md")))
+    return not (path.startswith(NOT_PRODUCT) or path in NOT_PRODUCT_FILES or TEST_FILE.search(path)
+                or ("/" not in path and path.endswith(".md")))
 
 
 def missing_sites(subject: str, files: list[str], body: str) -> list[str]:

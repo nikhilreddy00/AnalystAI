@@ -1,0 +1,34 @@
+Merged PRs replayed through the check (plants the rule was not written from), at d6f0157:
+
+$ uv run python -c "from scripts.evidence import findings, check; ..."
+
+PR #39 (273e0c9..7f20a5f), test_imports.py rows:
+   ('tests/test_imports.py::test_every_recorded_shopify_page_imports', 'expected value changed')
+   ('tests/test_imports.py::test_the_shopify_import_reads_as_shopifys_own_export', 'check changed')
+   ('tests/test_imports.py::test_the_shopify_import_reads_as_shopifys_own_export', 'expected value changed')
+   (a6dae7a: `assert len(orders) == 12 and …nunique() == 8` → `== 16 and … == 12`: the count the
+   test expects moved with the re-seeded store; today's check asks for that sentence)
+
+PR #46 branch (4c1c766..0d06e75) as a pull request:
+   - `tests/conftest.py::<module>` (module skip): <why>
+   - `tests/test_connectors_sources.py::test_a_password_is_never_in_a_message` (body changed): <why>
+   - `tests/test_connectors_sources.py::test_connectors_test_route_says_why_sqlite_is_refused` (body changed): <why>
+   - `tests/test_one_definition.py::<module>` (module changed): <why>
+   - `tests/test_phi_review_fixes.py::test_a_retry_is_refused_for_a_final_failure` (body changed): <why>
+   - `tests/test_phi_review_fixes.py::test_connection_test_never_probes_another_users_folder` (body changed): <why>
+   - `tests/test_read_child.py::test_a_result_past_its_cap_says_so_in_its_detail` (check changed): <why>
+   - `tests/test_read_child.py::test_running_out_of_memory_says_so_in_memory_words` (check changed): <why>
+   - `tests/test_reader_guards.py::<module>` (module changed): <why>
+   - `tests/test_reader_guards.py::_reader_references` (body changed): <why>
+   - `tests/test_runs_api.py::_app` (body changed): <why>
+   - `tests/test_secret_sinks.py::test_the_connect_forms_answer_is_redacted` (body changed): <why>
+   - `tests/test_workspace_api.py::_app` (body changed): <why>
+   no proof: product files changed (api/auth.py, api/config.py, api/main.py …) and no docs/proof/<part>/README.md changed here links a file this branch added to its folder
+   no follows row: add `| <branch> | #<PR it follows> or — | feature/fix/retro/proof/revert |` to docs/follows.md
+   (#46's proof came after its merge, in #47; docs/follows.md didn't exist yet)
+
+The cost, measured on the last 11 merged PRs (findings, reason lines grouped by file and kind,
+seconds); a `tests/f.py::*` line covers one kind in one file:
+#46 13 10 0.48 · #45 3 3 0.29 · #44 30 16 0.26 · #43 8 7 0.08 · #42 12 10 0.50 · #41 18 16 0.34
+#40 1 1 0.30 · #39 31 21 0.79 · #38 2 2 0.13 · #37 28 22 0.72 · #33 18 16 0.55
+Total 164 findings, 124 lines (~11 a PR), slowest 0.79 s (the limit 10 s: 12× margin).

@@ -29,6 +29,10 @@ if [ -n "$(git diff HEAD --name-only)" ]; then
   git diff HEAD --name-only; exit 1
 fi
 
+# first, it's git and AST only (< 1 s): a weakened test without its reason line, product code
+# without its proof, a branch without its docs/follows.md row (1b-v-1; CI runs it again)
+uv run python scripts/push_checks.py evidence HEAD
+
 # a report a test reads must be committed (CI can't see an untracked one)
 missing=$(git ls-files --others --exclude-standard evals/reports | while read -r f; do
   grep -rqF "$(basename "$f")" tests/ && echo "$f"; done || true)

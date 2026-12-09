@@ -1,0 +1,42 @@
+AFTER: this branch at f7bdedc, its pre-push hook. Four plant branches, each pushed to a local bare
+remote in the scratchpad (GitHub never saw them). The evidence step runs first and refuses each by
+its own kind, in under half a second:
+
+== a deleted assert (the same plant as before_push.txt)
+$ git push <local bare remote> plant-deleted-assert
+evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` section (paste, then replace <why>), or fix it:
+- `tests/test_guardrails.py::test_ungrounded_numbers` (check removed): <why>
+error: failed to push some refs to '/private/tmp/claude-501/s/850696968986/scratchpad/remote.git'
+exit 1 after 0.4 s
+
+== a new skip
+$ git push <local bare remote> plant-new-skip
+evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` section (paste, then replace <why>), or fix it:
+- `tests/test_unit_words.py::test_unit_said_reads_the_whole_text_by_default` (early exit): <why>
+error: failed to push some refs to '/private/tmp/claude-501/s/850696968986/scratchpad/remote.git'
+exit 1 after 0.2 s
+
+== a loosened frame comparison (assert_frame_equal(a_df, b_df) → …, check_dtype=False)
+$ git push <local bare remote> plant-check-dtype
+evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` section (paste, then replace <why>), or fix it:
+- `tests/test_cleaning_agent.py::test_rule_based_and_deterministic` (body changed): <why>
+error: failed to push some refs to '/private/tmp/claude-501/s/850696968986/scratchpad/remote.git'
+exit 1 after 0.2 s
+(pandas' assert is a call, not an `assert`: it reads as "body changed", refused all the same)
+
+== product code with no proof
+$ git push <local bare remote> plant-product-no-proof
+evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` section (paste, then replace <why>), or fix it:
+no proof: product files changed (agents/__init__.py) and no docs/proof/<part>/README.md changed here links a file this branch added to its folder
+error: failed to push some refs to '/private/tmp/claude-501/s/850696968986/scratchpad/remote.git'
+exit 1 after 0.2 s
+
+== the deleted assert again, with its reason line added to docs/proof/plant/README.md:
+## Tests changed
+- `tests/test_guardrails.py::test_ungrounded_numbers` (check removed): the 9,999 case moved to test_ungrounded_amounts (a plant: no such test)
+
+$ uv run python scripts/push_checks.py evidence HEAD    # the hook's first step
+exit 0
+(the reason is now on the record for the reviewer to read: here it names a test that doesn't
+exist, which is exactly what a reviewer reading evidence would catch: 1b-v-2's CHANNELS check makes
+named tests checkable)

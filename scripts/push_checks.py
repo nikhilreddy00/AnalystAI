@@ -9,6 +9,7 @@
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -50,6 +51,8 @@ CI_STEPS = {
     "uv run pytest -q -n auto tests/test_deletion.py tests/test_workspace_store.py "
     "tests/test_run_store.py tests/test_durable_runs.py tests/test_workspace_perf.py":
         "CI only: the stores on asyncpg need CI's Postgres service",
+    'uv run python scripts/push_checks.py evidence "$HEAD_SHA"':   # 1b-v-1
+        "uv run python scripts/push_checks.py evidence HEAD",
     'uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"':
         'uv run python scripts/mutation.py --check "$base"',
     _ZERO.format("visualization"): _HOOK_ZERO,
@@ -128,6 +131,23 @@ def failed(directory: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     cmd, arg = (*argv, "")[:2]
+    if cmd == "evidence":   # push_checks.py evidence <head>: weakened tests, proof, follows row
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run as a script
+        from scripts.evidence import Unreadable, check
+        try:
+            problems = check(arg or "HEAD", os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
+        except subprocess.CalledProcessError as e:   # no origin/main, a head that isn't a commit
+            print(f"evidence: {' '.join(e.cmd)} failed: {e.stderr.strip()}")
+            return 2
+        except Unreadable as e:   # a test file that doesn't parse: never a pass
+            print(f"evidence: {e}")
+            return 2
+        if problems:
+            print("evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` "
+                  "section (paste, then replace <why>), or fix it:")
+            print("\n".join(problems))
+            return 1
+        return 0
     if cmd == "gitleaks":   # push_checks.py gitleaks: exit 1 when the local version isn't CI's
         root = Path(__file__).resolve().parents[1]
         found = subprocess.run(["gitleaks", "version"], capture_output=True, text=True).stdout
