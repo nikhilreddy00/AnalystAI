@@ -20,6 +20,11 @@ ROADMAP say "built, finishing in parts" until Part 5.
 - Never push with `--no-verify`. CI green (`gh run list`) before any merge. The user approves every merge.
 - Eval cap $2.50 per part that pays: ask at $2.20, hard stop at $2.35; estimate first, `--max-usd` ≈ 1.3×.
 - PRs through `mattpocock-skills:pr`; the body ends with "🤖 Generated with [Claude Code](https://claude.com/claude-code)".
+- **Proof before trust (user, 2026-12-09):** green tests are not the evidence. Every part's PR shows its
+  change working on the real stack (`scripts/live_check`, $0 unless a question is asked): a screenshot of
+  what the user sees, or the request and response from the live API, before and after. Test counts come
+  second. A behaviour no user can see (a lock, a bound) is shown by its live effect (the 503 a held lock
+  causes), never by naming its test. Proof files go in `docs/proof/<part>/`.
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)
 - Never wrap a run in `caffeinate` (P58-58, recurred in 1a-r2a): it is a SIP binary and drops
@@ -198,8 +203,35 @@ Order:
       a host (an `flock` in `session_data/`, polled on the loop), fair across users (FIFO per user,
       round-robin); the queue bounded for request reads (16 reads, 1 GiB, 5 a user, 120 s wait: a 503
       in words), background reads counted and waiting; rate limits on an allow list (`ROUTES`), a 429
-      in words with Retry-After; 1a-r2a's minors; README 6 GB beside the measured 3.3 GB peak.
-    - [ ] **1b-3** (next, plan mode first), carried from 1b-2 with their reasons:
+      in words with Retry-After; 1a-r2a's minors; README 6 GB beside the measured 3.3 GB peak. Merged PR #46
+      (c07bf7f); its live proof (the 429 and the 503 in the upload panel, a held lock's queue draining)
+      in `docs/proof/1b-2/`.
+    - [ ] **1b-v: verification you can trust** (next, before 1b-3; plan mode first; user, 2026-12-09).
+      Why: agents write tests that pass on their own bugs (EvilGenie, BaitBench), and our own record
+      agrees: D1-38 recurred 17 times with its fix kept as prose (the CHANNELS table), and in 1b-2 a test
+      compared Retry-After against the same wrong number it checked. The model is Lauren Tan's ("All Code
+      Is Slop (Except Mine)", AI Engineer 2026-11-14: ~11,000 PRs a month, ~0.5% reverted): every
+      mistake becomes a check, never a prompt; reviewers read evidence, not diffs; prose last, and eval'd.
+      Build, each with a red test and ≥ 2 plants:
+      1. **Weakened-test report** (`scripts/push_checks.py` + CI, a new CI step also in `.githooks/pre-push`
+         and CI_STEPS): on `main...HEAD`, list every pre-existing test deleted or renamed, newly skipped,
+         xfail'd or `pytest.importorskip`'d, and every `assert` removed or loosened (a literal replaced,
+         `==` → `in`/`>=`, a `match=` dropped), by AST, not grep. The list goes into the PR body under
+         "Tests changed", each with a reason; an unexplained one fails the PR check.
+      2. **Proof in the PR**: `mattpocock-skills:pr`'s Evidence carries the live-stack proof (standing
+         rule above); a check that a PR touching product code links a `docs/proof/<part>/` file.
+      3. **CHANNELS rows are checked, not read** (D1-38's prose fix → a check): the plan's CHANNELS table
+         is committed (`docs/channels/<part>.md`); a test parses it and fails when a ✓ row names a test
+         that doesn't exist, or a guarded function has a caller the table doesn't list.
+      4. **Revert rate measured**: `scripts/nightly.py` prints, per merged PR, the later commits that
+         revert or fix it (`Revert`, a ledger recurrence naming its part), and the rate over the last 30
+         days; the baseline's Gates line states it.
+      5. **Prose audit** (last, smallest): each standing rule and handoff "Don't repeat" line sorted into
+         delete / already a check / make a check / keep (Tan's text-debt audit); the "make a check" ones
+         become 1b-3's or a later part's items, not prose.
+      Done when: each check red on a planted weakened test (a deleted assert, a new skip, a loosened
+      match), a missing proof, a CHANNELS row naming no test; green on main; its own PR carries live proof.
+    - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons:
       - the REST API source and `imports.get_json` read in the child (the brief's 1b-2 item 4, moved
         at the plan debate: a child returning the parsed object by pickle rebuilds it whole in the
         parent, U22's ~957 MB, so the move as planned protected nothing). The child must return a
