@@ -111,12 +111,6 @@ def wall_clock(times: list[str]) -> str:
 def main() -> int:
     if sys.argv[1:2] == ["--commit-msg"]:
         return commit_msg(sys.argv[2])
-    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base>: base..HEAD's line
-        import subprocess
-        times = subprocess.run(["git", "log", "--format=%cI", f"{sys.argv[2]}..HEAD"], capture_output=True,
-                               text=True, check=True).stdout.split()
-        print(wall_clock(times) if times else f"no commits past {sys.argv[2]}")
-        return 0
     ap = argparse.ArgumentParser()
     ap.add_argument("--class", dest="cls", help="C0-C9 or a process theme A-G")
     ap.add_argument("--min-recurrences", type=int, default=0)
@@ -136,4 +130,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base>: base..HEAD's line
+        import subprocess
+        times = subprocess.run(["git", "log", "--format=%cI", f"{sys.argv[2]}..HEAD"], capture_output=True,
+                               text=True, check=True).stdout.split()
+        print(wall_clock(times) if times else f"no commits past {sys.argv[2]}")
+        sys.exit(0)
     sys.exit(main())
