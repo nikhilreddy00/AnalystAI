@@ -765,5 +765,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     from scripts.live import live
     with live("mutation", minutes=120):   # survivors kept in .live/ (a cut output cost a rerun)
-        code = main()
-    sys.exit(code)
+        sys.exit(main())   # inside: live's last line says this code (retro 1b-v-1)

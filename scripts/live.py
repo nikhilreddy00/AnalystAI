@@ -67,13 +67,12 @@ def live(name: str, minutes: float):
         try:
             yield log_path
         except BaseException as exc:   # the crash's traceback into the log, before the streams go
-            if not isinstance(exc, SystemExit):
+            if not isinstance(exc, SystemExit):   # a crash: its traceback goes to the log
                 code = 1
-            elif exc.code is not None:
-                code = exc.code if isinstance(exc.code, int) else 1
-            if code:
                 import traceback
                 traceback.print_exc()
+            elif exc.code is not None:   # an exit the script chose: its code, no traceback
+                code = exc.code if isinstance(exc.code, int) else 1
             raise
         finally:
             # the last line says how it ended (retro 1b-v-1: a quiet success read as nothing)
