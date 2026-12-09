@@ -19,6 +19,8 @@ def test_the_line_is_the_span_of_its_commits():
         "Wall clock: 1.0 h (first commit 2026-12-09 12:24 → last commit 2026-12-09 13:23)")
     assert wall_clock(["2026-12-08T20:40:00-05:00", "2026-12-09T01:34:00-05:00"]) == (
         "Wall clock: 4.9 h (first commit 2026-12-08 20:40 → last commit 2026-12-09 01:34)")
+    # 3 minutes is 0.05 h exactly, on the rounding edge: an hour of 3,601 s would say 0.0
+    assert wall_clock(["2026-12-09T12:00:00-05:00", "2026-12-09T12:03:00-05:00"]).startswith("Wall clock: 0.1 h")
 
 
 def test_each_new_parts_wall_clock_names_real_commits():
