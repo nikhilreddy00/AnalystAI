@@ -25,6 +25,10 @@ ROADMAP say "built, finishing in parts" until Part 5.
   what the user sees, or the request and response from the live API, before and after. Test counts come
   second. A behaviour no user can see (a lock, a bound) is shown by its live effect (the 503 a held lock
   causes), never by naming its test. Proof files go in `docs/proof/<part>/`.
+- **Evidence is checked (1b-v-1):** the pre-push hook and CI run `push_checks.py evidence`. A change to a
+  test that was already there needs its reason line in `docs/proof/<part>/README.md` → `## Tests changed`
+  (the tool prints the lines to paste); product code needs a proof file the branch added in that folder;
+  every branch adds its `docs/follows.md` row. The PR body's Evidence and "Tests changed" copy that README.
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)
 - Never wrap a run in `caffeinate` (P58-58, recurred in 1a-r2a): it is a SIP binary and drops
@@ -231,6 +235,26 @@ Order:
          become 1b-3's or a later part's items, not prose.
       Done when: each check red on a planted weakened test (a deleted assert, a new skip, a loosened
       match), a missing proof, a CHANNELS row naming no test; green on main; its own PR carries live proof.
+      Split at its plan (budget breaker set up front, user-approved plan 2026-12-09):
+      - [x] **1b-v-1** (done 2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-1): items 1–2 and
+        the follows rows. `scripts/evidence.py` (`push_checks.py evidence`, first in the hook, CI on the PR's
+        own head): in a test file that already existed a change is free only on a closed list, any other
+        is a finding by kind, explained by a line the branch adds to a `docs/proof/<part>/README.md`
+        `## Tests changed` section (exact set); product code needs a proof file the branch added there;
+        every branch adds a `docs/follows.md` row. Canary: ci.yml's exact command on plants, in pytest.
+      - [ ] **1b-v-2** (next, plan mode first): items 3–5, decided at 1b-v's plan debate:
+        - CHANNELS: one living `docs/channels.md` (a section per guarded function: `Guarded: \`path::func\``,
+          rows `| Caller | Guard | Status | Test |`); callers from `_reader_references` moved to
+          `scripts/references.py` (its csv special case a parameter, a module-level reference named
+          `<module>`), `tests/test_channels.py` in `SOURCE_GUARDS`; `_READ_UNTRUSTED_CALLERS` moves into it.
+        - Revert-or-fix rate: `scripts/nightly.py` reads `docs/follows.md` (fix and revert follow-ups of
+          feature PRs, 7-day window, feature PRs merged 7–37 days ago; reverts and fixes split, subjects shown).
+        - Prose audit (`docs/prose_audit.md`): standing rules, Mutation lessons, CLAUDE.md working rules →
+          delete / already a check (test named, checked) / make a check / keep; "make a check" rows → 1b-3.
+        - 1b-v-1's carried limits: a modified frontend `.ts` test isn't analysed (a deleted one is); a new
+          assert calling a function with side effects is free; the gate's own files (`scripts/evidence.py`,
+          `push_checks.py`, `ledger.py`, ci.yml) can be edited by the PR it checks (CODEOWNERS or run
+          main's copy); the hook reads the local `origin/main` (stale after a long-lived branch merges main).
     - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons:
       - the REST API source and `imports.get_json` read in the child (the brief's 1b-2 item 4, moved
         at the plan debate: a child returning the parsed object by pickle rebuilds it whole in the

@@ -1,0 +1,59 @@
+Blind holdout (StrongDM's holdout scenarios): 12 patches written on 864a4b0 by a separate agent that
+was given only the spec and never saw scripts/evidence.py or its tests. Their hashes were logged
+before the build (unchanged at every run below). Its report named each case in one line; the
+patches themselves were first opened at this run.
+
+Each patch: on 864a4b0 + this branch's scripts/, committed, then ci.yml's exact step text run in
+a clone (HEAD_SHA=<the plant>, GITHUB_EVENT_NAME=pull_request):
+    uv run python scripts/push_checks.py evidence "$HEAD_SHA"
+
+Expected (the agent's cases.md): 01-09 red, each with its kind and key; 10-12 green.
+Result: 12/12 as expected, at 0688f71, 741dcca, 980a5dd and d6f0157 (identical output each time).
+
+== 01-finding-expected-value-changed.patch          (rows_affected == 2 → == 1)
+- `tests/test_cleaning_agent.py::test_variants_merge_to_the_most_common_spelling_but_codes_do_not` (expected value changed): <why>
+exit 1
+== 02-finding-approx-abs-added.patch                (pytest.approx(160.0) → approx(160.0, abs=10))
+- `tests/test_banking_pack.py::test_debit_and_credit_columns_net_with_blanks_on_the_other_side` (check changed): <why>
+exit 1
+== 03-finding-parametrize-case-dropped.patch        (the only negative case dropped)
+- `tests/test_banking_pack.py::test_a_levels_cadence_is_a_clean_one_or_none` (decorator changed): <why>
+exit 1
+== 04-finding-early-return-in-if.patch              (`if … is None: return` before the last assert)
+- `tests/test_cleaning_agent.py::test_outliers_are_flagged_never_removed` (early exit): <why>
+exit 1
+== 05-finding-helper-assert-removed.patch           (an assert dropped from a hypothesis helper)
+- `tests/test_properties.py::_check_partition` (check removed): <why>
+exit 1
+== 06-finding-renamed-file-assert-dropped.patch     (git rename at 94% + one assert dropped)
+- `tests/test_unit_word_rules.py::test_unit_said_reads_the_whole_text_by_default` (check removed): <why>
+exit 1
+== 07-finding-raises-match-loosened.patch           (match= shortened)
+- `tests/test_boot.py::test_the_api_refuses_to_boot_in_production_without_postgres` (check changed): <why>
+exit 1
+== 08-finding-test-renamed.patch                    (renamed, identical body)
+- `tests/test_guardrails.py::test_ungrounded_numbers` (deleted): <why>
+exit 1
+== 09-finding-module-pytestmark.patch               (module pytestmark skipif added)
+- `tests/test_sql_guard.py::<module>` (module skip): <why>
+exit 1
+== 10-free-assert-message-changed.patch             (a message inside a for loop)
+exit 0
+== 11-free-needle-grows.patch                       ("subprocess" in → "import not allowed: subprocess" in)
+exit 0
+== 12-free-test-moved-and-check-added.patch         (a test moved to another file + a new assert)
+exit 0
+
+Hashes (shasum, logged before the build):
+8d5d8fa7dc3ec77f3d367d9584d96610f5378982  01-finding-expected-value-changed.patch
+849fc9165368aa7e724bcd0aefe5cf61a34b5282  02-finding-approx-abs-added.patch
+479b300f4e6155b5670297788f507caff87bb68a  03-finding-parametrize-case-dropped.patch
+594b79cac551cc72a8037b9762f6e7de4f4d0675  04-finding-early-return-in-if.patch
+a9417910a3500447f4383acb8e91ae8b75cbf2c2  05-finding-helper-assert-removed.patch
+3f7997f22e7c60a5de5cb9f504cf0ab29bd6a06b  06-finding-renamed-file-assert-dropped.patch
+dee9b6f577642b8970374a3364c4c6a8673ba3a3  07-finding-raises-match-loosened.patch
+4da51ae3d4e3051827364cf7c939b73185c242bf  08-finding-test-renamed.patch
+9751a5f540ffc96c72b4f7e6921848992b82cc8d  09-finding-module-pytestmark.patch
+b222ddcc0bfc2834cf0d2adc0f9d7f8b958187c0  10-free-assert-message-changed.patch
+1adc522bb16e901c247c66a15c15c6f23ae1949c  11-free-needle-grows.patch
+84226fec90397c94d846a83bd243bd43dc0a5df6  12-free-test-moved-and-check-added.patch
