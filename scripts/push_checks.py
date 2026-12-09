@@ -133,11 +133,14 @@ def main(argv: list[str]) -> int:
     cmd, arg = (*argv, "")[:2]
     if cmd == "evidence":   # push_checks.py evidence <head>: weakened tests, proof, follows row
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run as a script
-        from scripts.evidence import check
+        from scripts.evidence import Unreadable, check
         try:
             problems = check(arg or "HEAD", os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
         except subprocess.CalledProcessError as e:   # no origin/main, a head that isn't a commit
             print(f"evidence: {' '.join(e.cmd)} failed: {e.stderr.strip()}")
+            return 2
+        except Unreadable as e:   # a test file that doesn't parse: never a pass
+            print(f"evidence: {e}")
             return 2
         if problems:
             print("evidence: explain each in a docs/proof/<part>/README.md `## Tests changed` "

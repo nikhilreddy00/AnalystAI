@@ -34,7 +34,7 @@ def test_refused():
 
 
 def test_frame():
-    assert sum([1, 2]) == pytest.approx(3.0)
+    assert sum([1, 2]) == pytest.approx(3.0, abs=0.01)
     assert len("abc") == 3 and "a" in "abc"
 
 
@@ -100,7 +100,7 @@ def _findings(repo: Repo) -> list[tuple[str, str]]:
      [("tests/test_a.py::_check", "expected value changed")]),
     ('assert len(rows) == 3', 'assert len(rows) >= 3', [("tests/test_a.py::_check", "check changed")]),
     ('match="too many cells"', 'match="too many"', [("tests/test_a.py::test_refused", "check changed")]),
-    ('pytest.approx(3.0)', 'pytest.approx(3.0, abs=1)', [("tests/test_a.py::test_frame", "check changed")]),
+    ('abs=0.01', 'abs=1', [("tests/test_a.py::test_frame", "check changed")]),   # a tolerance, never a value
     ('"n", [1, 2])', '"n", [1])', [("tests/test_a.py::test_counts", "decorator changed")]),
     ('def test_refused():\n', '@pytest.mark.skip\ndef test_refused():\n',
      [("tests/test_a.py::test_refused", "decorator changed")]),
@@ -113,6 +113,24 @@ def _findings(repo: Repo) -> list[tuple[str, str]]:
     ('def test_moves', 'def test_moved', [("tests/test_a.py::test_moves", "deleted")]),
     ('assert len("abc") == 3 and "a" in "abc"', 'assert "a" in "abc"',
      [("tests/test_a.py::test_frame", "check removed")]),
+    # review R7: the needle rule has a direction; `not in` asks for less with a longer needle
+    ('"too many" in', '"too" in', [("tests/test_a.py::test_counts", "check changed")]),
+    ('"too many" in', '"too many cells" not in', [("tests/test_a.py::test_counts", "check changed")]),
+    ('abs=0.01', 'abs=0.01, rel=1', [("tests/test_a.py::test_frame", "check changed")]),
+    ('assert len(rows) == 3', 'assert rows is None', [("tests/test_a.py::_check", "check changed")]),
+    # review R2: a check neutered while its own text stays the same
+    ('    assert len(rows) == 3\n', '    if False:\n        assert len(rows) == 3\n',
+     [("tests/test_a.py::_check", "check changed")]),
+    ('    assert len(rows) == 3\n', '    try:\n        assert len(rows) == 3\n    except AssertionError:\n        pass\n',
+     [("tests/test_a.py::_check", "check changed")]),
+    ('    assert 1 + 1 == 2\n', '    for _ in []:\n        assert 1 + 1 == 2\n',
+     [("tests/test_a.py::test_moves", "check changed")]),
+    ('assert len(rows) == 3', 'assert len(rows) is 3', [("tests/test_a.py::_check", "check changed")]),
+    ('def test_moves():\n    assert 1 + 1 == 2\n', 'def test_moves():\n    return\n    assert 1 + 1 == 2\n',
+     [("tests/test_a.py::test_moves", "early exit")]),
+    # review R6: a parametrize case added asks for more
+    ('"n", [1, 2])', '"n", [1, 2, 3])', []),
+    ('"n", [1, 2])', '"n", [1, 3])', [("tests/test_a.py::test_counts", "decorator changed")]),
     # free: an assert's message, a longer needle, a conjunct added, a new check
     ('assert len(rows) == 3', 'assert len(rows) == 3, rows', []),
     ('"too many" in', '"too many cells" in', []),
@@ -157,6 +175,57 @@ def test_pytest_options_and_deleted_test_files_are_findings(repo):
                                ("pyproject.toml::tool.pytest", "pytest options")]
 
 
+@pytest.mark.parametrize("to", ["tests/helpers_a.py", "tests/test_a.py.off", "archive/test_a.py"])
+def test_a_test_file_moved_out_of_collection_is_deleted(repo, to):
+    """Review R1: a rename that pytest stops collecting runs nothing, though every body is kept."""
+    (repo.path / to).parent.mkdir(parents=True, exist_ok=True)
+    repo.git("mv", "tests/test_a.py", to)
+    assert _findings(repo) == [("tests/test_a.py", "file deleted")]
+
+
+def test_a_test_moved_into_a_helper_or_an_uncollected_class_is_deleted(repo):
+    repo.edit("tests/test_a.py", 'def test_moves():\n    assert 1 + 1 == 2\n', '')
+    repo.write("tests/helpers.py", 'def test_moves():\n    assert 1 + 1 == 2\n')
+    assert _findings(repo) == [("tests/test_a.py::test_moves", "deleted")]
+    repo.write("tests/helpers.py", "")
+    repo.write("tests/test_b.py", 'class Moves:\n    def test_moves(self):\n        assert 1 + 1 == 2\n')
+    assert _findings(repo) == [("tests/test_a.py::test_moves", "deleted")]
+
+
+def test_a_skip_on_a_class_or_in_collection_is_a_finding(repo):
+    """Review R3: a class's decorators and body-level pytestmark; conftest's collect_ignore and
+    pytest_* hooks (a new conftest too); pytest.ini, tox.ini and setup.cfg."""
+    repo.write("tests/test_k.py", "class TestK:\n    def test_k(self):\n        assert 1\n")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.edit("tests/test_k.py", "class TestK:\n", "@pytest.mark.skip\nclass TestK:\n")
+    assert _findings(repo) == [("tests/test_k.py::TestK", "decorator changed")]
+    repo.edit("tests/test_k.py", "@pytest.mark.skip\nclass TestK:\n", "class TestK:\n    pytestmark = 1\n")
+    assert _findings(repo) == [("tests/test_k.py::TestK", "decorator changed")]
+    repo.edit("tests/test_k.py", "    pytestmark = 1\n", "")
+    repo.write("tests/sub/conftest.py", 'collect_ignore = ["test_a.py"]\n')
+    assert _findings(repo) == [("tests/sub/conftest.py::<module>", "module skip")]
+    (repo.path / "tests/sub/conftest.py").unlink()
+    repo.write("tests/conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()\n")
+    assert _findings(repo) == [("tests/conftest.py::<module>", "module skip")]
+    (repo.path / "tests/conftest.py").unlink()
+    repo.write("tox.ini", "[pytest]\naddopts = -k nothing\n")
+    assert _findings(repo) == [("tox.ini", "pytest options")]
+
+
+def test_expected_data_a_test_reads_is_a_finding_when_it_changes(repo):
+    """Review R4: the Retry-After class moved into data: a fixture or an eval case's answer."""
+    repo.write("tests/fixtures/orders.csv", "id\n1\n")
+    repo.write("evals/cases/q-1.yaml", "want: 3\n")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write("tests/fixtures/orders.csv", "id\n1\n2\n")
+    repo.write("evals/cases/q-1.yaml", "want: 4\n")
+    repo.write("evals/cases/q-2.yaml", "want: 5\n")   # a new case asks for more: free
+    assert _findings(repo) == [("evals/cases/q-1.yaml", "expected value changed"),
+                               ("tests/fixtures/orders.csv", "expected value changed")]
+
+
 # ---- the whole check: reasons, proof, follows ------------------------------------------------
 
 def _check(repo: Repo, pull_request: bool = False) -> list[str]:
@@ -184,6 +253,24 @@ def test_a_whole_file_reason_covers_its_kind_and_a_reason_with_no_finding_fails(
                "- `tests/test_a.py::*` (expected value changed): every count grew by one\n"
                "- `tests/test_a.py::test_frame` (check removed): stale\n")
     assert _check(repo) == ["reason with no finding: `tests/test_a.py::test_frame` (check removed)"]
+
+
+def test_a_reason_covers_only_its_own_kind_and_file_and_never_the_placeholder(repo):
+    """Review R8/R9: a reason with the right key but another kind, a wildcard on another file,
+    and the pasted `<why>` explain nothing."""
+    repo.follows()
+    repo.edit("tests/test_a.py", 'assert len(rows) == 3', 'assert len(rows) == 4')
+    unexplained = "- `tests/test_a.py::_check` (expected value changed): <why>"
+    for line, extra in [
+        ("- `tests/test_a.py::_check` (check changed): the count grew",
+         "reason with no finding: `tests/test_a.py::_check` (check changed)"),
+        ("- `tests/test_b.py::*` (expected value changed): the count grew",
+         "reason with no finding: `tests/test_b.py::*` (expected value changed)"),
+        ("- `tests/test_a.py::_check` (expected value changed): <why>",
+         "reason not written: `tests/test_a.py::_check` (expected value changed) still says <why>"),
+    ]:
+        repo.write("docs/proof/p/README.md", f"## Tests changed\n{line}\n")
+        assert _check(repo) == [unexplained, extra]
 
 
 def test_reasons_come_only_from_lines_the_branch_added(repo):
@@ -218,6 +305,35 @@ def test_product_code_needs_proof_that_links_a_file_and_is_newer_than_the_code(r
     assert _check(repo) == []
 
 
+def test_proof_is_a_file_this_branch_added_never_the_readme_itself(repo):
+    """Review R5: a README linking itself, or a typo fix in an old part's README whose links
+    exist, is no proof of this branch's code."""
+    repo.git("switch", "-q", "main")
+    repo.write("docs/proof/old/README.md", "![old](old.png)\n")
+    repo.write("docs/proof/old/old.png", "png")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.git("switch", "-q", "work")
+    repo.git("rebase", "-q", "main")
+    repo.follows()
+    repo.write("app/core.py", "X = 2\n")
+    repo.write("docs/proof/old/README.md", "![old](old.png) typo fixed\n")
+    assert _check(repo)[0].startswith("no proof:")
+    repo.write("docs/proof/p/README.md", "[me](README.md)\n")
+    assert _check(repo)[0].startswith("no proof:")
+    repo.write("docs/proof/p/README.md", "[me](README.md) ![shot](shot.png)\n")
+    repo.write("docs/proof/p/shot.png", "png")
+    assert _check(repo) == []
+
+
+def test_code_and_its_proof_in_one_commit_pass(repo):
+    repo.follows()
+    repo.write("app/core.py", "X = 2\n")
+    repo.write("docs/proof/p/README.md", "![shot](shot.png)\n")
+    repo.write("docs/proof/p/shot.png", "png")
+    assert _check(repo) == []
+
+
 def test_tests_docs_and_named_dotfiles_need_no_proof(repo):
     repo.follows()
     repo.write("docs/x.md", "x\n")
@@ -234,6 +350,30 @@ def test_every_branch_adds_a_follows_row(repo):
                             "feature/fix/retro/proof/revert |` to docs/follows.md"]
     repo.follows()
     assert _check(repo) == []
+
+
+def test_a_follows_row_is_a_new_row_never_an_edited_one_or_the_header(repo):
+    repo.write("docs/follows.md", FOLLOWS + "| old | — | feature |\n")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write("docs/follows.md", FOLLOWS + "| old | — | fix |\n")
+    assert _check(repo)[-1].startswith("no follows row:")
+    repo.write("docs/follows.md", "| branch | follows | kind |\n|---|---|---|\n| old | — | feature |\n")
+    repo.write("docs/x.md", "header rewritten only\n")
+    repo.edit("docs/follows.md", "| branch | follows | kind |\n|---|---|---|\n",
+              "| branch  | follows | kind |\n|----|---|---|\n")
+    assert _check(repo)[-1].startswith("no follows row:")
+
+
+def test_an_unparsable_test_file_stops_the_push_in_words(repo, capsys):
+    from scripts.push_checks import main
+    repo.follows()
+    repo.edit("tests/test_a.py", "def test_moves():", "def test_moves(:")
+    repo.commit()
+    assert main(["evidence", "HEAD"]) == 2
+    assert "evidence: tests/test_a.py at" in capsys.readouterr().out
+    repo.git("update-ref", "-d", "refs/remotes/origin/main")
+    assert main(["evidence", "HEAD"]) == 2
 
 
 def test_an_empty_range_outside_a_pull_request_passes(repo):
@@ -309,13 +449,14 @@ def clone(tmp_path):
      "(decorator changed)"),
     (("tests/test_canary_plant.py", 'match="too many cells"', 'match="too"'), "(check changed)"),
     (("app/planted_product.py", None, "X = 1\n"), "no proof:"),
+    (None, None),   # the clean control: the follows row alone passes (a command that always fails can't)
 ])
 def test_the_ci_command_refuses_each_plant_by_its_kind(clone, plant, kind):
     assert CI_COMMAND in CI_STEPS, "the canary runs ci.yml's own step text"
-    path, old, new = plant
-    if old is None:
+    path, old, new = plant or (None, None, None)
+    if path and old is None:
         clone.write(path, new)
-    else:
+    elif path:
         clone.edit(path, old, new)
     head = clone.commit("plant")
     env = {**os.environ, **GIT_ENV, "HEAD_SHA": head, "GITHUB_EVENT_NAME": "pull_request",
@@ -323,7 +464,10 @@ def test_the_ci_command_refuses_each_plant_by_its_kind(clone, plant, kind):
     env.pop("VIRTUAL_ENV", None)
     out = subprocess.run(["bash", "-c", CI_COMMAND], cwd=clone.path, env=env, capture_output=True,
                          text=True, timeout=120)
-    assert out.returncode == 1 and kind in out.stdout, out.stdout + out.stderr
+    if kind is None:
+        assert out.returncode == 0 and out.stdout == "", out.stdout + out.stderr
+    else:
+        assert out.returncode == 1 and kind in out.stdout, out.stdout + out.stderr
 
 
 def test_the_hook_runs_evidence_after_the_head_checks():
