@@ -126,6 +126,8 @@ def test_every_ci_check_runs_in_the_hook_or_says_why():
     hook = "\n".join(ln for ln in (ROOT / ".githooks/pre-push").read_text().splitlines()
                      if not ln.lstrip().startswith("#"))   # a comment runs nothing
     assert [t for t in _ci_steps() if ci_step(t) is None] == []
+    # and the other way: a CI step deleted leaves its line here, unrun (1b-v-1, round-1 #10)
+    assert [k for k in CI_STEPS if k not in _ci_steps()] == []
     assert [v for v in CI_STEPS.values() if not v.startswith("CI only: ") and v not in hook] == []
     assert ci_step("uv run semgrep --config p/python") is None   # a new CI check needs a line
     # exact, never a prefix (PR #40 review): a new step that starts like a known one is new
