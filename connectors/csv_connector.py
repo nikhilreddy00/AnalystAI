@@ -780,10 +780,19 @@ def _limits() -> tuple[int, int]:
     unbounded: r2a review). The refusal words say these, the limits in force."""
     import resource
 
-    def clamp(res: int, want: int) -> int:
+    def clamp(res: int, want: int, below: int = 0) -> int:
         hard = resource.getrlimit(res)[1]
-        return want if hard == resource.RLIM_INFINITY else min(want, hard)
-    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU)
+        return want if hard == resource.RLIM_INFINITY else min(want, hard - below)
+    # CPU: the soft limit a second under a host's hard one, so SIGXCPU (said as time) comes before
+    # the hard limit's SIGKILL (said as memory: 1a-r2a re-review)
+    return clamp(resource.RLIMIT_DATA, _READ_DATA), clamp(resource.RLIMIT_CPU, _READ_CPU, 1)
+
+
+def _result_cap() -> int:
+    """The child's RLIMIT_FSIZE (its result's size), clamped as `_limits`' are."""
+    import resource
+    hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+    return _MAX_RESULT if hard == resource.RLIM_INFINITY else min(_MAX_RESULT, hard - 1)
 
 
 def start_reader() -> None:
@@ -792,30 +801,42 @@ def start_reader() -> None:
     if sys.platform != "linux":
         logger.warning("file reads aren't memory- or CPU-bounded here: %s enforces no "
                        "RLIMIT_DATA or RLIMIT_CPU (Linux and Docker do)", sys.platform)
-    elif (limits := _limits()) != (_READ_DATA, _READ_CPU):
+    elif (limits := (*_limits(), _result_cap())) != (_READ_DATA, _READ_CPU, _MAX_RESULT):
         logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
-                       "%d s of CPU", limits[0] / 2**30, limits[1])
+                       "%d s of CPU, a %d MB result", limits[0] / 2**30, limits[1],
+                       limits[2] // 2**20)
     multiprocessing.forkserver.ensure_running()   # before any lock fd: no child can hold one
     if not lock_holds():
         logger.warning("file reads may not be gated per host: %s doesn't keep one descriptor's "
                        "lock from another (NFS gives per-process locks)", _lock_path())
 
 
+_ADVICE = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
+SHEET_ADVICE = "Make the sheet smaller (fewer rows or columns), or connect a smaller range."
+
+
 def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
-             limits: tuple[int, int]):
+             limits: tuple[int, int], advice: str = _ADVICE, result: int = _MAX_RESULT):
     """How a child ended, as the caller hears it: (frame, info), or the refusal in the words of
-    what ran out. Our own bug, or a child that ended without a word, is a bug, never the file's
-    fault. payload: (kind, value, extra, peak bytes, CPU seconds) or None."""
+    what ran out (`advice`: what the user can do, an upload's or a sheet's). Our own bug, or a
+    child that ended without a word, is a bug, never the file's fault. payload: (kind, value,
+    extra, peak bytes, CPU seconds) or None."""
     data, cpu = limits
-    advice = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
-    memory = IngestionError("read memory", f"This file needs more memory to read than an upload "
-                            f"may use ({data / 2**30:g} GB). {advice}")
+    memory = IngestionError("read memory", f"This file needs more memory to read than a file "
+                            f"read may use ({data / 2**30:g} GB). {advice}")
     if payload is not None:
         kind, value, extra, peak, _ = payload
         if kind == "ok":
             return value, extra
-        if kind == "too large":   # the result's own size, past _MAX_RESULT
-            raise IngestionError("read result too large", memory.user_message)
+        if kind == "too large":   # the result's own size, past the cap
+            raise IngestionError("read result too large", f"This file reads into more than "
+                                 f"{result // 2**20} MB of data, past what a file read may hold. "
+                                 f"{advice}")
+        if kind == "disk":   # the server's disk, never the file: try again later
+            full = IngestionError("read disk full", "The server ran out of disk space while "
+                                  "reading this file. Try again later.")
+            full.retryable = True
+            raise full
         if kind == "memory" or (kind == "refused" and peak >= _MEMORY_SHARE * data):
             raise memory
         if kind == "refused":
@@ -908,9 +929,10 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     except MemoryError:
         said = "memory"
     except OSError as exc:
-        if exc.errno != errno.EFBIG:
+        if exc.errno not in (errno.EFBIG, errno.ENOSPC):
             raise
-        said = "too large"
+        # past its own cap, or the server's disk full (said as ours to fix, never the file's)
+        said = "too large" if exc.errno == errno.EFBIG else "disk"
     if said:
         out = None
         with open(out_path, "wb") as f:   # truncated: the word fits under the cap
@@ -919,17 +941,18 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
 
 
 def _read_in_child(content: bytes, suffix: str, target, started: list,
-                   left: threading.Event) -> tuple:
+                   left: threading.Event, advice: str = _ADVICE) -> tuple:
     """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
     put on `started` as it starts, so a caller that leaves can kill it; one that left while it
     was starting (`left` set before it was on the list) is killed here."""
-    limits = _limits()
+    limits, result = _limits(), _result_cap()
     fd, out = tempfile.mkstemp(prefix="analystai-read-")
     os.close(fd)
     began, payload = time.monotonic(), None
     try:
-        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, _MAX_RESULT,
-                                                  target))
+        # the result cap clamped to the host's hard FSIZE: one above it failed setrlimit in the
+        # child, which then wrote unbounded (1a-r2a re-review)
+        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, result, target))
         child.start()
         started.append(child)
         if left.is_set():   # the caller sets `left`, then kills what is on the list: one of us
@@ -943,20 +966,23 @@ def _read_in_child(content: bytes, suffix: str, target, started: list,
             child.kill()
             child.join()
         size = os.path.getsize(out)
-        if child.exitcode == 0 and size > _MAX_RESULT:   # never read into memory
+        if child.exitcode == 0 and size > result:   # never read into memory
             payload = ("too large", size, None, None, None)
         elif child.exitcode == 0 and size:
-            with open(out, "rb") as f:   # our own child's, ≤ _MAX_RESULT: no privilege boundary
+            with open(out, "rb") as f:   # our own child's, ≤ the cap: no privilege boundary
                 payload = pickle.load(f)  # noqa: S301
         try:
-            return _outcome(child.exitcode, payload, killed, limits)
+            return _outcome(child.exitcode, payload, killed, limits, advice, result)
         except IngestionError as exc:
-            peak, cpu = payload[3:] if payload and payload[0] != "too large" else (None, None)
+            peak, cpu = payload[3:] if payload else (None, None)
+            # the result: its size, or past the cap when the child stopped writing at it
+            written = (f"past {result // 2**20}" if payload and payload[0] == "too large"
+                       else size // 2**20)
             logger.info("file read refused: %s (exit %s, peak %s MB, CPU %s s, %.1f s, result "
-                        "%d MB)", exc.detail, child.exitcode,
+                        "%s MB)", exc.detail, child.exitcode,
                         "unknown" if peak is None else peak // 2**20,
                         "unknown" if cpu is None else f"{cpu:.1f}", time.monotonic() - began,
-                        size // 2**20)
+                        written)
             raise
     finally:
         os.unlink(out)
@@ -1119,18 +1145,24 @@ def lock_holds() -> bool:
         os.close(a)
 
 
-async def read_untrusted(content: bytes, suffix: str, *, _target=None):
+async def read_untrusted(content: bytes, suffix: str, *, advice: str = _ADVICE, _target=None):
     """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
-    IngestionError in the words of what ran out. One child a host (`_gate`), fair across users;
-    a caller that leaves kills its child. `_target` lets a test run a crash in the child instead
-    of the reader."""
+    IngestionError in the words of what ran out (`advice`: what the user can do about a file too
+    big, an upload's by default). One child a host (`_gate`), fair across users; a caller that
+    leaves kills its child. A request's read that ended for the server's reason (a stop, a full
+    disk) is ReaderBusy: a 503, try again, never the file's 400. `_target` lets a test run a crash
+    in the child instead of the reader."""
     async with _gate(len(content)):
         started: list = []
         left = threading.Event()
         reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
-                                                          _target, started, left))
+                                                          _target, started, left, advice))
         try:
             return await asyncio.shield(reading)
+        except IngestionError as exc:
+            if exc.retryable and (reading_for.get() or ("", False))[1]:
+                raise ReaderBusy(exc.detail, exc.user_message) from exc
+            raise
         except asyncio.CancelledError:   # the caller left: stop the read, then free the gate
             left.set()
             for child in started:
