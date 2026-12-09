@@ -147,6 +147,10 @@ async def get_current_user(
     # Stashed for the rate limiter's key function (see api/rate_limit.py), which
     # only receives the Request.
     request.state.user_id = uid
+    # who this request's file reads are for (the read gate's fair turn, its request bounds). Set
+    # in this async dependency, so it reaches the endpoint: a sync one runs in a copied context.
+    from connectors.csv_connector import reading_for
+    reading_for.set((uid, True))
 
     return UserProfile(
         uid=uid,

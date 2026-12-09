@@ -273,6 +273,17 @@ def recorded_llm(tmp_path, monkeypatch):
     set_client(None)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def reader_lock(tmp_path_factory):
+    """Each xdist worker its own host read lock (6c-fixes-1b-2): the gate's flock is one a host,
+    so the workers of `-n 8` (and a dev server beside them) would otherwise take turns."""
+    from api.config import settings
+    old = settings.reader_lock_path
+    settings.reader_lock_path = str(tmp_path_factory.mktemp("reader") / "reader.lock")
+    yield settings.reader_lock_path
+    settings.reader_lock_path = old
+
+
 @pytest.fixture(autouse=True)
 def run_env():
     """Every test gets its own run env (event sink + in-memory frame), as the worker sets one

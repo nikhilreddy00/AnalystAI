@@ -33,6 +33,7 @@ from memory.run_store import (CANCELLED, HEARTBEAT_S, InMemoryRunStore, Run, Run
                               cancel_events)
 from agents.errors import AgentError
 from connectors.base import credential_scope
+from connectors.csv_connector import reading_for
 from memory.session_data import read_cleaned_parquet
 from orchestrator.graph import RunEnv, build_graph, run_env
 from orchestrator.state import AnalysisSession
@@ -281,6 +282,9 @@ async def execute(run: Run, deps: Deps) -> str:
             # This run's PII guard: ingestion (or the reload below) fills it, and every LLM
             # request is pseudonymized against it. Set in this task: it belongs to this run only.
             pii_values.set(set(session.prior_pii))
+            # its file reads wait their fair turn as this user's, never refused as busy: no one
+            # waits on a run's read to be told so (the embedded worker in the API too)
+            reading_for.set((run.user_id, False))
             if not isinstance(inp, dict):
                 await _restore_frame(env, session, snap.values.get("frame_ref"))
             # "sync": each checkpoint is written before the next node starts, so a crash never

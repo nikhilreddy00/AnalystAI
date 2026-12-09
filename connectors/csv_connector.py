@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import csv
 import asyncio
+import collections
+import contextlib
+import contextvars
 import errno
+import fcntl
 import io
 import json
 import logging
@@ -733,11 +737,21 @@ _CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 
 # ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
 # preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
 # guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
-# ponytail: one read at a time an event loop (the API's, the worker's: 2 × 2.5 GiB), the others
-# queued in asyncio with no time bound (a thread waiting on a lock starved the API's executor, and
-# a "busy" refusal failed ordinary runs: r2a review); one per host, fair across users, is
-# 6c-fixes-1b's read gate (U7)
-_GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The read gate (6c-fixes-1b-2, U7): one child per host, fair across users. In a process, reads
+# wait in asyncio (no thread: r2a review), FIFO per user and round-robin between users (`_Turns`);
+# the head then takes the host's lock, an flock on one file the API and the worker share
+# (`_LOCK_POLL` on the event loop, so a cancel or a timer needs no thread: a thread blocked in
+# flock ignores both). A process that just released waits `_LOCK_BACKOFF` before its next try,
+# longer than the other's poll, so a waiting process gets the next turn.
+# ponytail: ~150 ms a read in a row; a host-wide ticket queue if that ever matters.
+_LOCK_POLL, _LOCK_BACKOFF = 0.1, 0.15
+_TURNS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# who a read is for: (user, request). A request read has a caller waiting for its answer; a
+# background one (a run, an import's refresh) has no one to tell it was refused. Set by
+# api.auth.get_current_user, orchestrator.runner and the imports refresh task; unset (evals,
+# scripts, tests) is the shared background user "".
+reading_for: contextvars.ContextVar[tuple[str, bool] | None] = contextvars.ContextVar(
+    "reading_for", default=None)
 
 
 def _limits() -> tuple[int, int]:
@@ -761,7 +775,10 @@ def start_reader() -> None:
     elif (limits := _limits()) != (_READ_DATA, _READ_CPU):
         logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
                        "%d s of CPU", limits[0] / 2**30, limits[1])
-    multiprocessing.forkserver.ensure_running()
+    multiprocessing.forkserver.ensure_running()   # before any lock fd: no child can hold one
+    if not lock_holds():
+        logger.warning("file reads may not be gated per host: %s doesn't keep one descriptor's "
+                       "lock from another (NFS gives per-process locks)", _lock_path())
 
 
 def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
@@ -925,18 +942,127 @@ def _read_in_child(content: bytes, suffix: str, target, started: list,
         os.unlink(out)
 
 
-def _gate() -> asyncio.Semaphore:
+class _Turns:
+    """One event loop's reads: one at a time, the waiting ones FIFO per user and round-robin
+    between users (a user's tenth upload never goes before another user's first)."""
+
+    def __init__(self) -> None:
+        self.busy = False
+        self.waiting: dict[str, collections.deque] = {}   # insertion order: the round
+        self.released = 0.0   # when this process last let the host's lock go
+        self.last: str | None = None   # whose read had the last turn: the round goes on past them
+
+    async def take(self, user: str) -> None:
+        if not self.busy and not self.waiting:
+            self.busy, self.last = True, user
+            return
+        turn = asyncio.get_running_loop().create_future()
+        self.waiting.setdefault(user, collections.deque()).append(turn)
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():   # handed the turn as it left: pass it on
+                self.give()
+            else:
+                queue = self.waiting.get(user)
+                if queue is not None and turn in queue:
+                    queue.remove(turn)
+                    if not queue:
+                        del self.waiting[user]
+            raise
+
+    def give(self) -> None:
+        """The turn to the next user in the round (the one after the last served), else free."""
+        while self.waiting:
+            users = iter(self.waiting)
+            user = next(users)
+            if user == self.last and len(self.waiting) > 1:
+                user = next(users)
+            queue = self.waiting.pop(user)
+            turn = queue.popleft()
+            if queue:
+                self.waiting[user] = queue   # to the end of the round
+            if not turn.done():
+                self.last = user
+                turn.set_result(None)
+                return
+        self.busy = False
+
+
+def _turns() -> _Turns:
     loop = asyncio.get_running_loop()
-    if (gate := _GATES.get(loop)) is None:
-        gate = _GATES[loop] = asyncio.Semaphore(1)
-    return gate
+    if (turns := _TURNS.get(loop)) is None:
+        turns = _TURNS[loop] = _Turns()
+    return turns
+
+
+def _lock_path() -> Path:
+    """The host's read lock: on the session data volume the API and the worker share."""
+    from api.config import settings
+    return Path(settings.reader_lock_path or Path(settings.session_data_dir) / "reader.lock")
+
+
+async def _host_lock(turns: _Turns) -> int:
+    """The host's lock, polled on the event loop: the fd holding it (closing it lets it go; so
+    does the process ending)."""
+    path = _lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if (wait := turns.released + _LOCK_BACKOFF - time.monotonic()) > 0:
+        await asyncio.sleep(wait)   # the other process's turn, if it is waiting
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                await asyncio.sleep(_LOCK_POLL)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+@contextlib.asynccontextmanager
+async def _gate():
+    """This process's turn, then the host's lock; both let go however the read ends."""
+    user, _request = reading_for.get() or ("", False)
+    turns = _turns()
+    await turns.take(user)
+    try:
+        fd = await _host_lock(turns)
+        try:
+            yield
+        finally:
+            os.close(fd)
+            turns.released = time.monotonic()
+    finally:
+        turns.give()
+
+
+def lock_holds() -> bool:
+    """Whether the host lock's filesystem keeps one descriptor's lock from another (NFS gives
+    per-process locks; a mount may ignore them)."""
+    path = _lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    a = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    b = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        fcntl.flock(a, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(b, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(b)
+        os.close(a)
 
 
 async def read_untrusted(content: bytes, suffix: str, *, _target=None):
     """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
-    IngestionError in the words of what ran out. One at a time an event loop, the rest queued in
-    asyncio (no thread waits); a caller that leaves kills its child. `_target` lets a test run a
-    crash in the child instead of the reader."""
+    IngestionError in the words of what ran out. One child a host (`_gate`), fair across users;
+    a caller that leaves kills its child. `_target` lets a test run a crash in the child instead
+    of the reader."""
     async with _gate():
         started: list = []
         left = threading.Event()
