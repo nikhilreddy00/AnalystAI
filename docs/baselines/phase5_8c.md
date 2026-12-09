@@ -843,3 +843,33 @@ calls read as "body changed", not "check changed"; a reason naming a test isn't 
 CHANNELS check gives the rule).
 
 **Spend:** $0.
+
+## Part 6c-fixes-1b-v-1 retro (2026-12-09): the gate under its own gate, and six environment fixes
+
+Wall clock: 0.5 h (first commit 2026-12-09 14:14 → last commit 2026-12-09 14:42); $0. (The line is now
+`uv run python scripts/ledger.py --wall-clock main`'s, and `tests/test_wall_clock.py` checks it against git.)
+
+Built (each with its test, red first; ledger rows in brackets):
+- the evidence gate under the mutation gate: `scripts/evidence.py` and `scripts/ledger.py` in GATED and
+  mutmut's source_paths; its git-reading tests moved to `tests/test_evidence_history.py` (SOURCE_GUARDS) so
+  mutmut reaches it through `tests/test_evidence.py` (P58-95);
+- `scripts/holdout.py`: blind plants judged against the planting agent's `expect.json` by patch name, its
+  brief asks for names and hashes only; `prs N` lists merged PR ranges (P58-96);
+- `live()` ends every run on `<name>: exit <code>`; mutation.py exited after its block and said "exit 0" for
+  a refused gate (found while building this), now refused by a test (P58-97);
+- `.gitignore` `.venv` (P58-98); the canary's plants in GitHub's step summary (P58-99);
+- the wall clock from git (D1-59, recurrence 9); 1b-v-1's line corrected (13:25 → 13:23).
+
+Gates:
+- touched tests: green at every commit.
+- mutation: `wall_clock` recorded, 13 killed, 0 survived (one survivor, `/ 3601`, killed by the 3-minute
+  rounding edge); `--check main` exits 0.
+- **the gate's own baseline** (narrow run, every `evidence.py` function, `tests/test_evidence.py`, at
+  6eaaa81): 1,006 killed, 234 survived, 107 with no test reaching them (`check` 54, `_parse` 43, `_norm`
+  10): ~75%. Low: `_parse` 0.19, `_norm` 0.21, `_targets` 0.20, `_file_role` 0.24, `_pytest_call` 0.50,
+  `_only_values` 0.60, `check` 0.59. Not closed here: its own part (handoff → 1b-v-m), as Parts 1a/1b
+  closed the reader's. Until then any change to a gated `evidence.py` function needs its survivors closed
+  before `--record`.
+- full suite, push, CI: see the PR.
+
+**Spend:** $0.

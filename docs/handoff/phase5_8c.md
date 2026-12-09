@@ -242,7 +242,15 @@ Order:
         is a finding by kind, explained by a line the branch adds to a `docs/proof/<part>/README.md`
         `## Tests changed` section (exact set); product code needs a proof file the branch added there;
         every branch adds a `docs/follows.md` row. Canary: ci.yml's exact command on plants, in pytest.
-      - [ ] **1b-v-2** (next, plan mode first): items 3–5, decided at 1b-v's plan debate:
+      - [x] **1b-v-1 retro** (2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-1 retro):
+        `evidence.py` and `ledger.py` gated; `scripts/holdout.py` (blind plants by name, `prs N`); `live()`
+        ends on its exit code; the wall clock from git (`ledger.py --wall-clock <base>`).
+      - [ ] **1b-v-m** (before 1b-v-2, its own session): close the evidence gate's mutation survivors as
+        Parts 1a/1b closed the reader's: the narrow run at 6eaaa81 left 234 survivors and 107 unreached
+        (`_parse`, `_norm`, `_targets`, `_file_role`, `_pytest_call`, `_only_values`, `check` lowest). Run
+        line: `uv run python scripts/mutation.py <every evidence.py function> --tests tests/test_evidence.py`
+        (~1 h); each survivor a red test or a named equivalent; then `--record` the file.
+      - [ ] **1b-v-2** (after 1b-v-m, plan mode first): items 3–5, decided at 1b-v's plan debate:
         - CHANNELS: one living `docs/channels.md` (a section per guarded function: `Guarded: \`path::func\``,
           rows `| Caller | Guard | Status | Test |`); callers from `_reader_references` moved to
           `scripts/references.py` (its csv special case a parameter, a module-level reference named
