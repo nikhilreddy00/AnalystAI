@@ -158,11 +158,17 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   (`docs/ROADMAP.md` Phase 5.8).
 - **Reading a file needs memory.** Each upload is read in a child process the OS bounds: at most
   2.5 GB of memory and 30 s of CPU, refused in plain words past either (an ordinary 100 MB file of
-  distinct values needs up to ~1.9 GB). The API and the worker each read one file at a time, so
-  plan **8 GB of RAM** for the host; `--workers` above 1 adds a reader per worker. The limits hold on
-  Linux, so in Docker (Docker Desktop on a Mac runs Linux); a bare `uvicorn` on macOS has none (it
-  says so at start). A proxy in front of the API should allow requests of 2 minutes: a large read
-  can take a minute.
+  distinct values needs up to ~1.9 GB). The host reads one file at a time, whichever process asks
+  (the API, the worker, every `--workers`): a lock in `session_data/` they share, with users taking
+  turns. Measured: 8 users uploading a 95 MB file at once while the worker read 4 more peaked at
+  **3.3 GB** for the API, the worker and the reader together, so plan **6 GB of RAM** for the host
+  (Postgres, Qdrant, Ollama and the frontend beside them). Past 16 files waiting, 1 GB of them, 5
+  of one user's, or 2 minutes' wait, an upload is refused with "try again in a minute". The limits
+  hold on Linux, so in Docker (Docker Desktop on a Mac runs Linux); a bare `uvicorn` on macOS has
+  none (it says so at start). One process run outside Docker beside the stack doesn't share its
+  lock (a dev script shares a dev server's). A proxy in front of the API should allow requests of
+  4 minutes: a read waits up to 2 minutes for its turn, then reads. Rate limits count per API
+  process: the image runs one.
 
 ---
 

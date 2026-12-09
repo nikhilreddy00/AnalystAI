@@ -96,8 +96,11 @@ connectors/
                              TOTAL footer, largest Excel sheet; lossless (dates parsed only if all parse);
                              UPLOAD_SUFFIXES, MAX_UPLOAD_MB; _readable_size (zip bomb, header width);
                              read_untrusted (6c-fixes-1a-r2a): every untrusted read in a forkserver
-                             child under RLIMIT_DATA/CPU, one at a time a process, _outcome says
-                             what ran out; start_reader (API lifespan, worker main)
+                             child under RLIMIT_DATA/CPU, _outcome says what ran out; start_reader
+                             (API lifespan, worker main). The read gate (6c-fixes-1b-2): one child a
+                             host (_host_lock, an flock in session_data/), _Turns fair across users,
+                             the queue bounded for request reads (ReaderBusy → 503); reading_for =
+                             (user, request) set by get_current_user, the runner, imports' refresh
   sql_connector.py         — SQLAlchemy; DIALECTS (postgres/psycopg, mysql + mariadb/pymysql,
                              mssql/pyodbc with a read-only-login check, sqlite dev): an
                              engine without a row is refused (ADR-0010); safe_url() = the connection
@@ -121,6 +124,10 @@ sandbox/
 
 api/
   main.py                  — FastAPI app, lifespan, CORS, rate limiter
+  rate_limit.py            — the slowapi limiter (per user); ROUTES: every changing route classified,
+                             READS limited (tests/test_rate_limits.py)
+  middleware.py            — CredentialScope, BodyLimit, rate_limited (429 in words + Retry-After),
+                             reader_busy (503): side-effect free, the route tests install them too
   config.py                — pydantic-settings (reads .env)
   routes/chat.py           — POST /chat → stores a run (or resumes the one waiting at a gate)
   routes/runs.py           — GET /runs/{id}, /runs/{id}/events (SSE, Last-Event-ID replay),
