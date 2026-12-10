@@ -1,0 +1,58 @@
+Per-function mutation score of scripts/evidence.py: killed ÷ (killed + survived + no_tests)
+Both runs: `scripts/mutation.py <every function, from mutation._defs> --lines 0688f715^ --tests tests/test_evidence.py`
+(base = the parent of evidence.py's first commit: every line counts as changed).
+Before: 17c6304 (main), .live/mutation-17c6304-99773.log, 1,182 mutants, 15 min.
+After:  4cfd1fc (this branch), .live/mutation-4cfd1fc-27844.log, 1,131 mutants:
+        "survivors on lines changed since 0688f715…^: 15, 15 of them named equivalents in
+        docs/mutation/gate.json", `mutation: exit 0`.
+
+function                           before 17c6304          after 4cfd1fc
+git                                 0.92 (1 left)          1.00 (0 left)
+_show                               0.88 (2 left)           deleted (X4)
+_blob                               1.00 (0 left)          1.00 (0 left)
+_exists                             0.69 (4 left)          1.00 (0 left)
+changes                             0.85 (7 left)          0.98 (1 left)
+_parse                              0.73 (4 left)          1.00 (0 left)
+collected                           1.00 (0 left)          1.00 (0 left)
+_role → _is_test                    0.57 (9 left)          1.00 (0 left)
+_file_role                         0.24 (13 left)          0.65 (6 left)
+_pytest_call                        0.50 (5 left)          1.00 (0 left)
+_NoMessages.visit_Assert            0.67 (1 left)          0.67 (1 left)
+_norm                               0.75 (1 left)          1.00 (0 left)
+_count_checks                       0.50 (3 left)          0.83 (1 left)
+_doc                                1.00 (0 left)          1.00 (0 left)
+_new_check                          0.55 (5 left)          1.00 (0 left)
+_has_check                          0.60 (2 left)          1.00 (0 left)
+_exits                              0.95 (1 left)          0.95 (1 left)
+_literal                            1.00 (0 left)          1.00 (0 left)
+_only_values                       0.60 (23 left)          1.00 (0 left)
+_and                                1.00 (0 left)          1.00 (0 left)
+_pair_kind                         0.78 (19 left)          0.99 (1 left)
+_stmt_kind                         0.67 (24 left)          1.00 (0 left)
+_body_kinds                        0.77 (10 left)          0.98 (1 left)
+_more_cases                         0.94 (2 left)          1.00 (0 left)
+_compare                            1.00 (0 left)          1.00 (0 left)
+_functions                          1.00 (0 left)          1.00 (0 left)
+_classes                            0.89 (1 left)          1.00 (0 left)
+_module                             0.75 (1 left)          1.00 (0 left)
+_runs_itself                        0.80 (4 left)          1.00 (0 left)
+_bindings                           0.55 (5 left)          1.00 (0 left)
+_targets                           0.20 (12 left)          1.00 (0 left)
+_module_kinds                       0.90 (5 left)          1.00 (0 left)
+_body                               0.75 (1 left)          1.00 (0 left)
+_pytest_options                     0.71 (7 left)          1.00 (0 left)
+findings                           0.88 (18 left)          1.00 (0 left)
+_added_lines                        0.92 (3 left)          1.00 (0 left)
+added_reasons                       0.92 (3 left)          1.00 (0 left)
+_covers                             1.00 (0 left)          1.00 (0 left)
+_proof                             0.79 (24 left)          0.98 (2 left)
+_new_follows_row                   0.74 (11 left)          0.98 (1 left)
+check                               0.95 (4 left)          1.00 (0 left)
+total                        947 killed, 235 left   1116 killed, 15 left
+
+Every function below 1.0 after: all of its left mutants are named equivalents in docs/mutation/gate.json
+(`_file_role` 6 labels, `visit_Assert` msg=None, `_count_checks`/`_exits` scale-invariant counters,
+`_pair_kind`/`_body_kinds` autojunk=None, `_proof` %h ×2, `_new_follows_row` -U0, `changes` len-2).
+Killed by the hang bound (a mutated loop counter: a real hang): changes 48.
+The 6eaaa81 run's 107 no_tests (check 54, _parse 43, _norm 10) did not reproduce at 17c6304 on identical
+code and tests: mutmut's stats list ≥ 1 test for every function.

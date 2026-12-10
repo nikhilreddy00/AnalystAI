@@ -1,0 +1,34 @@
+# Part 6c-fixes-1b-v-m: the evidence gate under its own mutation gate (2026-12-09)
+
+`scripts/evidence.py` (the gate that refuses a weakened test) left 235 of 1,182 mutants alive on
+main: 235 changes to its rules no test noticed. This branch changes no product code (scripts/,
+tests/, docs/), so the proof is the gate's own numbers, run for real, not a screenshot: no
+`scripts/live_check` run, nothing a user sees changed.
+
+## 1. Every function at 1.0 or its survivors named
+
+[scores.txt](scores.txt): before (main, 17c6304) 947 killed, 235 left; after (4cfd1fc) 1,116
+killed, 15 left, all 15 named equivalents in `docs/mutation/gate.json` with their reasons
+(`mutation: exit 0`). 29 of 41 functions at 1.0; the other 11 hold only named equivalents.
+The `--record` and `--check main` lines land in part m2.
+
+## 2. Each new test red first
+
+[red.txt](red.txt): the five gaps the survivors exposed (F1–F5), the status allow list and the
+review's two fixes, each red on main's code; one survivor per family planted against the new test
+alone, "caught" (two MISSED as planned until their fix landed, shown).
+
+## 3. A blind holdout: 9/10, then 10/10
+
+[plants.txt](plants.txt): 10 bugs by an agent that read only evidence.py. Run 1 missed one: "xfail"
+dropped from a module constant, the mutation gate's documented blind spot. Every member of the
+gate's constant sets is now pinned; run 2: 10/10.
+
+## 4. No verdict a real PR got changed
+
+[replay.txt](replay.txt): the last 20 merged PRs give the same problems, line for line, before and
+after the fixes and deletions.
+
+## Tests changed
+
+- `tests/test_evidence.py::<module>` (module changed): new module-level constants only (VALUES, MODULE, MODULE_CHANGED, PYTEST_OPTS, NO_ROW), the bases of this branch's new tests; no statement that was already there changed
