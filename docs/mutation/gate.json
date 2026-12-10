@@ -1836,6 +1836,132 @@
   "equivalents": [],
   "hash": "b27083e5173a8056"
  },
+ "scripts/evidence.py::_NoMessages.visit_Assert": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "return ast.Assert(test=node.test, )",
+    "old": "return ast.Assert(test=node.test, msg=None)",
+    "reason": "msg defaults to None: ast.dump is equal with or without msg=None (checked on 3.11)"
+   }
+  ]
+ },
+ "scripts/evidence.py::_body_kinds": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=None).get_opcodes():",
+    "old": "for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():",
+    "reason": "difflib reads `if self.autojunk and n >= 200`: None is falsy, as False is"
+   }
+  ]
+ },
+ "scripts/evidence.py::_count_checks": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "return sum(2 for n in ast.walk(stmt) if isinstance(n, ast.Assert) or (",
+    "old": "return sum(1 for n in ast.walk(stmt) if isinstance(n, ast.Assert) or (",
+    "reason": "its only use is `_count_checks(new) < _count_checks(old)`: a constant per check scales both sides"
+   }
+  ]
+ },
+ "scripts/evidence.py::_exits": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "return sum(2 for n in ast.walk(stmt) if isinstance(n, (ast.Return, ast.Raise)) or (",
+    "old": "return sum(1 for n in ast.walk(stmt) if isinstance(n, (ast.Return, ast.Raise)) or (",
+    "reason": "its uses are `_exits(new) > _exits(old)` and truthiness: a constant per exit scales both and keeps 0 at 0"
+   }
+  ]
+ },
+ "scripts/evidence.py::_file_role": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "return \"XXtest fileXX\"",
+    "old": "return \"test file\"",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   },
+   {
+    "n": 1,
+    "new": "return \"TEST FILE\"",
+    "old": "return \"test file\"",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   },
+   {
+    "n": 1,
+    "new": "return \"XXts testXX\"",
+    "old": "return \"ts test\"",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   },
+   {
+    "n": 1,
+    "new": "return \"TS TEST\"",
+    "old": "return \"ts test\"",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   },
+   {
+    "n": 1,
+    "new": "return \"XXtests helperXX\" if path.startswith(\"tests/\") and path.endswith(\".py\") else None",
+    "old": "return \"tests helper\" if path.startswith(\"tests/\") and path.endswith(\".py\") else None",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   },
+   {
+    "n": 1,
+    "new": "return \"TESTS HELPER\" if path.startswith(\"tests/\") and path.endswith(\".py\") else None",
+    "old": "return \"tests helper\" if path.startswith(\"tests/\") and path.endswith(\".py\") else None",
+    "reason": "labels compared only with this function's own output (findings: `old_role != _file_role(new_path)`) and for truth; never printed: any distinct non-empty text behaves alike"
+   }
+  ]
+ },
+ "scripts/evidence.py::_new_follows_row": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "lines = git(\"diff\", f\"{base}...{head}\", \"--\", FOLLOWS).splitlines()",
+    "old": "lines = git(\"diff\", \"-U0\", f\"{base}...{head}\", \"--\", FOLLOWS).splitlines()",
+    "reason": "context lines start with a space, never `+|` or `-|`: the rows read are the same with or without -U0"
+   }
+  ]
+ },
+ "scripts/evidence.py::_pair_kind": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=None).get_opcodes():",
+    "old": "for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():",
+    "reason": "difflib reads `if self.autojunk and n >= 200`: None is falsy, as False is"
+   }
+  ]
+ },
+ "scripts/evidence.py::_proof": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "last_code = git(\"log\", \"-1\", \"--format=%h\", f\"{base}..{head}\", \"--\", *code).strip()",
+    "old": "last_code = git(\"log\", \"-1\", \"--format=%H\", f\"{base}..{head}\", \"--\", *code).strip()",
+    "reason": "%h is unique when git prints it and merge-base resolves it to the same commit; the message cuts to 7 either way"
+   },
+   {
+    "n": 1,
+    "new": "last_proof = git(\"log\", \"-1\", \"--format=%h\", f\"{base}..{head}\", \"--\", path).strip()",
+    "old": "last_proof = git(\"log\", \"-1\", \"--format=%H\", f\"{base}..{head}\", \"--\", path).strip()",
+    "reason": "%h is unique when git prints it and merge-base resolves it to the same commit"
+   }
+  ]
+ },
+ "scripts/evidence.py::changes": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "while i < len(fields) - 2:",
+    "old": "while i < len(fields) - 1:",
+    "reason": "-z output ends in NUL: an entry starts at len-3 (a plain one) or len-4 (a rename), never len-2"
+   }
+  ]
+ },
  "scripts/ledger.py::wall_clock": {
   "equivalents": [],
   "hash": "135c6b0a21d0d047"
