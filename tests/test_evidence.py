@@ -555,7 +555,8 @@ def test_long_and():
     ("assert x and f(7) == 7 and g(8) == 8", "assert x and f(7) == 3 and g(8) == 5",   # two operands
      [("test_and3", "expected value changed")]),                                      # past the first
     ('"k": 1', '"k": 2', [("test_dict", "expected value changed")]),   # a `**` key is None, not a node
-    ("        with open(x):\n            pass\n", "", [("test_loop", "check changed")]),   # a with-open is no check
+    # a with-open is no check: the loop keeps its one assert, so "check changed", never "removed"
+    ("        with open(x):\n            pass\n", "", [("test_loop", "check changed")]),
     ("    with open(x):\n        pass\n", "", [("test_open", "body changed")]),
     ("assert x == 1", "assert x == 2", [("test_long", "expected value changed")]),   # 211 statements
     ("and x == 1 and", "and x == 2 and", [("test_long_and", "expected value changed")]),   # 211 operands
@@ -647,9 +648,12 @@ MODULE_CHANGED = [("tests/test_m.py::<module>", "module changed")]
     ("    assert n\n", "    assert n\n\n\ndef assert_ok(x):\n    pass\n", MODULE_CHANGED),   # rebinds a value
     ("    assert n\n", "    assert n\n\n\ndef checker(x):\n    pass\n", MODULE_CHANGED),   # an annotated one
     ("import pytest\n", "import pytest\nimport json.decoder\n", MODULE_CHANGED),   # binds `json`
+    # a case added, but its `ids=` keyword changed too: any keyword change is a finding (a keyword
+    # can change what runs: the free rule reads only the case list)
     ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b", "c"]', [("tests/test_m.py::test_p", "decorator changed")]),
     ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b"]', []),
     pytest.param("from h import helper\n", "\n\ndef helper():\n    return 3\n", MODULE_CHANGED, id="import-to-def"),
+    ("from h import helper\n", "\n\nclass helper:\n    pass\n", MODULE_CHANGED),
 ])
 def test_the_module_level_of_a_test_file(repo, old, new, want):
     _based(repo, {"tests/test_m.py": MODULE})
@@ -664,7 +668,13 @@ def test_a_helper_moved_to_a_helpers_file_and_imported_stays_free(repo):
     assert _findings(repo) == []
 
 
-PYTEST_OPTS = '[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-q"\n'
+def test_a_name_bound_by_an_import_and_a_def_already_is_no_new_fake(repo):
+    _based(repo, {"tests/test_x.py": "from h import x\n\n\ndef x():\n    return 1\n\n\ndef test_t():\n    assert x()\n"})
+    repo.edit("tests/test_x.py", "    assert x()\n", '    assert x(), "m"\n')
+    assert _findings(repo) == []
+
+
+PYTEST_OPTS ='[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-q"\n'
 
 
 def test_pytest_options_are_read_only_from_the_pytest_table(repo):
@@ -688,7 +698,29 @@ def test_pyproject_deleted_or_renamed_away_drops_its_pytest_options(repo, how):
         (repo.path / "pyproject.toml").unlink()
     else:
         repo.git("mv", "pyproject.toml", "old.toml")
-    assert ("pyproject.toml::tool.pytest", "pytest options") in _findings(repo)
+    assert _findings(repo) == [("pyproject.toml::tool.pytest", "pytest options")]
+
+
+def test_expected_data_moved_out_of_reach_is_deleted(repo):
+    """Silent-failure review: a golden file renamed out of tests/, or into a .py, ran nothing."""
+    _based(repo, {"tests/golden/case1.json": '{"n": 1}\n', "tests/golden/case2.json": '{"n": 2}\n',
+                  "evals/cases/x.py": "WANT = 3\n"})
+    repo.git("mv", "tests/golden/case1.json", "docs/case1.json")
+    repo.git("mv", "tests/golden/case2.json", "tests/golden/case2.py")
+    repo.write("evals/cases/x.py", "WANT = 4\n")   # a case's .py is expected data too
+    assert _findings(repo) == [("evals/cases/x.py", "expected value changed"),
+                               ("tests/golden/case1.json", "file deleted"),
+                               ("tests/golden/case2.json", "file deleted")]
+
+
+def test_a_file_git_reads_as_no_utf8_stops_in_words(repo):
+    repo.write("pyproject.toml", "")
+    (repo.path / "pyproject.toml").write_bytes(b'[project]\nname = "\xff"\n')
+    head = repo.commit()
+    from scripts.evidence import Unreadable, findings
+    with pytest.raises(Unreadable) as e:
+        findings(repo.git("merge-base", head, "origin/main").strip(), head)
+    assert str(e.value).startswith(f"git show {head}:pyproject.toml: not UTF-8")
 
 
 def test_every_finding_of_one_branch_is_kept(repo):
@@ -707,7 +739,7 @@ def test_a_class_test_moved_to_a_module_level_test_elsewhere_is_free(repo):
     _based(repo, {"tests/test_c.py": "class TestA:\n    def test_x(self):\n        assert 1\n\n\n"
                                      "def test_y():\n    assert 2\n"})
     repo.edit("tests/test_c.py", "class TestA:\n    def test_x(self):\n        assert 1\n\n\n", "")
-    repo.write("tests/test_d.py", "def test_x(self):\n    assert 1\n")
+    repo.write("tests/test_d.py", "def test_x():\n    assert 1\n")
     assert _findings(repo) == []
 
 
@@ -902,5 +934,5 @@ def test_no_proof_with_three_files_or_one_has_no_ellipsis(repo):
 
 def test_a_module_level_test_moved_into_a_class_elsewhere_is_free(repo):
     repo.edit("tests/test_a.py", "def test_moves():\n    assert 1 + 1 == 2\n", "")
-    repo.write("tests/test_d.py", "class TestB:\n    def test_moves():\n        assert 1 + 1 == 2\n")
+    repo.write("tests/test_d.py", "class TestB:\n    def test_moves(self):\n        assert 1 + 1 == 2\n")
     assert _findings(repo) == []

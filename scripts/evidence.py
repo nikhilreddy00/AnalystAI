@@ -58,7 +58,10 @@ class Unreadable(Exception):
 
 
 def git(*args: str) -> str:
-    return subprocess.run([GIT, *args], capture_output=True, text=True, check=True).stdout
+    try:
+        return subprocess.run([GIT, *args], capture_output=True, text=True, check=True).stdout
+    except UnicodeDecodeError as e:   # a file or path not UTF-8: words, never a traceback
+        raise Unreadable(f"git {' '.join(args)}: not UTF-8 ({e.reason})") from e
 
 
 def _blob(rev: str, path: str) -> str:
@@ -240,7 +243,7 @@ def _stmt_kind(old: ast.AST | None, new: ast.AST | None) -> str | None:
         return "early exit"
     if isinstance(old, ast.Assert) and isinstance(new, ast.Assert):
         return _pair_kind(old.test, new.test)
-    if _has_check(old):   # a raises block's arguments changed land here too: "check changed"   # a block holding checks: fewer of them is a removal
+    if _has_check(old):   # a block holding checks: fewer of them is a removal (a raises block's args: changed)
         return "check removed" if _count_checks(new) < _count_checks(old) else "check changed"
     return "body changed"
 
@@ -379,7 +382,8 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
         if new_path in INI or old_path in INI:
             out.add((new_path, "pytest options"))
         old_role = _file_role(old_path)
-        if status == "D" or (status == "R" and old_role and old_role != _file_role(new_path)):
+        if status == "D" or (status == "R" and old_role and old_role != _file_role(new_path)) or (
+                status == "R" and DATA.match(old_path) and not DATA.match(new_path)):   # data moved out of reach
             if old_role or DATA.match(old_path):
                 out.add((old_path, "file deleted"))
             continue
