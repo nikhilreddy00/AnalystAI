@@ -460,7 +460,7 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     src = (ROOT / "scripts/mutation.py").read_text()
     assert "preflight(tests, wt)" not in src and "preflight(tests, tree)" in src
     from scripts.mutation import SOURCE_GUARDS, runnable   # what this preflight found, left out
-    assert "tests/test_push_checks.py" in SOURCE_GUARDS
+    assert {"tests/test_push_checks.py", "tests/test_shell_edit_hook.py"} <= SOURCE_GUARDS
     assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
 
 

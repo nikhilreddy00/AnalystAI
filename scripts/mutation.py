@@ -75,7 +75,8 @@ SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  "tests/test_holdout.py",            # retro 1b-v-1: clones the repo
                  # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
                  # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
-                 "tests/test_push_checks.py"}
+                 "tests/test_push_checks.py",
+                 "tests/test_shell_edit_hook.py"}   # the same: the hooks read `git log` (stale_pyright)
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
