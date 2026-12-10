@@ -685,6 +685,8 @@ def test_pytest_options_are_read_only_from_the_pytest_table(repo):
     assert _findings(repo) == []
     repo.write("pyproject.toml", "[tool.ruff]\nline-length = 99\n")   # a tool table, no pytest one
     assert _findings(repo) == []
+    repo.write("pyproject.toml", "[tool.ruff]\nline-length = 99\n\n[tool.pytest]\n")   # an empty one: no options
+    assert _findings(repo) == []
     _based(repo, {"pyproject.toml": PYTEST_OPTS})
     repo.write("pyproject.toml", PYTEST_OPTS.replace('"x"', '"y"'))   # the options stay as they were
     assert _findings(repo) == []
