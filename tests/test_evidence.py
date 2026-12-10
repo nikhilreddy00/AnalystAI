@@ -580,6 +580,9 @@ def test_an_expected_value_is_told_from_a_changed_check(repo, old, new, want):
     ('    assert len(rows) == 3\n', '    assert len(rows) == 3 and rows\n', []),   # one operand added
     ('    with pytest.raises(ValueError, match="too many cells"):\n        raise ValueError("too many cells")\n',
      '    if True:\n        pass\n', [("test_refused", "check removed")]),   # a raises block gone
+    # every name in EXITS (a module constant: mutmut never mutates one; blind plant 03 found xfail unpinned)
+    ('def test_moves():\n', 'def test_moves():\n    pytest.xfail("x")\n', [("test_moves", "early exit")]),
+    ('def test_moves():\n', 'def test_moves():\n    pytest.exit("x")\n', [("test_moves", "early exit")]),
 ])
 def test_each_statement_change_by_kind(repo, old, new, want):
     repo.edit("tests/test_a.py", old, new)
@@ -891,6 +894,15 @@ def test_a_table_elsewhere_or_a_header_alone_is_no_follows_row(repo):
     head = repo.commit()
     repo.git("switch", "-q", "main")   # no docs/follows.md in the work tree
     assert check(head, False) == NO_ROW
+
+
+def test_every_skip_name_and_ini_file_is_read(repo):
+    """SKIP_NAMES and INI are module constants (mutmut never mutates one): each member pinned."""
+    repo.write("tests/conftest.py", 'collect_ignore_glob = ["test_a*"]\n')
+    assert _findings(repo) == [("tests/conftest.py::<module>", "module skip")]
+    (repo.path / "tests/conftest.py").unlink()
+    repo.write("setup.cfg", "[tool:pytest]\naddopts = -k nothing\n")
+    assert _findings(repo) == [("setup.cfg", "pytest options")]
 
 
 def test_a_deleted_proof_readme_is_no_proof_and_no_crash(repo):
