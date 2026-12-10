@@ -309,11 +309,11 @@ def _runs_itself(fn: ast.AST) -> bool:
             or any("autouse" in ast.dump(d) for d in fn.decorator_list))
 
 
-def _bindings(tree: ast.Module) -> Counter:
-    """How many module-level statements bind each name (defs, classes, imports, assignments);
-    `*` counts star imports."""
+def _bindings(stmts: list[ast.stmt]) -> Counter:
+    """How many of these module-level statements bind each name (defs, classes, imports,
+    assignments); `*` counts star imports."""
     out = Counter()
-    for s in tree.body:
+    for s in stmts:
         if isinstance(s, DEFS):
             out[s.name] += 1
         elif isinstance(s, (ast.Import, ast.ImportFrom)):
@@ -342,8 +342,8 @@ def _module_kinds(path: str, old: ast.Module | None, new: ast.Module) -> set[tup
     elif old and (changed or gone):
         out.add((key, "module changed"))
     if old:
-        before, after = _bindings(old), _bindings(new)
-        imported = _bindings(ast.Module([s for s in old.body if isinstance(s, (ast.Import, ast.ImportFrom))], []))
+        before, after = _bindings(old.body), _bindings(new.body)
+        imported = _bindings([s for s in old.body if isinstance(s, (ast.Import, ast.ImportFrom))])
         if any(n > before[name] and (before[name] or name in BUILTINS or name == "*")
                for name, n in after.items()) or any(   # an import's name now a local def (a fake)
                 isinstance(s, DEFS) and imported[s.name] == before[s.name] > 0 for s in new.body):
@@ -361,7 +361,7 @@ def _body(fn: ast.AST) -> tuple[str, ...]:
 def _pytest_options(rev: str) -> dict:
     text = git("show", f"{rev}:pyproject.toml") if _exists(rev, "pyproject.toml") else ""
     try:
-        return tomllib.loads(text).get("tool", {}).get("pytest", {}) if text else {}
+        return tomllib.loads(text).get("tool", {}).get("pytest", {})   # "" (no file) loads as {}
     except tomllib.TOMLDecodeError as e:
         raise Unreadable(f"pyproject.toml at {rev[:7]} can't be parsed: {e}") from e
 

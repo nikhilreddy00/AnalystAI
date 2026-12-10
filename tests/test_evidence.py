@@ -512,6 +512,10 @@ def test_and():
     assert f(1) == 1 and g(2) == 2
 
 
+def test_and3():
+    assert x and f(7) == 7 and g(8) == 8
+
+
 def test_dict():
     assert d == {{**base, "k": 1}}
 
@@ -548,6 +552,8 @@ def test_long_and():
     ("g(2) == 2", "g(2) == 3", [("test_and", "expected value changed")]),   # one operand of an `and`
     ("assert f(1) == 1 and g(2) == 2", "assert f(1) == 2",   # one operand changed, one gone:
      [("test_and", "check removed")]),                        # the more severe kind, not the later name
+    ("assert x and f(7) == 7 and g(8) == 8", "assert x and f(7) == 3 and g(8) == 5",   # two operands
+     [("test_and3", "expected value changed")]),                                      # past the first
     ('"k": 1', '"k": 2', [("test_dict", "expected value changed")]),   # a `**` key is None, not a node
     ("        with open(x):\n            pass\n", "", [("test_loop", "check changed")]),   # a with-open is no check
     ("    with open(x):\n        pass\n", "", [("test_open", "body changed")]),
@@ -878,6 +884,23 @@ def test_a_test_or_its_data_replaced_by_a_symlink_is_a_finding(repo):
 
 def test_a_status_letter_outside_the_known_ones_is_unreadable(monkeypatch):
     import scripts.evidence as ev
-    monkeypatch.setattr(ev, "git", lambda *a: "C075\0tests/a.py\0tests/b.py\0")
-    with pytest.raises(ev.Unreadable):
+    monkeypatch.setattr(ev, "git", lambda *a: "M\0tests/m.py\0C075\0tests/a.py\0tests/b.py\0")
+    with pytest.raises(ev.Unreadable) as e:
         ev.changes("base", "head")
+    assert str(e.value) == "git diff says C075 for tests/a.py: not a status this check reads"
+
+
+def test_no_proof_with_three_files_or_one_has_no_ellipsis(repo):
+    repo.follows()
+    repo.write("app/a.py", "X = 1\n")
+    tail = " and no docs/proof/<part>/README.md changed here links a file this branch added to its folder"
+    assert _check(repo) == ["no proof: product files changed (app/a.py)" + tail]
+    repo.write("app/b.py", "X = 1\n")
+    repo.write("app/c.py", "X = 1\n")
+    assert _check(repo) == ["no proof: product files changed (app/a.py, app/b.py, app/c.py)" + tail]
+
+
+def test_a_module_level_test_moved_into_a_class_elsewhere_is_free(repo):
+    repo.edit("tests/test_a.py", "def test_moves():\n    assert 1 + 1 == 2\n", "")
+    repo.write("tests/test_d.py", "class TestB:\n    def test_moves():\n        assert 1 + 1 == 2\n")
+    assert _findings(repo) == []
