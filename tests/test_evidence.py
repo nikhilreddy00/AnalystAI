@@ -654,6 +654,9 @@ MODULE_CHANGED = [("tests/test_m.py::<module>", "module changed")]
     ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b"]', []),
     pytest.param("from h import helper\n", "\n\ndef helper():\n    return 3\n", MODULE_CHANGED, id="import-to-def"),
     ("from h import helper\n", "\n\nclass helper:\n    pass\n", MODULE_CHANGED),
+    # a helper's def replaced by two imports of its name: bound more times than before
+    ("def own():\n    return 3\n", "from a import own\nfrom b import own\n",
+     [("tests/test_m.py::<module>", "module changed"), ("tests/test_m.py::own", "deleted")]),
 ])
 def test_the_module_level_of_a_test_file(repo, old, new, want):
     _based(repo, {"tests/test_m.py": MODULE})
@@ -679,6 +682,8 @@ PYTEST_OPTS ='[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-q"
 
 def test_pytest_options_are_read_only_from_the_pytest_table(repo):
     repo.write("pyproject.toml", '[project]\nname = "x"\n')   # added with no tool table at all
+    assert _findings(repo) == []
+    repo.write("pyproject.toml", "[tool.ruff]\nline-length = 99\n")   # a tool table, no pytest one
     assert _findings(repo) == []
     _based(repo, {"pyproject.toml": PYTEST_OPTS})
     repo.write("pyproject.toml", PYTEST_OPTS.replace('"x"', '"y"'))   # the options stay as they were
