@@ -245,11 +245,27 @@ Order:
       - [x] **1b-v-1 retro** (2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-1 retro):
         `evidence.py` and `ledger.py` gated; `scripts/holdout.py` (blind plants by name, `prs N`); `live()`
         ends on its exit code; the wall clock from git (`ledger.py --wall-clock <base>`).
-      - [ ] **1b-v-m** (before 1b-v-2, its own session): close the evidence gate's mutation survivors as
-        Parts 1a/1b closed the reader's: the narrow run at 6eaaa81 left 234 survivors and 107 unreached
-        (`_parse`, `_norm`, `_targets`, `_file_role`, `_pytest_call`, `_only_values`, `check` lowest). Run
-        line: `uv run python scripts/mutation.py <every evidence.py function> --tests tests/test_evidence.py`
-        (~1 h); each survivor a red test or a named equivalent; then `--record` the file.
+      - [ ] **1b-v-m** (before 1b-v-2): close the evidence gate's mutation survivors as Parts 1a/1b closed
+        the reader's. Split m1/m2 at its plan (estimate 7.5 h vs 5 h, user 2026-12-09); branch
+        `5.8c-1b-v-m`, NOT pushed (the hook's `--check main` refuses the changed GATED functions until
+        the record).
+        - [x] **m1** (done 2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-m): 235 survivors
+          → 15, all named in gate.json; 5 gaps fixed (F1–F5) + the review's major (data moved out of
+          reach); dead branches deleted; blind plants 10/10; proof in `docs/proof/1b-v-m/`.
+        - [ ] **m2** (next session; nothing else beside the record, colima for the DB tests only):
+          1. `eval "$(scripts/test_dbs.sh up)"`, then in the background:
+             `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x uv run python scripts/mutation.py <names> --lines
+             0688f715c528a25ebba731baf96b37ad9ae7ff70^ --record` with NO `--tests` (it finds the 112
+             caller files itself; `--tests tests/test_evidence.py` is refused). Names: `PYTHONPATH=.
+             .venv/bin/python -c "from pathlib import Path; from scripts.mutation import _defs;
+             print(' '.join(n for n,_ in _defs(Path('scripts/evidence.py').read_text())))"` (40, with
+             `_NoMessages.visit_Assert`). ~2 h; past 3 h read `--status`, don't restart. Expect
+             "15, 15 of them named"; a survivor only the callers' tests show: a test, then record again.
+          2. DBs down; commit gate.json; `uv run python scripts/mutation.py --check main` exits 0.
+          3. Proof README §1: the record and `--check` lines. Push through the hook, PR via
+             mattpocock-skills:pr (Evidence = `docs/proof/1b-v-m/scores.txt`'s table first), CI green.
+          4. Close: the note's Gates (record, CI), ledger P58-95 closed by the record + "Majors per
+             class", test_plan_steps / test_retro_ledger / test_wall_clock, memory; "1b-v-m done".
       - [ ] **1b-v-2** (after 1b-v-m, plan mode first): items 3–5, decided at 1b-v's plan debate:
         - CHANNELS: one living `docs/channels.md` (a section per guarded function: `Guarded: \`path::func\``,
           rows `| Caller | Guard | Status | Test |`); callers from `_reader_references` moved to
