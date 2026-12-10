@@ -432,6 +432,38 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     assert red is not None and "test_red.py::test_red" in red
 
 
+def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
+    """5.8c 1b-v-m m2 (P58-67's class, after P58-81, Dockerfile and README): the preflight ran in the
+    git worktree, mutmut's stats in `mutants/` (source_paths + also_copy + its defaults only), so a
+    test reading `.gitignore` passed the preflight and killed the record 52 min into its stats.
+    Like Stryker's dry run in its sandbox, the preflight now runs in mutmut's own copy, built by
+    mutmut's own copy functions: no second list of files to drift."""
+    from scripts.mutation import mutmut_tree, preflight
+    (tmp_path / "src.py").write_text("X = 1\n")
+    (tmp_path / "data.txt").write_text("read by a test\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_reads.py").write_text(
+        "from pathlib import Path\n"
+        "def test_reads():\n"
+        "    assert (Path(__file__).resolve().parents[1] / 'data.txt').exists()\n")
+    cfg = '[tool.mutmut]\nsource_paths = ["src.py"]\nalso_copy = [{}]\n'
+    (tmp_path / "pyproject.toml").write_text(cfg.format(""))
+    assert preflight(["tests/test_reads.py"], tmp_path) is None   # the worktree: green, the miss
+    with mutmut_tree(tmp_path) as tree:
+        assert tree != tmp_path and (tree / "src.py").exists() and (tree / "tests").is_dir()
+        red = preflight(["tests/test_reads.py"], tree)
+    assert red is not None and "test_reads.py::test_reads" in red
+    assert not (tmp_path / "mutants").exists() and not tree.exists()   # mutmut builds its own
+    (tmp_path / "pyproject.toml").write_text(cfg.format('"data.txt"'))
+    with mutmut_tree(tmp_path) as tree:
+        assert preflight(["tests/test_reads.py"], tree) is None
+    src = (ROOT / "scripts/mutation.py").read_text()
+    assert "preflight(tests, wt)" not in src and "preflight(tests, tree)" in src
+    from scripts.mutation import SOURCE_GUARDS, runnable   # what this preflight found, left out
+    assert "tests/test_push_checks.py" in SOURCE_GUARDS
+    assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
+
+
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
     """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
     mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. The mutant run

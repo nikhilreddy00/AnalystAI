@@ -72,7 +72,10 @@ def whole_selection() -> list[str]:
 # there; r2a: the reader guards failed a record's stats run before any mutant)
 SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  "tests/test_evidence_history.py",   # 1b-v-1: reads git history and clones the repo
-                 "tests/test_holdout.py"}            # retro 1b-v-1: clones the repo
+                 "tests/test_holdout.py",            # retro 1b-v-1: clones the repo
+                 # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
+                 # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
+                 "tests/test_push_checks.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -452,6 +455,25 @@ def preflight(tests: list[str], cwd: Path) -> str | None:
     return "\n".join(filter(None, [failed, killed_beside(started)]))
 
 
+@contextmanager
+def mutmut_tree(wt: Path):
+    """The tree mutmut's stats phase runs in (source_paths + also_copy + mutmut's defaults), built
+    by mutmut's own copy functions beside `mutants/`, for the preflight, then removed. 1b-v-m m2
+    (P58-67's class: P58-81, Dockerfile, README, then `.gitignore`): the preflight ran in the git
+    worktree, so a file a test reads but mutmut doesn't copy passed it and killed the record an
+    hour later. Stryker's dry run runs in its sandbox for the same reason."""
+    import shutil
+    tree = wt / ".preflight"
+    subprocess.run([sys.executable, "-c", "from mutmut.utils.file_utils import copy_src_dir, "
+                    "copy_also_copy_files as also; copy_src_dir(); also()"],
+                   cwd=wt, check=True, capture_output=True)   # its own process: config() caches
+    (wt / "mutants").rename(tree)   # same depth and git standing as mutants/, which mutmut rebuilds
+    try:
+        yield tree
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+
+
 MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
 
 
@@ -679,7 +701,9 @@ def main() -> int:
         placed = {}
         base = cfg.read_text()
         cfg.write_text(worktree_config(base, tests, debug=True))
-        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
+        with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
+            red = preflight(tests, tree)
+        if red:   # minutes, not the stats phase's hour
             print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
             return 2
         # generate the mutants and mutmut's stats (which tests reach each function); the run
