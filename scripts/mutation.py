@@ -76,7 +76,11 @@ SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
                  # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
                  "tests/test_push_checks.py",
-                 "tests/test_shell_edit_hook.py"}   # the same: the hooks read `git log` (stale_pyright)
+                 "tests/test_shell_edit_hook.py",   # the same: the hooks read `git log` (stale_pyright)
+                 # m2 on AWS: its memory bounds are calibrated to the plain tree; mutmut's trampolines
+                 # make the reader child's start heavier, so a bound fails as the wrong error (the
+                 # stats run, 2 h in). Its own CI runs still check the reader's bounds
+                 "tests/test_parser_bounds.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
