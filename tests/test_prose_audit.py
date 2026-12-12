@@ -83,7 +83,8 @@ def test_every_standing_rule_is_audited_and_each_check_exists():
 def test_a_new_rule_fails_until_audited():
     src = _sources()
     name = "handoff: Standing rules"
-    src[name] = src[name].replace("## Standing rules", "## Standing rules\n- Always water the plants\n  twice a day.", 1)
+    header = next(ln for ln in src[name].splitlines() if ln.startswith("## Standing rules"))
+    src[name] = src[name].replace(header, header + "\n- Always water the plants\n  twice a day.", 1)
     assert problems(AUDIT.read_text(), src) == [f"{name}: not audited: 'Always water the plants twice a day.'"]
 
 
