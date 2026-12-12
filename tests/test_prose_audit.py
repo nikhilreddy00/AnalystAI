@@ -16,10 +16,12 @@ AUDIT = ROOT / "docs" / "prose_audit.md"
 HEADER = ["id", "source", "opening words", "verdict", "check / note"]
 VERDICTS = {"delete", "check", "make a check", "keep"}
 WORDS = 8
-# source → (file, the section's first line, where it ends: the next `## ` heading or a blank line)
-SOURCES = {"handoff: Standing rules": ("docs/handoff/phase5_8c.md", "## Standing rules", "## "),
-           "handoff: Mutation gate lessons": ("docs/handoff/phase5_8c.md", "## Mutation gate: lessons", "## "),
-           "CLAUDE.md: Working rules": ("CLAUDE.md", "**Working rules**", "")}
+# source → (file, the section's first line, the line starts that end it: never a blank line, which
+# would hide every rule after it; review 1b-v-2)
+SOURCES = {"handoff: Standing rules": ("docs/handoff/phase5_8c.md", "## Standing rules", ("## ",)),
+           "handoff: Mutation gate lessons": ("docs/handoff/phase5_8c.md", "## Mutation gate: lessons",
+                                              ("## ",)),
+           "CLAUDE.md: Working rules": ("CLAUDE.md", "**Working rules**", ("## ", "| ", "**"))}
 
 
 def opening(text: str) -> str:
@@ -27,19 +29,22 @@ def opening(text: str) -> str:
     return " ".join(re.sub(r"\*\*|`", "", text).split()[:WORDS])
 
 
-def bullets(text: str, start: str, end: str) -> list[str]:
+def bullets(text: str, start: str, end: tuple[str, ...]) -> list[str]:
     """The opening words of each `- ` bullet in the section from the line starting `start` to the
-    next line starting `end` (`""`: the first blank line); a bullet's wrapped lines join it."""
+    next line starting one of `end`; a bullet's wrapped lines join it. Any other line with words
+    in it (a `* ` or `1. ` list, a paragraph) is refused: a rule there would go unaudited."""
     lines = text.splitlines()
     i = next(n for n, ln in enumerate(lines) if ln.startswith(start)) + 1
     out: list[str] = []
     for ln in lines[i:]:
-        if (end and ln.startswith(end)) or (not end and not ln.strip()):
+        if ln.startswith(end):
             break
         if ln.startswith("- "):
             out.append(ln[2:])
-        elif out and ln.startswith("  "):
+        elif out and ln.startswith("  ") and ln.strip():
             out[-1] += " " + ln.strip()
+        else:
+            assert not ln.strip(), f"{start}: a line no bullet holds: {ln!r}"
     return [opening(b) for b in out]
 
 
@@ -52,6 +57,8 @@ def audit_rows(text: str) -> list[dict]:
 def problems(audit: str, sources: dict[str, str]) -> list[str]:
     """What the audit (text) gets wrong against the sources (source name → its file's text)."""
     rows, out = audit_rows(audit), []
+    keys = [(r["source"], r["opening words"]) for r in rows]
+    out += [f"two rows for {k[0]}: {k[1]!r}" for k in sorted(set(keys)) if keys.count(k) > 1]
     for name, (_, start, end) in SOURCES.items():
         have = bullets(sources[name], start, end)
         mine = {r["opening words"]: r for r in rows if r["source"] == name}
@@ -110,6 +117,28 @@ def test_a_check_row_naming_no_test_fails(cell, said):
     bad = audit.replace(f"| check | {row['check / note']} |", f"| check | {cell} |", 1)
     got = problems(bad, _sources())
     assert len(got) == 1 and got[0].startswith(row["id"] + ":") and said in got[0], got
+
+
+def test_a_rule_after_a_blank_line_or_in_another_list_shape_is_still_seen():
+    src, audit, name = _sources(), AUDIT.read_text(), "CLAUDE.md: Working rules"
+    blank = src[name].replace(RULE, RULE + "\n- Always water the plants.\n", 1)
+    assert problems(audit, {**src, name: blank}) == [f"{name}: not audited: 'Always water the plants.'"]
+    with pytest.raises(AssertionError, match="a line no bullet holds"):
+        problems(audit, {**src, name: src[name].replace(RULE, RULE + "* Always water the plants.\n", 1)})
+
+
+def test_a_deleted_row_still_in_its_source_a_twin_row_and_an_unknown_source_fail():
+    audit, src = AUDIT.read_text(), _sources()
+    row = next(r for r in audit_rows(audit) if r["verdict"] == "keep")
+    old = f"| {row['id']} | {row['source']} | {row['opening words']} | keep |"
+    got = problems(audit.replace(old, old.replace("| keep |", "| delete |")), src)
+    assert got == [f"{row['source']}: {row['id']} is in the source but marked delete"], got
+    line = next(ln for ln in audit.splitlines() if ln.startswith(old))
+    got = problems(audit.replace(line, line + "\n" + line.replace(f"| {row['id']} |", "| X9 |")), src)
+    assert got == [f"two rows for {row['source']}: {row['opening words']!r}"], got
+    got = problems(audit.replace(line, line + "\n" + line.replace(f"| {row['id']} | {row['source']} |",
+                                                                  "| X9 | elsewhere |")), src)
+    assert got == ["X9: unknown source 'elsewhere'"], got
 
 
 def test_a_verdict_off_the_list_fails():

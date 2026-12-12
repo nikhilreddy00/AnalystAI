@@ -18,6 +18,8 @@ GUARDED = re.compile(r"^Guarded: `(?P<file>[^`:]+)::(?P<func>[^`]+)`$", re.M)
 def sections(text: str) -> list[tuple[str, str, list[list[str]]]]:
     """(file, function, rows) per `Guarded:` line: the one table after it, before the next."""
     marks = list(GUARDED.finditer(text))
+    said = sum(ln.lstrip("*").startswith("Guarded") for ln in text.splitlines())
+    assert said == len(marks), "a Guarded line not in the form Guarded: `path::function` is never checked"
     out = []
     for m, nxt in zip(marks, marks[1:] + [None]):
         found = [t for t in tables(text[m.end():nxt.start() if nxt else None]) if t[0] == HEADER]
@@ -32,17 +34,24 @@ def problems(text: str, planted: str = "") -> list[str]:
     if not secs:
         return ["no Guarded: section"]
     for file, func, rows in secs:
+        if not (ROOT / file).is_file() or not re.search(
+                rf"^\s*(async )?def {re.escape(func)}\b", (ROOT / file).read_text(), re.M):
+            out.append(f"{func}: no def {func} in {file}")
+        if not rows:
+            out.append(f"{func}: no rows")
         listed = set()
         for caller, _guard, status, test in rows:
             if not re.fullmatch(r"`[^`:]+::[^`]+`", caller):
                 out.append(f"{func}: caller {caller!r} is not `path::function`")
                 continue
-            listed.add(tuple(caller.strip("`").split("::", 1)))
+            if (key := tuple(caller.strip("`").split("::", 1))) in listed:
+                out.append(f"{func}: {caller} has two rows")
+            listed.add(key)
             if status == "✓":
                 out += [f"{func} ← {caller}: {p}" for p in missing_checks(test)]
             elif status != "open":
                 out.append(f"{func} ← {caller}: status {status!r} (✓ or open)")
-        found = references(func, own=file, planted=planted)
+        found = references(func, planted=planted)
         out += [f"{func}: called from {f}::{w}, no row (add it with its guard and test)"
                 for f, w in sorted(found - listed)]
         out += [f"{func}: row {f}::{w}, but no code there calls it" for f, w in sorted(listed - found)]
@@ -73,7 +82,32 @@ TEXT = CHANNELS.read_text()
 ])
 def test_a_caller_with_no_row_fails(planted):
     got = problems(TEXT, "\n\n" + planted + "\n")
-    assert len(got) == 1 and "evals/run.py::" in got[0] and "no row" in got[0], got
+    where = "<module>" if planted.startswith("from") else "_planted"
+    assert got == [f"read_untrusted: called from evals/run.py::{where}, no row (add it with its "
+                   "guard and test)"], got
+
+
+@pytest.mark.parametrize("bad, said", [
+    ("Guarded: `connectors/csv_connector.py::read_untrusted` (the child)", "never checked"),
+    ("**Guarded:** `connectors/csv_connector.py::read_untrusted`", "never checked"),
+])
+def test_a_guarded_line_off_its_form_fails_loudly(bad, said):
+    with pytest.raises(AssertionError, match=said):
+        problems(TEXT.replace("Guarded: `connectors/csv_connector.py::read_untrusted`", bad))
+
+
+def test_a_guarded_function_that_isnt_defined_there_fails():
+    got = problems(TEXT.replace("csv_connector.py::read_untrusted`", "csv_connector.py::read_untrustd`"))
+    assert "read_untrustd: no def read_untrustd in connectors/csv_connector.py" in got, got
+
+
+def test_a_caller_with_two_rows_or_not_path_function_fails():
+    caller = "connectors/sheets_connector.py::_read"
+    line = next(x for x in TEXT.splitlines() if x.startswith(f"| `{caller}` |"))
+    assert problems(TEXT.replace(line, line + "\n" + line)) == [
+        f"read_untrusted: `{caller}` has two rows"]
+    got = problems(TEXT.replace(f"| `{caller}` |", "| sheets _read |"))
+    assert "read_untrusted: caller 'sheets _read' is not `path::function`" in got, got
 
 
 def test_a_row_no_code_backs_fails():

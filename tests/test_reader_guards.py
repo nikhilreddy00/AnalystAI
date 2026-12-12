@@ -389,7 +389,7 @@ _IN_PROCESS = {
 
 
 def _reader_references(planted: str = "") -> set[tuple[str, str]]:
-    return references("_read_bytes", own="connectors/csv_connector.py", planted=planted)
+    return references("_read_bytes", planted=planted)
 
 
 def test_untrusted_bytes_are_read_only_in_the_child():

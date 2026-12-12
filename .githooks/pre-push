@@ -18,7 +18,7 @@ done
 # origin/main as GitHub has it now: a stale local copy made the base an older main, so the checks
 # read changes main already holds as this branch's (1b-v-1's carried limit). No network, no push:
 # the checks can't read the branch's base
-if ! git fetch -q origin main; then
+if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main; then   # any clone's refspec
   echo "pre-push: offline: can't fetch origin/main, so the checks can't read the branch's base"; exit 1
 fi
 # the base every range reads, as its own assignment: a failed merge-base stops here (set -e)

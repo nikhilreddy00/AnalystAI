@@ -82,7 +82,7 @@ def test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push(t
     branch merged it by another road) the base was an older main and main's own changes read as
     the branch's. The real hook's block from its fetch to `base=`, in scratch repos."""
     hook = (ROOT / ".githooks/pre-push").read_text()
-    start = hook.index("if ! git fetch -q origin main")
+    start = hook.index("if ! git fetch -q origin ")
     end = hook.index("base=$(git merge-base HEAD origin/main)\n", start)
     block = hook[start:end] + 'base=$(git merge-base HEAD origin/main)\necho "$base"\n'
     who = ["-c", "user.email=t@t", "-c", "user.name=t"]
@@ -99,6 +99,7 @@ def test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push(t
     git(other, *who, "commit", "-q", "--allow-empty", "-m", "b")   # main moves on
     git(other, "push", "-q", "origin", "HEAD:main")
     new_main = git(other, "rev-parse", "HEAD")
+    git(mine, "config", "remote.origin.fetch", "+refs/heads/work:refs/remotes/origin/work")   # a narrow clone
     git(mine, "switch", "-q", "-c", "work")
     git(mine, "fetch", "-q", str(origin), "main")                  # FETCH_HEAD only: origin/main stale
     git(mine, *who, "merge", "-q", "--no-edit", "FETCH_HEAD")

@@ -36,10 +36,11 @@ from collections import Counter
 from scripts.ledger import product
 
 TS_TEST = re.compile(r"(^frontend/e2e/|\.(test|spec)\.[jt]sx?$)")
-# expected values a test or a case reads; and a frontend test, compared whole (no TS parser; 1b-v-2:
-# a modified one went unread). A constant: the mutation gate hashes functions only, so its tests
-# (test_a_changed_frontend_test_is_compared_whole) are its check
-DATA = re.compile(r"^(tests/.*(?<!\.py)|evals/cases/.*|frontend/.*\.(test|spec)\.[jt]sx?)$")
+# expected values a test or a case reads; and a frontend test or e2e helper (a global setup reaches
+# every spec), compared whole (no TS parser; 1b-v-2: a modified one went unread). A constant: the
+# mutation gate hashes functions only, so its tests (test_a_changed_frontend_test_is_compared_whole)
+# and the hand plants in docs/proof/1b-v-2 are its check
+DATA = re.compile(r"^(tests/.*(?<!\.py)|evals/cases/.*|frontend/e2e/.*|frontend/.*\.(test|spec)\.[jt]sx?)$")
 INI = ("pytest.ini", "tox.ini", "setup.cfg")
 EXITS = {"skip", "xfail", "importorskip", "exit"}
 SKIP_NAMES = {"pytestmark", "collect_ignore", "collect_ignore_glob", "__test__"}

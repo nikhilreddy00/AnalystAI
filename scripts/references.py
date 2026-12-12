@@ -16,13 +16,15 @@ SELF = "scripts/references.py"   # its own strings name what it looks for
 PLANTED_IN = "evals/run.py"      # where a test's planted code is added
 
 
-def references(name: str, *, own: str | None = None, planted: str = "") -> set[tuple[str, str]]:
+def references(name: str, *, planted: str = "") -> set[tuple[str, str]]:
     """(file, innermost function) of every reference to `name` outside tests/, by name, by alias
     or by a string naming it inside a function (a getattr). A reference at module level is
-    `(file, "<module>")`, except in `own`, the file that defines it. `planted` is code added to
-    evals/run.py."""
-    files = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True,
-                           check=True).stdout.split()
+    `(file, "<module>")`, its own file's too (an alias there reaches it by another name; review
+    1b-v-2: the old exemption for the defining file hid nothing and would have hidden that).
+    Untracked files count: a caller not yet `git add`ed is still a caller. `planted` is code added
+    to evals/run.py."""
+    files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.py"],
+                           cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     assert files, "git lists no files here: this guard can't run in mutmut's copy (SOURCE_GUARDS)"
     found = set()
     for rel in files:
@@ -42,7 +44,7 @@ def references(name: str, *, own: str | None = None, planted: str = "") -> set[t
                      or (isinstance(node, ast.Attribute) and node.attr == name)
                      or (isinstance(node, ast.Constant) and node.value == name
                          and where is not None))
-            if named and not (rel == own and where is None):
+            if named:
                 found.add((rel, where or "<module>"))
             for child in ast.iter_child_nodes(node):
                 visit(child, where)
@@ -52,7 +54,8 @@ def references(name: str, *, own: str | None = None, planted: str = "") -> set[t
 
 def missing_checks(refs: str) -> list[str]:
     """Each problem with a `; `-joined list of backticked checks (`path` or `path::name`): not
-    backticked, no such file, no such def in it. [] when every one exists."""
+    backticked, no such file (a directory names no check), no such def in it. [] when every one
+    exists."""
     out = []
     for ref in refs.split("; "):
         if not re.fullmatch(r"`[^`]+`", ref):
@@ -60,7 +63,7 @@ def missing_checks(refs: str) -> list[str]:
             continue
         path, _, name = ref.strip("`").partition("::")
         name = name.split("[")[0]
-        if not (ROOT / path).exists():
+        if not (ROOT / path).is_file():
             out.append(f"no {path}")
         elif name and not re.search(rf"\bdef {re.escape(name)}\b", (ROOT / path).read_text()):
             out.append(f"no {name} in {path}")

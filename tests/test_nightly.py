@@ -1,6 +1,7 @@
 """The revert-or-fix rate (Part 6c-fixes-1b-v-2; Tan, "All Code Is Slop (Except Mine)": ~0.5% of
 PRs reverted): feature PRs merged 7–37 days ago, and the fix and revert PRs that follow each one
 within 7 days, from docs/follows.md and main's merge commits."""
+import re
 from datetime import date
 
 import pytest
@@ -82,6 +83,30 @@ def test_the_rate_counts_feature_prs_in_the_window_and_their_follow_ups_within_s
 def test_a_follow_up_eight_days_later_is_not_counted():
     late = [m | {"date": date(2027, 1, 1)} if m["branch"] == "feat-a-late" else m for m in MERGES]
     assert "feat-a-late" not in [f["branch"] for f in rate(TABLE, late, TODAY)["follow_ups"]]
+
+
+def test_a_fix_to_a_feature_outside_the_window_or_merged_before_it_is_not_counted():
+    """Review: a fix to a feature merged 6 days ago counts against no counted feature; a fix
+    merged before the PR it follows is a row error, not a follow-up."""
+    table = TABLE + "| feat-new-fix (#42) | #40 | fix |\n| early-fix (#43) | #10 | fix |\n"
+    merged = MERGES + [_m("feat-new-fix", 42, 26), _m("early-fix", 43, 23)]
+    got = [f["branch"] for f in rate(table, merged, TODAY)["follow_ups"]]
+    assert "feat-new-fix" not in got and "early-fix" not in got and "feat-a-fix" in got
+
+
+@pytest.mark.parametrize("row, said", [
+    ("| odd (#50) | — | feat |", "odd: kind 'feat'"),
+    ("| odd (#50) | PR #10 | fix |", "odd: follows 'PR #10', not #<PR>"),
+    ("| odd (#50) | — | revert |", "odd: follows '—', not #<PR>"),
+])
+def test_a_row_the_rate_cant_read_stops_it_never_reads_as_zero(row, said):
+    with pytest.raises(SystemExit, match=re.escape(said)):
+        rate(TABLE + row + "\n", MERGES, TODAY)
+
+
+def test_a_github_merge_with_no_body_has_an_empty_title():
+    got = merges(_log(("2026-12-09T14:08:22-05:00", "Merge pull request #48 from o/b", "")))
+    assert got == [{"date": date(2026, 12, 9), "branch": "b", "pr": 48, "title": ""}]
 
 
 def test_an_unmerged_follow_up_row_is_not_counted():
