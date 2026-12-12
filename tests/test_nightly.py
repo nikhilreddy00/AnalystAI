@@ -65,6 +65,7 @@ MERGES = [
     _m("feat-new", 40, 25),           # 6 days ago: out
     _m("stray", 41, 26, "a merge with no row"),
     _m(None, None, 27, "Merge branch 'main' into x"),
+    _m("local-merge", None, 28, "a local merge with no PR"),
 ]
 
 
@@ -74,7 +75,8 @@ def test_the_rate_counts_feature_prs_in_the_window_and_their_follow_ups_within_s
     assert [(f["kind"], f["branch"], f["follows"]) for f in got["follow_ups"]] == [
         ("fix", "feat-a-fix", "feat-a"), ("fix", "feat-a-late", "feat-a"),
         ("revert", "feat-b-revert", "feat-b")]
-    assert got["unmatched"] == ["#41 stray: a merge with no row", "Merge branch 'main' into x"]
+    assert got["unmatched"] == ["#41 stray: a merge with no row", "Merge branch 'main' into x",
+                                "local-merge: a local merge with no PR"]
 
 
 def test_a_follow_up_eight_days_later_is_not_counted():

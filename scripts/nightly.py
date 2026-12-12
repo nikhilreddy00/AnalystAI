@@ -85,7 +85,8 @@ def rate(follows: str, merged: list[dict], today: date) -> dict:
                 and 0 <= (by_branch[b]["date"] - feature["date"]).days <= FOLLOW_DAYS):
             follow_ups.append({"kind": kind, "branch": b, "follows": feature["branch"],
                                "pr": by_branch[b]["pr"], "title": by_branch[b]["title"]})
-    unmatched = [(f"#{m['pr']} {m['branch']}: {m['title']}" if m["branch"] else m["title"])
+    unmatched = [(f"{'#%d ' % m['pr'] if m['pr'] else ''}{m['branch']}: {m['title']}"
+                  if m["branch"] else m["title"])
                  for m in merged if m["date"] >= lo and m["branch"] not in rows]
     return {"features": features, "follow_ups": follow_ups, "unmatched": unmatched}
 
