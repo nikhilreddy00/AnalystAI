@@ -359,7 +359,10 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
-COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
+# measured: a fresh fork's first test imports the mutated agents (~20 s on the Mac). 1b-v-m m2:
+# AWS's m6a cores run the tests ~3.5× slower (the slowest call 294 s, 74 s on the Mac), so 30 s
+# capped the bound at 390 s and refused the record after the 3 h stats run
+COLD_START_S = 60
 MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmut's default
 # mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) ×
 # timeout_multiplier (workers/isolation.py, ForkRunner). Outside the bound's timed call it also
