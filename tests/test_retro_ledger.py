@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts import ledger
+from scripts.references import missing_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs" / "retro-ledger.md"
@@ -57,14 +58,7 @@ def test_every_domain_and_pr_has_a_row():
 
 
 def _checks_exist(row_id: str, refs: str) -> None:
-    for ref in refs.split("; "):
-        assert re.fullmatch(r"`[^`]+`", ref), f"{row_id}: {ref!r}"
-        path, _, name = ref.strip("`").partition("::")
-        name = name.split("[")[0]
-        assert (ROOT / path).exists(), f"{row_id}: no {path}"
-        if name:
-            src = (ROOT / path).read_text()
-            assert re.search(rf"\bdef {re.escape(name)}\b", src), f"{row_id}: no {name} in {path}"
+    assert missing_checks(refs) == [], row_id   # the one reader: scripts/references.py
 
 
 def test_enforced_by_names_checks_that_exist():
