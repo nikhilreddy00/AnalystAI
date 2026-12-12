@@ -135,7 +135,9 @@ jobs:
       - run: uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt
       # blocking (6c-fixes-1b-1, U20): report-only let 14 vulnerable packages sit on main. A new
       # advisory with no fix yet: `--ignore-vuln <ID>` here, with its reason and a review date
-      - run: uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps
+      # orjson 3.11.9 (transitive: langgraph Postgres store, unused; LangSmith tracing, off): no fixed
+      # release (3.13.0 affected). Review 2026-12-26; drop the ignores once orjson ships a fix.
+      - run: uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
   # Phase 5.7: every finished domain's deterministic suites, $0 (no model call), on every push.
   zero-suites:
