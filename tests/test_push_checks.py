@@ -163,6 +163,7 @@ def test_the_linux_run_reads_every_test_of_linux_only_behaviour():
     mark: P58-36's tests carry no skipif, they measure a child with PEAK_MB."""
     from scripts.push_checks import linux_tests
     assert linux_tests() == ["tests/test_big_uploads.py", "tests/test_connectors_sources.py",
+                             "tests/test_mutation_script.py",   # 1b-v-m m2: the mutant memory bound
                              "tests/test_parser_bounds.py", "tests/test_read_child.py",
                              "tests/test_share_links.py"]
 
