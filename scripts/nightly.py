@@ -52,7 +52,7 @@ def merges(log: str) -> list[dict]:
     and PR None when its subject is neither shape). No merges at all is an error, never a rate."""
     out = []
     for entry in filter(str.strip, log.split("\x1e")):
-        when, subject, body = entry.strip().split("\x1f", 2)
+        when, subject, body = entry.strip("\n").split("\x1f", 2)   # strip(): \x1f is whitespace to it
         day = date.fromisoformat(when[:10])
         if m := _GITHUB.match(subject):
             out.append({"date": day, "branch": m[2], "pr": int(m[1]),

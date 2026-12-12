@@ -60,7 +60,7 @@ MERGES = [
     _m("feat-a-late", 12, 31),        # 7 days after feat-a: still counted
     _m("feat-a-retro", 13, 25),       # a retro is no fix
     {"date": date(2026, 11, 24), "branch": "feat-b", "pr": 20, "title": "b"},   # 37 days ago: in
-    {"date": date(2026, 12, 2), "branch": "feat-b-revert", "pr": 21, "title": "revert b"},  # no (#N) in its row
+    {"date": date(2026, 12, 1), "branch": "feat-b-revert", "pr": 21, "title": "revert b"},  # no (#N) in its row
     {"date": date(2026, 11, 23), "branch": "feat-old", "pr": 30, "title": "old"},   # 38 days: out
     _m("feat-new", 40, 25),           # 6 days ago: out
     _m("stray", 41, 26, "a merge with no row"),
