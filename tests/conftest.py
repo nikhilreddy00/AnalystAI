@@ -214,12 +214,29 @@ def _hypothesis_profiles() -> None:
 _hypothesis_profiles()
 
 
+def pytest_sessionstart(session):
+    """Under a mutation run's mutant on Linux, the test process may add ANALYSTAI_MUTANT_MEMORY
+    bytes past what its fork started with: a mutant that grows a list forever fails its test
+    with MemoryError, never the kernel's OOM kill (-9, which the record refuses: 1b-v-m m2 on
+    AWS). The hard limit stays, so the file reader's child still sets its own. Inert elsewhere."""
+    extra = os.environ.get("ANALYSTAI_MUTANT_MEMORY")
+    if extra and "__mutmut_" in os.environ.get("MUTANT_UNDER_TEST", "") and sys.platform == "linux":
+        import resource
+        with open("/proc/self/status") as f:
+            kb = next(int(ln.split()[1]) for ln in f if ln.startswith("VmData:"))
+        resource.setrlimit(resource.RLIMIT_DATA, (kb * 1024 + int(extra),
+                                                  resource.getrlimit(resource.RLIMIT_DATA)[1]))
+
+
 def pytest_runtest_logreport(report):
-    """Under a mutation run's mutant (scripts/mutation.py run_mutants), a test the hang bound
-    stopped names its mutant in ANALYSTAI_HANG_LOG: a hang and a slow equivalent both read as a
-    kill to mutmut, so a human reads these before a record (PR #40 review). Inert elsewhere."""
+    """Under a mutation run's mutant (scripts/mutation.py run_mutants), a test the hang bound or
+    the memory bound stopped names its mutant in ANALYSTAI_HANG_LOG: a hang and a slow equivalent
+    both read as a kill to mutmut, so a human reads these before a record (PR #40 review). Inert
+    elsewhere."""
     log, mutant = os.environ.get("ANALYSTAI_HANG_LOG"), os.environ.get("MUTANT_UNDER_TEST", "")
-    if log and "__mutmut_" in mutant and report.failed and "Timeout (>" in str(report.longrepr):
+    repr_ = str(report.longrepr)
+    if log and "__mutmut_" in mutant and report.failed and ("Timeout (>" in repr_
+                                                             or "MemoryError" in repr_):
         with open(log, "a") as f:
             f.write(mutant + "\n")
 

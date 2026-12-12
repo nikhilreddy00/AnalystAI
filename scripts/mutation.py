@@ -371,6 +371,10 @@ MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmu
 # timeout first
 BOUND_CAP_S = COLD_START_S * MUTMUT_MULTIPLIER - 2 * COLD_START_S
 HANG_LOG = ".hang_killed"   # the worktree file the conftest hook names bound-killed mutants in
+# the memory a mutant's test process may add past its fork (1b-v-m m2 on AWS: two `changes`
+# mutants grew a list to 12 and 22 GB and the kernel OOM-killed them, exit -9, before the hang
+# bound): past it the test fails with MemoryError, named in HANG_LOG like the bound's kills
+MUTANT_MEMORY = 4 * 2**30
 
 
 def hang_bound(stats: dict) -> int:
@@ -396,7 +400,8 @@ def mutant_env(stats: dict, hang_log: Path) -> dict:
     config bounds the stats run too, where the first bound failed a cold first test); and the
     file the conftest hook names each mutant the bound killed in (PR #40 review: a slow
     equivalent killed by the bound read as an ordinary kill)."""
-    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats)), "ANALYSTAI_HANG_LOG": str(hang_log)}
+    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats)), "ANALYSTAI_HANG_LOG": str(hang_log),
+            "ANALYSTAI_MUTANT_MEMORY": str(MUTANT_MEMORY)}
 
 
 def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
@@ -751,8 +756,8 @@ def main() -> int:
         if log:
             print(without_spinner(run.stdout + run.stderr), flush=True)
         if bound_killed:   # a hang, or a slow equivalent: read each before trusting the record
-            print(f"killed by the time bound ({len(bound_killed)}; check each is a hang, not a slow "
-                  f"equivalent): {' '.join(bound_killed)}", flush=True)
+            print(f"killed by the time or memory bound ({len(bound_killed)}; check each is a hang "
+                  f"or a runaway, not a slow equivalent): {' '.join(bound_killed)}", flush=True)
         metas = [json.loads(p.read_text()) for p in (wt / "mutants").rglob("*.meta")]
         got = scores(metas)
         if args.lines and run.returncode:   # never '0 survivors' from a run that never ran

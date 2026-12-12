@@ -490,7 +490,8 @@ def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_
     env = mutant_env(stats, Path("/tmp/x/hang.log"))
     assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
     assert env["ANALYSTAI_HANG_LOG"] == "/tmp/x/hang.log"
-    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG")} == ENV
+    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG",
+                                                      "ANALYSTAI_MUTANT_MEMORY")} == ENV
     src = (ROOT / "scripts/mutation.py").read_text()
     assert "pytest_add_cli_args = " not in src    # the config would bound stats too
     import pytest_timeout  # noqa: F401
@@ -537,6 +538,32 @@ def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path,
         return hang.read_text().split() if hang.is_file() else []
     assert bounded("connectors.x.x_f__mutmut_7") == ["connectors.x.x_f__mutmut_7"]
     assert bounded("") == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_DATA is enforced on Linux only")
+def test_a_mutant_that_allocates_forever_fails_its_test_and_is_named(tmp_path):
+    """1b-v-m m2 on AWS: two `changes` mutants grew a list forever (12 and 22 GB); the kernel
+    OOM-killed them (exit -9) before the 780 s hang bound, and the record refused the run. Under a
+    mutant the conftest bounds the test process's new memory: the test fails with MemoryError, a
+    kill, named beside the hang bound's for a human to read."""
+    from scripts.mutation import MUTANT_MEMORY, SELECTION_ENV, mutant_env
+    assert mutant_env({}, tmp_path / "h.log")["ANALYSTAI_MUTANT_MEMORY"] == str(MUTANT_MEMORY)
+    (tmp_path / "test_grows.py").write_text(
+        # 3 GB at most, never forever: unbounded, it passes rather than eat the host's memory
+        "def test_grows():\n    x = []\n    for _ in range(300):\n        x.append(bytearray(10**7))\n")
+    hang = tmp_path / "hang.log"
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "tests.conftest",
+                          "-p", "no:cacheprovider", "--rootdir", str(tmp_path),
+                          str(tmp_path / "test_grows.py")], cwd=ROOT, capture_output=True,
+                         text=True, timeout=120,
+                         env={**{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+                              "ANALYSTAI_HANG_LOG": str(hang),
+                              # room for OpenBLAS's threads, started after the bound (300 MB wasn't)
+                              "ANALYSTAI_MUTANT_MEMORY": str(2**30),
+                              "MUTANT_UNDER_TEST": "connectors.x.x_f__mutmut_9",
+                              "ENCRYPTION_KEY": "x"})
+    assert run.returncode == 1 and "MemoryError" in run.stdout, run.stdout[-2000:]
+    assert hang.read_text().split() == ["connectors.x.x_f__mutmut_9"]
 
 
 def test_a_mutation_run_reads_every_selected_test_never_a_shard(monkeypatch):
