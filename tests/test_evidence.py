@@ -466,3 +466,492 @@ def test_main_behind_or_ahead_never_reads_as_a_deleted_test(repo):
     repo.git("switch", "-q", "work")
     from scripts.evidence import check
     assert check(head, True) == []
+
+
+# ---- Part 6c-fixes-1b-v-m: each test kills a family of the gate's own mutation survivors --------
+# Expected values are worked out by hand from the rule in evidence.py's docstring, never read back.
+
+def _based(repo: Repo, files: dict[str, str]) -> None:
+    """Commit `files` on the branch and make that commit the base (origin/main)."""
+    for rel, text in files.items():
+        repo.write(rel, text)
+    repo.commit("base")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def _long(n: int, line: str) -> str:
+    return "".join(f"    {line}\n" for _ in range(n))
+
+
+VALUES = f'''\
+def test_value():
+    assert len(rows) == [rows, 2]
+
+
+def test_call():
+    assert f(1) == g(2)
+
+
+def test_kw():
+    assert f(1) == g(a=1)
+
+
+def test_attr():
+    assert f(1) == x.a
+
+
+def test_list():
+    assert f(1) == [x, 1]
+
+
+def test_type():
+    assert f(1) == [x]
+
+
+def test_and():
+    assert f(1) == 1 and g(2) == 2
+
+
+def test_and3():
+    assert x and f(7) == 7 and g(8) == 8
+
+
+def test_dict():
+    assert d == {{**base, "k": 1}}
+
+
+def test_loop():
+    for x in y:
+        assert x
+        with open(x):
+            pass
+
+
+def test_open():
+    x = 1
+    with open(x):
+        pass
+
+
+def test_long():
+{_long(105, "assert f()")}    assert x == 1
+{_long(105, "assert f()")}
+
+def test_long_and():
+    assert {" and ".join(["y"] * 105)} and x == 1 and {" and ".join(["y"] * 105)}
+'''
+
+
+@pytest.mark.parametrize("old,new,want", [
+    ("[rows, 2]", "[rows, 3]", [("test_value", "expected value changed")]),
+    ("== g(2)", "== h(2)", [("test_call", "check changed")]),   # a name is no value
+    ("g(a=1)", "g(a=2)", [("test_kw", "check changed")]),   # a keyword is a tolerance or a pattern
+    ("x.a", "x.b", [("test_attr", "check changed")]),
+    ("[x, 1]", "[x, 1, 2]", [("test_list", "check changed")]),
+    ("== [x]", "== 3", [("test_type", "check changed")]),   # an expression became a literal
+    ("g(2) == 2", "g(2) == 3", [("test_and", "expected value changed")]),   # one operand of an `and`
+    ("assert f(1) == 1 and g(2) == 2", "assert f(1) == 2",   # one operand changed, one gone:
+     [("test_and", "check removed")]),                        # the more severe kind, not the later name
+    ("assert x and f(7) == 7 and g(8) == 8", "assert x and f(7) == 3 and g(8) == 5",   # two operands
+     [("test_and3", "expected value changed")]),                                      # past the first
+    ('"k": 1', '"k": 2', [("test_dict", "expected value changed")]),   # a `**` key is None, not a node
+    # a with-open is no check: the loop keeps its one assert, so "check changed", never "removed"
+    ("        with open(x):\n            pass\n", "", [("test_loop", "check changed")]),
+    ("    with open(x):\n        pass\n", "", [("test_open", "body changed")]),
+    ("assert x == 1", "assert x == 2", [("test_long", "expected value changed")]),   # 211 statements
+    ("and x == 1 and", "and x == 2 and", [("test_long_and", "expected value changed")]),   # 211 operands
+])
+def test_an_expected_value_is_told_from_a_changed_check(repo, old, new, want):
+    _based(repo, {"tests/test_v.py": VALUES})
+    repo.edit("tests/test_v.py", old, new)
+    assert _findings(repo) == [(f"tests/test_v.py::{name}", kind) for name, kind in want]
+
+
+@pytest.mark.parametrize("old,new,want", [
+    ('    assert got > 1\n', '', [("test_maybe", "check removed")]),
+    ('    got = sum([1, 2])\n', '', [("test_maybe", "body changed")]),
+    ('got = sum([1, 2])', 'got = sum([1, 2]) or pytest.skip("x")', [("test_maybe", "early exit")]),
+    ('    got = sum([1, 2])\n    assert got > 1\n',   # two statements replaced by three
+     '    got = sum([1, 2, 3])\n    assert got > 2\n    x = 1\n',
+     [("test_maybe", "body changed"), ("test_maybe", "check changed")]),
+    ('    got = sum([1, 2])\n    assert got > 1\n    for x in [2, 3]:\n        assert x > 1, "x"\n'
+     '        assert x < 9\n', '    pass\n',   # three replaced by one
+     [("test_maybe", "body changed"), ("test_maybe", "check removed")]),
+    ('    assert len(rows) == 3\n', '    assert len(rows) == 3 and rows\n', []),   # one operand added
+    ('    with pytest.raises(ValueError, match="too many cells"):\n        raise ValueError("too many cells")\n',
+     '    if True:\n        pass\n', [("test_refused", "check removed")]),   # a raises block gone
+    # every name in EXITS (a module constant: mutmut never mutates one; blind plant 03 found xfail unpinned)
+    ('def test_moves():\n', 'def test_moves():\n    pytest.xfail("x")\n', [("test_moves", "early exit")]),
+    ('def test_moves():\n', 'def test_moves():\n    pytest.exit("x")\n', [("test_moves", "early exit")]),
+])
+def test_each_statement_change_by_kind(repo, old, new, want):
+    repo.edit("tests/test_a.py", old, new)
+    assert _findings(repo) == [(f"tests/test_a.py::{name}", kind) for name, kind in want]
+
+
+@pytest.mark.parametrize("block,want", [
+    ('    with pytest.warns(UserWarning):\n        warnings.warn("x")\n', []),   # a new check
+    ('    with open("f"):\n        pass\n', ["body changed"]),
+    ('    with ctx.lock:\n        pass\n', ["body changed"]),
+    ('    with pytest.deprecated_call():\n        pass\n', ["body changed"]),   # pytest, not a check
+    ('    with foo.raises(ValueError):\n        int("x")\n', ["body changed"]),   # raises, not pytest's
+    ('    with raises(ValueError):\n        int("x")\n', ["body changed"]),
+])
+def test_only_a_pytest_raises_or_warns_block_is_a_new_check(repo, block, want):
+    repo.edit("tests/test_a.py", "    assert 1 + 1 == 2\n", "    assert 1 + 1 == 2\n" + block)
+    assert _findings(repo) == [("tests/test_a.py::test_moves", k) for k in want]
+
+
+MODULE = '''\
+"""Module doc."""
+import pytest
+from h import helper
+
+LIMIT = 3
+assert_ok = make_checker(strict=True)
+checker: Checker = make_checker(strict=True)
+
+
+def json():
+    return {}
+
+
+def own():
+    return 3
+
+
+def setup_module():
+    pass
+
+
+class TestK:
+    """Class doc."""
+
+    def test_k(self):
+        """Fn doc."""
+        assert LIMIT == 3
+
+
+@pytest.mark.parametrize("n", [1, 2], ids=["a", "b"])
+def test_p(n):
+    assert n
+'''
+MODULE_CHANGED = [("tests/test_m.py::<module>", "module changed")]
+
+
+@pytest.mark.parametrize("old,new,want", [
+    ("assert LIMIT == 3", 'assert LIMIT == 3, "m"', []),   # the module's own lines stay as they were
+    ("LIMIT = 3\n", "", MODULE_CHANGED),   # a constant only removed
+    ('"""Module doc."""', '"""Module doc, longer."""', []),
+    ('"""Class doc."""', '"""Class doc, longer."""', []),
+    ('"""Fn doc."""', '"""Fn doc, longer."""', []),
+    ("    assert n\n", "    assert n\n\n\ndef teardown_module():\n    pass\n", [("tests/test_m.py::<module>", "module skip")]),
+    ("        assert LIMIT == 3\n", "        assert LIMIT == 3\n\n    def __new__(cls):\n        return object.__new__(cls)\n",
+     [("tests/test_m.py::<module>", "module skip")]),
+    ("    assert n\n", "    assert n\n\n\ndef assert_ok(x):\n    pass\n", MODULE_CHANGED),   # rebinds a value
+    ("    assert n\n", "    assert n\n\n\ndef checker(x):\n    pass\n", MODULE_CHANGED),   # an annotated one
+    ("import pytest\n", "import pytest\nimport json.decoder\n", MODULE_CHANGED),   # binds `json`
+    # a case added, but its `ids=` keyword changed too: any keyword change is a finding (a keyword
+    # can change what runs: the free rule reads only the case list)
+    ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b", "c"]', [("tests/test_m.py::test_p", "decorator changed")]),
+    ('[1, 2], ids=["a", "b"]', '[1, 2, 3], ids=["a", "b"]', []),
+    pytest.param("from h import helper\n", "\n\ndef helper():\n    return 3\n", MODULE_CHANGED, id="import-to-def"),
+    ("from h import helper\n", "\n\nclass helper:\n    pass\n", MODULE_CHANGED),
+    # a helper's def replaced by two imports of its name: bound more times than before
+    ("def own():\n    return 3\n", "from a import own\nfrom b import own\n",
+     [("tests/test_m.py::<module>", "module changed"), ("tests/test_m.py::own", "deleted")]),
+])
+def test_the_module_level_of_a_test_file(repo, old, new, want):
+    _based(repo, {"tests/test_m.py": MODULE})
+    repo.edit("tests/test_m.py", old, new)
+    assert _findings(repo) == want
+
+
+def test_a_helper_moved_to_a_helpers_file_and_imported_stays_free(repo):
+    _based(repo, {"tests/test_m.py": MODULE})
+    repo.edit("tests/test_m.py", "def own():\n    return 3\n", "from tests.helpers import own\n")
+    repo.write("tests/helpers.py", "def own():\n    return 3\n")
+    assert _findings(repo) == []
+
+
+def test_a_name_bound_by_an_import_and_a_def_already_is_no_new_fake(repo):
+    _based(repo, {"tests/test_x.py": "from h import x\n\n\ndef x():\n    return 1\n\n\ndef test_t():\n    assert x()\n"})
+    repo.edit("tests/test_x.py", "    assert x()\n", '    assert x(), "m"\n')
+    assert _findings(repo) == []
+
+
+PYTEST_OPTS ='[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-q"\n'
+
+
+def test_pytest_options_are_read_only_from_the_pytest_table(repo):
+    repo.write("pyproject.toml", '[project]\nname = "x"\n')   # added with no tool table at all
+    assert _findings(repo) == []
+    repo.write("pyproject.toml", "[tool.ruff]\nline-length = 99\n")   # a tool table, no pytest one
+    assert _findings(repo) == []
+    repo.write("pyproject.toml", "[tool.ruff]\nline-length = 99\n\n[tool.pytest]\n")   # an empty one: no options
+    assert _findings(repo) == []
+    _based(repo, {"pyproject.toml": PYTEST_OPTS})
+    repo.write("pyproject.toml", PYTEST_OPTS.replace('"x"', '"y"'))   # the options stay as they were
+    assert _findings(repo) == []
+    repo.write("pyproject.toml", "[project\n")
+    head = repo.commit()
+    from scripts.evidence import Unreadable, findings
+    with pytest.raises(Unreadable) as e:
+        findings(repo.git("merge-base", head, "origin/main").strip(), head)
+    assert str(e.value).startswith(f"pyproject.toml at {head[:7]} can't be parsed: ")
+
+
+@pytest.mark.parametrize("how", ["delete", "rename"])
+def test_pyproject_deleted_or_renamed_away_drops_its_pytest_options(repo, how):
+    _based(repo, {"pyproject.toml": PYTEST_OPTS})
+    if how == "delete":
+        (repo.path / "pyproject.toml").unlink()
+    else:
+        repo.git("mv", "pyproject.toml", "old.toml")
+    assert _findings(repo) == [("pyproject.toml::tool.pytest", "pytest options")]
+
+
+def test_expected_data_moved_out_of_reach_is_deleted(repo):
+    """Silent-failure review: a golden file renamed out of tests/, or into a .py, ran nothing."""
+    _based(repo, {"tests/golden/case1.json": '{"n": 1}\n', "tests/golden/case2.json": '{"n": 2}\n',
+                  "evals/cases/x.py": "WANT = 3\n"})
+    repo.git("mv", "tests/golden/case1.json", "docs/case1.json")
+    repo.git("mv", "tests/golden/case2.json", "tests/golden/case2.py")
+    repo.write("evals/cases/x.py", "WANT = 4\n")   # a case's .py is expected data too
+    assert _findings(repo) == [("evals/cases/x.py", "expected value changed"),
+                               ("tests/golden/case1.json", "file deleted"),
+                               ("tests/golden/case2.json", "file deleted")]
+
+
+def test_a_file_git_reads_as_no_utf8_stops_in_words(repo):
+    repo.write("pyproject.toml", "")
+    (repo.path / "pyproject.toml").write_bytes(b'[project]\nname = "\xff"\n')
+    head = repo.commit()
+    from scripts.evidence import Unreadable, findings
+    with pytest.raises(Unreadable) as e:
+        findings(repo.git("merge-base", head, "origin/main").strip(), head)
+    assert str(e.value).startswith(f"git show {head}:pyproject.toml: not UTF-8")
+
+
+def test_every_finding_of_one_branch_is_kept(repo):
+    """A deleted test file, an edited test and a new helper that skips, in one branch."""
+    _based(repo, {"tests/test_0.py": "def test_0():\n    assert 1\n", "pytest.ini": "[pytest]\n"})
+    (repo.path / "tests/test_0.py").unlink()
+    repo.edit("tests/test_a.py", "    assert 1 + 1 == 2\n", "    pass\n")
+    repo.write("tests/zz_helper.py", 'import pytest\npytest.skip("x", allow_module_level=True)\n')
+    repo.git("mv", "pytest.ini", "docs/old.ini")   # pytest stops reading it
+    assert _findings(repo) == [("docs/old.ini", "pytest options"), ("tests/test_0.py", "file deleted"),
+                               ("tests/test_a.py::test_moves", "check removed"),
+                               ("tests/zz_helper.py::<module>", "module skip")]
+
+
+def test_a_class_test_moved_to_a_module_level_test_elsewhere_is_free(repo):
+    _based(repo, {"tests/test_c.py": "class TestA:\n    def test_x(self):\n        assert 1\n\n\n"
+                                     "def test_y():\n    assert 2\n"})
+    repo.edit("tests/test_c.py", "class TestA:\n    def test_x(self):\n        assert 1\n\n\n", "")
+    repo.write("tests/test_d.py", "def test_x():\n    assert 1\n")
+    assert _findings(repo) == []
+
+
+def test_a_deleted_helper_file_is_a_finding_a_deleted_product_file_is_not(repo):
+    _based(repo, {"tests/helpers.py": "def rows():\n    return [1]\n"})
+    (repo.path / "tests/helpers.py").unlink()
+    assert _findings(repo) == [("tests/helpers.py", "file deleted")]
+    repo.write("tests/helpers.py", "def rows():\n    return [1]\n")
+    repo.follows()
+    (repo.path / "app/core.py").unlink()   # needs `--`: the path is gone from the work tree
+    repo.write("docs/proof/p/README.md", "![shot](shot.png)\n")
+    repo.write("docs/proof/p/shot.png", "png")
+    assert _check(repo) == []
+
+
+def test_renames_are_paired_whatever_git_is_configured_to_do(repo):
+    """A rename between two modified files, with diff.renames off in the repo's config."""
+    body = "".join(f"def test_{i}():\n    assert {i}\n\n\n" for i in range(8))
+    _based(repo, {"tests/test_m.py": body, "tests/test_z.py": "def test_z():\n    assert 1\n"})
+    repo.git("config", "diff.renames", "false")
+    repo.edit("tests/test_a.py", "    assert 1 + 1 == 2\n", "    pass\n")
+    repo.git("mv", "tests/test_m.py", "tests/test_n.py")
+    repo.edit("tests/test_n.py", "    assert 3\n", "    pass\n")
+    repo.edit("tests/test_z.py", "    assert 1\n", "    pass\n")
+    assert _findings(repo) == [("tests/test_a.py::test_moves", "check removed"),
+                               ("tests/test_n.py::test_3", "check removed"),
+                               ("tests/test_z.py::test_z", "check removed")]
+
+
+def test_the_check_reads_commits_never_the_work_tree(repo):
+    """Run with main checked out: the branch's README and code exist only in its commits."""
+    from scripts.evidence import check
+    repo.follows()
+    repo.write("app/core.py", "X = 2\n")
+    repo.commit()
+    repo.write("docs/proof/p/README.md", "![shot](shot.png)\n")
+    repo.write("docs/proof/p/shot.png", "png")
+    fresh = repo.commit()
+    repo.write("app/core.py", "X = 3\n")
+    stale = repo.commit()
+    repo.git("switch", "-q", "main")
+    assert check(fresh, False) == []
+    assert check(stale, False) == [f"stale proof: docs/proof/p/README.md last changed before the product "
+                                   f"change {stale[:7]}"]
+
+
+def test_origin_main_is_found_in_packed_refs(repo):
+    repo.follows()
+    head = repo.commit()
+    repo.git("pack-refs", "--all")
+    from scripts.evidence import check
+    assert check(head, False) == []
+
+
+def test_no_proof_names_the_first_three_product_files(repo):
+    repo.follows()
+    repo.edit("tests/test_a.py", "assert len(rows) == 3", "assert len(rows) == 4")
+    for name in ("a", "b", "c"):
+        repo.write(f"app/{name}.py", "X = 1\n")
+    repo.write("app/core.py", "X = 2\n")
+    assert _check(repo) == ["- `tests/test_a.py::_check` (expected value changed): <why>",
+                            "no proof: product files changed (app/a.py, app/b.py, app/c.py …) and no "
+                            "docs/proof/<part>/README.md changed here links a file this branch added to its folder"]
+
+
+def test_proof_links_with_an_anchor_or_a_scheme_and_a_broken_one_said_quietly(repo, capfd):
+    repo.follows()
+    repo.write("app/core.py", "X = 2\n")
+    repo.write("docs/proof/p/README.md", "[pr](https://example.com/a) ![shot](shot.png#top)\n")
+    repo.write("docs/proof/p/shot.png", "png")
+    assert _check(repo) == []
+    repo.write("docs/proof/p/README.md", "![gone](gone.png)\n")
+    capfd.readouterr()
+    assert _check(repo) == ["broken link: docs/proof/p/README.md → gone.png"]
+    assert capfd.readouterr().err == ""   # git's own complaint never reaches the reader
+
+
+def test_an_unparsable_test_file_says_its_commit(repo):
+    repo.edit("tests/test_a.py", "def test_moves():", "def test_moves(:")
+    head = repo.commit()
+    from scripts.evidence import Unreadable, findings
+    with pytest.raises(Unreadable) as e:
+        findings(repo.git("merge-base", head, "origin/main").strip(), head)
+    assert str(e.value).startswith(f"tests/test_a.py at {head[:7]} can't be parsed: ")
+
+
+def test_an_old_files_invalid_escape_reads_even_when_warnings_are_errors(repo):
+    import warnings
+    _based(repo, {"tests/test_w.py": 'def test_w():\n    assert "\\d"\n'})
+    repo.edit("tests/test_w.py", '    assert "\\d"\n', '    assert "\\d"\n    assert 1\n')
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _findings(repo) == []
+
+
+@pytest.mark.parametrize("readme,want", [
+    # a reason above any `## ` heading is in no section
+    ("- `tests/test_a.py::_check` (expected value changed): grew\n## Tests changed\n",
+     ["- `tests/test_a.py::_check` (expected value changed): <why>"]),
+    # appended to an old README's section: explains
+    ("## Tests changed\n- `old` (deleted): old\n- `tests/test_a.py::_check` (expected value changed): grew\n", []),
+    # one line inserted above an old reason: the old reason, now on line 3, still explains nothing
+    ("## Tests changed\nnew words\n- `tests/test_a.py::_check` (expected value changed): old\n",
+     ["- `tests/test_a.py::_check` (expected value changed): <why>"]),
+])
+def test_reasons_are_read_from_the_lines_this_branch_added_to_the_section(repo, readme, want):
+    _based(repo, {"docs/proof/old/README.md": "## Tests changed\n"
+                  "- `tests/test_a.py::_check` (expected value changed): old\n"
+                  if "new words" in readme else "## Tests changed\n- `old` (deleted): old\n"})
+    repo.follows()   # adds line 3 of docs/follows.md: the same number as the old reason
+    repo.edit("tests/test_a.py", "assert len(rows) == 3", "assert len(rows) == 4")
+    repo.write("docs/proof/old/README.md", readme)
+    assert _check(repo) == want
+
+
+NO_ROW = ["no follows row: add `| <branch> | #<PR it follows> or — | feature/fix/retro/proof/revert |` to docs/follows.md"]
+
+
+@pytest.mark.parametrize("base_rows,rows,want", [
+    ("| old | — | feature |\n", "| old | — | fix |\n| work | — | feature |\n", []),   # same follows cell
+    ("| a (#1) | — | feature |\n", "| a (#2) | — | feature |\n", []),
+    ("|1|a|\n", "|X1|b|\n", []),
+    pytest.param("| old | — | feature |\n", "| old | — | feature |\n| | #12 | fix |\n", NO_ROW, id="empty-first-cell"),
+])
+def test_a_follows_row_is_found_by_its_first_cell(repo, base_rows, rows, want):
+    _based(repo, {"docs/follows.md": FOLLOWS + base_rows})
+    repo.write("docs/follows.md", FOLLOWS + rows)
+    assert _check(repo) == want
+
+
+def test_a_table_elsewhere_or_a_header_alone_is_no_follows_row(repo):
+    from scripts.evidence import check
+    repo.write("docs/x.md", "| a | b |\n|---|---|\n| 1 | 2 |\n")
+    assert _check(repo) == NO_ROW
+    repo.git("switch", "-q", "main")
+    (repo.path / "docs/follows.md").unlink()
+    repo.commit("no follows file")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.git("switch", "-q", "work")
+    repo.git("rebase", "-q", "main")
+    repo.write("docs/follows.md", FOLLOWS)   # created fresh: the header and its rule only
+    head = repo.commit()
+    repo.git("switch", "-q", "main")   # no docs/follows.md in the work tree
+    assert check(head, False) == NO_ROW
+
+
+def test_every_skip_name_and_ini_file_is_read(repo):
+    """SKIP_NAMES and INI are module constants (mutmut never mutates one): each member pinned."""
+    repo.write("tests/conftest.py", 'collect_ignore_glob = ["test_a*"]\n')
+    assert _findings(repo) == [("tests/conftest.py::<module>", "module skip")]
+    (repo.path / "tests/conftest.py").unlink()
+    repo.write("setup.cfg", "[tool:pytest]\naddopts = -k nothing\n")
+    assert _findings(repo) == [("setup.cfg", "pytest options")]
+
+
+def test_a_deleted_proof_readme_is_no_proof_and_no_crash(repo):
+    _based(repo, {"docs/proof/old/README.md": "![old](old.png)\n", "docs/proof/old/old.png": "png"})
+    repo.follows()
+    (repo.path / "docs/proof/old/README.md").unlink()
+    assert _check(repo) == []
+
+
+def test_norm_leaves_the_statement_it_reads_unchanged():
+    import ast
+    from scripts.evidence import _norm
+    stmt = ast.parse("for x in y:\n    assert x, 'm'\n").body[0]
+    before = ast.dump(stmt)
+    _norm(stmt)
+    assert ast.dump(stmt) == before
+
+
+def test_a_test_or_its_data_replaced_by_a_symlink_is_a_finding(repo):
+    _based(repo, {"tests/fixtures/data.json": '{"n": 1}\n', "tests/fixtures/other.json": '{"n": 2}\n',
+                  "tests/test_s.py": "def test_s():\n    assert 1\n"})
+    (repo.path / "tests/fixtures/data.json").unlink()
+    (repo.path / "tests/fixtures/data.json").symlink_to("other.json")
+    (repo.path / "tests/test_s.py").unlink()
+    (repo.path / "tests/test_s.py").symlink_to("test_a.py")
+    assert _findings(repo) == [("tests/fixtures/data.json", "expected value changed"),
+                               ("tests/test_s.py::<module>", "module changed"),
+                               ("tests/test_s.py::test_s", "deleted")]
+
+
+def test_a_status_letter_outside_the_known_ones_is_unreadable(monkeypatch):
+    import scripts.evidence as ev
+    monkeypatch.setattr(ev, "git", lambda *a: "M\0tests/m.py\0C075\0tests/a.py\0tests/b.py\0")
+    with pytest.raises(ev.Unreadable) as e:
+        ev.changes("base", "head")
+    assert str(e.value) == "git diff says C075 for tests/a.py: not a status this check reads"
+
+
+def test_no_proof_with_three_files_or_one_has_no_ellipsis(repo):
+    repo.follows()
+    repo.write("app/a.py", "X = 1\n")
+    tail = " and no docs/proof/<part>/README.md changed here links a file this branch added to its folder"
+    assert _check(repo) == ["no proof: product files changed (app/a.py)" + tail]
+    repo.write("app/b.py", "X = 1\n")
+    repo.write("app/c.py", "X = 1\n")
+    assert _check(repo) == ["no proof: product files changed (app/a.py, app/b.py, app/c.py)" + tail]
+
+
+def test_a_module_level_test_moved_into_a_class_elsewhere_is_free(repo):
+    repo.edit("tests/test_a.py", "def test_moves():\n    assert 1 + 1 == 2\n", "")
+    repo.write("tests/test_d.py", "class TestB:\n    def test_moves(self):\n        assert 1 + 1 == 2\n")
+    assert _findings(repo) == []

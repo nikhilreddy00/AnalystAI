@@ -876,3 +876,104 @@ Gates:
   as the evidence gate does.
 
 **Spend:** $0.
+
+## Part 6c-fixes-1b-v-m (2026-12-09): the evidence gate under its own mutation gate, part m1
+
+Wall clock: 2.2 h (first commit 2026-12-09 18:25 → last commit 2026-12-09 20:36); $0. Plan mode before it
+(~1.5 h): the baseline narrow run, grilling by debate (advocate vs 30-year expert, one round), plan
+debate two rounds (round 1: 2 blockers, 5 majors; round 2: 2 majors). Split at the plan (user): m1
+here, m2 (the `--record`, push, PR) next, the estimate being 7.5 h against 5 h.
+
+Plan: `~/.claude/plans/pasted-content-id-aab2-part-6-precious-music-of-72fd8ab8-73eb-48ec-865b-fa7798cbd615.md`.
+Repeat risks (`ledger.py --files scripts/evidence.py tests/test_evidence.py scripts/mutation.py`): top
+D1-38 (18 recurrences: an author's own list of paths missed some); here the paths came from mutmut and
+a blind agent, not from the author. PR9-02, P58-67, PR9-04, P58-95, P58-97 applied.
+
+Measured first: the narrow run at 17c6304 (every evidence.py function, `--lines 0688f715^` so each
+survivor printed its line): 1,182 mutants, 235 survived, 0 no_tests. The 6eaaa81 run's 107 no_tests
+(the brief's "unreached lines, delete them") did not reproduce on identical code: nothing was unreached.
+
+Built (branch `5.8c-1b-v-m`, not pushed: the hook's `--check main` needs m2's record):
+- ~45 new tests and rows in `tests/test_evidence.py` (no statement that was already there changed),
+  grouped by the cause of each survivor family, expected values by hand; one survivor per family
+  planted against its new test alone: caught (`docs/proof/1b-v-m/red.txt`).
+- Five gaps the survivors exposed, each red first: F1 an invalid escape under `-W error` read as
+  Unreadable (3.11 warns DeprecationWarning); F2 pyproject deleted or renamed away dropped its pytest
+  options silently; F3 an import replaced by a local def (a fake) was free; F4 a follows row with no
+  branch counted; F5 a file replaced by a symlink (status T) matched no branch.
+- The review's major (on main before this branch): expected data renamed out of `tests/` or into a
+  `.py` ran nothing and passed → "file deleted"; a non-UTF-8 read now stops in words.
+- Deleted or rewritten so no mutant has anything to change: `_stmt_kind`'s with-vs-with branch (always
+  the fallthrough's verdict), `_show` (a failed git read raises, never reads as empty), `_pytest_call`'s
+  unused default, `_role` → `_is_test` (a bool), `changes()` reads an allow list of status letters
+  (A M D R T; C was dead under `-M`), one `GIT` constant, `_body` a tuple.
+- 15 named equivalents in `docs/mutation/gate.json`, each read against the log's exact line.
+
+Gates:
+- touched tests: green at every commit (`tests/test_evidence.py` 145, with test_push_checks,
+  test_holdout, test_evidence_history, test_mutation_script); ruff clean.
+- golden: 64 passed, unchanged.
+- domain_diff: identical on all 35 datasets.
+- linux tests: not applicable (scripts/, tests/, docs/ only; no Linux-only path).
+- narrow mutation at 4cfd1fc: 1,131 mutants, 15 survivors, "15 of them named equivalents", exit 0;
+  every function 1.0 or holding only named equivalents (`docs/proof/1b-v-m/scores.txt`). Record:
+  part m2.
+- full suite (test DBs up, at 4cfd1fc, `.live/suite-4cfd1fc-5624.log`, FAILED grepped: 0): 5,651
+  passed, 23 skipped, 9 xfailed, 22 min.
+- review (pr-test-analyzer, silent-failure-hunter; re-review 1 agent): 0 blockers; 1 major (data moved
+  out of reach, on main before), fixed red first; minors fixed or carried below; re-review: no majors.
+- blind holdout (10 plants by an agent that read only evidence.py): run 1 9/10 (plant 03 dropped
+  "xfail" from a module constant, which mutmut never mutates); every member of EXITS, SKIP_NAMES and
+  INI then pinned; run 2 10/10 (`docs/proof/1b-v-m/plants.txt`).
+- verdict replay over the last 20 merged PRs: identical before and after (`replay.txt`).
+- evidence gate on the branch: exit 0 (one reason line, for the new module-level constants).
+
+Mutation: see Gates; the before/after table is `docs/proof/1b-v-m/scores.txt`.
+
+Lessons for m2's ledger rows: a module constant is outside the mutation gate (documented in
+mutation.py), and the blind plant found exactly there what the run couldn't: each member of a constant
+set needs its own test; and a survivor's line in a log shows the old tests missed it, not that the new
+test catches it (planted against the new test alone, two families said MISSED until their fix landed).
+
+Minors, carried: `_exists` can't tell a corrupt object or a partial clone from a missing file (a
+pyproject read as absent on both sides passes); `git()` decodes by locale (`encoding="utf-8"` would
+stop a valid non-ASCII path failing under a C locale with UTF-8 mode off; it fails safe today); an
+`ids=` change beside an added parametrize case is a finding (the free rule reads only the case list).
+
+**Spend:** $0.
+
+## Part 6c-fixes-1b-v-m (2026-12-12): part m2, the record on AWS, PR #50
+
+Wall clock: 49.9 h (first commit 2026-12-10 11:03 → last commit 2026-12-12 12:56). Most of it was
+waiting on four failed AWS records (~3.5 h each) before the cause of the repetition was fixed.
+
+The Mac ran out of memory on the `--record` (109 caller files under mutmut), so it ran on AWS
+(m6a.2xlarge, 4 CPUs pinned). Four records failed, each only after mutmut's ~3 h stats run:
+- a memory-bound test (parser_bounds) heavier under mutmut's stats process → SOURCE_GUARDS (bab581a);
+- `sql_parity[mysql]`: the AWS database's collation wasn't `scripts/test_dbs.sh`'s (recreated);
+- the slowest call 294 s > the hang bound's half (AWS ~3.5× slower) → `COLD_START_S` 60 (e682803);
+- two runaway `changes` mutants OOM-killed (-9) → a memory bound per mutant's test process (fbf3fee, P58-100).
+
+Then plan mode on the repetition itself (user): nothing kept the 3 h stats, the preflight timed
+nothing, the host was never checked first. Fixed in 9fee9de (P58-101): the stats cached by tests,
+HEAD's tree and host, reused by a retry; the preflight refuses a too-slow test before the stats.
+
+Gates:
+- record (AWS, fbf3fee): 1,131 mutants, each test bounded at 780 s, 2 killed by the time or memory
+  bound (`changes` 40 and 48, both runaways), "survivors …: 15, 15 of them named equivalents",
+  `mutation: exit 0`; gate.json committed (d730142); `--check main` exit 0.
+- touched tests: `tests/test_mutation_script.py` 39 passed, 1 skipped on the Mac (the memory test is
+  Linux-only, now in the push's colima run); `tests/test_push_checks.py` 37 passed.
+- pre-push hook: green (fc046e1), after pip-audit's orjson ignores below.
+- CI (PR #50, run 49007587384, at fc046e1): green, every job (backend 0–3, frontend, security with
+  the ignores, zero-suites; evals skipped as on every PR).
+
+pip-audit: three new advisories on orjson 3.11.9 (PYSEC-2026-4403, -4405, -4406), no fixed release
+(3.13.0 affected), blocked every push. orjson is transitive only (langgraph's Postgres store, unused;
+LangSmith tracing, off). Ignored with that reason in CI, the hook and push_checks (user, 2026-12-12);
+review 2026-12-26.
+
+Ledger: P58-95 closed by the record; P58-100, P58-101 new.
+
+**Spend:** $0 in model calls; AWS EC2 only (the four failed records and the good one, ~18 h of
+m6a/m7i time, a few dollars).

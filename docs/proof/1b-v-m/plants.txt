@@ -1,0 +1,36 @@
+Blind holdout: 10 hand-made bugs in scripts/evidence.py by a fresh agent that read only evidence.py
+(its docstring is the spec), never the tests, the plan, the survivors or the logs. Each patch is one
+hunk breaking one docstring promise; expect.json names the promise. The agent reported names and
+sha256 only; each patch became OLD/NEW and ran through `scripts/mutation.py --plant scripts/evidence.py
+OLD NEW --tests tests/test_evidence.py`, the verdict read from its printed word, unread until the result.
+
+sha256 (first 12) as the agent reported them, checked before the run:
+01-needle-direction.patch        96c3a17939f4
+02-new-assert-binds.patch        587597a11641
+03-exit-names.patch              da3535b6721c
+04-parametrize-cases.patch       8f2c6419eaec
+05-setup-runs-itself.patch       53209583ed95
+06-renamed-data.patch            194cf68df4d7
+07-reason-line-numbers.patch     832865e538a0
+08-wildcard-key.patch            67805f6175a9
+09-readme-links-itself.patch     80fa0c7e300e
+10-edited-follows-row.patch      a49c8b03a125
+
+Run 1, at 0a7840a: 9/10 caught.
+03: MISSED: every selected test passed
+    (`EXITS = {"skip", "xfail", "importorskip", "exit"}` → "xfail" dropped; the promise: "early exit (a
+    return, raise or skip where there was none)". A module constant: mutmut never mutates one, so the
+    mutation run could not see it. Fixed at 4cfd1fc: every member of EXITS, SKIP_NAMES and INI pinned.)
+
+Run 2, at 4cfd1fc:
+01: caught
+02: caught
+03: caught
+04: caught
+05: caught
+06: caught
+07: caught
+08: caught
+09: caught
+10: caught
+plants: 10/10 caught

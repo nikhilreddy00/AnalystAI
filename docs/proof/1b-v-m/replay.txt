@@ -1,0 +1,18 @@
+Verdict replay: `scripts.evidence.check(head, True, base=…)` over the last 20 merged PRs
+(`scripts.holdout.prs(20)`: #30..#49), with main's evidence.py (17c6304) and with this branch's
+(7a4bcc9, and again at f6da699 after the review fixes). The fixes and deletions change no verdict a
+real PR got: `diff replay_before.txt replay_after.txt` is empty both times.
+
+#49 b5cb77d..9e934f7: 0 problems     #39 273e0c9..7f20a5f: 33 problems
+#48 864a4b0..6c075e2: 0 problems     #38 348b0b7..43eaa3c: 4 problems
+#47 c07bf7f..467ce1c: 1 problem      #37 b072036..9464350: 30 problems
+#46 4c1c766..0d06e75: 15 problems    #36 309bea6..74b0219: 3 problems
+#45 0b23313..778c61f: 5 problems     #35 b6f12ec..9371b5b: 5 problems
+#44 9424985..dd9400f: 32 problems    #34 af8ada8..227ade2: 4 problems
+#43 f4b6c31..324d8a2: 9 problems     #33 4ca1bad..8455c69: 20 problems
+#42 8fbda6e..a119b1f: 14 problems    #32 211a799..68dc680: 5 problems
+#41 4e02d5e..cd24344: 20 problems    #31 d2a485c..133a642: 5 problems
+#40 bf1702a..514536d: 3 problems     #30 81f8bf8..e4477a6: 24 problems
+
+(The PRs before #48 predate the gate: their problems are the weakened tests and missing proof and
+follows rows it would have asked them to explain; the count is the same line by line on both sides.)

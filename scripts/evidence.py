@@ -47,6 +47,10 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 FOLLOWS = "docs/follows.md"
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 BUILTINS = set(dir(builtins))
+GIT = "git"
+# what `git diff --name-status -M` prints for a committed range (C needs -C; U, X and B never come):
+# any other letter is refused, never parsed (a C row read as two fields shifts every later path)
+STATUSES = {"A", "M", "D", "R", "T"}
 
 
 class Unreadable(Exception):
@@ -54,12 +58,10 @@ class Unreadable(Exception):
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
-
-
-def _show(rev: str, path: str) -> str | None:
-    r = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 else None
+    try:
+        return subprocess.run([GIT, *args], capture_output=True, text=True, check=True).stdout
+    except UnicodeDecodeError as e:   # a file or path not UTF-8: words, never a traceback
+        raise Unreadable(f"git {' '.join(args)}: not UTF-8 ({e.reason})") from e
 
 
 def _blob(rev: str, path: str) -> str:
@@ -68,7 +70,7 @@ def _blob(rev: str, path: str) -> str:
 
 
 def _exists(rev: str, path: str) -> bool:
-    return subprocess.run(["git", "cat-file", "-e", f"{rev}:{path}"], capture_output=True).returncode == 0
+    return subprocess.run([GIT, "cat-file", "-e", f"{rev}:{path}"], capture_output=True).returncode == 0
 
 
 def changes(base: str, head: str) -> list[tuple[str, str, str]]:
@@ -76,12 +78,14 @@ def changes(base: str, head: str) -> list[tuple[str, str, str]]:
     a path git would quote (non-ASCII, a tab) reads as itself."""
     fields, out, i = git("diff", "--name-status", "-z", "-M", f"{base}...{head}").split("\0"), [], 0
     while i < len(fields) - 1:
-        status = fields[i]
-        if status[0] in "RC":
-            out.append((status[0], fields[i + 1], fields[i + 2]))
+        status = fields[i][0]
+        if status not in STATUSES:
+            raise Unreadable(f"git diff says {fields[i]} for {fields[i + 1]}: not a status this check reads")
+        if status == "R":
+            out.append((status, fields[i + 1], fields[i + 2]))
             i += 3
         else:
-            out.append((status[0], fields[i + 1], fields[i + 1]))
+            out.append((status, fields[i + 1], fields[i + 1]))
             i += 2
     return out
 
@@ -89,8 +93,8 @@ def changes(base: str, head: str) -> list[tuple[str, str, str]]:
 def _parse(rev: str, path: str) -> ast.Module:
     try:
         with warnings.catch_warnings():   # an old file's invalid escape is not this check's news
-            warnings.simplefilter("ignore", SyntaxWarning)
-            return ast.parse(_show(rev, path) or "")
+            warnings.simplefilter("ignore")   # 3.11 says DeprecationWarning, 3.12 SyntaxWarning
+            return ast.parse(git("show", f"{rev}:{path}"))
     except (SyntaxError, ValueError) as e:
         raise Unreadable(f"{path} at {rev[:7]} can't be parsed: {e}") from e
 
@@ -102,10 +106,9 @@ def collected(path: str) -> bool:
     return path.startswith("tests/") and re.fullmatch(r"test_.*\.py|.*_test\.py", name) is not None
 
 
-def _role(path: str, qualname: str) -> str:
+def _is_test(path: str, qualname: str) -> bool:
     *cls, name = qualname.split(".")
-    is_test = collected(path) and name.startswith("test") and all(c.startswith("Test") for c in cls)
-    return "test" if is_test else "helper"
+    return collected(path) and name.startswith("test") and all(c.startswith("Test") for c in cls)
 
 
 def _file_role(path: str) -> str | None:
@@ -118,11 +121,11 @@ def _file_role(path: str) -> str | None:
 
 # ---- one changed statement -------------------------------------------------------------------
 
-def _pytest_call(node: ast.AST, names: set[str] | None = None) -> str | None:
-    """`pytest.<name>(...)` → name."""
+def _pytest_call(node: ast.AST, names: set[str]) -> str | None:
+    """`pytest.<name>(...)` for one of `names` → name."""
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "pytest"
-            and (names is None or node.func.attr in names)):
+            and node.func.attr in names):
         return node.func.attr
     return None
 
@@ -179,7 +182,7 @@ def _only_values(a: ast.AST, b: ast.AST) -> bool:
     if type(a) is not type(b):
         return False
     for field in a._fields:
-        x, y = getattr(a, field, None), getattr(b, field, None)
+        x, y = getattr(a, field), getattr(b, field)
         if isinstance(a, ast.Call) and field == "keywords":
             if [ast.dump(k) for k in x] != [ast.dump(k) for k in y]:
                 return False
@@ -240,12 +243,7 @@ def _stmt_kind(old: ast.AST | None, new: ast.AST | None) -> str | None:
         return "early exit"
     if isinstance(old, ast.Assert) and isinstance(new, ast.Assert):
         return _pair_kind(old.test, new.test)
-    if (isinstance(old, (ast.With, ast.AsyncWith)) and type(old) is type(new) and _new_check(old)
-            and _new_check(new) and len(old.items) == len(new.items)
-            and [ast.dump(s) for s in old.body] == [ast.dump(s) for s in new.body]):
-        kinds = {_pair_kind(a.context_expr, b.context_expr) for a, b in zip(old.items, new.items)}
-        return max(kinds - {None}, default=None, key=SEVERITY.index)
-    if _has_check(old):   # a block holding checks: fewer of them is a removal
+    if _has_check(old):   # a block holding checks: fewer of them is a removal (a raises block's args: changed)
         return "check removed" if _count_checks(new) < _count_checks(old) else "check changed"
     return "body changed"
 
@@ -314,11 +312,11 @@ def _runs_itself(fn: ast.AST) -> bool:
             or any("autouse" in ast.dump(d) for d in fn.decorator_list))
 
 
-def _bindings(tree: ast.Module) -> Counter:
-    """How many module-level statements bind each name (defs, classes, imports, assignments);
-    `*` counts star imports."""
+def _bindings(stmts: list[ast.stmt]) -> Counter:
+    """How many of these module-level statements bind each name (defs, classes, imports,
+    assignments); `*` counts star imports."""
     out = Counter()
-    for s in tree.body:
+    for s in stmts:
         if isinstance(s, DEFS):
             out[s.name] += 1
         elif isinstance(s, (ast.Import, ast.ImportFrom)):
@@ -347,9 +345,11 @@ def _module_kinds(path: str, old: ast.Module | None, new: ast.Module) -> set[tup
     elif old and (changed or gone):
         out.add((key, "module changed"))
     if old:
-        before, after = _bindings(old), _bindings(new)
+        before, after = _bindings(old.body), _bindings(new.body)
+        imported = _bindings([s for s in old.body if isinstance(s, (ast.Import, ast.ImportFrom))])
         if any(n > before[name] and (before[name] or name in BUILTINS or name == "*")
-               for name, n in after.items()):
+               for name, n in after.items()) or any(   # an import's name now a local def (a fake)
+                isinstance(s, DEFS) and imported[s.name] == before[s.name] > 0 for s in new.body):
             out.add((key, "module changed"))
     old_fns = _functions(old) if old else {}
     if any(_runs_itself(fn) for q, fn in _functions(new).items() if q not in old_fns):
@@ -357,14 +357,14 @@ def _module_kinds(path: str, old: ast.Module | None, new: ast.Module) -> set[tup
     return out
 
 
-def _body(fn: ast.AST) -> str:
-    return "".join(ast.dump(x) for x in fn.decorator_list + fn.body)
+def _body(fn: ast.AST) -> tuple[str, ...]:
+    return tuple(ast.dump(x) for x in fn.decorator_list + fn.body)
 
 
 def _pytest_options(rev: str) -> dict:
-    text = _show(rev, "pyproject.toml")
+    text = git("show", f"{rev}:pyproject.toml") if _exists(rev, "pyproject.toml") else ""
     try:
-        return tomllib.loads(text).get("tool", {}).get("pytest", {}) if text else {}
+        return tomllib.loads(text).get("tool", {}).get("pytest", {})   # "" (no file) loads as {}
     except tomllib.TOMLDecodeError as e:
         raise Unreadable(f"pyproject.toml at {rev[:7]} can't be parsed: {e}") from e
 
@@ -374,28 +374,29 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
     not on the free list. A renamed file only maps its old path to the new one: its tests are
     still compared one by one, and a rename pytest no longer collects deletes them."""
     out: set[tuple[str, str]] = set()
-    head_bodies: set[tuple[str, str, str]] = set()   # (role, name, body) in the branch's test files
+    head_bodies: set[tuple[bool, str, tuple]] = set()   # (is a test, name, body) in the branch's test files
     pairs = []
+    if _pytest_options(base) != _pytest_options(head):   # pyproject changed, added, deleted or renamed away
+        out.add(("pyproject.toml::tool.pytest", "pytest options"))
     for status, old_path, new_path in changes(base, head):
         if new_path in INI or old_path in INI:
             out.add((new_path, "pytest options"))
-        if new_path == "pyproject.toml" and status != "D" and _pytest_options(base) != _pytest_options(head):
-            out.add(("pyproject.toml::tool.pytest", "pytest options"))
         old_role = _file_role(old_path)
-        if status == "D" or (status == "R" and old_role and old_role != _file_role(new_path)):
+        if status == "D" or (status == "R" and old_role and old_role != _file_role(new_path)) or (
+                status == "R" and DATA.match(old_path) and not DATA.match(new_path)):   # data moved out of reach
             if old_role or DATA.match(old_path):
                 out.add((old_path, "file deleted"))
             continue
-        if status in "MR" and DATA.match(new_path) and not new_path.endswith(".py"):
+        if status != "A" and DATA.match(new_path):   # M, R or T (a symlink now): only a new file is free
             if _blob(base, old_path) != _blob(head, new_path):
                 out.add((new_path, "expected value changed"))
             continue
         if not (new_path.startswith("tests/") and new_path.endswith(".py")):
             continue
         new_tree = _parse(head, new_path)
-        head_bodies.update((_role(new_path, q), q.split(".")[-1], _body(fn))
+        head_bodies.update((_is_test(new_path, q), q.split(".")[-1], _body(fn))
                            for q, fn in _functions(new_tree).items())
-        if status in "MR":
+        if status != "A":
             pairs.append((old_path, new_path, _parse(base, old_path), new_tree))
         elif not collected(new_path):   # a new conftest or helper reaches other files' tests
             out |= _module_kinds(new_path, None, new_tree)
@@ -408,7 +409,7 @@ def findings(base: str, head: str) -> list[tuple[str, str]]:
         for name, fn in _functions(old_tree).items():
             if name in new_fns:
                 out.update((f"{new_path}::{name}", k) for k in _compare(fn, new_fns[name]))
-            elif (_role(old_path, name), name.split(".")[-1], _body(fn)) not in head_bodies:
+            elif (_is_test(old_path, name), name.split(".")[-1], _body(fn)) not in head_bodies:
                 out.add((f"{old_path}::{name}", "deleted"))
     return sorted(out)
 
@@ -429,7 +430,7 @@ def added_reasons(base: str, head: str, readmes: list[str]) -> list[tuple[str, s
     out = []
     for path in readmes:
         added, section = _added_lines(base, head, path), False
-        for i, line in enumerate((_show(head, path) or "").splitlines(), 1):
+        for i, line in enumerate(git("show", f"{head}:{path}").splitlines(), 1):
             if line.startswith("## "):
                 section = line.strip() == "## Tests changed"
             elif section and i in added and (m := REASON.match(line)):
@@ -450,7 +451,7 @@ def _proof(base: str, head: str, code: list[str], readmes: list[str], changed: s
     linked = []
     for path in readmes:
         folder = path.rsplit("/", 1)[0]
-        links = [x.split("#")[0] for x in LINK.findall(_show(head, path) or "") if not re.match(r"[a-z]+:|#", x)]
+        links = [x.split("#")[0] for x in LINK.findall(git("show", f"{head}:{path}")) if not re.match(r"[a-z]+:|#", x)]
         targets = [posixpath.normpath(f"{folder}/{x}") for x in links]
         bad = [x for x, t in zip(links, targets) if not (t.startswith(folder + "/") and _exists(head, t))]
         if bad:
@@ -463,20 +464,21 @@ def _proof(base: str, head: str, code: list[str], readmes: list[str], changed: s
     last_code = git("log", "-1", "--format=%H", f"{base}..{head}", "--", *code).strip()
     for path in linked:
         last_proof = git("log", "-1", "--format=%H", f"{base}..{head}", "--", path).strip()
-        if not last_code or subprocess.run(["git", "merge-base", "--is-ancestor", last_code, last_proof]).returncode == 0:
+        if not last_code or subprocess.run([GIT, "merge-base", "--is-ancestor", last_code, last_proof]).returncode == 0:
             return []   # (no commit names the code: it came in a merge's resolution, proof stands)
     return [f"stale proof: {linked[0]} last changed before the product change {last_code[:7]}"]
 
 
 def _new_follows_row(base: str, head: str) -> bool:
-    """A row the branch added to docs/follows.md, not an edited one, the header or its rule."""
+    """A row the branch added to docs/follows.md, naming its branch: not an edited row, the header,
+    its rule, or a row with no branch."""
     lines = git("diff", "-U0", f"{base}...{head}", "--", FOLLOWS).splitlines()
 
     def first_cell(line: str) -> str:
         return line[1:].strip().strip("|").split("|")[0].strip()
     removed = {first_cell(x) for x in lines if x.startswith("-|")}
-    return any(x.startswith("+|") and first_cell(x) not in removed | {"branch"}
-               and not re.fullmatch(r"[-:| ]+", x[1:]) for x in lines)
+    return any(x.startswith("+|") and (cell := first_cell(x)) and cell not in removed | {"branch"}
+               and not re.fullmatch(r"[-:]+", cell) for x in lines)
 
 
 def check(head: str, pull_request: bool, base: str | None = None) -> list[str]:

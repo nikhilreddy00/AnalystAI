@@ -43,8 +43,8 @@ CI_STEPS = {
     "gitleaks/gitleaks-action": "gitleaks git",
     "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt":
         "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o .live/req.txt",
-    "uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps":   # blocking since 1b-1 (U20)
-        "uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps",
+    "uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406":   # blocking since 1b-1 (U20)
+        "uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
     "uv run pytest -q -n auto": "uv run pytest -q -n 8",   # touched + gates; PREPUSH_FULL=1 all

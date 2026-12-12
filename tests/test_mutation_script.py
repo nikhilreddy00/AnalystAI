@@ -432,6 +432,70 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     assert red is not None and "test_red.py::test_red" in red
 
 
+def test_a_test_too_slow_for_the_hang_bound_is_refused_by_the_preflight(tmp_path, monkeypatch):
+    """1b-v-m m2 on AWS: the slowest call (294 s) was refused by the hang bound's cap after the
+    3 h stats run. The preflight times the tests and refuses it before the stats."""
+    import scripts.mutation as m
+    (tmp_path / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(1.5)\n")
+    assert m.preflight(["test_slow.py"], tmp_path) is None   # 1.5 s: well under the cap
+    monkeypatch.setattr(m, "BOUND_CAP_S", 2)
+    with pytest.raises(SystemExit, match="slowest"):
+        m.preflight(["test_slow.py"], tmp_path)
+
+
+def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monkeypatch):
+    """1b-v-m m2 on AWS: each failure after the stats run (hang bound, OOM-killed mutants) cost
+    the whole 3 h again: the worktree took mutmut-stats.json with it. A run keeps the stats under
+    a key of the tests, HEAD's tree and the host (its timings set the hang bound) and the next
+    run loads them; mutmut then measures only new tests."""
+    import scripts.mutation as m
+    a = m.cached_stats(["tests/a.py"])
+    assert a == m.cached_stats(["tests/a.py"]) and a.parent == m.STATS_CACHE
+    assert a != m.cached_stats(["tests/a.py", "-k", "x"])   # -k stays part of the selection
+    monkeypatch.setattr(m.socket, "gethostname", lambda: "another-host")
+    assert a != m.cached_stats(["tests/a.py"])
+    src = (ROOT / "scripts/mutation.py").read_text()
+    body = src[src.index("def main("):]
+    # placed after the preflight (its tree is mutants/ renamed) and before mutmut's stats run;
+    # kept as soon as mutmut wrote it, before any refusal
+    assert (body.index("preflight(tests, tree)") < body.index("shutil.copy(cached, stats)")
+            < body.index('"no_such_mutant"') < body.index("shutil.copy(stats, cached)")
+            < body.index("unreached(measured"))
+
+
+def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
+    """5.8c 1b-v-m m2 (P58-67's class, after P58-81, Dockerfile and README): the preflight ran in the
+    git worktree, mutmut's stats in `mutants/` (source_paths + also_copy + its defaults only), so a
+    test reading `.gitignore` passed the preflight and killed the record 52 min into its stats.
+    Like Stryker's dry run in its sandbox, the preflight now runs in mutmut's own copy, built by
+    mutmut's own copy functions: no second list of files to drift."""
+    from scripts.mutation import mutmut_tree, preflight
+    (tmp_path / "src.py").write_text("X = 1\n")
+    (tmp_path / "data.txt").write_text("read by a test\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_reads.py").write_text(
+        "from pathlib import Path\n"
+        "def test_reads():\n"
+        "    assert (Path(__file__).resolve().parents[1] / 'data.txt').exists()\n")
+    cfg = '[tool.mutmut]\nsource_paths = ["src.py"]\nalso_copy = [{}]\n'
+    (tmp_path / "pyproject.toml").write_text(cfg.format(""))
+    assert preflight(["tests/test_reads.py"], tmp_path) is None   # the worktree: green, the miss
+    with mutmut_tree(tmp_path) as tree:
+        assert tree != tmp_path and (tree / "src.py").exists() and (tree / "tests").is_dir()
+        red = preflight(["tests/test_reads.py"], tree)
+    assert red is not None and "test_reads.py::test_reads" in red
+    assert not (tmp_path / "mutants").exists() and not tree.exists()   # mutmut builds its own
+    (tmp_path / "pyproject.toml").write_text(cfg.format('"data.txt"'))
+    with mutmut_tree(tmp_path) as tree:
+        assert preflight(["tests/test_reads.py"], tree) is None
+    src = (ROOT / "scripts/mutation.py").read_text()
+    assert "preflight(tests, wt)" not in src and "preflight(tests, tree)" in src
+    from scripts.mutation import SOURCE_GUARDS, runnable   # what this preflight found, left out
+    assert {"tests/test_push_checks.py", "tests/test_shell_edit_hook.py",
+            "tests/test_parser_bounds.py"} <= SOURCE_GUARDS
+    assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
+
+
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
     """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
     mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. The mutant run
@@ -447,15 +511,18 @@ def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_
     # PR #40 review: never above mutmut's own smallest limit ((0 + COLD_START_S) × 15 wall), or
     # mutmut calls the hang a timeout first; a test too slow for that bound is refused
     # round 3: the cap leaves the cold start AND the hung test's setup, teardown and pytest's
-    # start inside mutmut's limit: (0 + 30) × 15 − 2 × 30 (round 2's − 30 left ~10 s)
-    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 390
-    assert hang_bound({"duration_by_test": {"t.py::slow": 195.0}}) == 390   # 2× just fits
+    # start inside mutmut's limit: (0 + 60) × 15 − 2 × 60 (round 2's − 30 left ~10 s)
+    # m2 on AWS: its slowest call is 294 s (74 s on the Mac); 30 s capped it at 390
+    assert hang_bound({"duration_by_test": {"t.py::slow": 100.0}}) == 780
+    assert hang_bound({"duration_by_test": {"t.py::slow": 294.0}}) == 780   # AWS's slowest
+    assert hang_bound({"duration_by_test": {"t.py::slow": 390.0}}) == 780   # 2× just fits
     with pytest.raises(SystemExit, match="slowest"):
-        hang_bound({"duration_by_test": {"t.py::slower": 196.0}})
+        hang_bound({"duration_by_test": {"t.py::slower": 391.0}})
     env = mutant_env(stats, Path("/tmp/x/hang.log"))
     assert env["PYTEST_TIMEOUT"] == "213" and "PYTEST_TIMEOUT" not in ENV
     assert env["ANALYSTAI_HANG_LOG"] == "/tmp/x/hang.log"
-    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG")} == ENV
+    assert {k: v for k, v in env.items() if k not in ("PYTEST_TIMEOUT", "ANALYSTAI_HANG_LOG",
+                                                      "ANALYSTAI_MUTANT_MEMORY")} == ENV
     src = (ROOT / "scripts/mutation.py").read_text()
     assert "pytest_add_cli_args = " not in src    # the config would bound stats too
     import pytest_timeout  # noqa: F401
@@ -504,6 +571,32 @@ def test_the_mutant_run_gets_the_bound_and_names_each_mutant_it_killed(tmp_path,
     assert bounded("") == []
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_DATA is enforced on Linux only")
+def test_a_mutant_that_allocates_forever_fails_its_test_and_is_named(tmp_path):
+    """1b-v-m m2 on AWS: two `changes` mutants grew a list forever (12 and 22 GB); the kernel
+    OOM-killed them (exit -9) before the 780 s hang bound, and the record refused the run. Under a
+    mutant the conftest bounds the test process's new memory: the test fails with MemoryError, a
+    kill, named beside the hang bound's for a human to read."""
+    from scripts.mutation import MUTANT_MEMORY, SELECTION_ENV, mutant_env
+    assert mutant_env({}, tmp_path / "h.log")["ANALYSTAI_MUTANT_MEMORY"] == str(MUTANT_MEMORY)
+    (tmp_path / "test_grows.py").write_text(
+        # 3 GB at most, never forever: unbounded, it passes rather than eat the host's memory
+        "def test_grows():\n    x = []\n    for _ in range(300):\n        x.append(bytearray(10**7))\n")
+    hang = tmp_path / "hang.log"
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "tests.conftest",
+                          "-p", "no:cacheprovider", "--rootdir", str(tmp_path),
+                          str(tmp_path / "test_grows.py")], cwd=ROOT, capture_output=True,
+                         text=True, timeout=120,
+                         env={**{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+                              "ANALYSTAI_HANG_LOG": str(hang),
+                              # room for OpenBLAS's threads, started after the bound (300 MB wasn't)
+                              "ANALYSTAI_MUTANT_MEMORY": str(2**30),
+                              "MUTANT_UNDER_TEST": "connectors.x.x_f__mutmut_9",
+                              "ENCRYPTION_KEY": "x"})
+    assert run.returncode == 1 and "MemoryError" in run.stdout, run.stdout[-2000:]
+    assert hang.read_text().split() == ["connectors.x.x_f__mutmut_9"]
+
+
 def test_a_mutation_run_reads_every_selected_test_never_a_shard(monkeypatch):
     """PR #41's CI: a pytest started from code inherits the shard (CI_SHARD) or shuffle
     (TEST_ORDER_SEED) of the run that started it; a mutation run under them would read a subset
@@ -528,7 +621,7 @@ def test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_col
     got = worktree_config(text, ["tests/test_a.py", "-k", "b"])
     assert got == ('[tool.pytest.ini_options]\ntimeout_func_only = true\nasyncio_mode = "auto"\n\n'
                    '[tool.mutmut]\npytest_add_cli_args_test_selection = '
-                   '["tests/test_a.py", "-k", "b"]\ntimeout_constant = 30\n'
+                   '["tests/test_a.py", "-k", "b"]\ntimeout_constant = 60\n'
                    'timeout_multiplier = 15\nsource_paths = ["x/"]\n')   # ours, never a default
     with pytest.raises(SystemExit):
         worktree_config("[tool.mutmut]\n", [])   # no pytest table: the bound would time setup

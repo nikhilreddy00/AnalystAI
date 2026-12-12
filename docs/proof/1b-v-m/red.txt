@@ -1,0 +1,49 @@
+Red before green, two kinds.
+
+1. The fixes (F1-F5, X6, the review's two): each test run on the OLD code (a scratch worktree at 17c6304,
+   `.venv/bin/python -m pytest --runxfail`), then green after its fix.
+
+FAILED test_the_module_level_of_a_test_file[import-to-def]                     F3: assert [] == [(<module>, module changed)]
+FAILED test_pyproject_deleted_or_renamed_away_drops_its_pytest_options[delete] F2: (pyproject.toml::tool.pytest, pytest options) in []
+FAILED test_pyproject_deleted_or_renamed_away_drops_its_pytest_options[rename] F2: same
+FAILED test_an_old_files_invalid_escape_reads_even_when_warnings_are_errors   F1: Unreadable: tests/test_w.py at b4d6ec9 can't be parsed: invalid escape sequence '\d'
+FAILED test_a_follows_row_is_found_by_its_first_cell[empty-first-cell]          F4: assert [] == ['no follows row: ...']
+FAILED test_a_test_or_its_data_replaced_by_a_symlink_is_a_finding               F5: assert [] == [(tests/fixtures/data.json, expected value changed), ...]
+FAILED test_a_status_letter_outside_the_known_ones_is_unreadable                X6: DID NOT RAISE Unreadable
+(at 29d4d50, the review's major and minor:)
+FAILED test_a_file_git_reads_as_no_utf8_stops_in_words        UnicodeDecodeError traceback, not words
+FAILED test_expected_data_moved_out_of_reach_is_deleted       tests/golden/case1.json -> docs/, case2.json -> .py: not flagged
+
+2. The killers: one survivor per family planted with `scripts/mutation.py --plant scripts/evidence.py
+   <its line, widened until unique> <the mutant's> --tests tests/test_evidence.py -k <the NEW test>`.
+   A survivor's line in the before-log shows the old tests missed it; "caught" here shows the new test catches it.
+
+G1 _proof 72, 93 (-k reads_commits): caught, caught
+G2 changes 11 (-k renames_are_paired): caught
+G2 changes 37 (-k renames_are_paired): MISSED at 6903383 (the misparse only added a junk entry every
+   branch skipped); killed once X6 refuses an unknown status letter (not a survivor at 7a4bcc9)
+G3 _role 14 (-k class_test_moved): caught
+G4 _file_role 13 (-k deleted_helper_file): caught
+G5 _only_values 56, _pair_kind 23, 43 (-k expected_value_is_told): caught ×3
+G6 _stmt_kind 18, _body_kinds 35 (-k each_statement_change), _new_check 10 (-k only_a_pytest_raises),
+   _count_checks 5 (-k expected_value_is_told): caught ×4
+G7 _module_kinds 22, _runs_itself 9, _module 4, _classes 9 (-k module_level): caught ×4
+G8 _bindings 7, G9 _more_cases 25 (-k module_level): caught ×2
+G10 _pytest_options 15 (-k pytest_options_are_read): caught
+G11 findings 114, 8 (-k every_finding), check 69 (-k no_proof_names): caught ×3
+G12 added_reasons 9, _added_lines 39 (-k reasons_are_read_from): caught ×2
+G13 _new_follows_row 22 (-k follows_row_is_found), 11, 35 (-k table_elsewhere): caught ×3
+G14 _proof 53 (-k no_proof_names), 12 (-k proof_links), _exists 4 (-k proof_links),
+    _parse 15 (-k unparsable_test_file_says): caught ×4
+G14 check 30 (-k deleted_proof_readme): MISSED at 6903383, as planned (killable only once X4 makes a
+    read of a deleted README raise); not a survivor at 7a4bcc9
+G15 _norm 4 (-k norm_leaves): caught
+G16 _targets 9, _bindings 10 (-k module_level): caught ×2
+G17 check 12 ORIGIN/MAIN (-k packed_refs): caught
+G18 _body_kinds 17, _pair_kind 19 autojunk (-k expected_value_is_told): caught ×2
+G19 _only_values 42 (-k expected_value_is_told): caught
+after 7a4bcc9: _pair_kind 35, 37, _proof 57, 59, changes 30, findings 78: caught ×6
+after f6da699: _bindings 4: caught; _pytest_options 18, 20: MISSED with a tool-table row (the mutant's
+    None was the same on both sides), caught with an empty [tool.pytest] row
+after plant 03 (the module constants mutmut never mutates): "xfail", "exit" dropped from EXITS,
+    "collect_ignore_glob" from SKIP_NAMES, "setup.cfg" from INI: caught ×4

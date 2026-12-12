@@ -42,6 +42,9 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -72,7 +75,15 @@ def whole_selection() -> list[str]:
 # there; r2a: the reader guards failed a record's stats run before any mutant)
 SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  "tests/test_evidence_history.py",   # 1b-v-1: reads git history and clones the repo
-                 "tests/test_holdout.py"}            # retro 1b-v-1: clones the repo
+                 "tests/test_holdout.py",            # retro 1b-v-1: clones the repo
+                 # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
+                 # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
+                 "tests/test_push_checks.py",
+                 "tests/test_shell_edit_hook.py",   # the same: the hooks read `git log` (stale_pyright)
+                 # m2 on AWS: its memory bounds are calibrated to the plain tree; mutmut's trampolines
+                 # make the reader child's start heavier, so a bound fails as the wrong error (the
+                 # stats run, 2 h in). Its own CI runs still check the reader's bounds
+                 "tests/test_parser_bounds.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -351,7 +362,10 @@ def mutant_lines(mutated: str, source: str) -> dict[str, tuple[int, str, str]]:
     return out
 
 
-COLD_START_S = 30   # measured: a fresh fork's first test imports the mutated agents (~20 s)
+# measured: a fresh fork's first test imports the mutated agents (~20 s on the Mac). 1b-v-m m2:
+# AWS's m6a cores run the tests ~3.5× slower (the slowest call 294 s, 74 s on the Mac), so 30 s
+# capped the bound at 390 s and refused the record after the 3 h stats run
+COLD_START_S = 60
 MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmut's default
 # mutmut's smallest wall limit for a mutant is (Σ its tests' calls + timeout_constant) ×
 # timeout_multiplier (workers/isolation.py, ForkRunner). Outside the bound's timed call it also
@@ -360,6 +374,10 @@ MUTMUT_MULTIPLIER = 15   # written into the worktree's config: ours, never mutmu
 # timeout first
 BOUND_CAP_S = COLD_START_S * MUTMUT_MULTIPLIER - 2 * COLD_START_S
 HANG_LOG = ".hang_killed"   # the worktree file the conftest hook names bound-killed mutants in
+# the memory a mutant's test process may add past its fork (1b-v-m m2 on AWS: two `changes`
+# mutants grew a list to 12 and 22 GB and the kernel OOM-killed them, exit -9, before the hang
+# bound): past it the test fails with MemoryError, named in HANG_LOG like the bound's kills
+MUTANT_MEMORY = 4 * 2**30
 
 
 def hang_bound(stats: dict) -> int:
@@ -385,7 +403,8 @@ def mutant_env(stats: dict, hang_log: Path) -> dict:
     config bounds the stats run too, where the first bound failed a cold first test); and the
     file the conftest hook names each mutant the bound killed in (PR #40 review: a slow
     equivalent killed by the bound read as an ordinary kill)."""
-    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats)), "ANALYSTAI_HANG_LOG": str(hang_log)}
+    return {**ENV, "PYTEST_TIMEOUT": str(hang_bound(stats)), "ANALYSTAI_HANG_LOG": str(hang_log),
+            "ANALYSTAI_MUTANT_MEMORY": str(MUTANT_MEMORY)}
 
 
 def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
@@ -439,26 +458,64 @@ def killed_beside(since: float) -> str:
 
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
-    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures.
+    Green, its slowest call goes through hang_bound's refusal now, not after the stats (1b-v-m m2
+    on AWS: 294 s, refused 3.5 h in)."""
     started = time.time()
+    # one worker per CPU this run may use (taskset), at most 8: more would time the contention
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
-    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
-                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
-                         capture_output=True, text=True)
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", str(min(8, cpus or 1)),
+                          "-p", "no:cacheprovider", "-rf", "--durations=0", *tests], cwd=cwd,
+                         env={**os.environ, **ENV}, capture_output=True, text=True)
     if run.returncode == 0:
+        calls = [float(ln.split("s ", 1)[0]) for ln in run.stdout.splitlines()
+                 if re.match(r"[\d.]+s call ", ln)]
+        hang_bound({"duration_by_test": {"slowest": max(calls, default=0)}})   # refuses, or not
         return None
     failed = "\n".join(ln for ln in run.stdout.splitlines()
                        if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
     return "\n".join(filter(None, [failed, killed_beside(started)]))
 
 
-MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
+@contextmanager
+def mutmut_tree(wt: Path):
+    """The tree mutmut's stats phase runs in (source_paths + also_copy + mutmut's defaults), built
+    by mutmut's own copy functions beside `mutants/`, for the preflight, then removed. 1b-v-m m2
+    (P58-67's class: P58-81, Dockerfile, README, then `.gitignore`): the preflight ran in the git
+    worktree, so a file a test reads but mutmut doesn't copy passed it and killed the record an
+    hour later. Stryker's dry run runs in its sandbox for the same reason."""
+    tree = wt / ".preflight"
+    subprocess.run([sys.executable, "-c", "from mutmut.utils.file_utils import copy_src_dir, "
+                    "copy_also_copy_files as also; copy_src_dir(); also()"],
+                   cwd=wt, check=True, capture_output=True)   # its own process: config() caches
+    (wt / "mutants").rename(tree)   # same depth and git standing as mutants/, which mutmut rebuilds
+    try:
+        yield tree
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+
+
+STATS_CACHE = ROOT / ".live" / "stats"
+
+
+def cached_stats(tests: list[str]) -> Path:
+    """Where mutmut's stats for these tests at HEAD's tree on this host are kept (1b-v-m m2 on
+    AWS: two failures after the 3 h stats run each repeated it; the worktree took the stats with
+    it). The host is in the key: its timings set the hang bound (AWS ran 3.5× the Mac's). Any
+    commit is a new key: mutmut never re-measures which tests reach a changed function."""
+    tree = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    key = json.dumps([tests, tree, socket.gethostname(), os.cpu_count()])
+    return STATS_CACHE / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
+
+
+MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
 
 
 def short_of_disk() -> str | None:
     """The refusal when the disk can't hold a run (5.8c retro: one died at 'No space left on
     device' after its hour). None when it can."""
-    import shutil
     free = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
     return None if free >= MIN_FREE_GB else (
         f"{free:.1f} GB free, a run needs {MIN_FREE_GB} GB: free space first")
@@ -679,17 +736,27 @@ def main() -> int:
         placed = {}
         base = cfg.read_text()
         cfg.write_text(worktree_config(base, tests, debug=True))
-        if red := preflight(tests, wt):   # minutes, not the stats phase's hour
-            print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
-            return 2
+        cached, stats = cached_stats(tests), wt / "mutants" / "mutmut-stats.json"
+        if not cached.is_file():   # kept stats: these tests already ran green here, serially
+            with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
+                red = preflight(tests, tree)
+            if red:   # minutes, not the stats phase's hour
+                print(f"the selected tests are red on {head}: fix them first\n{red}",
+                      file=sys.stderr)
+                return 2
+        else:   # mutmut loads it and measures only tests it doesn't name
+            stats.parent.mkdir(exist_ok=True)
+            shutil.copy(cached, stats)
+            print(f"stats: reused {cached}", flush=True)
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                              env={**os.environ, **ENV}, capture_output=True, text=True)
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
-        stats = wt / "mutants" / "mutmut-stats.json"
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(stats, cached)   # before any refusal below: a retry skips the 3 h
             lost = unreached(measured, args.functions)
         elif "could not find any test case for any mutant" in gen.stdout:   # it saves none then
             lost = args.functions
@@ -719,8 +786,8 @@ def main() -> int:
         if log:
             print(without_spinner(run.stdout + run.stderr), flush=True)
         if bound_killed:   # a hang, or a slow equivalent: read each before trusting the record
-            print(f"killed by the time bound ({len(bound_killed)}; check each is a hang, not a slow "
-                  f"equivalent): {' '.join(bound_killed)}", flush=True)
+            print(f"killed by the time or memory bound ({len(bound_killed)}; check each is a hang "
+                  f"or a runaway, not a slow equivalent): {' '.join(bound_killed)}", flush=True)
         metas = [json.loads(p.read_text()) for p in (wt / "mutants").rglob("*.meta")]
         got = scores(metas)
         if args.lines and run.returncode:   # never '0 survivors' from a run that never ran
