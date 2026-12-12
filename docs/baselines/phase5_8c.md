@@ -941,3 +941,39 @@ stop a valid non-ASCII path failing under a C locale with UTF-8 mode off; it fai
 `ids=` change beside an added parametrize case is a finding (the free rule reads only the case list).
 
 **Spend:** $0.
+
+## Part 6c-fixes-1b-v-m (2026-12-12): part m2, the record on AWS, PR #50
+
+Wall clock: 49.9 h (first commit 2026-12-10 11:03 → last commit 2026-12-12 12:56). Most of it was
+waiting on four failed AWS records (~3.5 h each) before the cause of the repetition was fixed.
+
+The Mac ran out of memory on the `--record` (109 caller files under mutmut), so it ran on AWS
+(m6a.2xlarge, 4 CPUs pinned). Four records failed, each only after mutmut's ~3 h stats run:
+- a memory-bound test (parser_bounds) heavier under mutmut's stats process → SOURCE_GUARDS (bab581a);
+- `sql_parity[mysql]`: the AWS database's collation wasn't `scripts/test_dbs.sh`'s (recreated);
+- the slowest call 294 s > the hang bound's half (AWS ~3.5× slower) → `COLD_START_S` 60 (e682803);
+- two runaway `changes` mutants OOM-killed (-9) → a memory bound per mutant's test process (fbf3fee, P58-100).
+
+Then plan mode on the repetition itself (user): nothing kept the 3 h stats, the preflight timed
+nothing, the host was never checked first. Fixed in 9fee9de (P58-101): the stats cached by tests,
+HEAD's tree and host, reused by a retry; the preflight refuses a too-slow test before the stats.
+
+Gates:
+- record (AWS, fbf3fee): 1,131 mutants, each test bounded at 780 s, 2 killed by the time or memory
+  bound (`changes` 40 and 48, both runaways), "survivors …: 15, 15 of them named equivalents",
+  `mutation: exit 0`; gate.json committed (d730142); `--check main` exit 0.
+- touched tests: `tests/test_mutation_script.py` 39 passed, 1 skipped on the Mac (the memory test is
+  Linux-only, now in the push's colima run); `tests/test_push_checks.py` 37 passed.
+- pre-push hook: green (fc046e1), after pip-audit's orjson ignores below.
+- CI (PR #50, run 49007587384, at fc046e1): green, every job (backend 0–3, frontend, security with
+  the ignores, zero-suites; evals skipped as on every PR).
+
+pip-audit: three new advisories on orjson 3.11.9 (PYSEC-2026-4403, -4405, -4406), no fixed release
+(3.13.0 affected), blocked every push. orjson is transitive only (langgraph's Postgres store, unused;
+LangSmith tracing, off). Ignored with that reason in CI, the hook and push_checks (user, 2026-12-12);
+review 2026-12-26.
+
+Ledger: P58-95 closed by the record; P58-100, P58-101 new.
+
+**Spend:** $0 in model calls; AWS EC2 only (the four failed records and the good one, ~18 h of
+m6a/m7i time, a few dollars).

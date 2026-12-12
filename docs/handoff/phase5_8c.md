@@ -245,14 +245,17 @@ Order:
       - [x] **1b-v-1 retro** (2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-1 retro):
         `evidence.py` and `ledger.py` gated; `scripts/holdout.py` (blind plants by name, `prs N`); `live()`
         ends on its exit code; the wall clock from git (`ledger.py --wall-clock <base>`).
-      - [ ] **1b-v-m** (before 1b-v-2): close the evidence gate's mutation survivors as Parts 1a/1b closed
+      - [x] **1b-v-m** (done 2026-12-12, PR #50): close the evidence gate's mutation survivors as Parts 1a/1b closed
         the reader's. Split m1/m2 at its plan (estimate 7.5 h vs 5 h, user 2026-12-09); branch
         `5.8c-1b-v-m`, NOT pushed (the hook's `--check main` refuses the changed GATED functions until
         the record).
         - [x] **m1** (done 2026-12-09, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-v-m): 235 survivors
           → 15, all named in gate.json; 5 gaps fixed (F1–F5) + the review's major (data moved out of
           reach); dead branches deleted; blind plants 10/10; proof in `docs/proof/1b-v-m/`.
-        - [ ] **m2** (next session; nothing else beside the record, colima for the DB tests only):
+        - [x] **m2** (done 2026-12-12 on AWS, `docs/baselines/phase5_8c.md` → part m2): 15, 15 named;
+          gate.json d730142; orjson pip-audit ignores (review 2026-12-26). Found on the way, own items
+          later: the reader's "read memory" bound fails on an 8-CPU host; the AWS MySQL collation.
+          The steps it ran:
           1. `eval "$(scripts/test_dbs.sh up)"`, then in the background:
              `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x uv run python scripts/mutation.py <names> --lines
              0688f715c528a25ebba731baf96b37ad9ae7ff70^ --record` with NO `--tests` (it finds the 112
