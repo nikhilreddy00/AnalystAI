@@ -10,7 +10,20 @@ tests/, docs/), so the proof is the gate's own numbers, run for real, not a scre
 [scores.txt](scores.txt): before (main, 17c6304) 947 killed, 235 left; after (4cfd1fc) 1,116
 killed, 15 left, all 15 named equivalents in `docs/mutation/gate.json` with their reasons
 (`mutation: exit 0`). 29 of 41 functions at 1.0; the other 11 hold only named equivalents.
-The `--record` and `--check main` lines land in part m2.
+
+The record (m2, 2026-12-12, at fbf3fee on AWS m6a.2xlarge, 4 CPUs: the Mac ran out of memory on it),
+over all 109 runnable caller test files:
+
+```
+1131 mutants on lines changed since 0688f715c528a25ebba731baf96b37ad9ae7ff70^
+each test bounded at 780 s (10× the slowest call mutmut measured)
+killed by the time or memory bound (2; check each is a hang or a runaway, not a slow equivalent): scripts.evidence.x_changes__mutmut_40 scripts.evidence.x_changes__mutmut_48
+survivors on lines changed since 0688f715c528a25ebba731baf96b37ad9ae7ff70^: 15, 15 of them named equivalents in docs/mutation/gate.json
+mutation: exit 0
+```
+
+Mutants 40 and 48 of `changes` grow a list forever (the m1 run named 48 a hang). `--check main` at
+d730142 (gate.json committed): `mutation: exit 0`.
 
 ## 2. Each new test red first
 
