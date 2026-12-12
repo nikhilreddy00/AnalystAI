@@ -42,9 +42,10 @@ Reviewed (ROADMAP 5.8's four, in parallel): code-review (high) 0 major, 8 minor;
 ## Tests changed
 
 - `tests/test_reader_guards.py::<module>` (module changed): `_READ_UNTRUSTED_CALLERS` moved to docs/channels.md, checked by tests/test_channels.py; the module imports the moved scanner
-- `tests/test_reader_guards.py::_reader_references` (body changed): the scanner moved to scripts/references.py unchanged (its csv special case the `own` parameter); this is now a one-line call
+- `tests/test_reader_guards.py::_reader_references` (body changed): the scanner moved to scripts/references.py (its csv special case dropped at review: it hid nothing, and an alias there would escape); this is now a one-line call
 - `tests/test_reader_guards.py::_reader_references` (check removed): its `assert files` moved with it into scripts/references.py::references
 - `tests/test_reader_guards.py::_reader_references` (early exit): the one-line call returns the moved scanner's result
 - `tests/test_reader_guards.py::test_a_new_way_into_the_readers_child_is_seen` (deleted): moved to tests/test_channels.py::test_a_caller_with_no_row_fails, its two plants kept and two added
 - `tests/test_reader_guards.py::test_every_way_into_the_readers_child_is_on_the_channels_list` (deleted): moved to tests/test_channels.py::test_every_guarded_functions_callers_are_its_rows_and_each_check_exists, the list now docs/channels.md
+- `tests/test_shell_edit_hook.py::<module>` (module changed): CASES grew by eight (five cp/mv/install/tee refusals, three allowed copies out and `git mv`); no case changed or left
 - `tests/test_retro_ledger.py::_checks_exist` (check removed): its checks moved to scripts/references.py::missing_checks (one reader, shared with the channels and prose-audit tests); it asserts that list is empty
