@@ -6,14 +6,18 @@
 # scratchpad write whose text named tests/conftest.py, were refused). Scratchpad files are untouched.
 # Wired in .claude/settings.local.json; tracked here so tests/test_shell_edit_hook.py holds it.
 cmd=$(jq -r '.tool_input.command // empty')
-src='(agents|api|domain_pack|domain_packs|evals|llm|memory|orchestrator|scripts|tests|docs|frontend/src)/[A-Za-z0-9_./-]+\.(py|ya?ml|md|ts|tsx|toml)|(GLOSSARY|CLAUDE|CODING_STANDARDS)\.md|pyproject\.toml'
+src='(agents|api|domain_pack|domain_packs|evals|llm|memory|orchestrator|scripts|tests|docs|frontend/src)/[A-Za-z0-9_./-]+\.(py|ya?ml|md|ts|tsx|toml|txt|json|sh)|(GLOSSARY|CLAUDE|CODING_STANDARDS)\.md|pyproject\.toml'
 lead='(^|[[:space:];|&(`])'   # a command word starts here, never inside a quoted pattern
 sed_i="${lead}sed +(-[A-Za-z]* +)*-i[^|;&]*[[:space:]\"'](\./)?($src)"
 redirect=">>? *[\"']?(\./)?($src)"
+# 1b-v-2: a copy into the repo (cp, mv, install: the target is the last word; tee: any file it names)
+cmd_start='(^|[;|&(`] *)'   # the command itself, never an argument (`git mv` is git's)
+copy="${cmd_start}(cp|mv|install)( [^|;&]*)? [\"']?(\./)?($src)[\"']? *(\$|[|;&])"
+tee="${lead}tee( +-[A-Za-z]+)* +[\"']?(\./)?($src)"
 py_target="(Path|open)\( *[\"'](\./)?($src)"
 py_write="write_text\(|write_bytes\(|open\([^)]*['\"][wa]b?['\"]"
-if grep -qE "$sed_i|$redirect" <<<"$cmd" || { grep -qE "$py_target" <<<"$cmd" && grep -qE "$py_write" <<<"$cmd"; }; then
+if grep -qE "$sed_i|$redirect|$copy|$tee" <<<"$cmd" || { grep -qE "$py_target" <<<"$cmd" && grep -qE "$py_write" <<<"$cmd"; }; then
   jq -n '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
-    permissionDecisionReason: "Repo files change through the Edit/Write tools, not sed -i, redirects or python write scripts (user rule). Scratchpad files are fine."}}'
+    permissionDecisionReason: "Repo files change through the Edit/Write tools, not sed -i, redirects, cp/mv/tee or python write scripts (user rule). Scratchpad files are fine."}}'
 fi
 exit 0
