@@ -432,6 +432,37 @@ def test_a_red_selected_test_stops_the_run_before_its_hour_of_stats(tmp_path):
     assert red is not None and "test_red.py::test_red" in red
 
 
+def test_a_test_too_slow_for_the_hang_bound_is_refused_by_the_preflight(tmp_path, monkeypatch):
+    """1b-v-m m2 on AWS: the slowest call (294 s) was refused by the hang bound's cap after the
+    3 h stats run. The preflight times the tests and refuses it before the stats."""
+    import scripts.mutation as m
+    (tmp_path / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(1.5)\n")
+    assert m.preflight(["test_slow.py"], tmp_path) is None   # 1.5 s: well under the cap
+    monkeypatch.setattr(m, "BOUND_CAP_S", 2)
+    with pytest.raises(SystemExit, match="slowest"):
+        m.preflight(["test_slow.py"], tmp_path)
+
+
+def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monkeypatch):
+    """1b-v-m m2 on AWS: each failure after the stats run (hang bound, OOM-killed mutants) cost
+    the whole 3 h again: the worktree took mutmut-stats.json with it. A run keeps the stats under
+    a key of the tests, HEAD's tree and the host (its timings set the hang bound) and the next
+    run loads them; mutmut then measures only new tests."""
+    import scripts.mutation as m
+    a = m.cached_stats(["tests/a.py"])
+    assert a == m.cached_stats(["tests/a.py"]) and a.parent == m.STATS_CACHE
+    assert a != m.cached_stats(["tests/a.py", "-k", "x"])   # -k stays part of the selection
+    monkeypatch.setattr(m.socket, "gethostname", lambda: "another-host")
+    assert a != m.cached_stats(["tests/a.py"])
+    src = (ROOT / "scripts/mutation.py").read_text()
+    body = src[src.index("def main("):]
+    # placed after the preflight (its tree is mutants/ renamed) and before mutmut's stats run;
+    # kept as soon as mutmut wrote it, before any refusal
+    assert (body.index("preflight(tests, tree)") < body.index("shutil.copy(cached, stats)")
+            < body.index('"no_such_mutant"') < body.index("shutil.copy(stats, cached)")
+            < body.index("unreached(measured"))
+
+
 def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     """5.8c 1b-v-m m2 (P58-67's class, after P58-81, Dockerfile and README): the preflight ran in the
     git worktree, mutmut's stats in `mutants/` (source_paths + also_copy + its defaults only), so a

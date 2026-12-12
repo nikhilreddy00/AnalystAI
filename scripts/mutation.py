@@ -42,6 +42,9 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -455,13 +458,20 @@ def killed_beside(since: float) -> str:
 
 def preflight(tests: list[str], cwd: Path) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
-    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures."""
+    and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures.
+    Green, its slowest call goes through hang_bound's refusal now, not after the stats (1b-v-m m2
+    on AWS: 294 s, refused 3.5 h in)."""
     started = time.time()
+    # one worker per CPU this run may use (taskset), at most 8: more would time the contention
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
-    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p",
-                          "no:cacheprovider", "-rf", *tests], cwd=cwd, env={**os.environ, **ENV},
-                         capture_output=True, text=True)
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", str(min(8, cpus or 1)),
+                          "-p", "no:cacheprovider", "-rf", "--durations=0", *tests], cwd=cwd,
+                         env={**os.environ, **ENV}, capture_output=True, text=True)
     if run.returncode == 0:
+        calls = [float(ln.split("s ", 1)[0]) for ln in run.stdout.splitlines()
+                 if re.match(r"[\d.]+s call ", ln)]
+        hang_bound({"duration_by_test": {"slowest": max(calls, default=0)}})   # refuses, or not
         return None
     failed = "\n".join(ln for ln in run.stdout.splitlines()
                        if ln.startswith(("FAILED", "ERROR"))) or run.stdout[-2000:]
@@ -475,7 +485,6 @@ def mutmut_tree(wt: Path):
     (P58-67's class: P58-81, Dockerfile, README, then `.gitignore`): the preflight ran in the git
     worktree, so a file a test reads but mutmut doesn't copy passed it and killed the record an
     hour later. Stryker's dry run runs in its sandbox for the same reason."""
-    import shutil
     tree = wt / ".preflight"
     subprocess.run([sys.executable, "-c", "from mutmut.utils.file_utils import copy_src_dir, "
                     "copy_also_copy_files as also; copy_src_dir(); also()"],
@@ -487,13 +496,26 @@ def mutmut_tree(wt: Path):
         shutil.rmtree(tree, ignore_errors=True)
 
 
-MIN_FREE_GB = 20   # measured: a two-function --lines run took 17.5 GB of mutants and caches
+STATS_CACHE = ROOT / ".live" / "stats"
+
+
+def cached_stats(tests: list[str]) -> Path:
+    """Where mutmut's stats for these tests at HEAD's tree on this host are kept (1b-v-m m2 on
+    AWS: two failures after the 3 h stats run each repeated it; the worktree took the stats with
+    it). The host is in the key: its timings set the hang bound (AWS ran 3.5× the Mac's). Any
+    commit is a new key: mutmut never re-measures which tests reach a changed function."""
+    tree = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    key = json.dumps([tests, tree, socket.gethostname(), os.cpu_count()])
+    return STATS_CACHE / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
+
+
+MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
 
 
 def short_of_disk() -> str | None:
     """The refusal when the disk can't hold a run (5.8c retro: one died at 'No space left on
     device' after its hour). None when it can."""
-    import shutil
     free = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
     return None if free >= MIN_FREE_GB else (
         f"{free:.1f} GB free, a run needs {MIN_FREE_GB} GB: free space first")
@@ -714,19 +736,27 @@ def main() -> int:
         placed = {}
         base = cfg.read_text()
         cfg.write_text(worktree_config(base, tests, debug=True))
-        with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
-            red = preflight(tests, tree)
-        if red:   # minutes, not the stats phase's hour
-            print(f"the selected tests are red on {head}: fix them first\n{red}", file=sys.stderr)
-            return 2
+        cached, stats = cached_stats(tests), wt / "mutants" / "mutmut-stats.json"
+        if not cached.is_file():   # kept stats: these tests already ran green here, serially
+            with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
+                red = preflight(tests, tree)
+            if red:   # minutes, not the stats phase's hour
+                print(f"the selected tests are red on {head}: fix them first\n{red}",
+                      file=sys.stderr)
+                return 2
+        else:   # mutmut loads it and measures only tests it doesn't name
+            stats.parent.mkdir(exist_ok=True)
+            shutil.copy(cached, stats)
+            print(f"stats: reused {cached}", flush=True)
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                              env={**os.environ, **ENV}, capture_output=True, text=True)
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
-        stats = wt / "mutants" / "mutmut-stats.json"
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(stats, cached)   # before any refusal below: a retry skips the 3 h
             lost = unreached(measured, args.functions)
         elif "could not find any test case for any mutant" in gen.stdout:   # it saves none then
             lost = args.functions
