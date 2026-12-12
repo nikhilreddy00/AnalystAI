@@ -8,7 +8,8 @@ quick audit read this; the pre-push hook takes `--tests <run id>` for its warnin
 
 The revert-or-fix rate (Part 6c-fixes-1b-v-2; Tan, "All Code Is Slop (Except Mine)": ~0.5% of PRs
 reverted): feature PRs merged 7–37 days ago, and the fix and revert PRs docs/follows.md says follow
-each one, merged within 7 days of it. Counts, not a percent: the window holds a handful.
+each one, merged within 7 days of it. Counts, not a percent: the window holds a handful. Known
+limit: a squash or rebase merge leaves no merge commit, so it is never counted (#10–#16 were).
 """
 from __future__ import annotations
 
@@ -72,10 +73,12 @@ def rate(follows: str, merged: list[dict], today: date) -> dict:
     the fix and revert follow-ups each merged within 7 days of the one it follows, and the merges
     of the last 37 days no row names."""
     table = next(t for t in tables(follows) if t[0] == ["branch", "follows", "kind"])[2:]
-    rows = {re.sub(r" \(#\d+\)$", "", b): (f, k) for b, f, k in table}
+    names = [re.sub(r" \(#\d+\)$", "", b) for b, _, _ in table]
+    rows = {n: (f, k) for n, (_, f, k) in zip(names, table)}
     # a row this can't read is said, never left out of the counts (review: "feat" or "PR #45"
-    # read as a clean 0)
-    bad = [f"{b}: kind {k!r}" for b, (_, k) in rows.items() if k not in KINDS]
+    # read as a clean 0, a second row for a branch overwrote the first)
+    bad = [f"{b}: two rows" for b in sorted(set(names)) if names.count(b) > 1]
+    bad += [f"{b}: kind {k!r}" for b, (_, k) in rows.items() if k not in KINDS]
     bad += [f"{b}: follows {f!r}, not #<PR>" for b, (f, k) in rows.items()
             if k in ("fix", "revert") and not re.fullmatch(r"#\d+", f)]
     if bad:
@@ -116,7 +119,8 @@ def _print_rate() -> None:
     else:
         print(f"  {len(r['features'])} features, {fixes} fixes, {len(r['follow_ups']) - fixes} reverts")
     for f in r["follow_ups"]:
-        print(f"  {f['kind']:6} #{f['pr']} {f['branch']} → {f['follows']}: {f['title']}")
+        print(f"  {f['kind']:6} {'#%d ' % f['pr'] if f['pr'] else ''}{f['branch']} → {f['follows']}: "
+              f"{f['title']}")
     if r["unmatched"]:
         print(f"  unmatched in the last {WINDOW[1]} days: {len(r['unmatched'])} (no docs/follows.md row)")
         for u in r["unmatched"]:

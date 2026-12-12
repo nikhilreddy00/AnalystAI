@@ -113,7 +113,8 @@ def test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push(t
     assert got.returncode == 0 and got.stdout.strip() == new_main, got.stderr
     git(mine, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
     offline = run()
-    assert offline.returncode == 1 and "offline: can't fetch origin/main" in offline.stdout
+    assert offline.returncode == 1 and "can't fetch origin/main (git's error above)" in offline.stdout
+    assert "gone.git" in offline.stderr   # git's own reason, kept
 
 
 @pytest.mark.parametrize("out, rc, answer", [

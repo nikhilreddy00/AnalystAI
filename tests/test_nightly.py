@@ -98,6 +98,7 @@ def test_a_fix_to_a_feature_outside_the_window_or_merged_before_it_is_not_counte
     ("| odd (#50) | — | feat |", "odd: kind 'feat'"),
     ("| odd (#50) | PR #10 | fix |", "odd: follows 'PR #10', not #<PR>"),
     ("| odd (#50) | — | revert |", "odd: follows '—', not #<PR>"),
+    ("| feat-a | — | feature |", "feat-a: two rows"),
 ])
 def test_a_row_the_rate_cant_read_stops_it_never_reads_as_zero(row, said):
     with pytest.raises(SystemExit, match=re.escape(said)):
