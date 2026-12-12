@@ -15,6 +15,12 @@ while read -r _ local_sha _ _; do
     echo "pre-push: push the checked-out branch (the checks read HEAD, not $local_sha)"; exit 1
   fi
 done
+# origin/main as GitHub has it now: a stale local copy made the base an older main, so the checks
+# read changes main already holds as this branch's (1b-v-1's carried limit). No network, no push:
+# the checks can't read the branch's base
+if ! git fetch -q origin main; then
+  echo "pre-push: offline: can't fetch origin/main, so the checks can't read the branch's base"; exit 1
+fi
 # the base every range reads, as its own assignment: a failed merge-base stops here (set -e)
 # rather than becoming '..HEAD' inside an argument, which scanned nothing (PR #40 review)
 base=$(git merge-base HEAD origin/main)
