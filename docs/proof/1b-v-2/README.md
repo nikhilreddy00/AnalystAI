@@ -16,13 +16,24 @@ on the branch.
 [plants.txt](plants.txt):
 - CHANNELS (`tests/test_channels.py`): four ways to call the reader's child that the table doesn't
   list (an import, a module attribute, a getattr by name, a module-level alias), a row no code backs,
-  a ✓ naming a missing test or file, an empty Test cell, a status off the list: each red, by name.
-- the prose audit (`tests/test_prose_audit.py`): a new rule not audited, a rule deleted while its row
-  still says keep, a check naming no test, a verdict off the list: red; a rewrapped rule: green.
-- a changed `.ts` test is a finding (`tests/test_evidence.py::test_a_changed_frontend_test_is_compared_whole`),
-  and the `DATA` constant it rests on is outside the function-hash mutation gate, so it was mutated by
-  hand (`scripts/mutation.py --plant`): dropping the new alternative, and the frontend path
-  unanchored: each caught.
+  a twin row, a ✓ naming a missing test or file, an empty Test cell, a status off the list, a
+  `Guarded:` line off its form, a guarded function its file doesn't define: each red, by name.
+- the prose audit (`tests/test_prose_audit.py`): a new rule not audited (also after a blank line), a
+  `* ` list, a rule deleted while its row still says keep, a delete row whose rule is still there, a
+  twin row, an unknown source, a check naming no test, a verdict off the list: red; a rewrapped
+  rule: green.
+- the rate (`tests/test_nightly.py`): window edges, a follow-up 8 days late or before its feature,
+  a fix to a feature outside the window, unreadable rows (a kind or a follows cell off the list, a
+  twin row) stop it, never a quiet 0.
+- the hook's base: GitHub's main even in a narrow-refspec clone; an unreachable origin stops the push.
+- a changed `.ts` test or e2e helper is a finding
+  (`tests/test_evidence.py::test_a_changed_frontend_test_is_compared_whole`), and the `DATA` constant
+  it rests on is outside the function-hash mutation gate, so it was mutated by hand
+  (`scripts/mutation.py --plant`) three ways: each caught.
+
+Reviewed (ROADMAP 5.8's four, in parallel): code-review (high) 0 major, 8 minor; silent-failure-hunter
+7 major + 6 minor; pr-test-analyzer 2 major + minors; security-review none. Every major fixed in
+914c830 / 9069f06 with its test above; minors fixed or carried (note).
 
 ## 3. What the rate says today
 
