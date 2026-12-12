@@ -977,3 +977,61 @@ Ledger: P58-95 closed by the record; P58-100, P58-101 new.
 
 **Spend:** $0 in model calls; AWS EC2 only (the four failed records and the good one, ~18 h of
 m6a/m7i time, a few dollars).
+
+## Part 6c-fixes-1b-v-2 (2026-12-12): CHANNELS checked, the revert-or-fix rate, the prose audit
+
+Wall clock: 0.6 h (first commit 2026-12-12 17:34 → last commit 2026-12-12 18:10), from
+`ledger.py --wall-clock main`; plan mode and the red-first builds before the first commit add ~6 h
+(estimate 9.5 h, stop line 14 h: not reached). $0 in model calls.
+
+Plan: `~/.claude/plans/pasted-content-id-af1f-part-1-lucky-pretzel-of-b6bf05e3-2b5e-4135-970f-69ecb2670c27.md`
+(plan debate two rounds: round 1 2 blockers, 6 majors; round 2 2 majors). W3c decided by the user:
+defer, state the limit (no `pull_request_target` exception).
+Repeat risks (`ledger.py --files`): P58-95/100/101 (no evidence.py function changed, so no record
+was due: `--check main` 0); P58-33/64 (push rehearsed halfway); P58-32/67; P58-81 (the two new
+source readers in `SOURCE_GUARDS`); P58-84 (no Linux-only test); P58-94; D1-38 (CHANNELS is its check).
+
+Built (branch `5.8c-1b-v-2`):
+- CHANNELS: `docs/channels.md` (the reader's child, four ✓ rows each naming its test) checked by
+  `tests/test_channels.py` against `scripts/references.py` (the call-site scanner moved out of
+  test_reader_guards; module-level aliases named `<module>`, untracked files read); a caller with
+  no row, a row no code backs, a ✓ naming no test, an off-form `Guarded:` line: each red.
+- The revert-or-fix rate in `scripts/nightly.py`, from `docs/follows.md` and main's merges (fetched
+  first). Today: 11 features, 6 fixes, 0 reverts, 8 merges with no row (`docs/proof/1b-v-2/rate.txt`).
+- The prose audit `docs/prose_audit.md`: 22 rules (handoff standing rules, mutation lessons,
+  CLAUDE.md working rules), checked both ways by `tests/test_prose_audit.py`: 2 delete (done), 12
+  already a check, 4 make a check (→ 1b-3), 4 keep.
+- 1b-v-1's carried limits: a changed frontend test or e2e helper is a finding (DATA, by hand plants:
+  three caught); the pre-push hook fetches GitHub's main before reading the base and stops if it
+  can't. Side-effect asserts and the gate's own files: stated limits (handoff 1b-3).
+- Found on the way: the shell-edit hook let a `cp` into `docs/proof/` through (P58-38's
+  recurrence) → it refuses cp/mv/install/tee onto repo files; the AWS host recipe is
+  `scripts/aws_host.sh`, held to ci.yml by `tests/test_aws_host.py` (P58-101).
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code changed: scripts/, tests/, docs/, the hook)
+- finished domains' filter reads: not done (no product code changed)
+- all-domain answer probe: not done (no product code changed; $0 part)
+- playwright specs: done (pre-push hook)
+- AWS (m6a.2xlarge, CI's databases, `taskset -c 0-3`), env check first: 455 passed at main.
+- touched tests: red at the red commits, green at HEAD (303 + 252 + 34; `docs/proof/1b-v-2/red.txt`).
+- full suite on AWS: SUITE_RESULT
+- mutation `--check main`: exit 0; evidence gate on the branch: exit 0; pip-audit, ruff, lint-imports,
+  gitleaks: clean at the halfway rehearsal.
+
+Audit: code-review (high) 0 major, 8 minor; silent-failure-hunter 7 major, 6 minor; pr-test-analyzer
+2 major + minors; security-review none. Every major fixed red first (914c830, 9069f06).
+
+Minors, carried: a frontend test that only grows still asks a reason; squash/rebase merges never
+reach the rate; the hook fetches `origin` whichever remote is pushed to; the rate's 7/37-day edges
+read local time against the committer's zone; CLAUDE.md's "Domain session (Phase 5.7)" rule is kept
+pending the user's call.
+
+Retro:
+- a scratch file copied into the repo with `cp` slipped past the shell-edit hook → P58-38 (recurrence: the hook read sed, redirects and python only)
+- AWS env check failed 92 tests: `uv sync` without CI's `--extra dev` → P58-101 (recurrence: the host was set up by hand, not from ci.yml)
+
+Ledger: P58-38 and P58-101 recurrences (1 each; P58-101's env check caught it in a minute, its
+enforced-by gains `tests/test_aws_host.py`).
+
+**Spend:** $0 in model calls; AWS EC2 SPEND_LINE.
