@@ -1015,7 +1015,8 @@ Gates:
 - playwright specs: done (pre-push hook)
 - AWS (m6a.2xlarge, CI's databases, `taskset -c 0-3`), env check first: 455 passed at main.
 - touched tests: red at the red commits, green at HEAD (303 + 252 + 34; `docs/proof/1b-v-2/red.txt`).
-- full suite on AWS: SUITE_RESULT
+- full suite on AWS (CI's four databases, at 24c5569, before the review fixes; those ran as touched
+  tests): 5,697 passed, 3 skipped, 9 xfailed, 0 failed, 48 min.
 - mutation `--check main`: exit 0; evidence gate on the branch: exit 0; pip-audit, ruff, lint-imports,
   gitleaks: clean at the halfway rehearsal.
 
@@ -1034,4 +1035,5 @@ Retro:
 Ledger: P58-38 and P58-101 recurrences (1 each; P58-101's env check caught it in a minute, its
 enforced-by gains `tests/test_aws_host.py`).
 
-**Spend:** $0 in model calls; AWS EC2 SPEND_LINE.
+**Spend:** $0 in model calls; AWS EC2 m6a.2xlarge ~1.0 h (22:45 → 23:45 UTC,
+terminated, none left running) ≈ $0.35.
