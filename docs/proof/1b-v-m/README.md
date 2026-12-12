@@ -45,3 +45,7 @@ after the fixes and deletions.
 ## Tests changed
 
 - `tests/test_evidence.py::<module>` (module changed): new module-level constants only (VALUES, MODULE, MODULE_CHANGED, PYTEST_OPTS, NO_ROW), the bases of this branch's new tests; no statement that was already there changed
+- `tests/conftest.py::<module>` (module skip): no test is skipped; the new `pytest_sessionstart` hook (m2) acts only on Linux (`sys.platform == "linux"`: macOS doesn't enforce RLIMIT_DATA), under a mutmut mutant, and is inert everywhere else
+- `tests/conftest.py::pytest_runtest_logreport` (body changed): it names a mutant the new memory bound killed (`MemoryError`) beside the hang bound's (`Timeout (>`); the timeout case is unchanged, so this widens what it reports
+- `tests/test_mutation_script.py::test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill` (check changed, expected value changed): `COLD_START_S` 30 → 60 (AWS runs the tests ~3.5× slower), so the cap is 780, not 390; it still checks both ends, the slowest that fits (390 s) and the first refused (391 s), plus AWS's real 294 s
+- `tests/test_mutation_script.py::test_the_bound_times_the_call_mutmut_measured_and_mutmuts_limit_covers_a_cold_start` (expected value changed): the worktree config's `timeout_constant` follows `COLD_START_S`, now 60
