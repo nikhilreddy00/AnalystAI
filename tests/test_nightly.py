@@ -1,0 +1,87 @@
+"""The revert-or-fix rate (Part 6c-fixes-1b-v-2; Tan, "All Code Is Slop (Except Mine)": ~0.5% of
+PRs reverted): feature PRs merged 7–37 days ago, and the fix and revert PRs that follow each one
+within 7 days, from docs/follows.md and main's merge commits."""
+from datetime import date
+
+import pytest
+
+from scripts.nightly import merges, rate
+
+SEP, END = "\x1f", "\x1e"
+
+
+def _log(*entries: tuple[str, str, str]) -> str:
+    """`git log --format=%cI%x1f%s%x1f%b%x1e` text for (iso date, subject, body)."""
+    return "".join(f"{d}{SEP}{s}{SEP}{b}{END}\n" for d, s, b in entries)
+
+
+def test_both_merge_subjects_this_repo_has_are_read():
+    got = merges(_log(
+        ("2026-12-09T14:08:22-05:00", "Merge pull request #48 from nikhilreddy00/5.8c-1b-v-1",
+         "5.8c 1b-v-1: a weakened test needs its reason\n\nmore"),
+        ("2026-11-10T20:36:04-05:00", "Merge 5-7b-2a: Window, KPIValue (PR #7)", "body"),
+        ("2026-11-05T17:24:45-05:00", "Merge retro-domain-5: $0 gates", "body"),
+        ("2026-11-04T10:00:00-05:00", "Merge branch 'main' into x", "")))
+    assert got == [
+        {"date": date(2026, 12, 9), "branch": "5.8c-1b-v-1", "pr": 48,
+         "title": "5.8c 1b-v-1: a weakened test needs its reason"},
+        {"date": date(2026, 11, 10), "branch": "5-7b-2a", "pr": 7, "title": "Window, KPIValue"},
+        {"date": date(2026, 11, 5), "branch": "retro-domain-5", "pr": None, "title": "$0 gates"},
+        {"date": date(2026, 11, 4), "branch": None, "pr": None, "title": "Merge branch 'main' into x"}]
+
+
+def test_no_merges_is_refused_never_read_as_a_zero_rate():
+    with pytest.raises(SystemExit, match="no merge commits"):
+        merges("")
+
+
+TABLE = """\
+| branch | follows | kind |
+|---|---|---|
+| feat-a (#10) | — | feature |
+| feat-a-fix (#11) | #10 | fix |
+| feat-a-late (#12) | #10 | fix |
+| feat-a-retro (#13) | #10 | retro |
+| feat-b (#20) | — | feature |
+| feat-b-revert | #20 | revert |
+| feat-old (#30) | — | feature |
+| feat-new (#40) | — | feature |
+"""
+TODAY = date(2026, 12, 31)
+
+
+def _m(branch, pr, day, title="t"):
+    return {"date": date(2026, 12, day), "branch": branch, "pr": pr, "title": title}
+
+
+MERGES = [
+    _m("feat-a", 10, 24),             # 7 days ago: in
+    _m("feat-a-fix", 11, 25, "fix a"),
+    _m("feat-a-late", 12, 31),        # 7 days after feat-a: still counted
+    _m("feat-a-retro", 13, 25),       # a retro is no fix
+    {"date": date(2026, 11, 24), "branch": "feat-b", "pr": 20, "title": "b"},   # 37 days ago: in
+    {"date": date(2026, 12, 2), "branch": "feat-b-revert", "pr": 21, "title": "revert b"},  # no (#N) in its row
+    {"date": date(2026, 11, 23), "branch": "feat-old", "pr": 30, "title": "old"},   # 38 days: out
+    _m("feat-new", 40, 25),           # 6 days ago: out
+    _m("stray", 41, 26, "a merge with no row"),
+    _m(None, None, 27, "Merge branch 'main' into x"),
+]
+
+
+def test_the_rate_counts_feature_prs_in_the_window_and_their_follow_ups_within_seven_days():
+    got = rate(TABLE, MERGES, TODAY)
+    assert got["features"] == ["feat-a", "feat-b"]
+    assert [(f["kind"], f["branch"], f["follows"]) for f in got["follow_ups"]] == [
+        ("fix", "feat-a-fix", "feat-a"), ("fix", "feat-a-late", "feat-a"),
+        ("revert", "feat-b-revert", "feat-b")]
+    assert got["unmatched"] == ["#41 stray: a merge with no row", "Merge branch 'main' into x"]
+
+
+def test_a_follow_up_eight_days_later_is_not_counted():
+    late = [m | {"date": date(2027, 1, 1)} if m["branch"] == "feat-a-late" else m for m in MERGES]
+    assert "feat-a-late" not in [f["branch"] for f in rate(TABLE, late, TODAY)["follow_ups"]]
+
+
+def test_an_unmerged_follow_up_row_is_not_counted():
+    open_ = [m for m in MERGES if m["branch"] != "feat-a-fix"]
+    assert "feat-a-fix" not in [f["branch"] for f in rate(TABLE, open_, TODAY)["follow_ups"]]

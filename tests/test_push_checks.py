@@ -77,6 +77,44 @@ def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_not
     assert old.returncode == 1 and "push the checked-out branch" in old.stdout
 
 
+def test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push(tmp_path):
+    """1b-v-1's carried limit: the hook read the local origin/main, so after main moved on (and a
+    branch merged it by another road) the base was an older main and main's own changes read as
+    the branch's. The real hook's block from its fetch to `base=`, in scratch repos."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    start = hook.index("if ! git fetch -q origin main")
+    end = hook.index("base=$(git merge-base HEAD origin/main)\n", start)
+    block = hook[start:end] + 'base=$(git merge-base HEAD origin/main)\necho "$base"\n'
+    who = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
+    def git(cwd, *a):
+        return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    origin, mine, other = tmp_path / "origin.git", tmp_path / "mine", tmp_path / "other"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(mine))
+    git(mine, *who, "commit", "-q", "--allow-empty", "-m", "a")
+    git(mine, "push", "-q", "origin", "HEAD:main")
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, *who, "commit", "-q", "--allow-empty", "-m", "b")   # main moves on
+    git(other, "push", "-q", "origin", "HEAD:main")
+    new_main = git(other, "rev-parse", "HEAD")
+    git(mine, "switch", "-q", "-c", "work")
+    git(mine, "fetch", "-q", str(origin), "main")                  # FETCH_HEAD only: origin/main stale
+    git(mine, *who, "merge", "-q", "--no-edit", "FETCH_HEAD")
+    git(mine, *who, "commit", "-q", "--allow-empty", "-m", "work")
+    assert git(mine, "merge-base", "HEAD", "origin/main") != new_main   # what the old hook read
+
+    def run():
+        return subprocess.run(["bash", "-c", f"set -euo pipefail\n{block}"], cwd=mine,
+                              capture_output=True, text=True)
+    got = run()
+    assert got.returncode == 0 and got.stdout.strip() == new_main, got.stderr
+    git(mine, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    offline = run()
+    assert offline.returncode == 1 and "offline: can't fetch origin/main" in offline.stdout
+
+
 @pytest.mark.parametrize("out, rc, answer", [
     ("yes", 0, "yes"), ("no", 0, "no"),
     ("warning: x\\nyes", 0, None),   # anything but a bare yes/no stops the push (round 3)
