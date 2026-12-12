@@ -1,0 +1,23 @@
+$ uv run python scripts/nightly.py 0      # on 5.8c-1b-v-2, 2026-12-12 (main at a1012a9)
+
+revert-or-fix rate (feature PRs merged 7–37 days ago; follow-ups within 7 days; rows up to #47 backfilled from the merge history):
+  11 features, 6 fixes, 0 reverts
+  fix    #18 5-7-iot-review → 5-7-iot: Domain 7 (IoT) review: recurrences fixed at their shared cause
+  fix    #22 5-7-logistics-followup → 5-7-logistics: Domain 8 follow-up: one calendar day, every reader's tie-break, logi-4 pinned, chat e2e
+  fix    #25 d7-19-followup → d7-19-group-rows: D7-19 follow-up: wall clock, post-merge quick audit, ledger wording
+  fix    #30 5.8b-hardening → phase-5.8b-sources: 5.8b hardening: right answers on every source, three recurring classes closed
+  fix    #34 5.8c-part5 → 5.8c-imports: docs(5.8c): Part 5 — post-merge quick audit; P58-18's predicate holds its class
+  fix    #36 5.8c-parquet-exit → 5.8c-imports: fix(5.8c): parquet bytes read on the caller's thread (the Linux exit abort)
+  unmatched in the last 37 days: 8 (no docs/follows.md row)
+    #4 plan-5-7b: Phase 5.7b plan
+    #3 retro-fixes: Domain 6 retro as checks
+    #2 followups: bundled fonts, 3-min hook, partial-fix repairs
+    #1 ci-speed: parallel sharded CI + post-Domain-6 review fixes
+    domain-6-saas: Domain 6 SaaS (Phase 5.7)
+    retro-domain-5: $0 gates that a new domain never breaks a finished one
+    post-domain-5-audit: dashboard filters reach every chart on every domain; HR answers say how a rate is built
+    domain-5-hr: Phase 5.7 Domain 5 (HR / people analytics)
+
+Read: 6 of the 11 feature PRs merged 2026-11-05..12-05 had a fix PR within 7 days (Tan's org: ~0.5%
+reverted). The 8 unmatched are merges before the follows table starts (#5); #10–#16 were squashed and
+never show as merges.
