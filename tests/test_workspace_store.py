@@ -3,6 +3,7 @@
 (when TEST_PG_URL is set)."""
 import asyncio
 import os
+import threading
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -220,6 +221,36 @@ async def test_a_hash_only_in_a_deleted_dataset_makes_a_new_one(store, uploads):
     assert await store.tombstone_dataset(ds.id, "u1") == []
     (ds2, _, status), calls = await _upload(store, uploads, "H1")
     assert status == "new_dataset" and ds2.id != ds.id and len(calls) == 1
+
+
+async def test_a_delete_waits_for_an_upload_being_placed(store, uploads):
+    """1b-3b-1: the in-memory delete didn't take the upload lock (Postgres's does): deleted and
+    purged while an upload's file was being written, the upload then filed its version on a dataset
+    no longer there (KeyError) and its file stayed on disk, never purged."""
+    (ds, _, _), _ = await _upload(store, uploads, "H1")
+    write, _ = _writer(uploads)
+    writing, release = threading.Event(), threading.Event()
+
+    def blocked() -> str:
+        writing.set()
+        release.wait(10)
+        return write()
+    upload = asyncio.create_task(store.register_upload(
+        "u1", name="orders", content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+    try:
+        for _ in range(500):
+            if writing.is_set():
+                break
+            await asyncio.sleep(0.01)
+        delete = asyncio.create_task(store.tombstone_dataset(ds.id, "u1"))
+        await asyncio.sleep(0.2)
+        assert not delete.done(), "the delete ran while the upload was being placed"
+    finally:
+        release.set()   # never a blocked worker thread left behind
+    assert (await upload)[2] == "new_version"
+    assert await delete == []
+    assert await store.purge_dataset(ds.id) is True
+    assert [p for p in uploads.rglob("*") if p.is_file()] == []
 
 
 async def test_two_identical_uploads_at_once_make_one_version(store, uploads):
