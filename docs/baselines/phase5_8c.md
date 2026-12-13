@@ -1174,7 +1174,7 @@ last job, + ~0.3 h for it ≈ 2.3 h ≈ $0.80 (terminated, `describe-instances` 
 
 ## Part 6c-fixes-1b-3b-1 (2026-12-13, `5.8c-1b-3b-1`): the delete lock, the executor's errors, the refresh cap
 
-Wall clock: 1.1 h (session start 2026-12-13 17:16 → last commit 2026-12-13 18:22)
+Wall clock: 1.7 h (session start 2026-12-13 17:16 → last commit 2026-12-13 18:56)
 
 Estimate 5.75 h, stop line 8.6 h (150%). $0, the Mac only.
 
