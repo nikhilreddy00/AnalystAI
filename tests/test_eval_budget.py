@@ -156,6 +156,26 @@ async def test_main_hands_each_run_its_cases_price(monkeypatch, tmp_path, flags,
                     if want == "prose" else want)
 
 
+async def test_a_gate_with_runs_left_unstarted_fails(monkeypatch, tmp_path):
+    """1b-3a code review: a run the budget refused was left out of the report and the pass rate
+    read only the rest, so `--fail-under` passed with cases that never ran."""
+    monkeypatch.setitem(harness.__dict__, "load_cases",
+                        lambda s, only=None, exclude=None: [{"id": "c1"}, {"id": "c2"}])
+    for name in ("set_client", "record_e2b_uploads", "write_report"):
+        monkeypatch.setitem(harness.__dict__, name, lambda *a: None)
+    monkeypatch.setitem(harness.__dict__, "RecordingClient", lambda c: c)
+    monkeypatch.setitem(harness.__dict__, "summarize",
+                        lambda runs: {"pass_rate": 1.0, "hard_rule_violations": 0})
+
+    async def run_once(suite, case, sem, price=0.0):
+        return {"passed": True} if case["id"] == "c1" else None
+    monkeypatch.setitem(harness.__dict__, "run_once", run_once)
+    monkeypatch.setattr("sys.argv", ["run.py", "intake", "--out", str(tmp_path), "--checks-only",
+                                     "--k", "1", "--fail-under", "0.9"])
+    with pytest.raises(SystemExit, match="not started"):
+        await harness.main()
+
+
 @pytest.mark.parametrize("reports,fits", [(5, True), (6, False)])
 async def test_the_judge_never_spends_past_its_cap(monkeypatch, tmp_path, reports, fits):
     judged = []
