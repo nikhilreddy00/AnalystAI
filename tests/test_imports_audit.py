@@ -141,26 +141,40 @@ async def test_a_user_has_at_most_five_imports(client, monkeypatch):
 FULL = "The server is running as many refreshes as it can. Try again in a minute."
 
 
-def _held(monkeypatch, cap: int):
-    """P58-55 (1b-3b-1): refreshes that run until `go` is set (as a refresh waiting on the one
-    reader with its rows in memory); the process's cap set to `cap`."""
+@pytest.fixture
+async def held(client, monkeypatch):
+    """P58-55 (1b-3b-1): `held(cap)` → refreshes that run until the returned event is set (as a
+    refresh waiting on the one reader with its rows in memory), the process's cap set to `cap`.
+    Every held refresh is let go and settled at the end, so a failing test never hangs."""
     import asyncio
     import api.routes.imports as routes
-    monkeypatch.setattr(routes, "MAX_REFRESHES", cap, raising=False)
     go = asyncio.Event()
 
-    async def refresh(*_):
-        await go.wait()
-    monkeypatch.setattr(routes.imp, "refresh", refresh)
-    return go
+    def hold(cap: int) -> asyncio.Event:
+        monkeypatch.setattr(routes, "MAX_REFRESHES", cap, raising=False)
+
+        async def refresh(*_):
+            await go.wait()
+        monkeypatch.setattr(routes.imp, "refresh", refresh)
+        return go
+    yield hold
+    go.set()
+    await _settle(client)
 
 
-async def _create(client):
+YOURS = "Your other imports are refreshing now. Try again when one of them ends."
+
+
+async def _create(client, uid: str | None = None):
+    if uid:   # the same app (its one set of slots), another signed-in user
+        from api.auth import get_current_user
+        from tests.conftest import signed_in
+        client._transport.app.dependency_overrides[get_current_user] = signed_in(uid)
     return await client.post("/api/imports", json={"vendor": "stripe", "key": _ti.KEY})
 
 
 async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothing(client,
-                                                                                monkeypatch):
+                                                                                monkeypatch, held):
     """P58-55: each refresh holds up to ROW_CAP rows a table while it waits for the reader, and
     a process ran any number of them."""
     import api.routes.imports as routes
@@ -168,11 +182,11 @@ async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothin
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))                  # refresh makes its slots
     done = (await _connect(client)).json()   # its refresh ran to its end: free to refresh again
     _no_gap(monkeypatch)
-    go = _held(monkeypatch, 2)
-    assert [(await _create(client)).status_code for _ in range(2)] == [201, 201]
-    r = await _create(client)
+    go = held(2)
+    assert [(await _create(client, u)).status_code for u in ("u2", "u3")] == [201, 201]
+    r = await _create(client, "u1")
     assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", FULL)
-    assert len((await client.get("/api/imports")).json()) == 3   # the refused create made none
+    assert len((await client.get("/api/imports")).json()) == 1   # the refused create made none
     before = (await client.get(f"/api/imports/{done['id']}")).json()
     r = await client.post(f"/api/imports/{done['id']}/refresh")
     assert (r.status_code, r.json().get("detail")) == (503, FULL)
@@ -183,14 +197,26 @@ async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothin
     await _settle(client)
 
 
-async def test_a_running_refresh_at_the_cap_is_still_said_as_running(client, monkeypatch):
+async def test_one_account_never_holds_every_slot(client, monkeypatch, held):
+    """1b-3b-1 security review: with five imports an account, one user could hold all four."""
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
-    go = _held(monkeypatch, 1)
+    go = held(4)
+    assert [(await _create(client, "u1")).status_code for _ in range(2)] == [201, 201]
+    r = await _create(client, "u1")
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", YOURS)
+    assert (await _create(client, "u2")).status_code == 201   # another user still gets one
+    go.set()
+    await _settle(client)
+    assert (await _create(client, "u1")).status_code == 201   # each ended one gave its share back
+    await _settle(client)
+
+
+async def test_a_running_refresh_at_the_cap_is_still_said_as_running(client, monkeypatch, held):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
     body = (await _create(client)).json()
     r = await client.post(f"/api/imports/{body['id']}/refresh")
     assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
-    go.set()
-    await _settle(client)
 
 
 def _ti_busy(verdict: str) -> str:
@@ -198,21 +224,19 @@ def _ti_busy(verdict: str) -> str:
     return _BUSY[verdict]
 
 
-async def test_a_refused_key_never_takes_a_refresh_slot(client, monkeypatch):
+async def test_a_refused_key_never_takes_a_refresh_slot(client, monkeypatch, held):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)], key="another"))
-    go = _held(monkeypatch, 1)
+    held(1)
     for _ in range(3):
         r = await _create(client)
         assert r.status_code == 400 and "rejected the key" in r.json()["detail"]
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     assert (await _create(client)).status_code == 201
-    go.set()
-    await _settle(client)
 
 
-async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, monkeypatch):
+async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, monkeypatch, held):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
-    go = _held(monkeypatch, 1)
+    held(1)
     store = client._transport.app.state.session_store
     real = store.create_import
 
@@ -222,8 +246,6 @@ async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, m
     assert (await _create(client)).status_code == 500   # production's handler says it
     monkeypatch.setattr(store, "create_import", real)
     assert (await _create(client)).status_code == 201   # the slot came back
-    go.set()
-    await _settle(client)
 
 
 async def test_last_12_months_moves_with_each_refresh(client, monkeypatch):

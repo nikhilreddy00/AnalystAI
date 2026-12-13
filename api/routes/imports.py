@@ -9,6 +9,8 @@ import asyncio
 import datetime as dt
 import io
 import logging
+from collections import Counter
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -32,6 +34,7 @@ MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security rev
 # at ROW_CAP in colima, with the api container's mem_limit
 MAX_REFRESHES = 4
 _FULL = "The server is running as many refreshes as it can. Try again in a minute."
+_YOURS = "Your other imports are refreshing now. Try again when one of them ends."
 _TOO_MANY_IMPORTS = "You have five imports, the most there can be: delete one to add another."
 _BUSY = {
     "running": "A refresh is already running. It shows here when it ends.",
@@ -129,21 +132,37 @@ def _file_table(store):
     return file_table
 
 
-async def _slot(request: Request) -> asyncio.Semaphore:
-    """One of this process's MAX_REFRESHES refresh slots, or a 503 to try again. Taken before
-    the store changes anything (a refused refresh keeps its claim, a refused create makes no
-    import); the caller gives it back if it fails before `_start`, the task when it ends."""
+async def _slot(request: Request, uid: str) -> Callable[[], None]:
+    """One of this process's MAX_REFRESHES refresh slots, at most half of them a user's (one
+    account never holds every slot: 1b-3b-1 security review), or a 503 to try again. Taken
+    before the store changes anything (a refused refresh keeps its claim, a refused create makes
+    no import); returns its release (once only): the caller's if it fails before `_start`, else
+    the task's when it ends. ponytail: accounts acting together can still fill the slots, as they
+    can the reader's queue (1b-2); a fair queue across users if that is ever seen."""
     state = request.app.state.__dict__
     if "refresh_slots" not in state:
-        state["refresh_slots"] = asyncio.BoundedSemaphore(MAX_REFRESHES)
-    slots = state["refresh_slots"]
+        state["refresh_slots"], state["refresh_users"] = (asyncio.BoundedSemaphore(MAX_REFRESHES),
+                                                          Counter())
+    slots, users = state["refresh_slots"], state["refresh_users"]
+    if users[uid] >= max(1, MAX_REFRESHES // 2):
+        raise HTTPException(status_code=503, detail=_YOURS, headers={"Retry-After": "60"})
     if slots.locked():
         raise HTTPException(status_code=503, detail=_FULL, headers={"Retry-After": "60"})
     await slots.acquire()   # free: returns without yielding, so no other request takes it first
-    return slots
+    users[uid] += 1
+    held = [True]
+
+    def release() -> None:
+        if held:
+            held.pop()
+            users[uid] -= 1
+            if not users[uid]:
+                del users[uid]   # no key kept per user who ever refreshed
+            slots.release()
+    return release
 
 
-def _start(request: Request, rec, token: str, slot: asyncio.Semaphore) -> None:
+def _start(request: Request, rec, token: str, release: Callable[[], None]) -> None:
     """The refresh as a task of this process, kept referenced until it ends (an unreferenced
     task can be collected mid-run: red-team 7); its own credential scope (imports.refresh);
     its slot given back when it ends."""
@@ -159,7 +178,7 @@ def _start(request: Request, rec, token: str, slot: asyncio.Semaphore) -> None:
         reading_for.reset(reading)
         _SCOPE.reset(scope)
     tasks.add(task)
-    task.add_done_callback(lambda _: slot.release())
+    task.add_done_callback(lambda _: release())
     task.add_done_callback(tasks.discard)
     task.add_done_callback(_logged)
 
@@ -185,7 +204,8 @@ async def create_import(request: Request, body: ImportKey,
     # two at once ever matters (the route allows 10 a minute)
     if len(await store.list_imports(current_user.uid)) >= MAX_IMPORTS:
         raise HTTPException(status_code=409, detail=_TOO_MANY_IMPORTS)
-    slot = await _slot(request)   # after the key test: a slow or refused key never holds one
+    # after the key test: a slow or refused key never holds a slot
+    release = await _slot(request, current_user.uid)
     try:
         rec = await store.create_import(current_user.uid, vendor=vendor.name, account=account,
                                         test_mode=test_mode, secrets=secrets,
@@ -193,9 +213,9 @@ async def create_import(request: Request, body: ImportKey,
         token = imp.new_token()
         await store.claim_refresh(rec.id, current_user.uid, token,
                                   dt.datetime.now(dt.timezone.utc))
-        _start(request, await store.get_import(rec.id, current_user.uid), token, slot)
+        _start(request, await store.get_import(rec.id, current_user.uid), token, release)
     except BaseException:
-        slot.release()
+        release()
         raise
     return _public(await store.get_import(rec.id, current_user.uid), request)
 
@@ -228,16 +248,16 @@ async def refresh_import(import_id: str, request: Request,
     # why this import can't refresh comes before the server's cap (a running one says "running")
     if (verdict := claim_verdict(rec, dt.datetime.now(dt.timezone.utc))) != "claimed":
         raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
-    slot = await _slot(request)
+    release = await _slot(request, current_user.uid)
     try:
         token = imp.new_token()
         verdict = await store.claim_refresh(import_id, current_user.uid, token,
                                             dt.datetime.now(dt.timezone.utc))
         if verdict != "claimed":
             raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
-        _start(request, await store.get_import(import_id, current_user.uid), token, slot)
+        _start(request, await store.get_import(import_id, current_user.uid), token, release)
     except BaseException:
-        slot.release()
+        release()
         raise
     return _public(await store.get_import(import_id, current_user.uid), request)
 
