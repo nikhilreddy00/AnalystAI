@@ -75,17 +75,50 @@ def test_a_piped_test_run_never_commits(want, cmd):
     ("deny", "sudo pkill -f uvicorn"),
     ("deny", "echo x && pkill -fx worker"),
     ("deny", "pkill -TERM -f uvicorn"),
+    # 1b-3a review: an option's value before -f, wrappers, and every command position
+    ("deny", "pkill -u me -f uvicorn"),
+    ("deny", "pkill -t pts/1 -f uvicorn"),
+    ("deny", "if true; then pkill -f uvicorn; fi"),
+    ("deny", "`pkill -f uvicorn`"),
+    ("deny", "{ pkill -f uvicorn; }"),
+    ("deny", "nohup pkill -f uvicorn"),
+    ("deny", "env pkill -f uvicorn"),
+    ("deny", "timeout 5 pkill -f uvicorn"),
+    ("deny", "/usr/bin/pkill -f uvicorn"),
+    ("deny", "sudo -n pkill -f uvicorn"),
+    ("deny", "ps aux | xargs -r pkill -f uvicorn"),
+    ("deny", "pkill\t-f uvicorn"),
+    ("deny", "x=$(pkill -f uvicorn)"),
+    ("deny", "echo ok\npkill -f uvicorn"),
     ("allow", "pkill -TERM -P 123"),
     ("allow", "pkill uvicorn"),
-    ("allow", 'grep -n "pkill -f" docs/handoff/phase5_8c.md'),
-    ("allow", 'git commit -m "no pkill -f: stop by pid"'),
+    ("allow", "pkill -F /tmp/uvicorn.pid"),
     ("allow", "pgrep -f uvicorn"),
+    # quoted text names the rule, it never runs it (the anchor's plant: these must stay allowed)
+    ("allow", 'grep -n "pkill -f" docs/handoff/phase5_8c.md'),
+    ("allow", 'grep -rn "pkill -f uvicorn" docs/'),
+    ("allow", 'git commit -m "no pkill -f: stop by pid"'),
+    ("allow", 'git commit -m "stop by pid, never pkill -f uvicorn"'),
+    ("allow", "echo 'a; pkill -f x'"),
+    ("allow", 'echo "a; pkill -f x"'),
 ])
 def test_a_pkill_by_full_command_line_is_refused(want, cmd):
     hook = HOOK.with_name("no_pkill_f.sh")
     out = subprocess.run(["bash", str(hook)], input=json.dumps({"tool_input": {"command": cmd}}),
                          capture_output=True, text=True, check=True).stdout
     assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
+@pytest.mark.parametrize("stdin,path", [("{bad", None), (json.dumps({"tool_input": {"command": "ls"}}), "/nonexistent")])
+def test_the_pkill_hook_blocks_when_it_cant_read_the_command(stdin, path):
+    """1b-3a review: unreadable input or no jq read as an empty command, so the hook allowed
+    anything; exit 2 blocks the call and says why."""
+    import os
+    env = {**os.environ, "PATH": path} if path else None
+    run = subprocess.run([shutil.which("bash") or "/bin/bash", str(HOOK.with_name("no_pkill_f.sh"))],
+                         input=stdin, capture_output=True, text=True, env=env)
+    assert run.returncode == 2 and "no_pkill_f" in run.stderr, (run.returncode, run.stderr)
 
 
 @pytest.mark.parametrize("starts,warned", [("1", True), ("9999999999", False), ("", False),
