@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ledger import note_parts, part_commits, session_start, transcript_points, wall_clock
+from scripts.ledger import merged_branches, note_parts, part_commits, session_start, transcript_points, wall_clock
 
 ROOT = Path(__file__).resolve().parents[1]
 SINCE = "2026-12-09"   # Part 6c-fixes-1b-v-1, the first part whose line is checked against git
@@ -118,6 +118,104 @@ def test_every_parts_wall_clock_is_the_tools_line_and_true():
                     assert start and f"{start.astimezone(zone):%Y-%m-%d %H:%M}" == first, (head, start, first)
         span = (_at(last) - _at(first)).total_seconds() / 3600
         assert hours == f"{span:.1f}", head
+
+
+def _repo(tmp_path):
+    """A scratch repo: main c0 (01:00), 5.8c-a (02:00, 03:00) merged by GitHub's subject (04:00),
+    5.8c-b (06:00) merged by a local subject (07:00), 5.8c-c (08:00) checked out, unmerged."""
+    import os
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    def git(*a, at=None):
+        env = {**os.environ, **({"GIT_COMMITTER_DATE": at, "GIT_AUTHOR_DATE": at} if at else {})}
+        return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True,
+                              env=env).stdout
+
+    def commit(name, at):
+        (root / name).write_text(name)
+        git("add", name)
+        git("commit", "-qm", name, at=at)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    commit("c0", "2026-12-12T01:00:00-05:00")
+    git("switch", "-qc", "5.8c-a")
+    commit("a1", "2026-12-12T02:00:00-05:00")
+    commit("a2", "2026-12-12T03:00:00-05:00")
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from me/5.8c-a", "5.8c-a", at="2026-12-12T04:00:00-05:00")
+    git("switch", "-qc", "5.8c-b")
+    commit("b1", "2026-12-12T06:00:00-05:00")
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "Merge 5.8c-b: a local merge (PR #8)", "5.8c-b", at="2026-12-12T07:00:00-05:00")
+    git("switch", "-qc", "5.8c-c")
+    commit("c1", "2026-12-12T08:00:00-05:00")
+    return root, git
+
+
+def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
+    root, git = _repo(tmp_path)
+    c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
+    assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]
+    a = part_commits("5.8c-a", root=root)
+    assert a and (a["floor"], a["merge"]) == (_at("2026-12-12T01:00:00-05:00"), _at("2026-12-12T04:00:00-05:00"))
+    assert sorted(a["times"]) == [_at("2026-12-12T02:00:00-05:00"), _at("2026-12-12T03:00:00-05:00")]
+    assert sorted(a["files"]) == ["a1", "a2"]
+    b = part_commits("5.8c-b", root=root)
+    assert b and (b["floor"], b["merge"], b["files"]) == (_at("2026-12-12T04:00:00-05:00"),
+                                                          _at("2026-12-12T07:00:00-05:00"), ["b1"])
+    c = part_commits("5.8c-c", root=root)   # checked out, not merged: its fork from main
+    assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
+        _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
+    assert part_commits("5.8c-z", root=root) is None
+    git("switch", "-q", "main")
+    assert part_commits("5.8c-c", root=root) is None   # neither merged nor checked out
+
+
+def _transcripts(home, root, files: dict[str, list[str]]):
+    import json
+    import os
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(root))
+    for rel, lines in files.items():
+        f = home / rel.replace("SLUG", slug)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("\n".join(lines) + "\n")
+    old = home / f"{slug}" / "old.jsonl"
+    old.write_text(json.dumps({"timestamp": "2026-12-11T12:00:00Z", "gitBranch": "5.8c-c"}) + "\n")
+    os.utime(old, (0, 0))   # touched long before the floor: never read
+    return home
+
+
+def test_the_transcripts_give_every_line_with_a_time_and_nothing_else(tmp_path):
+    root = tmp_path / "repo"
+    home = _transcripts(tmp_path / "projects", root, {
+        "SLUG/s1.jsonl": ['{"type":"mode"}', '{"timestamp":"2026-12-12T13:00:00Z","gitBranch":"main"}',
+                          'not json "timestamp"', '{"timestamp":5}'],
+        "SLUG/s1/subagents/x.jsonl": ['{"timestamp":"2026-12-12T13:30:00.5Z","gitBranch":"5.8c-c"}'],
+        "SLUG--claude-worktrees-w/s2.jsonl": ['{"timestamp":"2026-12-12T12:59:00Z"}'],
+        "-other-repo/s3.jsonl": ['{"timestamp":"2026-12-12T13:10:00Z","gitBranch":"5.8c-c"}']})
+    since = _at("2026-12-12T00:00:00-05:00")
+    assert transcript_points(since, root, home) == [
+        (_at("2026-12-12T12:59:00+00:00"), None), (_at("2026-12-12T13:00:00+00:00"), "main"),
+        (_at("2026-12-12T13:30:00.500000+00:00"), "5.8c-c")]
+    assert transcript_points(since, root, tmp_path / "none") is None
+
+
+def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
+    from scripts.ledger import clock_line
+    root, _ = _repo(tmp_path)
+    home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
+        '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',     # 07:40 local, after b's merge
+        '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
+    assert clock_line("main", "5.8c-c", root, home) == (
+        "Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit 2026-12-12 08:00)")
+    with pytest.raises(SystemExit, match="no transcript line on 5.8c-a"):
+        clock_line("main", "5.8c-a", root, home)
+    with pytest.raises(SystemExit, match="no Claude Code transcripts"):
+        clock_line("main", "5.8c-c", root, tmp_path / "none")
+    with pytest.raises(SystemExit, match="no commits of 5.8c-z"):
+        clock_line("main", "5.8c-z", root, home)
 
 
 def test_a_line_with_words_after_it_is_not_the_tools():

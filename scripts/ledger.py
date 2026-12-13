@@ -106,9 +106,9 @@ MERGE_LOCAL = re.compile(r"^Merge (?!branch ')([^\s:]+): (.*?)(?: \(PR #(\d+)\))
 SESSION_GAP_MIN = 90
 
 
-def _git(*args: str) -> str:
+def _git(root: Path, *args: str) -> str:
     import subprocess
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
                           check=True).stdout
 
 
@@ -122,50 +122,50 @@ def note_parts(text: str) -> list[str]:
     return re.split(r"(?m)^(?=## Part )", text)[1:]
 
 
-def merged_branches(since: str) -> list[str]:
+def _merged_name(subject: str) -> str | None:
+    """The branch a merge subject names (GitHub's or a local one), else None."""
+    if m := MERGE_GITHUB.match(subject):
+        return m.group(2)
+    return m.group(1) if (m := MERGE_LOCAL.match(subject)) else None
+
+
+def merged_branches(since: str, root: Path = ROOT) -> list[str]:
     """Branches merged on HEAD's first-parent line after `since`, oldest first."""
-    out = []
-    for subject in reversed(_git("log", "--first-parent", "--merges", "--format=%s",
-                                 f"{since}..HEAD").splitlines()):
-        if m := MERGE_GITHUB.match(subject):
-            out.append(m.group(2))
-        elif m := MERGE_LOCAL.match(subject):
-            out.append(m.group(1))
-    return out
+    subjects = _git(root, "log", "--first-parent", "--merges", "--format=%s", f"{since}..HEAD")
+    return [b for s in reversed(subjects.splitlines()) if (b := _merged_name(s))]
 
 
-def part_commits(branch: str, base: str = "main") -> dict | None:
+def part_commits(branch: str, base: str = "main", root: Path = ROOT) -> dict | None:
     """A branch's work in git: `floor` (its base: the merge before it), `times` (its commits),
     `merge` (when it merged, or None) and `files`. A merged branch is found by its merge
     subject on HEAD's line (no branch ref needed: CI has none); an unmerged one only when checked out."""
-    for line in _git("log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s", "HEAD").splitlines():
+    for line in _git(root, "log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s", "HEAD").splitlines():
         parents, when, subject = line.split("\x1f")
-        m = MERGE_GITHUB.match(subject) or MERGE_LOCAL.match(subject)
-        if m and m.group(2 if subject.startswith("Merge pull") else 1) == branch:
+        if _merged_name(subject) == branch:
             p1, p2 = parents.split()[:2]
-            return {"floor": _when(_git("log", "-1", "--format=%cI", p1)), "merge": _when(when),
-                    "times": [_when(t) for t in _git("log", "--format=%cI", f"{p1}..{p2}").split()],
-                    "files": _git("diff", "--name-only", f"{p1}...{p2}").split()}
-    if _git("rev-parse", "--abbrev-ref", "HEAD").strip() != branch:
+            return {"floor": _when(_git(root, "log", "-1", "--format=%cI", p1)), "merge": _when(when),
+                    "times": [_when(t) for t in _git(root, "log", "--format=%cI", f"{p1}..{p2}").split()],
+                    "files": _git(root, "diff", "--name-only", f"{p1}...{p2}").split()}
+    if _git(root, "rev-parse", "--abbrev-ref", "HEAD").strip() != branch:
         return None
-    fork = _git("merge-base", base, "HEAD").strip()
-    times = _git("log", "--format=%cI", f"{fork}..HEAD").split()
-    return {"floor": _when(_git("log", "-1", "--format=%cI", fork)), "merge": None,
-            "times": [_when(t) for t in times], "files": _git("diff", "--name-only", f"{fork}...HEAD").split()} \
-        if times else None
+    fork = _git(root, "merge-base", base, "HEAD").strip()
+    times = _git(root, "log", "--format=%cI", f"{fork}..HEAD").split()
+    if not times:
+        return None
+    return {"floor": _when(_git(root, "log", "-1", "--format=%cI", fork)), "merge": None,
+            "times": [_when(t) for t in times], "files": _git(root, "diff", "--name-only", f"{fork}...HEAD").split()}
 
 
-def transcript_points(since) -> list | None:
+def transcript_points(since, root: Path = ROOT, home: Path | None = None) -> list | None:
     """(time, git branch) of every Claude Code transcript line for this repo (its worktrees and
     subagents included) from files touched since `since`, by time; None where this machine keeps
     no transcripts (CI, AWS). The session is not in git: plan mode runs before the first commit."""
     import json
-    from pathlib import Path as P
-    home = P.home() / ".claude" / "projects"
+    home = home or Path.home() / ".claude" / "projects"
     if not home.is_dir():
         return None
     out = []
-    for d in home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(ROOT)) + "*"):
+    for d in home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(root)) + "*"):
         for f in d.rglob("*.jsonl"):
             if f.stat().st_mtime < since.timestamp():
                 continue
@@ -207,13 +207,13 @@ def wall_clock(start, end, label: str) -> str:
             f"{label} {end:%Y-%m-%d %H:%M})")
 
 
-def clock_line(base: str, branch: str) -> str:
+def clock_line(base: str, branch: str, root: Path = ROOT, home: Path | None = None) -> str:
     """The line for a part, from git and this machine's transcripts; SystemExit when either is
     missing (never a guess)."""
-    got = part_commits(branch, base)
+    got = part_commits(branch, base, root)
     if not got:
         raise SystemExit(f"no commits of {branch} (merged on HEAD's line, or checked out)")
-    points = transcript_points(got["floor"])
+    points = transcript_points(got["floor"], root, home)
     if points is None:
         raise SystemExit("no Claude Code transcripts on this machine: run it where the part was worked")
     start = session_start(points, branch, got["floor"])
@@ -246,7 +246,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base> [branch]: the part's line
-        branch = sys.argv[3] if len(sys.argv) > 3 else _git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        branch = sys.argv[3] if len(sys.argv) > 3 else _git(ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
         print(clock_line(sys.argv[2], branch))
         sys.exit(0)
     sys.exit(main())
