@@ -11,6 +11,8 @@
 #   ssh host '~/hours.sh'   # before terminating: the host's running hours, from its boots
 # Never copy .env here: the tests need only ENCRYPTION_KEY=x (set in env.sh).
 shutdown -h +600   # the first boot's safety net; each run.sh re-arms its own
+# every later boot too: a scheduled stop lives in /run and dies with the host, user-data runs once
+echo '@reboot root /usr/sbin/shutdown -h +60' > /etc/cron.d/stop-after-boot
 mkdir -p /var/log/journal && systemctl restart systemd-journald   # boots kept across stops (hours.sh)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q && apt-get install -yq docker.io git build-essential curl unixodbc jq
@@ -42,8 +44,11 @@ cat > /home/ubuntu/run.sh <<'EOF'
 # ssh's stdin held the session 48 min), its exit code to <log>.rc (wait on that file, never a line
 # in the log: a crash prints none). The host stops itself: +<limit> while it runs, +15 when it ends
 # (the user's "stop it if nothing is due in ~15 min"; the next run cancels and re-arms it).
+# One run at a time: a second's timer would stop the host under the first.
 if [ "$1" = --inner ]; then
   log=$2; shift 3
+  # a stop or kill is a failure: without this, the EXIT trap saw $? = 0 for a SIGTERMed suite
+  trap 'exit 143' TERM INT HUP
   trap 'echo $? > "$log.rc"; sudo shutdown -h +15' EXIT
   "$@"
   exit
@@ -51,6 +56,9 @@ fi
 log=$1; limit=$2
 # a limit that isn't minutes would cancel the stop timer and arm none
 [[ $limit =~ ^[0-9]+$ ]] || { echo "usage: run.sh <log> <limit-min> <cmd...>" >&2; exit 2; }
+if pgrep -f -- "$0 --inner" > /dev/null; then
+  echo "run.sh: a run is going: wait for its .rc" >&2; exit 2
+fi
 rm -f "$log.rc"
 sudo shutdown -c 2>/dev/null; sudo shutdown -h +"$limit"
 nohup $(command -v setsid) bash "$0" --inner "$@" > "$log" 2>&1 < /dev/null &

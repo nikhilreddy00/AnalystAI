@@ -122,6 +122,10 @@ def note_parts(text: str) -> list[str]:
     return re.split(r"(?m)^(?=## Part )", text)[1:]
 
 
+# actions/checkout's PR ref: a merge of the PR's tip into main that main never holds
+MERGE_CI = re.compile(r"^Merge [0-9a-f]{40} into [0-9a-f]{40}$")
+
+
 def _merged_name(subject: str) -> str | None:
     """The branch a merge subject names (GitHub's or a local one), else None."""
     if m := MERGE_GITHUB.match(subject):
@@ -130,42 +134,64 @@ def _merged_name(subject: str) -> str | None:
 
 
 def merged_branches(since: str, root: Path = ROOT) -> list[str]:
-    """Branches merged on HEAD's first-parent line after `since`, oldest first."""
-    subjects = _git(root, "log", "--first-parent", "--merges", "--format=%s", f"{since}..HEAD")
-    return [b for s in reversed(subjects.splitlines()) if (b := _merged_name(s))]
+    """Branches merged on HEAD's first-parent line after `since`, oldest first. A merge subject
+    no pattern reads raises (a branch dropped there would owe no Part); CI's own PR merge is skipped."""
+    out = []
+    for s in reversed(_git(root, "log", "--first-parent", "--merges", "--format=%s", f"{since}..HEAD").splitlines()):
+        if b := _merged_name(s):
+            out.append(b)
+        elif not MERGE_CI.match(s):
+            raise ValueError(f"a merge subject no pattern reads: {s!r}")
+    return out
+
+
+def _span(root: Path, base: str, tip: str, merged) -> dict | None:
+    """The work on `tip` since it forked from `base`: `floor` the fork's time (the session can't
+    start before it), `times`, `files`, and `merge` as given."""
+    fork = _git(root, "merge-base", base, tip).strip()
+    times = _git(root, "log", "--format=%cI", f"{fork}..{tip}").split()
+    if not times:
+        return None
+    return {"floor": _when(_git(root, "log", "-1", "--format=%cI", fork)), "merge": merged,
+            "times": [_when(t) for t in times], "files": _git(root, "diff", "--name-only", f"{fork}...{tip}").split()}
 
 
 def part_commits(branch: str, base: str = "main", root: Path = ROOT) -> dict | None:
-    """A branch's work in git: `floor` (its base: the merge before it), `times` (its commits),
-    `merge` (when it merged, or None) and `files`. A merged branch is found by its merge
-    subject on HEAD's line (no branch ref needed: CI has none); an unmerged one only when checked out."""
+    """A branch's work in git (`_span`). A merged branch is found by its merge subject on HEAD's
+    line (no branch ref needed: CI has none); an unmerged one when checked out, or in CI's checkout
+    of its PR (a detached merge of the tip into main, GITHUB_HEAD_REF naming the branch)."""
+    import os
     for line in _git(root, "log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s").splitlines():
         parents, when, subject = line.split("\x1f")
         if _merged_name(subject) == branch:
             p1, p2 = parents.split()   # a PR's merge has two parents
-            return {"floor": _when(_git(root, "log", "-1", "--format=%cI", p1)), "merge": _when(when),
-                    "times": [_when(t) for t in _git(root, "log", "--format=%cI", f"{p1}..{p2}").split()],
-                    "files": _git(root, "diff", "--name-only", f"{p1}...{p2}").split()}
-    if _git(root, "rev-parse", "--abbrev-ref", "HEAD").strip() != branch:
-        return None
-    fork = _git(root, "merge-base", base, "HEAD").strip()
-    times = _git(root, "log", "--format=%cI", f"{fork}..HEAD").split()
-    if not times:
-        return None
-    return {"floor": _when(_git(root, "log", "-1", "--format=%cI", fork)), "merge": None,
-            "times": [_when(t) for t in times], "files": _git(root, "diff", "--name-only", f"{fork}...HEAD").split()}
+            return _span(root, p1, p2, _when(when))
+    head = _git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if head == branch:
+        return _span(root, base, "HEAD", None)
+    if head == "HEAD" and os.environ.get("GITHUB_HEAD_REF") == branch \
+            and MERGE_CI.match(_git(root, "log", "-1", "--format=%s").strip()):
+        return _span(root, "HEAD^1", "HEAD^2", None)
+    return None
 
 
-def transcript_points(since, root: Path = ROOT, home: Path | None = None) -> list | None:
-    """(time, git branch) of every Claude Code transcript line for this repo (its worktrees and
-    subagents included) from files touched since `since`, by time; None where this machine keeps
-    no transcripts (CI, AWS). The session is not in git: plan mode runs before the first commit."""
+def checkout(root: Path = ROOT) -> Path:
+    """The main checkout a worktree belongs to: Claude Code names its transcript folder by it."""
+    return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).parent
+
+
+def transcript_points(since, root: Path | None = None, home: Path | None = None) -> list | None:
+    """(time, git branch) of every Claude Code transcript line for the repo at `root` (default:
+    this one's main checkout; its worktrees and subagents included) from files touched since
+    `since`, by time; None where this machine keeps none for it (CI, AWS). The session is not in
+    git: plan mode runs before the first commit."""
     import json
     home = home or Path.home() / ".claude" / "projects"
-    if not home.is_dir():
+    dirs = list(home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(root or checkout())) + "*")) if home.is_dir() else []
+    if not dirs:
         return None
     out = []
-    for d in home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(root)) + "*"):
+    for d in dirs:
         for f in d.rglob("*.jsonl"):
             if f.stat().st_mtime < since.timestamp():
                 continue
@@ -213,9 +239,9 @@ def clock_line(base: str, branch: str, root: Path = ROOT, home: Path | None = No
     got = part_commits(branch, base, root)
     if not got:
         raise SystemExit(f"no commits of {branch} (merged on HEAD's line, or checked out)")
-    points = transcript_points(got["floor"], root, home)
+    points = transcript_points(got["floor"], checkout(root), home)
     if points is None:
-        raise SystemExit("no Claude Code transcripts on this machine: run it where the part was worked")
+        raise SystemExit("no Claude Code transcripts for this repo on this machine: run it where the part was worked")
     start = session_start(points, branch, got["floor"])
     if start is None:
         raise SystemExit(f"no transcript line on {branch} after {got['floor']}")

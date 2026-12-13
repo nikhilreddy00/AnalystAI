@@ -83,9 +83,12 @@ if [ "${PREPUSH_FULL:-0}" = 1 ]; then
   uv run pytest -q -n 8 -rf
 else
   touched=$(git diff --name-only --diff-filter=d "$base" -- 'tests/test_*.py')
+  # the session notes' checks too: only this Mac has the transcripts that make a wall clock's
+  # start checkable (retro 1b-v-2: CI can check its form, never its truth)
   # shellcheck disable=SC2086
   uv run pytest -q -n 8 -rf $touched tests/test_one_definition.py tests/test_second_pack.py \
-    tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py
+    tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
+    tests/test_wall_clock.py tests/test_plan_steps.py
 fi
 # the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,
 # P58-84: that behaviour was first seen in CI; P58-83: nothing beside the test databases' VM)

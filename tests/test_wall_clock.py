@@ -83,14 +83,16 @@ def test_the_session_starts_where_the_work_did_not_at_the_first_commit():
 
 
 def _parts():
-    """(heading, branch or None, section) of every `## Part` dated from SINCE."""
+    """(heading, branch or None, section) of every `## Part` dated from SINCE or naming its branch
+    (a missing or mistyped date never takes a Part out)."""
     out = []
     for note in sorted((ROOT / "docs" / "baselines").glob("phase5_8*.md")):
         for sec in note_parts(note.read_text()):
             head = sec.splitlines()[0]
             day = re.search(r"\d{4}-\d{2}-\d{2}", head)
-            if day and day.group() >= SINCE:
-                out.append((head, (b.group(1) if (b := BRANCH.search(head)) else None), sec))
+            branch = b.group(1) if (b := BRANCH.search(head)) else None
+            if branch or (day and day.group() >= SINCE):
+                out.append((head, branch, sec))
     return out
 
 
@@ -121,7 +123,11 @@ def test_every_parts_wall_clock_is_the_tools_line_and_true():
             assert got, f"{head}: no commits of {branch}"
             ends = {f"{t:%Y-%m-%d %H:%M}" for t in got["times"] + ([got["merge"]] if got["merge"] else [])}
             assert last in ends, (head, last)
-            if keeps and (pts := transcript_points(got["floor"])):
+            pts = transcript_points(got["floor"]) if keeps else None
+            # on a machine with transcripts (this Mac, the pre-push hook), this repo's must be found,
+            # from a worktree too (the full suite runs in one)
+            assert pts is not None or not keeps or (head, branch, sec) != bound[-1], "no transcripts for this repo"
+            if pts:
                 start = session_start(pts, branch, got["floor"])
                 if start or (head, branch, sec) == bound[-1]:
                     zone = got["times"][0].tzinfo   # the tool prints in the commits' zone
@@ -194,10 +200,45 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     assert part_commits("5.8c-c", root=root) is None   # neither merged nor checked out
 
 
+def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, monkeypatch):
+    """actions/checkout on a PR: HEAD detached on `Merge <tip> into <main>`, no branch ref."""
+    root, git = _repo(tmp_path)
+    tip, main = git("rev-parse", "5.8c-c").strip(), git("rev-parse", "main").strip()
+    git("switch", "-q", "--detach", "main")
+    git("merge", "-q", "--no-ff", "-m", f"Merge {tip} into {main}", tip, at="2026-12-12T09:00:00-05:00")
+    monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
+    assert part_commits("5.8c-c", root=root) is None
+    monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-c")
+    c = part_commits("5.8c-c", root=root)
+    assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
+        _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
+    c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
+    assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]   # CI's own merge is no branch
+    monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-a")   # a merged one is still read from its merge
+    a = part_commits("5.8c-a", root=root)
+    assert a and a["merge"] == _at("2026-12-12T04:00:00-05:00")
+
+
+def test_a_merge_no_pattern_reads_stops_the_count(tmp_path):
+    root, git = _repo(tmp_path)
+    c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "Merge branch '5.8c-c'", "5.8c-c", at="2026-12-12T09:00:00-05:00")
+    with pytest.raises(ValueError, match="Merge branch '5.8c-c'"):
+        merged_branches(c0, root)
+
+
+def test_a_worktree_reads_its_main_checkouts_transcripts(tmp_path):
+    from scripts.ledger import checkout
+    root, git = _repo(tmp_path)
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "wt"))
+    assert checkout(tmp_path / "wt") == checkout(root) == root.resolve()
+
+
 def _transcripts(home, root, files: dict[str, list[str]]):
     import json
     import os
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(root))
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve()))   # git names the real path (/private/var)
     for rel, lines in files.items():
         f = home / rel.replace("SLUG", slug)
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -209,7 +250,7 @@ def _transcripts(home, root, files: dict[str, list[str]]):
 
 
 def test_the_transcripts_give_every_line_with_a_time_and_nothing_else(tmp_path, monkeypatch):
-    root = tmp_path / "My.Repo"   # capitals and a dot: the folder name Claude Code makes of it
+    root = (tmp_path / "My.Repo").resolve()   # capitals and a dot: the folder name Claude Code makes of it
     home = _transcripts(tmp_path / "projects", root, {
         "SLUG/s1.jsonl": ['{"type":"mode"}', 'not json "timestamp"',
                           '{"timestamp":"2026-12-12T13:00:00Z","gitBranch":"main"}', '{"timestamp":5}'],
@@ -225,6 +266,7 @@ def test_the_transcripts_give_every_line_with_a_time_and_nothing_else(tmp_path, 
     got = transcript_points(since, root, home)
     assert got and sorted(got, key=lambda p: (p[0], p[1] or "")) == want and [p[0] for p in got] == [p[0] for p in want]
     assert transcript_points(since, root, tmp_path / "none") is None
+    assert transcript_points(since, tmp_path / "Other", home) is None   # transcripts, none of this repo
     # the default is this user's ~/.claude/projects
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")
     (tmp_path / "user" / ".claude").mkdir(parents=True)
@@ -242,12 +284,12 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
         "Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit 2026-12-12 08:00)")
     with pytest.raises(SystemExit, match="^no transcript line on 5.8c-a"):
         clock_line("main", "5.8c-a", root, home)
-    with pytest.raises(SystemExit, match="^no Claude Code transcripts on this machine: run it where the part was worked$"):
+    with pytest.raises(SystemExit, match="^no Claude Code transcripts for this repo on this machine: run it where the part was worked$"):
         clock_line("main", "5.8c-c", root, tmp_path / "none")
     with pytest.raises(SystemExit, match=r"^no commits of 5.8c-z \(merged on HEAD's line, or checked out\)$"):
         clock_line("main", "5.8c-z", root, home)
     # a merged part ends at its merge (5.8c-b: forked at 05:00, merged at 07:00)
-    with (home / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / "s.jsonl").open("a") as f:
+    with (home / re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve())) / "s.jsonl").open("a") as f:
         f.write('{"timestamp":"2026-12-12T10:30:00Z","gitBranch":"main"}\n'
                 '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
     assert clock_line("main", "5.8c-b", root, home) == (

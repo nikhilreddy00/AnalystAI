@@ -2102,17 +2102,15 @@
     "new": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%p\\x1f%ci\\x1f%s\").splitlines():",
     "old": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%P\\x1f%cI\\x1f%s\").splitlines():",
     "reason": "abbreviated parents are unique revisions git resolves to the same commits, and Python 3.11's fromisoformat reads %ci's '2026-12-12 01:00:00 -0500' as the same instant as %cI"
-   },
+   }
+  ]
+ },
+ "scripts/ledger.py::_span": {
+  "equivalents": [
    {
     "n": 1,
-    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", p1)), \"merge\": _when(when),",
-    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", p1)), \"merge\": _when(when),",
-    "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
-   },
-   {
-    "n": 1,
-    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", fork)), \"merge\": None,",
-    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", fork)), \"merge\": None,",
+    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", fork)), \"merge\": merged,",
+    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", fork)), \"merge\": merged,",
     "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
    }
   ]

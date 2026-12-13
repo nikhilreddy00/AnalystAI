@@ -8,6 +8,7 @@ file, third-party ones by `importlib.util.find_spec` on the full dotted name. An
 `except ImportError` / `ModuleNotFoundError` is optional by design and skipped."""
 import ast
 import importlib.util
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,14 +17,40 @@ OPTIONAL = {"ImportError", "ModuleNotFoundError"}
 
 
 def _optional(tree: ast.AST) -> set[int]:
-    """ids of the nodes inside a `try` whose handler catches an import failure by name."""
+    """ids of the imports placed directly in a `try` whose handler catches an import failure by
+    name (not everything under it: a nested function's imports are no fallback)."""
     out = set()
     for t in ast.walk(tree):
         if isinstance(t, ast.Try):
             caught = {n.id for h in t.handlers if h.type
                       for n in ast.walk(h.type) if isinstance(n, ast.Name)}
             if caught & OPTIONAL:
-                out |= {id(n) for stmt in t.body for n in ast.walk(stmt)}
+                out |= {id(s) for s in t.body if isinstance(s, ast.Import | ast.ImportFrom)}
+    return out
+
+
+def _repo_package(name: str) -> Path | None:
+    first, *rest = name.split(".")
+    for base in (ROOT, ROOT / "tests"):
+        if (base / first).is_dir():
+            path = base.joinpath(first, *rest)
+            return path if path.is_dir() else None
+    return None
+
+
+def _from_names(node: ast.ImportFrom, path: str) -> list[str]:
+    """What an ImportFrom needs: its module (relative ones from the file's package) and, from a
+    repo package, each name as a submodule unless the package's __init__ defines it."""
+    if node.level:
+        pkg = Path(path).parent.parts[:len(Path(path).parent.parts) - (node.level - 1)]
+        module = ".".join([*pkg, *([node.module] if node.module else [])])
+    else:
+        module = node.module or ""
+    out = [module] if module else []
+    if (pkg_dir := _repo_package(module)) is not None:
+        init = (pkg_dir / "__init__.py").read_text() if (pkg_dir / "__init__.py").exists() else ""
+        out += [f"{module}.{a.name}" for a in node.names if a.name != "*"
+                and not re.search(rf"\b{re.escape(a.name)}\b", init)]
     return out
 
 
@@ -48,8 +75,8 @@ def unresolved(src: str, path: str) -> list[str]:
             continue
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names = [node.module]
+        elif isinstance(node, ast.ImportFrom):
+            names = _from_names(node, path)
         else:
             continue
         out += [f"{path}:{node.lineno} {n}" for n in names if not _exists(n)]
@@ -65,6 +92,12 @@ def test_an_import_nothing_runs_still_has_to_resolve():
     assert unresolved("import sqlalchemy.engine\nfrom test_oracle import x\n", "x.py") == []
     assert unresolved("try:\n    import nosuchpkg\nexcept ImportError:\n    pass\n", "x.py") == []
     assert unresolved("try:\n    import nosuchpkg\nexcept Exception:\n    pass\n", "x.py") == ["x.py:2 nosuchpkg"]
+    # a new sibling module, the P58-37 case; relative ones; a function inside an optional try
+    assert unresolved("from scripts import nosuch, ledger\n", "x.py") == ["x.py:1 scripts.nosuch"]
+    assert unresolved("from .nosuch import x\nfrom . import ledger\n", "scripts/x.py") == [
+        "scripts/x.py:1 scripts.nosuch"]
+    assert unresolved("try:\n    import yaml\n    def f():\n        import nosuchpkg\nexcept ImportError:\n"
+                      "    pass\n", "x.py") == ["x.py:4 nosuchpkg"]
 
 
 def test_every_import_in_the_repo_resolves():

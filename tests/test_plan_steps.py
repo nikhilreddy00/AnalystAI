@@ -213,6 +213,25 @@ def test_a_part_is_checked_on_its_own_never_by_another_parts_sections():
     from scripts.ledger import note_parts
     note = "# Note\n\n" + GOOD + "\n" + GOOD.replace("`5.8c-x`", "`5.8c-y`").replace("security-review none", "")
     assert [part_problems(p, ids, False) for p in note_parts(note)] == [[], ["no security-review in Audit:"]]
+    # every bullet of a block is read, never only the first; each label's absence is its own finding
+    two = GOOD.replace("- P58-37: the pyright noise", "- P58-37: the pyright noise\n- P58-9999: a typo")
+    assert part_problems(two, ids, False) == ["no ledger row P58-9999"]
+    two = GOOD + "- a second thing with no row\n"
+    assert part_problems(two, ids, False) != []
+    assert part_problems(re.sub(r"Gates:\n.*\n", "", GOOD), ids, False) == ["no Gates:"]
+
+
+def due_branches(merged: list[str], pr: str) -> list[str]:
+    """The branches whose Part must hold: every merged one that is a session, and in CI the PR's
+    own (whatever its name: main checks every merge after it, so the PR must before it)."""
+    return [b for b in merged if b not in NOT_SESSIONS] + (
+        [pr] if pr and pr not in NOT_SESSIONS and pr not in merged else [])
+
+
+def test_the_prs_own_part_is_due_before_it_merges_whatever_its_name():
+    assert due_branches(["5.8c-a"], "") == ["5.8c-a"]
+    assert due_branches(["5.8c-a"], "6-release") == ["5.8c-a", "6-release"]
+    assert due_branches(["5.8c-a"], "5.8c-a") == ["5.8c-a"]
 
 
 def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds():
@@ -230,9 +249,7 @@ def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds()
                 parts[m.group(1)] = part
     merged = merged_branches(CUTOFF)
     assert merged, "no vacuous pass: PR #51 merged after the cut-off"
-    due = [b for b in merged if b not in NOT_SESSIONS]
-    if (pr := os.environ.get("GITHUB_HEAD_REF", "")).startswith("5."):
-        due.append(pr)   # in CI the PR's own part is due before it merges
+    due = due_branches(merged, os.environ.get("GITHUB_HEAD_REF", ""))
     assert sorted(b for b in due if b not in parts) == []
     ids = _ledger_ids()
     for branch in due:

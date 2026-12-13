@@ -86,11 +86,8 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     # stdin held open, as ssh's channel is: the launch must not wait on it
     p = subprocess.Popen(["bash", str(run), str(log), "60", sys.executable, "-c", probe],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    assert p.stdout and p.stderr
-    out = p.stdout.read()
+    out, _ = p.communicate(timeout=10)   # both pipes: a job holding either holds ssh
     assert time.monotonic() - t0 < 1.5, "the launch waited for the job"
-    p.stderr.read()
-    p.wait()
     rc = log.with_name(log.name + ".rc")
     for _ in range(100):
         if rc.exists() and rc.read_text().strip():
@@ -99,6 +96,39 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     assert rc.read_text().strip() == str(code)
     assert "stdin is /dev/null: True" in log.read_text()
     assert calls.read_text().splitlines() == ["-c", "-h +60", "-h +15"], out
+
+
+def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):
+    """The host's own stop (or a kill) SIGTERMs the job: its .rc must never read 0. While it runs,
+    a second run.sh is refused (its timer would stop the host under the first)."""
+    import os
+    import signal
+    import subprocess
+    import time
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    env = _stubs(tmp_path, shutdown=":")
+    log = tmp_path / "job.log"
+    subprocess.run(["bash", str(run), str(log), "60", "sleep", "30"], env=env, check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+    second = subprocess.run(["bash", str(run), str(tmp_path / "b.log"), "60", "true"], env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert second.returncode == 2 and "a run is going" in second.stderr
+    pid = int(subprocess.run(["pgrep", "-f", f"{run} --inner"], capture_output=True, text=True).stdout.split()[0])
+    # the job and its child, as a shutdown does (not killpg: without setsid, as on macOS, the group is pytest's)
+    os.kill(pid, signal.SIGTERM)
+    subprocess.run(["pkill", "-TERM", "-P", str(pid)])
+    rc = log.with_name(log.name + ".rc")
+    for _ in range(100):
+        if rc.exists() and rc.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert rc.read_text().strip() not in ("", "0")
+
+
+def test_the_host_keeps_a_stop_timer_and_its_boots():
+    assert "@reboot root /usr/sbin/shutdown -h +" in HOST   # a stopped host's next start, too
+    assert "mkdir -p /var/log/journal" in HOST   # hours.sh reads past boots: journald must keep them
 
 
 def test_a_run_without_minutes_keeps_the_hosts_timer(tmp_path):

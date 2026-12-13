@@ -77,10 +77,11 @@ def test_a_pyright_server_older_than_its_config_is_said_at_session_start(starts,
     assert ("restart Claude Code" in out.stdout) == warned
 
 
-def test_any_change_in_the_pyright_section_dates_the_config(tmp_path):
+@pytest.mark.parametrize("after", ["\n[tool.ruff]\nline-length = 100\n", ""])   # a section after it, or none
+def test_any_change_in_the_pyright_section_dates_the_config(tmp_path, after):
     """P58-37, third time (retro 1b-v-2): the hook dated the config by lines matching
     `tool.pyright|^venv`, so a new key in the section (reportMissingImports) left a server older
-    than it unwarned. It reads the section's whole history."""
+    than it unwarned. It reads the section's whole history, last in the file too."""
     import os
     def git(*a, when=None):
         env = {**os.environ, **({"GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when} if when else {})}
@@ -89,7 +90,7 @@ def test_any_change_in_the_pyright_section_dates_the_config(tmp_path):
     git("config", "user.email", "t@t")
     git("config", "user.name", "t")
     py = tmp_path / "pyproject.toml"
-    py.write_text('[project]\nname = "x"\n\n[tool.pyright]\nvenv = ".venv"\n\n[tool.ruff]\nline-length = 100\n')
+    py.write_text('[project]\nname = "x"\n\n[tool.pyright]\nvenv = ".venv"\n' + after)
     git("add", ".")
     git("commit", "-qm", "a", when="2026-01-01T00:00:00+00:00")
     py.write_text(py.read_text().replace('venv = ".venv"\n', 'venv = ".venv"\nreportMissingImports = "none"\n'))
@@ -99,3 +100,16 @@ def test_any_change_in_the_pyright_section_dates_the_config(tmp_path):
                          check=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path),
                                           "PYRIGHT_STARTS": started})
     assert "restart Claude Code" in out.stdout
+    shutil.rmtree(tmp_path / ".git")   # git can't date it: said, never silence
+    out = subprocess.run(["bash", str(HOOK.parent / "stale_pyright.sh")], capture_output=True, text=True,
+                         check=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path),
+                                          "PYRIGHT_STARTS": started})
+    assert "can't date [tool.pyright]" in out.stdout
+
+
+def test_the_editor_leaves_imports_to_ci():
+    """P58-37: the editor's missing-import report is off (its server never sees new files); the
+    check is tests/test_imports_resolve.py. Turned back on, the false errors return."""
+    import tomllib
+    cfg = tomllib.loads((HOOK.parents[2] / "pyproject.toml").read_text())["tool"]["pyright"]
+    assert cfg["reportMissingImports"] == "none"
