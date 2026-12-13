@@ -249,7 +249,11 @@ def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds()
                 parts[m.group(1)] = part
     merged = merged_branches(CUTOFF)
     assert merged, "no vacuous pass: PR #51 merged after the cut-off"
-    due = due_branches(merged, os.environ.get("GITHUB_HEAD_REF", ""))
+    # the PR's branch: CI names it; before the push it is the one checked out, so its Part is read
+    # by the pre-push hook, not first in CI (1b-3a: CI's first red was this Part's form)
+    here = subprocess.run(["git", "-C", str(BASELINES), "rev-parse", "--abbrev-ref", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    due = due_branches(merged, os.environ.get("GITHUB_HEAD_REF") or (here if here not in ("HEAD", "main") else ""))
     assert sorted(b for b in due if b not in parts) == []
     ids = _ledger_ids()
     for branch in due:
