@@ -137,8 +137,9 @@ async def _slot(request: Request, uid: str) -> Callable[[], None]:
     account never holds every slot: 1b-3b-1 security review), or a 503 to try again. Taken
     before the store changes anything (a refused refresh keeps its claim, a refused create makes
     no import); returns its release (once only): the caller's if it fails before `_start`, else
-    the task's when it ends. ponytail: accounts acting together can still fill the slots, as they
-    can the reader's queue (1b-2); a fair queue across users if that is ever seen."""
+    the task's when it ends. Open (P58-105, the user's call 2026-12-13): two accounts can hold
+    every slot, up to REFRESH_DEADLINE_S each, and others get the 503 meanwhile; 1b-3b-2 queues
+    refreshes for a slot instead (the claim's deadline from the slot) with the measured cap."""
     state = request.app.state.__dict__
     if "refresh_slots" not in state:
         state["refresh_slots"], state["refresh_users"] = (asyncio.BoundedSemaphore(MAX_REFRESHES),

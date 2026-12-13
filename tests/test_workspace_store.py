@@ -285,6 +285,36 @@ async def test_a_delete_waits_for_an_import_table_being_filed(store, uploads):
     assert [p for p in uploads.rglob("*") if p.is_file()] == []
 
 
+def test_every_in_memory_filing_writes_under_the_upload_lock():
+    """D1-38 recurrence (1b-3b-1): the delete-lock fix covered register_upload and missed its
+    twin, add_import_version. The class: any in-memory method that writes a file (calls a
+    `write_file`) does it inside `async with self._upload_lock`, as Postgres's take a lock."""
+    import ast
+    import inspect
+    import memory.session_store as ss
+    cls = next(n for n in ast.parse(inspect.getsource(ss)).body
+               if isinstance(n, ast.ClassDef) and n.name == "InMemorySessionStore")
+
+    def writes(node) -> bool:
+        return any(isinstance(x, ast.Name) and x.id == "write_file" and isinstance(x.ctx, ast.Load)
+                   for x in ast.walk(node))
+
+    def locked(w: ast.AsyncWith) -> bool:
+        return any(ast.unparse(i.context_expr) == "self._upload_lock" for i in w.items)
+    filers, unlocked = [], []
+    for fn in (n for n in cls.body if isinstance(n, ast.AsyncFunctionDef)):
+        if not writes(fn):
+            continue
+        filers.append(fn.name)
+        covered = {id(x) for w in ast.walk(fn) if isinstance(w, ast.AsyncWith) and locked(w)
+                   for x in ast.walk(w)}
+        if any(isinstance(x, ast.Name) and x.id == "write_file" and id(x) not in covered
+               for x in ast.walk(fn)):
+            unlocked.append(fn.name)
+    assert {"register_upload", "add_import_version"} <= set(filers)   # no vacuous pass
+    assert unlocked == []
+
+
 async def test_two_identical_uploads_at_once_make_one_version(store, uploads):
     results = await asyncio.gather(*[_upload(store, uploads, "H1") for _ in range(4)])
     statuses = sorted(r[0][2] for r in results)

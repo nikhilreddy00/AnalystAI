@@ -215,6 +215,18 @@ async def test_one_account_never_holds_every_slot(client, monkeypatch, held):
     await _settle(client)
 
 
+@pytest.mark.xfail(strict=True, reason="P58-105 open: two accounts fill every slot; 1b-3b-2 "
+                   "queues refreshes instead of refusing them")
+async def test_two_accounts_never_keep_a_third_from_importing(client, monkeypatch, held):
+    """1b-3b-1 security review (the user's call, 2026-12-13: ship the 503, track it): with 4
+    slots and 2 a user, two accounts hold them all and a third user's import is refused."""
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(4)
+    for u in ("attacker-1", "attacker-1", "attacker-2", "attacker-2"):
+        assert (await _create(client, u)).status_code == 201
+    assert (await _create(client, "victim")).status_code == 201
+
+
 async def test_a_running_refresh_at_the_cap_is_still_said_as_running(client, monkeypatch, held):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     held(1)
