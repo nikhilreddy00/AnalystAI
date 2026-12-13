@@ -157,7 +157,8 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
 - **Import** — a user's link to one vendor account (Stripe, Shopify, HubSpot): its key and its tables,
   each table a dataset of its own.
 - **Refresh** ("Get latest data") — one fetch of every table of an import; each table that arrives whole
-  becomes a new version of its dataset. One table per question: tables are never joined.
+  becomes a new version of its dataset. One table per question: tables are never joined. An API
+  process runs at most `MAX_REFRESHES` at once; past it, "try again in a minute" (a 503).
 - **Last good copy** — a table's newest version from a whole fetch; questions read it.
 - **Stale** — a table whose last refresh failed, timed out or was interrupted: shown with its last good
   time and the reason, never as fresh.

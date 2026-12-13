@@ -163,7 +163,9 @@ async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothin
                                                                                 monkeypatch):
     """P58-55: each refresh holds up to ROW_CAP rows a table while it waits for the reader, and
     a process ran any number of them."""
-    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    import api.routes.imports as routes
+    monkeypatch.setattr(routes, "MAX_REFRESHES", 2, raising=False)   # before the app's first
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))                  # refresh makes its slots
     done = (await _connect(client)).json()   # its refresh ran to its end: free to refresh again
     _no_gap(monkeypatch)
     go = _held(monkeypatch, 2)
