@@ -32,9 +32,15 @@ def test_the_line_runs_from_the_session_start_to_the_merge_in_the_commits_zone()
     start, end = _at("2026-12-12T22:05:42+00:00"), _at("2026-12-12T19:35:40-05:00")
     assert wall_clock(start, end, "merge") == (
         "Wall clock: 2.5 h (session start 2026-12-12 17:05 → merge 2026-12-12 19:35)")
-    # hours are the span of the minutes printed, so the line checks against itself
+    # hours are the span of the minutes printed, so the line checks against itself: 3 min prints
+    # 0.1 (0.05 h), a hair under it 0.0, 9 min 0.1 (0.15 h), a hair over it 0.2
     assert wall_clock(_at("2026-12-09T12:00:59-05:00"), _at("2026-12-09T12:03:00-05:00"),
                       "last commit").startswith("Wall clock: 0.1 h (session start 2026-12-09 12:00")
+    assert wall_clock(_at("2026-12-09T12:00:00.000001-05:00"), _at("2026-12-09T12:03:00-05:00"),
+                      "merge").startswith("Wall clock: 0.1 h")
+    for end in ("12:09:00.000001", "12:09:01", "12:09:30.5"):
+        assert wall_clock(_at("2026-12-09T12:00:00-05:00"), _at(f"2026-12-09T{end}-05:00"),
+                          "merge").startswith("Wall clock: 0.1 h (session start 2026-12-09 12:00 → merge 2026-12-09 12:09)")
 
 
 def _points(*rows: tuple[str, str | None]) -> list[tuple[datetime, str | None]]:
@@ -70,6 +76,10 @@ def test_the_session_starts_where_the_work_did_not_at_the_first_commit():
     utc = [(_at("2026-12-12T22:05:42+00:00"), "main"), (_at("2026-12-12T22:30:42+00:00"), "5.8c-1b-v-2")]
     assert session_start(utc, "5.8c-1b-v-2", FLOOR) == _at("2026-12-12T17:05:42-05:00")
     assert session_start(real, "5.8c-never", FLOOR) is None
+    # the floor itself is in: a line at the merge's second, before or on the branch
+    at = [(FLOOR, "main"), (FLOOR + (_at("2026-12-12T15:00:00-05:00") - FLOOR), "5.8c-1b-v-2")]
+    assert session_start(at, "5.8c-1b-v-2", FLOOR) == FLOOR
+    assert session_start([(FLOOR, "5.8c-1b-v-2")], "5.8c-1b-v-2", FLOOR) == FLOOR
 
 
 def _parts():
@@ -145,8 +155,14 @@ def _repo(tmp_path):
     commit("a2", "2026-12-12T03:00:00-05:00")
     git("switch", "-q", "main")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from me/5.8c-a", "5.8c-a", at="2026-12-12T04:00:00-05:00")
+    commit("Merge 5.8c-fake: a plain commit with a merge's subject", "2026-12-12T05:00:00-05:00")
     git("switch", "-qc", "5.8c-b")
     commit("b1", "2026-12-12T06:00:00-05:00")
+    git("switch", "-qc", "5.8c-inner")   # merged into 5.8c-b, not into main: not a part
+    commit("i1", "2026-12-12T06:10:00-05:00")
+    git("switch", "-q", "5.8c-b")
+    git("merge", "-q", "--no-ff", "-m", "Merge pull request #5 from me/5.8c-inner", "5.8c-inner",
+        at="2026-12-12T06:20:00-05:00")
     git("switch", "-q", "main")
     git("merge", "-q", "--no-ff", "-m", "Merge 5.8c-b: a local merge (PR #8)", "5.8c-b", at="2026-12-12T07:00:00-05:00")
     git("switch", "-qc", "5.8c-c")
@@ -163,8 +179,11 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     assert sorted(a["times"]) == [_at("2026-12-12T02:00:00-05:00"), _at("2026-12-12T03:00:00-05:00")]
     assert sorted(a["files"]) == ["a1", "a2"]
     b = part_commits("5.8c-b", root=root)
-    assert b and (b["floor"], b["merge"], b["files"]) == (_at("2026-12-12T04:00:00-05:00"),
-                                                          _at("2026-12-12T07:00:00-05:00"), ["b1"])
+    assert b and (b["floor"], b["merge"], sorted(b["files"])) == (_at("2026-12-12T05:00:00-05:00"),
+                                                                  _at("2026-12-12T07:00:00-05:00"), ["b1", "i1"])
+    assert part_commits("5.8c-inner", root=root) is None and part_commits("5.8c-fake", root=root) is None
+    with pytest.raises(subprocess.CalledProcessError):   # git's failure stops it, never reads as none
+        merged_branches("no-such-rev", root)
     c = part_commits("5.8c-c", root=root)   # checked out, not merged: its fork from main
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
@@ -187,19 +206,28 @@ def _transcripts(home, root, files: dict[str, list[str]]):
     return home
 
 
-def test_the_transcripts_give_every_line_with_a_time_and_nothing_else(tmp_path):
-    root = tmp_path / "repo"
+def test_the_transcripts_give_every_line_with_a_time_and_nothing_else(tmp_path, monkeypatch):
+    root = tmp_path / "My.Repo"   # capitals and a dot: the folder name Claude Code makes of it
     home = _transcripts(tmp_path / "projects", root, {
-        "SLUG/s1.jsonl": ['{"type":"mode"}', '{"timestamp":"2026-12-12T13:00:00Z","gitBranch":"main"}',
-                          'not json "timestamp"', '{"timestamp":5}'],
+        "SLUG/s1.jsonl": ['{"type":"mode"}', 'not json "timestamp"',
+                          '{"timestamp":"2026-12-12T13:00:00Z","gitBranch":"main"}', '{"timestamp":5}'],
         "SLUG/s1/subagents/x.jsonl": ['{"timestamp":"2026-12-12T13:30:00.5Z","gitBranch":"5.8c-c"}'],
         "SLUG--claude-worktrees-w/s2.jsonl": ['{"timestamp":"2026-12-12T12:59:00Z"}'],
         "-other-repo/s3.jsonl": ['{"timestamp":"2026-12-12T13:10:00Z","gitBranch":"5.8c-c"}']})
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(root))
+    with (home / slug / "s4.jsonl").open("ab") as f:   # a torn write (bytes no codec reads), then a
+        f.write(b'\xff\xfe\n{"timestamp":"2026-12-12T13:00:00Z"}\n')   # line tied in time, no branch
     since = _at("2026-12-12T00:00:00-05:00")
-    assert transcript_points(since, root, home) == [
-        (_at("2026-12-12T12:59:00+00:00"), None), (_at("2026-12-12T13:00:00+00:00"), "main"),
-        (_at("2026-12-12T13:30:00.500000+00:00"), "5.8c-c")]
+    want = [(_at("2026-12-12T12:59:00+00:00"), None), (_at("2026-12-12T13:00:00+00:00"), None),
+            (_at("2026-12-12T13:00:00+00:00"), "main"), (_at("2026-12-12T13:30:00.500000+00:00"), "5.8c-c")]
+    got = transcript_points(since, root, home)
+    assert got and sorted(got, key=lambda p: (p[0], p[1] or "")) == want and [p[0] for p in got] == [p[0] for p in want]
     assert transcript_points(since, root, tmp_path / "none") is None
+    # the default is this user's ~/.claude/projects
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")
+    (tmp_path / "user" / ".claude").mkdir(parents=True)
+    (home).rename(tmp_path / "user" / ".claude" / "projects")
+    assert transcript_points(since, root) == got
 
 
 def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
@@ -210,12 +238,18 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
     assert clock_line("main", "5.8c-c", root, home) == (
         "Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit 2026-12-12 08:00)")
-    with pytest.raises(SystemExit, match="no transcript line on 5.8c-a"):
+    with pytest.raises(SystemExit, match="^no transcript line on 5.8c-a"):
         clock_line("main", "5.8c-a", root, home)
-    with pytest.raises(SystemExit, match="no Claude Code transcripts"):
+    with pytest.raises(SystemExit, match="^no Claude Code transcripts on this machine: run it where the part was worked$"):
         clock_line("main", "5.8c-c", root, tmp_path / "none")
-    with pytest.raises(SystemExit, match="no commits of 5.8c-z"):
+    with pytest.raises(SystemExit, match=r"^no commits of 5.8c-z \(merged on HEAD's line, or checked out\)$"):
         clock_line("main", "5.8c-z", root, home)
+    # a merged part ends at its merge (5.8c-b: forked at 05:00, merged at 07:00)
+    with (home / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / "s.jsonl").open("a") as f:
+        f.write('{"timestamp":"2026-12-12T10:30:00Z","gitBranch":"main"}\n'
+                '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
+    assert clock_line("main", "5.8c-b", root, home) == (
+        "Wall clock: 1.5 h (session start 2026-12-12 05:30 → merge 2026-12-12 07:00)")
 
 
 def test_a_line_with_words_after_it_is_not_the_tools():

@@ -139,10 +139,10 @@ def part_commits(branch: str, base: str = "main", root: Path = ROOT) -> dict | N
     """A branch's work in git: `floor` (its base: the merge before it), `times` (its commits),
     `merge` (when it merged, or None) and `files`. A merged branch is found by its merge
     subject on HEAD's line (no branch ref needed: CI has none); an unmerged one only when checked out."""
-    for line in _git(root, "log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s", "HEAD").splitlines():
+    for line in _git(root, "log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s").splitlines():
         parents, when, subject = line.split("\x1f")
         if _merged_name(subject) == branch:
-            p1, p2 = parents.split()[:2]
+            p1, p2 = parents.split()   # a PR's merge has two parents
             return {"floor": _when(_git(root, "log", "-1", "--format=%cI", p1)), "merge": _when(when),
                     "times": [_when(t) for t in _git(root, "log", "--format=%cI", f"{p1}..{p2}").split()],
                     "files": _git(root, "diff", "--name-only", f"{p1}...{p2}").split()}
@@ -177,7 +177,7 @@ def transcript_points(since, root: Path = ROOT, home: Path | None = None) -> lis
                 except ValueError:
                     continue
                 if isinstance(ts := rec.get("timestamp"), str):
-                    out.append((_when(ts.replace("Z", "+00:00")), rec.get("gitBranch")))
+                    out.append((_when(ts), rec.get("gitBranch")))   # 3.11 reads the Z
     return sorted(out, key=lambda p: p[0])
 
 
