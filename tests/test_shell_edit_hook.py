@@ -26,6 +26,15 @@ CASES = [
     ("deny", "cat > CLAUDE.md <<EOF\nx\nEOF"),
     ("deny", 'python - <<EOF\nfrom pathlib import Path\nPath("tests/conftest.py").write_text("x")\nEOF'),
     ("deny", "python -c \"open('agents/a.py','w').write('x')\""),
+    # 1b-v-2: a copy into the repo went through (the hook read sed, redirects and python only)
+    ("deny", "cp /tmp/scratch/rate.txt docs/proof/1b-v-2/rate.txt"),
+    ("deny", "cp -f /tmp/s/a.py tests/test_a.py; ls"),
+    ("deny", "mv /tmp/s/gate.json docs/mutation/gate.json"),
+    ("deny", "install -m 644 /tmp/s/x.sh scripts/x.sh"),
+    ("deny", "echo x | tee -a docs/follows.md"),
+    ("allow", "cp tests/test_x.py /tmp/scratch/copy.py"),
+    ("allow", "cp docs/proof/1b-v-1/README.md /tmp/s/r.md && wc -l /tmp/s/r.md"),
+    ("allow", "git mv tests/test_a.py tests/test_b.py"),
 ]
 
 

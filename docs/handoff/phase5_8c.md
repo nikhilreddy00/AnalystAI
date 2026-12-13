@@ -41,13 +41,11 @@ ROADMAP say "built, finishing in parts" until Part 5.
   `docker events --filter container=aai-mssql` before fixing anything.
 - Take the function list from `uv run python scripts/mutation.py --check main`'s printed `run:` line, never
   by hand (a hand list missed `Role.reads` and `detect`).
-- zsh doesn't split `$VAR` into words: write `${=A}` or paste the list.
 - Narrow runs (`--tests`, no `--record`) find survivors fast. Leave `tests/test_oracle.py` and
   `tests/test_properties.py` out of them: the oracle is ~6 of the 8.5 min the narrow files take, and a
   4 h narrow run with it never finished (its results are lost when it's cut).
 - Only survivors can be named in `gate.json` (`{old, new, n, reason}`, the exact lines from the log);
   timeouts and no_tests count as unexplained.
-- Survivor lines: `awk '/^  connectors\//{print; getline; print; getline; print}' <log>`.
 
 ## Parts (in order)
 
@@ -269,7 +267,7 @@ Order:
              mattpocock-skills:pr (Evidence = `docs/proof/1b-v-m/scores.txt`'s table first), CI green.
           4. Close: the note's Gates (record, CI), ledger P58-95 closed by the record + "Majors per
              class", test_plan_steps / test_retro_ledger / test_wall_clock, memory; "1b-v-m done".
-      - [ ] **1b-v-2** (after 1b-v-m, plan mode first): items 3–5, decided at 1b-v's plan debate:
+      - [x] **1b-v-2** (2026-12-12, branch `5.8c-1b-v-2`; note in `docs/baselines/phase5_8c.md`): items 3–5, decided at 1b-v's plan debate:
         - CHANNELS: one living `docs/channels.md` (a section per guarded function: `Guarded: \`path::func\``,
           rows `| Caller | Guard | Status | Test |`); callers from `_reader_references` moved to
           `scripts/references.py` (its csv special case a parameter, a module-level reference named
@@ -282,7 +280,18 @@ Order:
           assert calling a function with side effects is free; the gate's own files (`scripts/evidence.py`,
           `push_checks.py`, `ledger.py`, ci.yml) can be edited by the PR it checks (CODEOWNERS or run
           main's copy); the hook reads the local `origin/main` (stale after a long-lived branch merges main).
-    - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons:
+    - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons, and from 1b-v-2:
+      - the prose audit's "make a check" rows (`docs/prose_audit.md`): S3 (`pkill -f` refused by a
+        hook), S6 (a test that `evals.run --max-usd` stops before the cap), M2 (`mutation.py --record`
+        sets its own budget and `ENCRYPTION_KEY`), M6 (narrow runs refuse the oracle and properties);
+      - stated limits, revisit on a recurrence: a new assert with side effects is free (a position
+        rule still frees a trailing one, a "calls anything" rule flags nearly every assert); a
+        changed `.ts` test or e2e helper reports "expected value changed" whatever changed (so a
+        test that only grows asks a reason too); the rate never sees a squash or rebase merge (no
+        merge commit) and the hook fetches `origin` whichever remote is pushed to; the gate's own files (evidence.py, ci.yml) can be edited by
+        the PR they check — CI's `pull_request` workflow is the PR's copy and CODEOWNERS enforces
+        nothing solo, so the user's merge approval is the control (user, 2026-12-12: no
+        `pull_request_target` exception); revisit if agents ever merge unattended;
       - the REST API source and `imports.get_json` read in the child (the brief's 1b-2 item 4, moved
         at the plan debate: a child returning the parsed object by pickle rebuilds it whole in the
         parent, U22's ~957 MB, so the move as planned protected nothing). The child must return a

@@ -1,0 +1,24 @@
+AWS m6a.2xlarge, Ubuntu 24.04, Python 3.11.18, `uv sync --frozen --extra dev` (CI's), CI's four
+databases, `taskset -c 0-3` (CI's 4 vCPUs). Env check first, at main a1012a9:
+`tests/test_evidence.py tests/test_connectors_sources.py` → 455 passed, 1 skipped, 17 s, 465 MB peak.
+(The first try, after a plain `uv sync`, failed 92: pytest-asyncio is in CI's `--extra dev`. The env
+check caught it in its first minute, before any run of this part.)
+
+== at faf6758 (the new tests only, no code)
+$ pytest -q -n 4 tests/test_nightly.py tests/test_evidence.py tests/test_push_checks.py
+FAILED tests/test_evidence.py::test_a_changed_frontend_test_is_compared_whole
+FAILED tests/test_push_checks.py::test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push
+ERROR tests/test_nightly.py          (ImportError: cannot import name 'merges' from 'scripts.nightly')
+2 failed, 182 passed, 1 error in 8.31s
+
+== at 2335b36 (the prose audit's test, no audit)
+$ pytest -q tests/test_prose_audit.py
+E       FileNotFoundError: [Errno 2] No such file or directory: '.../docs/prose_audit.md'
+
+== at the branch head (9069f06), every touched test file
+$ pytest -q -n 4 tests/test_nightly.py tests/test_evidence.py tests/test_push_checks.py tests/test_channels.py
+    tests/test_prose_audit.py tests/test_reader_guards.py tests/test_retro_ledger.py tests/test_mutation_script.py
+303 passed
+$ pytest -q -n 4 tests/test_evidence_history.py tests/test_holdout.py tests/test_evidence.py tests/test_reader_guards.py
+    tests/test_retro_ledger.py tests/test_mutation_script.py tests/test_plan_steps.py tests/test_steering_size.py
+252 passed in 65.96s

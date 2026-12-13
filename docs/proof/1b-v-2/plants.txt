@@ -1,0 +1,55 @@
+AWS (as red.txt), at 9069f06. Each test below plants a fault and asserts the check names it; all pass.
+
+== CHANNELS (tests/test_channels.py): docs/channels.md against the code
+  ok  test_every_guarded_functions_callers_are_its_rows_and_each_check_exists          (the real table: green)
+  ok  test_a_caller_with_no_row_fails[import]            → "called from evals/run.py::_planted, no row"
+  ok  test_a_caller_with_no_row_fails[module attribute]  → the same
+  ok  test_a_caller_with_no_row_fails[getattr by name]   → the same
+  ok  test_a_caller_with_no_row_fails[module-level alias] → "called from evals/run.py::<module>, no row"
+  ok  test_a_guarded_line_off_its_form_fails_loudly[trailing note]   → "never checked"
+  ok  test_a_guarded_line_off_its_form_fails_loudly[**Guarded:**]    → "never checked"
+  ok  test_a_guarded_function_that_isnt_defined_there_fails           → "no def read_untrustd in connectors/csv_connector.py"
+  ok  test_a_caller_with_two_rows_or_not_path_function_fails          → "has two rows" / "is not `path::function`"
+  ok  test_a_row_no_code_backs_fails                                  → "row …::_gone, but no code there calls it"
+  ok  test_a_tick_naming_no_test_fails[missing test]   → "no test_no_such_test in tests/test_read_minors.py"
+  ok  test_a_tick_naming_no_test_fails[missing file]   → "no tests/test_no_such_file.py"
+  ok  test_a_tick_naming_no_test_fails[empty]          → "not a `check`"
+  ok  test_a_tick_naming_no_test_fails[—]              → "not a `check`"
+  ok  test_an_open_row_needs_no_test_and_any_other_status_fails       → "status 'done' (✓ or open)"
+  ok  test_the_scanner_skips_its_own_file_by_its_real_path
+
+== the prose audit (tests/test_prose_audit.py): docs/prose_audit.md against the three sections
+  ok  test_every_standing_rule_is_audited_and_each_check_exists       (the real audit: green)
+  ok  test_a_new_rule_fails_until_audited                             → "not audited: 'Always water the plants twice a day.'"
+  ok  test_a_rule_rewrapped_still_matches_and_one_deleted_must_say_delete
+  ok  test_a_check_row_naming_no_test_fails[missing test] / [not backticked]
+  ok  test_a_rule_after_a_blank_line_or_in_another_list_shape_is_still_seen
+  ok  test_a_deleted_row_still_in_its_source_a_twin_row_and_an_unknown_source_fail
+  ok  test_a_verdict_off_the_list_fails                               → "verdict 'maybe'"
+
+== the revert-or-fix rate (tests/test_nightly.py)
+  ok  test_both_merge_subjects_this_repo_has_are_read
+  ok  test_no_merges_is_refused_never_read_as_a_zero_rate
+  ok  test_the_rate_counts_feature_prs_in_the_window_and_their_follow_ups_within_seven_days   (edges: day 7 in, day 37 in, day 38 out, day 6 out)
+  ok  test_a_follow_up_eight_days_later_is_not_counted
+  ok  test_a_fix_to_a_feature_outside_the_window_or_merged_before_it_is_not_counted
+  ok  test_a_row_the_rate_cant_read_stops_it_never_reads_as_zero[kind 'feat' / follows 'PR #10' / revert follows '—' / two rows]
+  ok  test_a_github_merge_with_no_body_has_an_empty_title
+  ok  test_an_unmerged_follow_up_row_is_not_counted
+
+== the hook's base (tests/test_push_checks.py; the hook's own block in scratch repos)
+  ok  test_the_hooks_base_is_main_as_github_has_it_and_no_network_stops_the_push
+      (a stale origin/main in a narrow-refspec clone → the base is GitHub's main; an unreachable origin → exit 1, git's error kept)
+
+== a changed frontend test (tests/test_evidence.py) and the DATA constant under it, mutated by hand
+  ok  test_a_changed_frontend_test_is_compared_whole
+$ uv run python scripts/mutation.py --plant scripts/evidence.py OLD NEW --tests tests/test_evidence.py -k changed_frontend
+== plant: DATA  |frontend/.*\.(test|spec)\.[jt]sx?  ->  <nothing>
+1 failed, 145 deselected in 4.52s
+plant in scripts/evidence.py: caught
+== plant: DATA  |frontend/e2e/.*  ->  <nothing>
+1 failed, 145 deselected in 4.65s
+plant in scripts/evidence.py: caught
+== plant: DATA  frontend/.*\.(test|spec)  ->  frontend/e2e/.*\.(test|spec)
+1 failed, 145 deselected in 4.48s
+plant in scripts/evidence.py: caught

@@ -955,3 +955,27 @@ def test_a_module_level_test_moved_into_a_class_elsewhere_is_free(repo):
     repo.edit("tests/test_a.py", "def test_moves():\n    assert 1 + 1 == 2\n", "")
     repo.write("tests/test_d.py", "class TestB:\n    def test_moves(self):\n        assert 1 + 1 == 2\n")
     assert _findings(repo) == []
+
+
+def test_a_changed_frontend_test_is_compared_whole(repo):
+    """1b-v-2 (1b-v-1's carried limit): a modified .ts test went unread (only a deleted one was a
+    finding). No TS parser: any change to one is a finding, said as data ("expected value changed",
+    the kind a changed blob has), a deleted assert included; an e2e helper too (review: a global
+    setup reaches every spec). Product code beside them is not a test."""
+    tests = ("frontend/src/lib/a.test.ts", "frontend/src/d.test.tsx", "frontend/e2e/b.spec.ts",
+             "frontend/e2e/upload.ts", "frontend/src/lib/f.ts")
+    for path in tests:
+        repo.write(path, "test('a', () => { expect(f()).toBe(1) })\n")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    for path in tests:
+        repo.write(path, "test('a', () => {})\n")
+    repo.write("frontend/src/lib/c.test.tsx", "test('c', () => {})\n")   # a new one asks for more: free
+    assert _findings(repo) == [("frontend/e2e/b.spec.ts", "expected value changed"),
+                               ("frontend/e2e/upload.ts", "expected value changed"),
+                               ("frontend/src/d.test.tsx", "expected value changed"),
+                               ("frontend/src/lib/a.test.ts", "expected value changed")]
+    for path in tests[:4]:
+        repo.write(path, "test('a', () => { expect(f()).toBe(1) })\n")
+    repo.git("mv", "frontend/e2e/b.spec.ts", "frontend/e2e/c.spec.ts")   # renamed, same bytes: free
+    assert _findings(repo) == []
