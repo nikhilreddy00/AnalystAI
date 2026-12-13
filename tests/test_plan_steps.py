@@ -32,8 +32,8 @@ def test_every_session_note_names_its_plan_steps_and_the_stop_rule():
 
 # Retro 6c-fixes-1a: "→ merge pending" passed and three Parts never said their end; a part's time
 # ends at its last commit (known before the push; the merge waits on the user), and a date is due
-WALL = re.compile(r"^Wall clock: \d+(\.\d+)? h \(first commit .+ → (?:last commit|merge) \d{4}-\d{2}-\d{2}",
-                  re.M)
+WALL = re.compile(r"^Wall clock: \d+(\.\d+)? h \((?:first commit|session start) .+ → (?:last commit|merge) "
+                  r"\d{4}-\d{2}-\d{2}", re.M)   # session start: from 1b-v-2 (tests/test_wall_clock.py)
 
 
 def test_every_session_note_says_its_wall_clock():
