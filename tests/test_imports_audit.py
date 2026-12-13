@@ -145,7 +145,9 @@ FULL = "The server is running as many refreshes as it can. Try again in a minute
 async def held(client, monkeypatch):
     """P58-55 (1b-3b-1): `held(cap)` → refreshes that run until the returned event is set (as a
     refresh waiting on the one reader with its rows in memory), the process's cap set to `cap`.
-    Every held refresh is let go and settled at the end, so a failing test never hangs."""
+    Every held refresh is let go and settled at the end, so a failing test never hangs. The app
+    makes its slots on its first refresh: set the cap before any (a later `held` changes only the
+    per-user share)."""
     import asyncio
     import api.routes.imports as routes
     go = asyncio.Event()
@@ -191,7 +193,7 @@ async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothin
     assert len((await client.get("/api/imports")).json()) == 1   # the refused create made none
     before = (await client.get(f"/api/imports/{done['id']}")).json()
     r = await client.post(f"/api/imports/{done['id']}/refresh")
-    assert (r.status_code, r.json().get("detail")) == (503, FULL)
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", FULL)
     assert (await client.get(f"/api/imports/{done['id']}")).json() == before   # claim untouched
     go.set()
     await _settle(client)
@@ -248,6 +250,44 @@ async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, m
     assert (await _create(client)).status_code == 500   # production's handler says it
     monkeypatch.setattr(store, "create_import", real)
     assert (await _create(client)).status_code == 201   # the slot came back
+
+
+async def test_a_refresh_that_loses_its_claim_gives_its_slot_back(client, monkeypatch, held):
+    """Review (pr-test-analyzer): the refresh route's own release; claim_verdict said 'claimed',
+    then claim_refresh lost the race (another request claimed it between)."""
+    import asyncio
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    done = (await _connect(client)).json()   # a real refresh, run to its end
+    _no_gap(monkeypatch)
+    held(1)
+    store = client._transport.app.state.session_store
+    real = store.claim_refresh
+
+    async def lost(*a, **kw):
+        return "running"
+    monkeypatch.setattr(store, "claim_refresh", lost)
+    r = await asyncio.wait_for(client.post(f"/api/imports/{done['id']}/refresh"), 10)
+    assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
+    monkeypatch.setattr(store, "claim_refresh", real)
+    assert (await _create(client)).status_code == 201   # the slot came back
+
+
+async def test_a_create_cancelled_after_taking_its_slot_gives_it_back(client, monkeypatch, held):
+    """Review (pr-test-analyzer): a client gone mid-request cancels the handler (CancelledError,
+    a BaseException): the slot and the user's count still come back."""
+    import asyncio
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
+    store = client._transport.app.state.session_store
+    real = store.create_import
+
+    async def cancelled(*a, **kw):
+        raise asyncio.CancelledError
+    monkeypatch.setattr(store, "create_import", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await _create(client)
+    monkeypatch.setattr(store, "create_import", real)
+    assert (await _create(client)).status_code == 201
 
 
 async def test_last_12_months_moves_with_each_refresh(client, monkeypatch):

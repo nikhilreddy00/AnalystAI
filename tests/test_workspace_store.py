@@ -242,6 +242,7 @@ async def test_a_delete_waits_for_an_upload_being_placed(store, uploads):
             if writing.is_set():
                 break
             await asyncio.sleep(0.01)
+        assert writing.is_set(), "the upload's write never started"
         delete = asyncio.create_task(store.tombstone_dataset(ds.id, "u1"))
         await asyncio.sleep(0.2)
         assert not delete.done(), "the delete ran while the upload was being placed"
@@ -250,6 +251,37 @@ async def test_a_delete_waits_for_an_upload_being_placed(store, uploads):
     assert (await upload)[2] == "new_version"
     assert await delete == []
     assert await store.purge_dataset(ds.id) is True
+    assert [p for p in uploads.rglob("*") if p.is_file()] == []
+
+
+async def test_a_delete_waits_for_an_import_table_being_filed(store, uploads):
+    """1b-3b-1 review: the same gap for a refresh's table (Postgres's locks the dataset row)."""
+    rec = await store.create_import("u1", vendor="stripe", account="acct", test_mode=True,
+                                    secrets={"key": "k"}, tables={"subscriptions": "Subscriptions"})
+    did = rec.tables["subscriptions"]
+    write, _ = _writer(uploads)
+    writing, release = threading.Event(), threading.Event()
+
+    def blocked() -> str:
+        writing.set()
+        release.wait(10)
+        return write()
+    filing = asyncio.create_task(store.add_import_version(
+        "u1", did, content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+    try:
+        for _ in range(500):
+            if writing.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert writing.is_set(), "the table's write never started"
+        delete = asyncio.create_task(store.tombstone_dataset(did, "u1"))
+        await asyncio.sleep(0.2)
+        assert not delete.done(), "the delete ran while the table was being filed"
+    finally:
+        release.set()
+    assert (await filing)[1] == "new_version"
+    assert await delete == []
+    assert await store.purge_dataset(did) is True
     assert [p for p in uploads.rglob("*") if p.is_file()] == []
 
 

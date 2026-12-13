@@ -246,30 +246,51 @@ def _create_errors():
     import httpx
     from e2b import (AuthenticationException, RateLimitException, SandboxException,
                      ServiceBusyException)
-    return [AuthenticationException("401"), ServiceBusyException("503"),
-            RateLimitException("429"), SandboxException("x"), httpx.ConnectError("down"),
+    return [ServiceBusyException("503"), RateLimitException("429"), SandboxException("x"),
+            httpx.ConnectError("down"),
             Exception("Body of the request is None")]   # e2b/sandbox_async/sandbox_api.py:306
 
 
 @pytest.mark.parametrize("exc", _create_errors(), ids=lambda e: type(e).__name__)
 def test_each_e2b_error_at_create_is_the_sandbox_unavailable(monkeypatch, exc):
     result = _go(monkeypatch, create_exc=exc)
-    assert result.error_name == "SandboxUnavailable"
+    assert result.error_name == "SandboxUnavailable" and str(exc) in result.error
+
+
+def test_a_key_e2b_refuses_is_a_setup_problem_never_try_again(monkeypatch):
+    """1b-3b-1 review: a refused key read "unavailable right now, try again" and retried."""
+    from e2b import AuthenticationException
+    for where in ("create", "run"):
+        box = _Failing(run=AuthenticationException("401")) if where == "run" else None
+        result = _go(monkeypatch, box, create_exc=AuthenticationException("401")
+                     if where == "create" else None)
+        assert result.error_name == "SandboxNotConfigured", where
 
 
 def _run_errors():
     import httpx
-    from e2b import TimeoutException
+    from e2b import NotFoundException, RateLimitException, TimeoutException
     return [(TimeoutException("Execution timed out"), "SandboxTimeout"),
-            (httpx.ReadError("reset"), "ReadError"),
-            (httpx.RemoteProtocolError("closed"), "RemoteProtocolError")]
+            (httpx.ReadTimeout("stalled"), "SandboxUnavailable"),   # the network, not the code
+            (httpx.ReadError("reset"), "SandboxUnavailable"),
+            (httpx.RemoteProtocolError("closed"), "SandboxUnavailable"),
+            (RateLimitException("429"), "SandboxUnavailable"),
+            (NotFoundException("sandbox gone"), "SandboxUnavailable")]
 
 
 @pytest.mark.parametrize("exc,name", _run_errors(), ids=lambda e: type(e).__name__)
-def test_each_e2b_error_in_the_run_is_named(monkeypatch, exc, name):
+def test_each_e2b_error_in_the_run_is_the_sandboxs_never_the_codes(monkeypatch, exc, name):
+    """1b-3b-1 review: an outage mid-run read "the analysis code failed" (a re-ask, a paid call)."""
     box = _Failing(run=exc)
     result = _go(monkeypatch, box)
     assert result.error_name == name and box.killed
+
+
+def test_a_bug_in_the_frame_upload_escapes(monkeypatch):
+    box = _Failing(write=TypeError("ours"))
+    with pytest.raises(TypeError, match="ours"):
+        _go(monkeypatch, box, frame=True)
+    assert box.killed
 
 
 def test_a_failed_upload_of_the_frame_is_the_sandbox_unavailable_never_the_codes_failure(
