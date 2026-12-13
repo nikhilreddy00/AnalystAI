@@ -187,7 +187,7 @@ def transcript_points(since, root: Path | None = None, home: Path | None = None)
     git: plan mode runs before the first commit."""
     import json
     home = home or Path.home() / ".claude" / "projects"
-    dirs = list(home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(root or checkout())) + "*")) if home.is_dir() else []
+    dirs = list(home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(root or checkout())) + "*"))   # none if no home
     if not dirs:
         return None
     out = []
