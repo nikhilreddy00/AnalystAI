@@ -170,7 +170,9 @@ async def _create(client, uid: str | None = None):
         from api.auth import get_current_user
         from tests.conftest import signed_in
         client._transport.app.dependency_overrides[get_current_user] = signed_in(uid)
-    return await client.post("/api/imports", json={"vendor": "stripe", "key": _ti.KEY})
+    import asyncio   # bounded: a request left waiting for a slot fails the test, never hangs it
+    return await asyncio.wait_for(
+        client.post("/api/imports", json={"vendor": "stripe", "key": _ti.KEY}), 10)
 
 
 async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothing(client,
