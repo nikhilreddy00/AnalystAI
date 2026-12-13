@@ -1100,5 +1100,6 @@ starts unchecked; part_problems' product wiring has no planted branch.
 Retro:
 - the PR's own Part check was written for CI and never ran where it was written: CI's detached merge would have failed it (found by this branch's review) → P58-102 (new)
 - a job stopped by SIGTERM recorded exit 0 in run.sh's `.rc` (found by this branch's review) → P58-103 (new)
+- run.sh wrote `.rc` before arming the +15 stop, so a waiter could see "done" with no timer set: green on AWS, red 3 of 3 in the pre-push hook on the Mac; `.rc` is now written last → P58-103 (new)
 
 Ledger: D1-59 (10th) and P58-37 (2nd) recurrences; P58-102, P58-103 new, each widened by the review.

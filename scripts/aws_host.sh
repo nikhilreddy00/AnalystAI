@@ -49,7 +49,8 @@ if [ "$1" = --inner ]; then
   log=$2; shift 3
   # a stop or kill is a failure: without this, the EXIT trap saw $? = 0 for a SIGTERMed suite
   trap 'exit 143' TERM INT HUP
-  trap 'echo $? > "$log.rc"; sudo shutdown -h +15' EXIT
+  # .rc last: whoever waits on it finds the host's timer already armed
+  trap 'rc=$?; sudo shutdown -h +15; echo $rc > "$log.rc"' EXIT
   "$@"
   exit
 fi
