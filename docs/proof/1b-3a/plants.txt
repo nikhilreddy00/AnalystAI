@@ -1,0 +1,59 @@
+1b-3a plants, on AWS (the same host). Each plant is one edit to the code in the host's clone,
+restored after its run; a plant is caught when its tests go red.
+
+== plant (a) S6 no reservation: the check at start only
+2 failed, 3 passed in 2.87s
+== plant (b) S6 settled on one error only, not finally
+2 failed, 3 passed in 2.88s
+== plant (c) S6 judge without the up-front refusal
+1 failed, 4 passed in 3.01s
+== plant (d) S6 a free run refused
+1 failed, 4 passed in 2.88s
+== plant (e) S3 pkill anchored anywhere (the old inline regex)
+12 passed, 35 deselected in 2.69s          <- SURVIVED: the allow cases passed for the wrong reason
+                                              (the quote sat right after -f); cases with text after
+                                              -f added (be152d9 / 5ff4850), the anchor replaced by
+                                              quote and heredoc stripping; its successors (p), (q) caught
+== plant (f) M2 no key default
+1 failed, 1 passed, 49 deselected in 2.79s
+== plant (g) M2 the caller's key overwritten
+1 failed, 1 passed, 49 deselected in 2.73s
+== plant (h) M2 a record on 120 min
+1 failed, 2 passed, 48 deselected in 2.75s
+== plant (i) M6 a node id not refused
+1 failed, 5 passed, 45 deselected in 2.78s
+== plant (j) M6 a --record refused too
+1 failed, 5 passed, 45 deselected in 2.93s
+
+After the four reviews:
+== plant (k) S6 the cap in raw floats
+2 failed, 11 passed in 3.10s
+== plant (l) S6 the judge at $0.009
+1 failed, 12 passed in 3.07s
+== plant (m) S6 a skipped report not counted
+1 failed, 12 passed in 3.11s
+== plant (n) S6 the gate reads only the started
+1 failed, 12 passed in 3.13s
+== plant (o) S6 main prices every run at 0
+2 failed, 11 passed in 3.09s
+== plant (p) S3 heredoc bodies read
+3 failed, 34 passed, 35 deselected in 3.18s
+== plant (q) S3 single quotes read
+1 failed, 36 passed, 35 deselected in 3.24s
+== plant (r) S3 fails open without jq
+1 failed, 36 passed, 35 deselected in 3.20s
+== plant (s) M2 an empty key kept
+1 failed, 2 passed, 53 deselected in 2.79s
+== plant (t) M2 flags abbreviated
+1 passed, 55 deselected in 3.38s           <- SURVIVED: `--rec` read as --record failed later with
+                                              "--record" in its words; the test now names argparse's
+                                              "unrecognized arguments: --rec" (119fcc3), rerun below
+== plant (u) M6 the raw string compared
+3 failed, 6 passed, 47 deselected in 2.97s
+
+Rerun at fc9d336 (rg4):
+== plant (t): allow_abbrev dropped
+FAILED tests/test_mutation_script.py::test_the_flags_are_spelled_whole - Asse...
+1 failed, 55 deselected in 6.61s                     <- caught
+== HEAD touched tests (hook, budget, mutation script, ledger, prose audit, replay)
+269 passed, 24 warnings in 385.77s (0:06:25)
