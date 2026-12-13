@@ -298,7 +298,9 @@ Order:
           proxy (compose's `api` doesn't pass `FORWARDED_ALLOW_IPS` today; a test that two clients
           behind a trusted proxy get separate buckets); `mem_limit` per compose service (an OOM in
           `api` while `postgres` stays up); one refresh's peak RSS at `ROW_CAP` on Linux, which
-          sizes `MAX_REFRESHES` and `api`'s `mem_limit` together.
+          sizes `MAX_REFRESHES` and `api`'s `mem_limit` together; P58-105 (open, the user's call
+          at 1b-3b-1): a refresh waits for a slot instead of a 503 (the claim's deadline from the
+          slot, so a queued refresh never reads as interrupted), its xfail-strict test then passes.
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports

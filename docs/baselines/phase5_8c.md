@@ -1174,6 +1174,8 @@ last job, + ~0.3 h for it ≈ 2.3 h ≈ $0.80 (terminated, `describe-instances` 
 
 ## Part 6c-fixes-1b-3b-1 (2026-12-13, `5.8c-1b-3b-1`): the delete lock, the executor's errors, the refresh cap
 
+Wall clock: 0.5 h (session start 2026-12-13 17:16 → last commit 2026-12-13 17:44)
+
 Estimate 5.75 h, stop line 8.6 h (150%). $0, the Mac only.
 
 Plan: `~/.claude/plans/pasted-content-id-31ec-5-8c-p-refactored-toast-of-42cc6a66-13ee-4c30-a81e-9b817062b19e.md`.
@@ -1192,8 +1194,62 @@ Repeat risks (`ledger.py --files`):
 - P58-83: measurements for Linux limits not taken on the Mac (moved to 1b-3b-2, colima); also P58-84
 - P58-102: this note in the checked form from the first commit
 
+Built (branch `5.8c-1b-3b-1`):
+- Delete lock: the in-memory store's `tombstone_dataset` and `add_import_version` take
+  `_upload_lock`, as Postgres's take theirs. A test runs it on both stores, and an AST guard
+  checks that every in-memory filing writes under the lock.
+- Executor: `E2B_ERRORS` (e2b's `SandboxException` family, `AuthenticationException`,
+  `ServiceBusyException`, `httpx.HTTPError`). Creating a sandbox also catches the bare `Exception`
+  the SDK raises there. Anything else escapes to `_fail`.
+  - Only e2b's own `TimeoutException` is `SandboxTimeout`. Every other run error, and a failed
+    frame upload, is `SandboxUnavailable`.
+  - A refused key is `SandboxNotConfigured`.
+  - A failing `kill` is logged and never hides the run's own error.
+- Refresh cap (P58-55): a process runs `MAX_REFRESHES` = 4 at once (unmeasured), 2 a user. Past
+  either, a 503 with `Retry-After` in plain words. The slot is taken after the key test and after
+  `claim_verdict`, before the store changes anything, and released once (the task's done-callback
+  or the caller's except). `ROUTES`' reasons fixed (`PUT /key` starts no refresh). GLOSSARY:
+  Refresh.
+- The handoff splits 1b-3b into 1b-3b-1 ✓ and 1b-3b-2. 1b-3b-2 gets the measured cap and the
+  P58-105 queue.
+
 Gates:
 - live browser at 1440 px: not done (no UI code; `ImportSources` already shows a 503's `detail`)
 - finished domains' filter reads: not done (no domain code)
-- all-domain answer probe: not done (no agent or domain code; a $0 part)
-- playwright specs: not done (pending: the pre-push hook)
+- all-domain answer probe: not done (the one agent change is a sandbox error's wording; a $0 part)
+- playwright specs: done (pre-push hook)
+- Mac only, $0. Touched tests red at the red commits and green at HEAD (`docs/proof/1b-3b-1/red.txt`).
+  21 plants, 21 caught (`plants.txt`); the first run of S4's (a) hung and was rerun under a bound
+  (P58-107).
+- Live (`docs/proof/1b-3b-1/README.md`): the cap on the live_check stack, with the reader lock held
+  and a Stripe test key. Two users × 2 → 201; a 3rd for user a → 503 "your other imports"; user c
+  → 503 "the server"; no row made; all finish once the lock is released. The real e2b SDK refuses
+  a bad key: `AuthenticationException` → `SandboxNotConfigured`.
+- Full suite: CI (the merge gate); no local full suite.
+- mutation `--check main`: exit 0 (no GATED file touched); evidence gate: exit 0.
+
+Audit: code-review 1 minor; silent-failure-hunter 2 major, 3 minor; pr-test-analyzer 2 important,
+5 minor; security-review 1 medium (and the commit hook's security review, 1 medium, earlier).
+- Fixed red-first (5eb7946 → 93b06ed, 6df4392): the run's errors; the refused key; the import
+  table's lock (found by two reviewers); the refresh route's release; a cancelled create; a
+  frame-upload bug escaping; the refresh 503's `Retry-After`; the write-started assert.
+- The commit hook's medium (one account held every slot) was fixed by a per-user share (cd93d0f).
+- The review's medium (two accounts hold every slot) is open, the user's call: ship and track
+  (P58-105, pinned xfail-strict, queued in 1b-3b-2).
+- Carried: a double `release()` has no direct test (the `held` guard; reachable only if `_start`
+  raised after adding its callback); the "sandbox kill failed" log line has no caplog test; a
+  `kill()` raising a non-e2b error still replaces the run's result (loud, not silent).
+
+Deviations: the per-user share and the in-memory `add_import_version` lock weren't in the plan
+(review findings). The browser step was cut at the plan debate. The S4 plant run hung once: a
+planted cap with no check made a request wait for ever. I stopped my run, removed its worktree,
+bounded the tests and reran it.
+
+Retro:
+- the delete-lock fix's Producers line named the delete's callers, not the store's other filing (add_import_version); two reviewers found it → D1-38 (recurrence: the line was written from a grep of the delete's callers, not of every filing; now an AST guard checks every in-memory filing)
+- the cap that closed P58-55 opened a cross-tenant starvation, found by both security reviews → P58-105 (new)
+- the executor named an outage mid-run as the code's failure and a refused key as try again → P58-106 (new)
+- a plant that blocked for ever hung the plant run; the tests awaited requests unbounded → P58-107 (new)
+
+**Spend:** $0 in model calls (no paid run; the e2b call used a refused key, the Stripe calls a test
+key); no AWS.

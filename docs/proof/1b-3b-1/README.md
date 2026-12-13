@@ -1,6 +1,6 @@
 # Part 6c-fixes-1b-3b-1: proof (2026-12-13, branch `5.8c-1b-3b-1`, the Mac, $0)
 
-Red before each fix and green after it: [red.txt](red.txt). 17 plants, all caught:
+Red before each fix and green after it: [red.txt](red.txt). 21 plants, all caught:
 [plants.txt](plants.txt).
 
 ## Tests changed
@@ -42,7 +42,8 @@ refresh's peak on Linux.
 
 ## 2. The executor against the real e2b SDK ($0: the key is refused, no sandbox is made)
 
-`run_code("print(1)")` with a key e2b refuses, then the SDK's own create, to name what it raised:
+`run_code("print(1)")` with a key e2b refuses, then the SDK's own create, to name what it raised.
+At 1944712, a refused key was still read as "unavailable":
 
 ```
 e2b-code-interpreter 2.11.14 e2b 2.67.1
@@ -51,13 +52,29 @@ error: Code execution sandbox unavailable. Check E2B API key and connectivity. D
 the SDK raised: e2b.exceptions.AuthenticationException | in E2B_ERRORS: True
 ```
 
+At 6df4392, after the review (P58-106), a refused key is a setup problem:
+
+```
+e2b-code-interpreter 2.11.14 e2b 2.67.1
+error_name: SandboxNotConfigured
+error: Code execution sandbox unavailable. Check E2B API key and connectivity. Detail: 401: Unauthorized, please check your credentials. - Invalid API key, please visi
+the SDK raised: e2b.exceptions.AuthenticationException | in E2B_ERRORS: True
+```
+
 So a narrowed `except` still catches what the real SDK raises. The fakes in
 `tests/test_sandbox_output.py` cover the others: `ServiceBusyException`, rate limits, httpx's
-`ConnectError`, `ReadError` and `RemoteProtocolError`, and the bare `Exception` from create.
+`ConnectError`, `ReadTimeout`, `ReadError` and `RemoteProtocolError`, and the bare `Exception`
+from create.
 
-User-visible change: an exception outside `E2B_ERRORS` (a bug of ours, a change in e2b's output
-format) now reaches `orchestrator/graph.py`'s `_fail` as "step stopped unexpectedly"
-(retryable). Before, it read "sandbox unavailable".
+User-visible changes:
+- An exception outside `E2B_ERRORS` (a bug of ours, a change in e2b's output format) now reaches
+  `orchestrator/graph.py`'s `_fail` as "step stopped unexpectedly" (retryable). Before, it read
+  "sandbox unavailable".
+- An e2b or network failure in the middle of a run is "unavailable right now" (retryable, no
+  re-ask for new code). Before, it read "the analysis code failed (RateLimitException)", or
+  "took too long" for an httpx timeout.
+- A refused key is "isn't set up on this server (no E2B key, or one E2B refuses)" and is never
+  retried. Before, it read "try again in a few minutes".
 
 ## 3. The delete lock
 

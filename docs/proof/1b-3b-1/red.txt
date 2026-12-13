@@ -29,3 +29,14 @@ E       AssertionError: assert (201, None, None) == (503, '60', '...in a minute.
 green at ba1db7d: test_imports_audit + test_imports + test_rate_limits: 67 passed
 per-user share (cd93d0f, the commit security review's finding): its test written with the fix;
 fail-first shown by plant a2 (no per-user check) in plants.txt. 68 passed.
+
+== The four reviewers' findings: red at 5eb7946
+FAILED test_a_key_e2b_refuses_is_a_setup_problem_never_try_again
+FAILED test_each_e2b_error_in_the_run_is_the_sandboxs_never_the_codes[ReadTimeout|ReadError|
+       RemoteProtocolError|RateLimitException|NotFoundException]
+FAILED test_a_delete_waits_for_an_import_table_being_filed[memory]   (postgres: passed, the row lock)
+7 failed, 89 passed
+green at 93b06ed: the touched files and the executor's callers' tests: 289 passed
+The refresh route's own release (a lost claim) and a cancelled create: tests passed at once (the
+code already released); their plants are S4 (c)/(d)'s routes. The class guard
+(test_every_in_memory_filing_writes_under_the_upload_lock): green on HEAD, caught by plant r4.

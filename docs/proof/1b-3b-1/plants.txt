@@ -1,5 +1,5 @@
 1b-3b-1 plants, on the Mac. Each is one edit in a worktree of HEAD (`scripts/mutation.py --plant`),
-caught when the tests pass on HEAD and one fails with the plant. 17 plants, 17 caught.
+caught when the tests pass on HEAD and one fails with the plant. 21 plants, 21 caught.
 
 == S2 delete lock (memory/session_store.py; tests/test_workspace_store.py -k delete_waits), HEAD 94c0d79
 (a) no lock around the delete                                caught
@@ -23,3 +23,9 @@ caught when the tests pass on HEAD and one fails with the plant. 17 plants, 17 c
 (e)  slot taken before the key test                          caught
 (f)  the cap checked before why this import can't refresh    caught
 (g)  a user's count never given back                         caught
+
+== The review's fixes, HEAD 93b06ed / 6df4392
+(r1) a run's errors named by "timeout" in the type again     caught (httpx ReadTimeout)
+(r2) a refused key SandboxUnavailable again                  caught
+(r3) the in-memory add_import_version without the lock       caught (the twin store test)
+(r4) the same plant against the class guard alone            caught (the AST guard, D1-38)
