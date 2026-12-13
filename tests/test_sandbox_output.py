@@ -244,8 +244,7 @@ def test_a_bug_in_the_run_escapes_and_the_sandbox_is_still_killed(monkeypatch):
 
 def _create_errors():
     import httpx
-    from e2b import (AuthenticationException, RateLimitException, SandboxException,
-                     ServiceBusyException)
+    from e2b import RateLimitException, SandboxException, ServiceBusyException
     return [ServiceBusyException("503"), RateLimitException("429"), SandboxException("x"),
             httpx.ConnectError("down"),
             Exception("Body of the request is None")]   # e2b/sandbox_async/sandbox_api.py:306

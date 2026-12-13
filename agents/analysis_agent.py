@@ -1052,7 +1052,8 @@ async def run_analysis_agent(session: AnalysisSession, llm: LLMClient) -> Analys
                         or (execution.error or "").split(":", 1)[0].strip()[:40] or "no output")
                 kind = kind if kind.isidentifier() else "error"   # a type name, never a value
                 message = {"SandboxNotConfigured": "The code sandbox isn't set up on this "
-                                                   "server (no E2B key). Ask your administrator.",
+                                                   "server (no E2B key, or one E2B refuses). "
+                                                   "Ask your administrator.",
                            "SandboxUnavailable": "The code sandbox is unavailable right now. "
                                                  "Try again in a few minutes.",
                            "SandboxTimeout": "The analysis took too long in the sandbox and was "

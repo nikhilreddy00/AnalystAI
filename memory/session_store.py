@@ -961,15 +961,17 @@ class InMemorySessionStore:
                                  ) -> tuple[DatasetVersion, str] | None:
         """A refreshed table: ('unchanged' when equal to the latest version, else a new one).
         None: not this user's import dataset."""
-        if dataset_id not in self._live_datasets(user_id) \
-                or self._datasets[dataset_id]["kind"] != "import":
-            return None
-        versions = self._dataset(dataset_id).versions
-        if _latest_is(versions, content_hash):
-            return versions[-1], "unchanged"
-        path = await asyncio.to_thread(write_file)
-        stored = _version_hash(versions, content_hash)
-        return self._add_version(dataset_id, stored, path, rows, columns, user_id), "new_version"
+        async with self._upload_lock:   # a delete waits for the filing (Postgres: the row lock)
+            if dataset_id not in self._live_datasets(user_id) \
+                    or self._datasets[dataset_id]["kind"] != "import":
+                return None
+            versions = self._dataset(dataset_id).versions
+            if _latest_is(versions, content_hash):
+                return versions[-1], "unchanged"
+            path = await asyncio.to_thread(write_file)
+            stored = _version_hash(versions, content_hash)
+            return (self._add_version(dataset_id, stored, path, rows, columns, user_id),
+                    "new_version")
 
 
 class SessionStore:
