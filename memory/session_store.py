@@ -798,15 +798,18 @@ class InMemorySessionStore:
 
     async def tombstone_dataset(self, dataset_id: str, user_id: str) -> list[str] | None:
         """Hide a dataset and every thread on it; returns those threads (None: not yours)."""
-        if dataset_id not in self._live_datasets(user_id):
-            return None
-        now = _now()
-        self._datasets[dataset_id]["deleted_at"] = now
-        sids = [sid for sid, e in self._sessions.items() if e["meta"]["dataset_id"] == dataset_id
-                and e["meta"]["deleted_at"] is None]
-        for sid in sids:
-            self._sessions[sid]["meta"]["deleted_at"] = now
-        return sids
+        # not while an upload is being placed (it may be placing it here), as Postgres's.
+        # ponytail: one lock for all users of the dev store; per user (as Postgres) if it ever serves many
+        async with self._upload_lock:
+            if dataset_id not in self._live_datasets(user_id):
+                return None
+            now = _now()
+            self._datasets[dataset_id]["deleted_at"] = now
+            sids = [sid for sid, e in self._sessions.items()
+                    if e["meta"]["dataset_id"] == dataset_id and e["meta"]["deleted_at"] is None]
+            for sid in sids:
+                self._sessions[sid]["meta"]["deleted_at"] = now
+            return sids
 
     async def tombstoned_datasets(self) -> list[tuple[str, str]]:
         return [(did, d["user_id"]) for did, d in self._datasets.items()
