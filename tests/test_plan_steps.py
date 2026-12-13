@@ -142,3 +142,100 @@ def test_every_58_note_after_5_8a_names_its_repeat_risks():
         risks = RISK_LINE.findall(_section(text, "Repeat risks"))
         assert risks and set(risks) <= ids, name
     assert RISK_LINE.findall("- P58-10: _unlisted_tables test") == ["P58-10"]
+
+
+# Retro 1b-v-2 (the first-match class): the checks above read the FIRST `## Gates / Audit / Retro /
+# Repeat risks` of a note file, Parts 1–4 of phase5_8c.md, so its 13 later `## Part`s were never
+# read (6b's retro lines named no row, 1b-v-1 no code-review: all green). From 1b-v-2 each Part
+# names its branch in its heading and is checked on its own; which Parts must exist comes from
+# git (every branch merged since the cut-off), not from the notes.
+CUTOFF = "a1012a9"   # PR #50's merge: the parts before it stay as written (no reviewer invented)
+NOT_SESSIONS: dict[str, str] = {}   # a merged branch that is no session's work → why
+LABEL = re.compile(r"^(\*\*)?[A-Z][^:\n]{0,60}:(\*\*)?(\s|$)")
+HEAD_BRANCH = re.compile(r"`([\w./-]+)`")
+
+
+def block(part: str, label: str) -> str:
+    """The `label:` line and what follows it, to the next `Label:` line or heading; a bullet's
+    wrapped lines joined to it. "" when the part has no such label."""
+    lines = part.splitlines()
+    at = next((n for n, ln in enumerate(lines) if ln.startswith(label)), None)
+    if at is None:
+        return ""
+    out = [lines[at][len(label):]]
+    for ln in lines[at + 1:]:
+        if ln.startswith("#") or LABEL.match(ln):
+            break
+        out.append(ln)
+    return re.sub(r"\n {2,}", " ", "\n".join(out))
+
+
+def part_problems(part: str, ids: set[str], touched_product: bool) -> list[str]:
+    """What a branch-named Part lacks: each its own, never another Part's."""
+    out = []
+    gates = dict(GATE_LINE.findall(block(part, "Gates:")))
+    if not gates and not block(part, "Gates:").strip():
+        out.append("no Gates:")
+    elif touched_product and set(GATES) - set(gates):
+        out.append(f"gates unsaid: {sorted(set(GATES) - set(gates))}")
+    audit = block(part, "Audit:")
+    out += [f"no {r} in Audit:" for r in REVIEWERS if r not in audit]
+    risks = RISK_LINE.findall(block(part, "Repeat risks"))
+    if not risks:
+        out.append("no '- ROW-ID: …' under Repeat risks")
+    out += [f"no ledger row {r}" for r in risks if r not in ids]
+    out += retro_problems("\n## Retro\n" + block(part, "Retro:"), ids)
+    return out
+
+
+GOOD = """## Part x (2026-12-13, `5.8c-x`): a part
+Gates:
+- playwright specs: done
+Audit: code-review 0, silent-failure-hunter 0, pr-test-analyzer 0, security-review none.
+Repeat risks:
+- P58-37: the pyright noise
+Retro:
+- a thing that went
+  wrong → P58-37 (recurrence: the server never sees new files)
+"""
+
+
+def test_a_part_is_checked_on_its_own_never_by_another_parts_sections():
+    ids = _ledger_ids()
+    assert part_problems(GOOD, ids, False) == []
+    assert part_problems(GOOD.replace("code-review 0, ", ""), ids, False) == ["no code-review in Audit:"]
+    assert part_problems(GOOD.replace("→ P58-37 (recurrence", "(recurrence"), ids, False) != []
+    assert part_problems(GOOD.replace("- P58-37: the", "P58-37 the"), ids, False) == [
+        "no '- ROW-ID: …' under Repeat risks"]
+    unsaid = ["all-domain answer probe", "finished domains' filter reads", "live browser at 1440 px"]
+    assert part_problems(GOOD, ids, True) == [f"gates unsaid: {unsaid}"]   # product code: all four
+    # the first-match plant: a good part first, a bad one after it in the same note
+    from scripts.ledger import note_parts
+    note = "# Note\n\n" + GOOD + "\n" + GOOD.replace("`5.8c-x`", "`5.8c-y`").replace("security-review none", "")
+    assert [part_problems(p, ids, False) for p in note_parts(note)] == [[], ["no security-review in Audit:"]]
+
+
+def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds():
+    import os
+    import subprocess
+    from scripts.ledger import merged_branches, note_parts, part_commits, product
+    if subprocess.run(["git", "-C", str(BASELINES), "rev-parse", CUTOFF], capture_output=True).returncode:
+        import pytest
+        pytest.skip("not a git checkout with the cut-off in its history (mutmut's copy)")
+    parts = {}
+    for p in sorted(BASELINES.glob("phase5_8*.md")):
+        for part in note_parts(p.read_text()):
+            if m := HEAD_BRANCH.search(part.splitlines()[0]):
+                assert m.group(1) not in parts, f"two parts for {m.group(1)}"
+                parts[m.group(1)] = part
+    merged = merged_branches(CUTOFF)
+    assert merged, "no vacuous pass: PR #51 merged after the cut-off"
+    due = [b for b in merged if b not in NOT_SESSIONS]
+    if (pr := os.environ.get("GITHUB_HEAD_REF", "")).startswith("5."):
+        due.append(pr)   # in CI the PR's own part is due before it merges
+    assert sorted(b for b in due if b not in parts) == []
+    ids = _ledger_ids()
+    for branch in due:
+        got = part_commits(branch)
+        assert got, f"no commits of {branch}"
+        assert part_problems(parts[branch], ids, any(map(product, got["files"]))) == [], branch

@@ -4,6 +4,7 @@ not three hours into a run (m2: the MySQL collation; 1b-v-2: `uv sync` without `
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,3 +41,72 @@ def test_the_host_exports_each_url_ci_sets_and_installs_as_ci_does():
     installs = {s["run"] for s in _backend()["steps"] if s.get("run", "").startswith("uv sync")}
     assert installs == {"uv sync --frozen --extra dev"}
     assert all(f"\n{i}\n" in HOST for i in installs)
+
+
+def _written(name: str) -> str:
+    """The text aws_host.sh writes to ~/<name> (its heredoc)."""
+    m = re.search(rf"cat > /home/ubuntu/{name} <<'EOF'\n(.*?)\nEOF\n", HOST, re.S)
+    assert m, f"aws_host.sh writes no ~/{name}"
+    return m.group(1) + "\n"
+
+
+def _stubs(tmp_path, **scripts: str) -> dict:
+    import os
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name, body in {"sudo": '"$@"', **scripts}.items():
+        (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+
+
+def test_the_host_runs_containers_that_survive_a_stop():
+    runs = [ln for ln in HOST.splitlines() if ln.startswith("docker run")]
+    assert len(runs) == 4 and all("--restart unless-stopped" in r for r in runs)
+
+
+@pytest.mark.parametrize("code", [0, 7])
+def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
+    """Retro 1b-v-2: `ssh host 'nohup cmd > log 2>&1 &'` held the ssh session 48 min: the job kept
+    the session's stdin. run.sh detaches all three (stdin from /dev/null), records the exit code in
+    <log>.rc (wait on that, never a line in the log) and arms the stop: +<limit> while it runs, +15
+    when it ends, the user's "stop it if nothing is due in ~15 min" as a timer on the host itself."""
+    import subprocess
+    import sys
+    import time
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    calls = tmp_path / "shutdown.calls"
+    env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
+    log = tmp_path / "job.log"
+    probe = ("import os,sys,time; time.sleep(2); "
+             "print('stdin is /dev/null:', os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev); "
+             f"sys.exit({code})")
+    t0 = time.monotonic()
+    # stdin held open, as ssh's channel is: the launch must not wait on it
+    p = subprocess.Popen(["bash", str(run), str(log), "60", sys.executable, "-c", probe],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    assert p.stdout and p.stderr
+    out = p.stdout.read()
+    assert time.monotonic() - t0 < 1.5, "the launch waited for the job"
+    p.stderr.read()
+    p.wait()
+    rc = log.with_name(log.name + ".rc")
+    for _ in range(100):
+        if rc.exists() and rc.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert rc.read_text().strip() == str(code)
+    assert "stdin is /dev/null: True" in log.read_text()
+    assert calls.read_text().splitlines() == ["-c", "-h +60", "-h +15"], out
+
+
+def test_the_host_reports_its_hours_from_its_boots(tmp_path):
+    import json
+    import subprocess
+    boots = [{"first_entry": 0, "last_entry": 3_600_000_000}, {"first_entry": 10**10, "last_entry": 10**10 + 1_800_000_000}]
+    env = _stubs(tmp_path, journalctl=f"echo '{json.dumps(boots)}'")
+    hours = tmp_path / "hours.sh"
+    hours.write_text(_written("hours.sh"))
+    out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env, check=True).stdout
+    assert out.startswith("1.50 h over 2 boots, ~$0.53 at $0.35/h"), out
