@@ -2157,7 +2157,8 @@
     "old": "if f.stat().st_mtime < since.timestamp():",
     "reason": "a file touched at the floor's exact float second holds no line after the floor that a later touch would not also hold; the session's lines are minutes past it"
    }
-  ]
+  ],
+  "hash": "eb0971ba466fc70f"
  },
  "scripts/ledger.py::wall_clock": {
   "equivalents": [],
