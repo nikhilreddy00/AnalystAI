@@ -1225,7 +1225,8 @@ Gates:
   and a Stripe test key. Two users × 2 → 201; a 3rd for user a → 503 "your other imports"; user c
   → 503 "the server"; no row made; all finish once the lock is released. The real e2b SDK refuses
   a bad key: `AuthenticationException` → `SandboxNotConfigured`.
-- Full suite: CI (the merge gate); no local full suite.
+- Full suite: CI (the merge gate); no local full suite. CI's first run was red on one untouched
+  test (`test_read_gate.py` calls `_start` directly; PR2-04); fixed, then green.
 - mutation `--check main`: exit 0 (no GATED file touched); evidence gate: exit 0.
 
 Audit: code-review 1 minor; silent-failure-hunter 2 major, 3 minor; pr-test-analyzer 2 important,
@@ -1250,6 +1251,7 @@ Retro:
 - the cap that closed P58-55 opened a cross-tenant starvation, found by both security reviews → P58-105 (new)
 - the executor named an outage mid-run as the code's failure and a refused key as try again → P58-106 (new)
 - a plant that blocked for ever hung the plant run; the tests awaited requests unbounded → P58-107 (new)
+- CI's first run went red: `_start` gained a parameter and an untouched test calls it directly → PR2-04 (recurrence: the hook runs touched tests only; the caller grep's `head -10` cut the test off)
 
 **Spend:** $0 in model calls (no paid run; the e2b call used a refused key, the Stripe calls a test
 key); no AWS.

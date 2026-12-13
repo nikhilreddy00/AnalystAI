@@ -7,6 +7,7 @@ Red before each fix and green after it: [red.txt](red.txt). 21 plants, all caugh
 
 - `tests/test_imports_audit.py::<module>` (module changed): additions only. New constants `FULL` and `YOURS` (the 503s' exact words), the `held` fixture (refreshes held, then released and settled at teardown so a failing test never hangs) and the `_create` helper (a 10 s bound). No existing test or helper is rebound.
 - `tests/test_sandbox_output.py::<module>` (module skip): additions only. The new `_Failing` fake and the module-level `pytest.mark.parametrize` lists of the new executor tests. Nothing is skipped and no existing test changed.
+- `tests/test_read_gate.py::test_an_import_refresh_reads_as_its_owner_in_the_background` (body changed): `_start` now takes the slot's release. The test passes a no-op one and asserts the same thing as before: the refresh reads as its owner in the background. Not weaker. CI's first run went red on the missing argument (PR2-04).
 
 ## 1. The refresh cap on the live stack (P58-55)
 

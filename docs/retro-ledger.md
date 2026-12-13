@@ -267,7 +267,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | PR2-01 | C0 | PR2 | CI's Playwright dev server timed out fetching Google Fonts | Local fonts | unenforced | 0 |
 | PR2-02 | D | PR2 | The pre-push hook took ~8 min | Touched tests + contract gates; $0 suites at once (~3 min) | `.githooks/pre-push` | 0 |
 | PR2-03 | C0 | PR2, PR3 | A flaky PHI test: a pseudonym's digits read as a card number in the PII guard | Pseudonyms never scanned as PII | `tests/test_phi_mode.py::test_a_pseudonym_is_never_read_as_personal_data`; `tests/test_phi_mode.py::test_phi_followup_guard_from_raw` | 0 |
-| PR2-04 | D | PR2 | The hook no longer runs the whole suite, so an untouched test can fail first on CI | Accepted; CI is the merge gate | unenforced | 0 |
+| PR2-04 | D | PR2, 5.8cP6c1b3b1 | The hook no longer runs the whole suite, so an untouched test can fail first on CI. 1b-3b-1: `_start` gained a parameter; `tests/test_read_gate.py` calls it directly (untouched, so the hook skipped it; the caller grep's `head -10` cut it off) and CI's first run went red | Accepted; CI is the merge gate | unenforced | 1 |
 | PR5-01 | C7 | PR5 | The snapshot cadence is learned from each entity's gaps (though SaaS declares month labels): with no repeat, or irregular gaps, a customer absent from the newest month still pays, and a person absent from the newest HR snapshot still counts | 5.7b-2a: the pack declares its snapshot cadence (`Spell.snapshot_every: month`, SaaS and HR); `snapshot_rows` guesses only when none is declared; D runs on broken runs | `tests/test_properties.py::test_d_a_customer_absent_from_the_newest_month_label_is_gone`; `tests/test_properties.py::test_d_a_person_absent_from_the_newest_snapshot_is_gone`; `tests/test_properties.py::test_d_snapshots_taken_on_each_customers_own_billing_day_all_count` | 0 |
 | PR5-02 | C2 | PR5 | A mid-month as-of: the default window reads 12 month-ends, the same span asked as a period reads 13 (its first month's end too) | 5.7b-2a `Window`: a span of exactly N months has N month-ends, any other one per month it touches | `tests/test_properties.py::test_p5_a_mid_month_as_of_reads_the_same_window_asked_or_not` | 0 |
 | PR5-03 | C5 | PR5 | A blank column a KPI reads (mrr, status) makes a confident 0 (paying customers, opening MRR) | 5.7b-2a: a blank column reads as a missing one (the formula without it, else `Unavailable("blank_column")`) | `tests/test_properties.py::test_p4_a_blank_column_a_kpi_reads_never_makes_a_0` | 0 |
@@ -425,7 +425,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | A | 5 | 1 | 21 |
 | B | 23 | 3 | 24 |
 | C | 12 | 3 | 3 |
-| D | 4 | 1 | 11 |
+| D | 4 | 1 | 12 |
 | E | 3 | 0 | 5 |
 | F | 4 | 1 | 4 |
 | G | 44 | 1 | 25 |

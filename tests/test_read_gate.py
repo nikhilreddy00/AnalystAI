@@ -275,7 +275,7 @@ async def test_an_import_refresh_reads_as_its_owner_in_the_background(monkeypatc
     cc.reading_for.set(("requester", True))
     state = SimpleNamespace(session_store=None)
     route._start(SimpleNamespace(app=SimpleNamespace(state=state)),
-                 SimpleNamespace(user_id="owner"), "tok")
+                 SimpleNamespace(user_id="owner"), "tok", lambda: None)
     await asyncio.gather(*state.import_tasks)
     assert seen == [("owner", False)] and cc.reading_for.get() == ("requester", True)
     # a run's read: tests/test_durable_runs.py::test_a_runs_file_read_is_its_users_background_read
