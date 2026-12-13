@@ -706,7 +706,8 @@ def test_the_flags_are_spelled_whole(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "main", "--rec"])
     with pytest.raises(SystemExit) as e:
         mutation.main()
-    assert e.value.code == 2 and "--rec" in capsys.readouterr().err
+    # argparse's own refusal: a prefix read as --record fails later, with "--record" in its words
+    assert e.value.code == 2 and "unrecognized arguments: --rec" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv,refused", [
