@@ -61,6 +61,19 @@ PREFIX = "analystai-mutation-"   # --status finds running worktrees by it
 TOTAL = ".mutation-total"        # in the worktree: the mutants a --lines run will run
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ENV = {"ANALYSTAI_TODAY": "2026-11-01", "HYPOTHESIS_PROFILE": "mutation"}
+
+
+def child_env(extra: dict = ENV) -> dict:
+    """THE environment of every pytest this run starts. Prose audit M2 (1b-3a): they run in a
+    worktree with no .env, so the API refused to start without ENCRYPTION_KEY; "x" as CI and the
+    AWS host set it, the caller's own key kept."""
+    return {"ENCRYPTION_KEY": "x", **os.environ, **extra}
+
+
+def budget_minutes(argv: list[str]) -> int:
+    """live()'s budget (LIVE_MAX_MINUTES overrides it there). M2: a --record runs for hours (AWS:
+    the stats phase alone ~3.5 h), past the 120 min that suits a narrow run."""
+    return 600 if "--record" in argv else 120
 # what changes which tests pytest selects or their order (tests/conftest.py): CI's shard, the
 # nightly shuffle. A pytest started from code inherits them (PR #41's CI: a test's inner run was
 # sharded and lost its slow test); a mutation run under them would read a subset, survivors unseen
@@ -86,6 +99,10 @@ SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  "tests/test_parser_bounds.py",
                  # 1b-v-2: compare docs with the sources (git ls-files; the handoff and CLAUDE.md)
                  "tests/test_channels.py", "tests/test_prose_audit.py"}
+# Prose audit M6 (1b-3a): a narrow --tests run refuses them: the oracle is ~6 of the 8.5 min the
+# narrow files take, and a 4 h narrow run with it never finished (cut, its results were lost).
+# A --record (the callers' own tests) and a --plant keep them.
+NARROW_SLOW = {"tests/test_oracle.py", "tests/test_properties.py"}
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -417,7 +434,7 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     print(f"each test bounded at {env['PYTEST_TIMEOUT']} s (10× the slowest call mutmut measured)",
           flush=True)
     run = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", *globs], cwd=wt,
-                         env={**os.environ, **env}, capture_output=log, text=True)
+                         env=child_env(env), capture_output=log, text=True)
     killed = sorted(set(hang_log.read_text().split())) if hang_log.is_file() else []
     return run, killed
 
@@ -469,7 +486,7 @@ def preflight(tests: list[str], cwd: Path) -> str | None:
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", str(min(8, cpus or 1)),
                           "-p", "no:cacheprovider", "-rf", "--durations=0", *tests], cwd=cwd,
-                         env={**os.environ, **ENV}, capture_output=True, text=True)
+                         env=child_env(), capture_output=True, text=True)
     if run.returncode == 0:
         calls = [float(ln.split("s ", 1)[0]) for ln in run.stdout.splitlines()
                  if re.match(r"[\d.]+s call ", ln)]
@@ -625,11 +642,11 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
     cmd = [str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", "-x", "-p", "no:warnings",
            *tests, *(["-k", keyword] if keyword else [])]
     with worktree() as wt:
-        clean = subprocess.run(cmd, cwd=wt, env={**os.environ, **ENV}, capture_output=True,
+        clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
                                text=True)
         src = wt / file
         src.write_text(planted(src.read_text(), old, new))
-        run = subprocess.run(cmd, cwd=wt, env={**os.environ, **ENV}, capture_output=True,
+        run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
                              text=True) if not clean.returncode else clean
     print("\n".join(run.stdout.strip().splitlines()[-3:]))
     word, code = plant_verdict(clean.returncode, run.returncode)
@@ -699,6 +716,11 @@ def main() -> int:
             ap.error(str(e))
     if not args.tests:
         ap.error("--tests is required (a --record finds its own: the callers' tests)")
+    if not (args.record or args.plant) and (
+            slow := [t for t in args.tests if t.split("::", 1)[0] in NARROW_SLOW]):
+        ap.error(f"a narrow run refuses {' '.join(slow)} (whatever -k): the oracle is ~6 of the "
+                 "8.5 min the narrow files take and a 4 h run with it never finished; --record "
+                 "runs them when they call the code")
     if args.plant:
         _refuse_uncommitted([args.plant[0], *args.tests])
         return plant(*args.plant, args.tests, args.keyword)
@@ -753,7 +775,7 @@ def main() -> int:
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
         gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
-                             env={**os.environ, **ENV}, capture_output=True, text=True)
+                             env=child_env(), capture_output=True, text=True)
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
@@ -833,5 +855,5 @@ def main() -> int:
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     from scripts.live import live
-    with live("mutation", minutes=120):   # survivors kept in .live/ (a cut output cost a rerun)
+    with live("mutation", minutes=budget_minutes(sys.argv)):   # survivors kept in .live/ (a cut output cost a rerun)
         sys.exit(main())   # inside: live's last line says this code (retro 1b-v-1)
