@@ -1,0 +1,31 @@
+1b-3b-1: each item's test, red at its red commit (the Mac), green at the fix.
+
+== S2 delete lock: red at 612e2d6 (tests/test_workspace_store.py, the store fixture)
+E           AssertionError: the delete ran while the upload was being placed
+1 failed (memory), 1 passed (postgres, which already took the upload lock)
+green at 94c0d79: tests/test_workspace_store.py + test_workspace_hardening.py + test_imports_audit.py
+on both stores: 87 passed
+
+The same gap on main, a purge inside it (scratch script, the in-memory store):
+tombstone: [] purge: True
+upload raised: KeyError '2599fff5-924e-4f86-91e8-995d8efa2ac9'
+files left: ['1.csv', '2.csv']       <- 2.csv: the upload's file, on disk, never purged
+
+== S3 executor: red at 06919e5 (tests/test_sandbox_output.py)
+FAILED test_a_bug_at_create_is_never_read_as_the_sandbox_unavailable
+       (DID NOT RAISE TypeError: our bug read as "sandbox unavailable")
+FAILED test_a_bug_in_the_run_escapes_and_the_sandbox_is_still_killed
+       (e2b.exceptions.SandboxException: kill failed — the kill's error hid the run's TypeError)
+FAILED test_a_failed_upload_of_the_frame_is_the_sandbox_unavailable_never_the_codes_failure
+       (e2b.exceptions.SandboxException: write failed — escaped untyped)
+3 failed, 21 passed
+green at 1944712: test_sandbox_output + test_phi_review_fixes + test_audit3_fixes + test_durable_runs:
+146 passed, 1 skipped
+
+== S4 refresh cap: red at b27d683 (tests/test_imports_audit.py)
+E       AssertionError: assert (201, None, None) == (503, '60', '...in a minute.')
+1 failed, 3 passed   (the three passing tests guard code main doesn't have yet — a refused key,
+                      a failed create, a running refresh's 409 — each caught by its plant)
+green at ba1db7d: test_imports_audit + test_imports + test_rate_limits: 67 passed
+per-user share (cd93d0f, the commit security review's finding): its test written with the fix;
+fail-first shown by plant a2 (no per-user check) in plants.txt. 68 passed.
