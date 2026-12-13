@@ -182,6 +182,8 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     assert b and (b["floor"], b["merge"], sorted(b["files"])) == (_at("2026-12-12T05:00:00-05:00"),
                                                                   _at("2026-12-12T07:00:00-05:00"), ["b1", "i1"])
     assert part_commits("5.8c-inner", root=root) is None and part_commits("5.8c-fake", root=root) is None
+    from scripts.ledger import _merged_name
+    assert _merged_name("Merge branch 'main' into 5.8c-b") is None and _merged_name("fix: x") is None
     with pytest.raises(subprocess.CalledProcessError):   # git's failure stops it, never reads as none
         merged_branches("no-such-rev", root)
     c = part_commits("5.8c-c", root=root)   # checked out, not merged: its fork from main

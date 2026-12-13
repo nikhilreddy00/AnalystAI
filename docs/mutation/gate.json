@@ -2095,6 +2095,38 @@
   "equivalents": [],
   "hash": "dc548d2f26d1ad25"
  },
+ "scripts/ledger.py::part_commits": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%p\\x1f%ci\\x1f%s\").splitlines():",
+    "old": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%P\\x1f%cI\\x1f%s\").splitlines():",
+    "reason": "abbreviated parents are unique revisions git resolves to the same commits, and Python 3.11's fromisoformat reads %ci's '2026-12-12 01:00:00 -0500' as the same instant as %cI"
+   },
+   {
+    "n": 1,
+    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", p1)), \"merge\": _when(when),",
+    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", p1)), \"merge\": _when(when),",
+    "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
+   },
+   {
+    "n": 1,
+    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", fork)), \"merge\": None,",
+    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", fork)), \"merge\": None,",
+    "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
+   }
+  ]
+ },
+ "scripts/ledger.py::transcript_points": {
+  "equivalents": [
+   {
+    "n": 1,
+    "new": "if f.stat().st_mtime <= since.timestamp():",
+    "old": "if f.stat().st_mtime < since.timestamp():",
+    "reason": "a file touched at the floor's exact float second holds no line after the floor that a later touch would not also hold; the session's lines are minutes past it"
+   }
+  ]
+ },
  "scripts/ledger.py::wall_clock": {
   "equivalents": [],
   "hash": "135c6b0a21d0d047"
