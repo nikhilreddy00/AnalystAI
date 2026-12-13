@@ -104,9 +104,10 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import json
     import subprocess
-    boots = [{"first_entry": 0, "last_entry": 3_600_000_000}, {"first_entry": 10**10, "last_entry": 10**10 + 1_800_000_000}]
+    boots = [{"first_entry": 0, "last_entry": 3_600_000_000},   # µs: an hour, then a stop, an hour
+             {"first_entry": 10**10, "last_entry": 10**10 + 3_600_000_000}]
     env = _stubs(tmp_path, journalctl=f"echo '{json.dumps(boots)}'")
     hours = tmp_path / "hours.sh"
     hours.write_text(_written("hours.sh"))
     out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env, check=True).stdout
-    assert out.startswith("1.50 h over 2 boots, ~$0.53 at $0.35/h"), out
+    assert out.startswith("2.00 h over 2 boots, ~$0.70 at $0.35/h"), out

@@ -75,3 +75,27 @@ def test_a_pyright_server_older_than_its_config_is_said_at_session_start(starts,
                          text=True, check=True,
                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(root), "PYRIGHT_STARTS": starts})
     assert ("restart Claude Code" in out.stdout) == warned
+
+
+def test_any_change_in_the_pyright_section_dates_the_config(tmp_path):
+    """P58-37, third time (retro 1b-v-2): the hook dated the config by lines matching
+    `tool.pyright|^venv`, so a new key in the section (reportMissingImports) left a server older
+    than it unwarned. It reads the section's whole history."""
+    import os
+    def git(*a, when=None):
+        env = {**os.environ, **({"GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when} if when else {})}
+        subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True, env=env)
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    py = tmp_path / "pyproject.toml"
+    py.write_text('[project]\nname = "x"\n\n[tool.pyright]\nvenv = ".venv"\n\n[tool.ruff]\nline-length = 100\n')
+    git("add", ".")
+    git("commit", "-qm", "a", when="2026-01-01T00:00:00+00:00")
+    py.write_text(py.read_text().replace('venv = ".venv"\n', 'venv = ".venv"\nreportMissingImports = "none"\n'))
+    git("commit", "-qam", "b", when="2026-02-01T00:00:00+00:00")
+    started = "1768000000"   # 2026-01-09: after the venv line, before the new key
+    out = subprocess.run(["bash", str(HOOK.parent / "stale_pyright.sh")], capture_output=True, text=True,
+                         check=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path),
+                                          "PYRIGHT_STARTS": started})
+    assert "restart Claude Code" in out.stdout
