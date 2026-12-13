@@ -101,6 +101,11 @@ def test_a_piped_test_run_never_commits(want, cmd):
     ("allow", 'git commit -m "stop by pid, never pkill -f uvicorn"'),
     ("allow", "echo 'a; pkill -f x'"),
     ("allow", 'echo "a; pkill -f x"'),
+    # 1b-3a: a heredoc commit message naming the rule was refused (P58-38's class): its body is text
+    ("allow", "git commit -F - <<'EOF'\nthe hook: any pkill word left with an f flag or --full\nEOF"),
+    ("allow", "cat > /tmp/x <<EOF\npkill -f uvicorn\nEOF\necho done"),
+    ("allow", "cat <<-END\n\tpkill -f uvicorn\n\tEND"),
+    ("deny", "cat <<EOF\ntext\nEOF\npkill -f uvicorn"),
 ])
 def test_a_pkill_by_full_command_line_is_refused(want, cmd):
     hook = HOOK.with_name("no_pkill_f.sh")
