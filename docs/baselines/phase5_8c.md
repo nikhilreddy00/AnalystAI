@@ -1045,3 +1045,60 @@ enforced-by gains `tests/test_aws_host.py`).
 
 **Spend:** $0 in model calls; AWS EC2 m6a.2xlarge ~1.0 h (22:45 → 23:45 UTC,
 terminated, none left running) ≈ $0.35.
+
+## Part 6c-fixes-1b-v-2 retro (2026-12-12, `5.8c-1b-v-2-retro`): three repeats fixed at their stand-in
+
+Wall clock: 1.5 h (session start 2026-12-12 19:35 → last commit 2026-12-12 21:04)
+
+Estimate 6 h, stop line 9 h: not reached. $0 in model calls.
+
+Plan: `~/.claude/plans/pasted-content-id-af1f-part-1-lucky-pretzel-of-b6bf05e3-2b5e-4135-970f-69ecb2670c27.md`
+(research: the codebase and outside practice; plan debate two rounds). The retro's six findings:
+three repeats (D1-59 the 10th time, the first-match class, P58-37 the third), all one cause: each
+check read a stand-in for the truth (git's commits for the session, a file's first section for
+every Part, the config's date for a server that can't see new files).
+
+Repeat risks (`ledger.py --files`):
+- D1-59: the wall clock printed by `ledger.py --wall-clock`, never typed; this line is its output
+- P58-37: imports checked in CI (`test_imports_resolve`), the editor's report off and held off
+- P58-102: every Part checked on its own; the Parts due come from git's merges
+- P58-103: AWS runs through `~/run.sh`, the host's timer its own
+- P58-95: every changed `ledger.py` function's mutation gate recorded on AWS (`--check main` 0)
+- P58-33: the push rehearsed (evidence, mutation check) before the reviews
+
+Built (branch `5.8c-1b-v-2-retro`):
+- `ledger.py --wall-clock <base> [branch]`: start from Claude Code's transcripts (the branch's
+  first line, back over main's to a 90 min gap, another branch or the fork), end at the merge or
+  last commit; refuses rather than guess. 1b-v-2's line corrected (2.5 h, not 0.6 h + "~6 h").
+- `note_parts` and per-Part checks (Gates, the four reviewers, Repeat risks ids, Retro rows);
+  every branch merged since PR #50 owes its Part, and in CI the PR's own (read from the detached
+  merge actions/checkout makes); a merge subject no pattern reads raises.
+- `tests/test_imports_resolve.py`: every absolute, relative and from-package import in 239 files;
+  `reportMissingImports` off; the stale-Pyright hook dates the whole `[tool.pyright]` section.
+- `aws_host.sh`: `run.sh` (detached, `.rc`, +limit then +15 stop, 143 for a stopped job, one run at
+  a time, a limit must be minutes), `hours.sh`, a stop timer on every boot, restarting databases.
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code changed: scripts/, tests/, docs/, hooks)
+- finished domains' filter reads: not done (no product code changed)
+- all-domain answer probe: not done (no product code changed; $0 part)
+- playwright specs: done (pre-push hook)
+- AWS (m6a.2xlarge, CI's databases, `taskset -c 0-3`) env check first: Python 3.11.18, uv 0.13.15,
+  MySQL utf8mb4_0900_ai_ci, 456 passed.
+- touched tests: red on the old sources (9 failed at 1b9a629's scripts), green at HEAD (140 + 51).
+- full suite on AWS (CI's four databases, at cbf6ca9, after the review fixes): 5,743 passed, 3 skipped,
+  9 xfailed, 0 failed, 46 min.
+- mutation: twelve `ledger.py` functions recorded on AWS (four named equivalents: `%ci`/`%cI`,
+  abbreviated parents, an mtime's equal second); `--check main` exit 0; evidence gate exit 0.
+
+Audit: code-review 1 blocker (CI's detached PR merge), 1 minor; silent-failure-hunter 2 critical,
+5 high, 7 medium; pr-test-analyzer 11 gaps (1 at 8, 10 at 6-7); security-review 1 low. Fixed red
+first (7cb63f7, red on Linux for each). Carried: transcript lines dropped without a count; hours.sh
+can't see boots journald vacuumed; transcripts Claude Code cleans after ~30 days leave old Parts'
+starts unchecked; part_problems' product wiring has no planted branch.
+
+Retro:
+- the PR's own Part check was written for CI and never ran where it was written: CI's detached merge would have failed it (found by this branch's review) → P58-102 (new)
+- a job stopped by SIGTERM recorded exit 0 in run.sh's `.rc` (found by this branch's review) → P58-103 (new)
+
+Ledger: D1-59 (10th) and P58-37 (2nd) recurrences; P58-102, P58-103 new, each widened by the review.
