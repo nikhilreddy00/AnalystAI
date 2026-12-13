@@ -39,7 +39,10 @@ def test_the_readme_domain_lists_match_the_reports():
             most.add(d)
     e2e = _runs(E2E)
     assert all(r["passed"] for rs in e2e.values() for r in rs)
-    block = (ROOT / "README.md").read_text().split("<!-- domains:start -->")[1].split("<!-- domains:end -->")[0]
+    readme = (ROOT / "README.md").read_text()
+    # one block, never the first of two (the first-match class, retro 1b-v-2)
+    assert readme.count("<!-- domains:start -->") == readme.count("<!-- domains:end -->") == 1
+    block = readme.split("<!-- domains:start -->")[1].split("<!-- domains:end -->")[0]
     first, rest = block.split("Passed by majority")
     second, depth = rest.split("Domain depth")
     assert (_listed(first), _listed(second)) == (every, most)

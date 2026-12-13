@@ -34,7 +34,9 @@ def bullets(text: str, start: str, end: tuple[str, ...]) -> list[str]:
     next line starting one of `end`; a bullet's wrapped lines join it. Any other line with words
     in it (a `* ` or `1. ` list, a paragraph) is refused: a rule there would go unaudited."""
     lines = text.splitlines()
-    i = next(n for n, ln in enumerate(lines) if ln.startswith(start)) + 1
+    starts = [n for n, ln in enumerate(lines) if ln.startswith(start)]
+    assert len(starts) == 1, f"{start!r} starts {len(starts)} sections, not one"   # never the first of two
+    i = starts[0] + 1
     out: list[str] = []
     for ln in lines[i:]:
         if ln.startswith(end):
@@ -139,6 +141,12 @@ def test_a_deleted_row_still_in_its_source_a_twin_row_and_an_unknown_source_fail
     got = problems(audit.replace(line, line + "\n" + line.replace(f"| {row['id']} | {row['source']} |",
                                                                   "| X9 | elsewhere |")), src)
     assert got == ["X9: unknown source 'elsewhere'"], got
+
+
+def test_a_section_header_twice_fails_never_reads_the_first():
+    src, name = _sources(), "CLAUDE.md: Working rules"
+    with pytest.raises(AssertionError, match="starts 2 sections"):
+        problems(AUDIT.read_text(), {**src, name: src[name] + "\n**Working rules**\n- Always water.\n"})
 
 
 def test_a_verdict_off_the_list_fails():

@@ -37,7 +37,7 @@ def test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version():
     assert pin == "8.30.1"
     assert gitleaks_refusal("8.30.1", pin) is None
     assert gitleaks_refusal("v8.30.1", pin) is None   # `gitleaks version` may print a v
-    assert "CI pins gitleaks 8.30.1" in gitleaks_refusal("8.31.0", pin)
+    assert "CI pins gitleaks 8.30.1" in (gitleaks_refusal("8.31.0", pin) or "")   # None would fail
 
 
 def test_the_push_guard_lets_the_checked_out_commit_and_its_tags_through_and_nothing_else(tmp_path):

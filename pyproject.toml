@@ -58,6 +58,10 @@ dev = [
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.11"
+# off in the editor: it never sees a module made mid-session (Claude Code's LSP client sends no
+# didChangeWatchedFiles, anthropics/claude-code#85225), so it was false on every new file (P58-37,
+# third time). tests/test_imports_resolve.py checks every import instead, in CI.
+reportMissingImports = "none"
 
 [tool.ruff]
 line-length = 100

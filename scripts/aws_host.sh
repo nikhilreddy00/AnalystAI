@@ -2,23 +2,29 @@
 # The AWS test host, as CI's backend job is (1b-v-2; memory "project_aws_runner"): EC2 user-data
 # for Ubuntu 24.04 (m6a.2xlarge; run tests under `taskset -c 0-3`, CI's 4 vCPUs). It installs what
 # CI's runner has, starts CI's four databases on CI's images and ports, and writes ~/env.sh (CI's
-# TEST_*_URL) and ~/sync.sh (CI's install step). tests/test_aws_host.py holds it to ci.yml: m2's
-# MySQL collation and 1b-v-2's missing `--extra dev` were each a host that wasn't CI's.
+# TEST_*_URL), ~/sync.sh (CI's install step), ~/run.sh and ~/hours.sh. tests/test_aws_host.py holds
+# it to ci.yml: m2's MySQL collation and 1b-v-2's missing `--extra dev` were each a host that wasn't CI's.
 #
 #   aws ec2 run-instances ... --instance-initiated-shutdown-behavior stop --user-data file://scripts/aws_host.sh
 #   # then: repo as a git bundle, `cd repo && bash ~/sync.sh && source ~/env.sh`
+#   ssh host 'cd repo && ~/run.sh ~/suite.log 120 uv run pytest ...'   # returns at once; wait on ~/suite.log.rc
+#   ssh host '~/hours.sh'   # before terminating: the host's running hours, from its boots
 # Never copy .env here: the tests need only ENCRYPTION_KEY=x (set in env.sh).
-shutdown -h +600   # the safety net: the host stops after 10 h whatever runs
+shutdown -h +600   # the first boot's safety net; each run.sh re-arms its own
+# every later boot too: a scheduled stop lives in /run and dies with the host, user-data runs once
+echo '@reboot root /usr/sbin/shutdown -h +60' > /etc/cron.d/stop-after-boot
+mkdir -p /var/log/journal && systemctl restart systemd-journald   # boots kept across stops (hours.sh)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q && apt-get install -yq docker.io git build-essential curl unixodbc jq
 curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/ms.deb \
   && dpkg -i /tmp/ms.deb && apt-get update -q && ACCEPT_EULA=Y apt-get install -yq msodbcsql18
 usermod -aG docker ubuntu
 PW="Aai-$(tr -d - < /proc/sys/kernel/random/uuid)x"   # per host, never a literal (as CI's)
-docker run -d --name pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=analystai_eval -p 5432:5432 postgres:16
-docker run -d --name mysql -e MYSQL_ROOT_PASSWORD=mysql -e MYSQL_DATABASE=analystai_eval -p 3306:3306 mysql:8.4
-docker run -d --name mariadb -e MARIADB_ROOT_PASSWORD=mariadb -p 3307:3306 mariadb:11.4
-docker run -d --name mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$PW" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+# --restart: a stopped host's next start brings the databases back (user-data runs once)
+docker run -d --restart unless-stopped --name pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=analystai_eval -p 5432:5432 postgres:16
+docker run -d --restart unless-stopped --name mysql -e MYSQL_ROOT_PASSWORD=mysql -e MYSQL_DATABASE=analystai_eval -p 3306:3306 mysql:8.4
+docker run -d --restart unless-stopped --name mariadb -e MARIADB_ROOT_PASSWORD=mariadb -p 3307:3306 mariadb:11.4
+docker run -d --restart unless-stopped --name mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$PW" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
 cat > /home/ubuntu/env.sh <<EOF
 export PATH=\$HOME/.local/bin:\$PATH ENCRYPTION_KEY=x
 export TEST_PG_URL=postgresql+psycopg://postgres:postgres@localhost:5432/analystai_eval
@@ -32,6 +38,41 @@ cat > /home/ubuntu/sync.sh <<'EOF'
 source ~/env.sh
 uv sync --frozen --extra dev
 EOF
-chown ubuntu /home/ubuntu/env.sh /home/ubuntu/sync.sh
+cat > /home/ubuntu/run.sh <<'EOF'
+#!/bin/bash
+# run.sh <log> <limit-min> <cmd...>: runs cmd detached from the caller (retro 1b-v-2: a job that kept
+# ssh's stdin held the session 48 min), its exit code to <log>.rc (wait on that file, never a line
+# in the log: a crash prints none). The host stops itself: +<limit> while it runs, +15 when it ends
+# (the user's "stop it if nothing is due in ~15 min"; the next run cancels and re-arms it).
+# One run at a time: a second's timer would stop the host under the first.
+if [ "$1" = --inner ]; then
+  log=$2; shift 3
+  # a stop or kill is a failure: without this, the EXIT trap saw $? = 0 for a SIGTERMed suite
+  trap 'exit 143' TERM INT HUP
+  # .rc last: whoever waits on it finds the host's timer already armed
+  trap 'rc=$?; sudo shutdown -h +15; echo $rc > "$log.rc"' EXIT
+  "$@"
+  exit
+fi
+log=$1; limit=$2
+# a limit that isn't minutes would cancel the stop timer and arm none
+[[ $limit =~ ^[0-9]+$ ]] || { echo "usage: run.sh <log> <limit-min> <cmd...>" >&2; exit 2; }
+if pgrep -f -- "$0 --inner" > /dev/null; then
+  echo "run.sh: a run is going: wait for its .rc" >&2; exit 2
+fi
+rm -f "$log.rc"
+sudo shutdown -c 2>/dev/null; sudo shutdown -h +"$limit"
+nohup $(command -v setsid) bash "$0" --inner "$@" > "$log" 2>&1 < /dev/null &
+echo "started: $log (exit code to $log.rc)"
+EOF
+cat > /home/ubuntu/hours.sh <<'EOF'
+#!/bin/bash
+# The host's running hours over all its boots (per-second billing; disk while stopped not counted).
+journalctl --list-boots -o json | python3 -c 'import json, sys
+b = json.load(sys.stdin); h = sum(x["last_entry"] - x["first_entry"] for x in b) / 3.6e9
+print(f"{h:.2f} h over {len(b)} boots, ~${h * 0.35:.2f} at $0.35/h (EBS while stopped not counted)")'
+EOF
+chmod +x /home/ubuntu/run.sh /home/ubuntu/hours.sh
+chown ubuntu /home/ubuntu/env.sh /home/ubuntu/sync.sh /home/ubuntu/run.sh /home/ubuntu/hours.sh
 sudo -u ubuntu bash -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 touch /home/ubuntu/READY
