@@ -29,5 +29,5 @@ survived, and each survivor's test was made to fail on it (PR9-07's class, rec 1
 
 ## Tests changed
 
-None: every change to a pre-existing test file is a new test function (`tests/test_shell_edit_hook.py`,
-`tests/test_mutation_script.py`); no existing test or module-level list was edited.
+- `tests/test_shell_edit_hook.py`, `tests/test_mutation_script.py`: new test functions only.
+- `tests/test_plan_steps.py::test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds` (body changed): stricter, not weaker: outside CI the checked-out branch's Part is due too, so the pre-push hook reads it (CI went red first on this Part's form, P58-102); red on the old note, green on the fixed one

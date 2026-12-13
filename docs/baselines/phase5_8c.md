@@ -1117,10 +1117,15 @@ argparse `allow_abbrev`), grilling and red-team (plan debate two rounds: round 1
 3 majors; round 2 1 blocker, 2 majors; all folded in), sizing (two sweeps: 1b-3 ~25 h, so it was
 split into a/b/c/d), stop rule (9 h).
 
-Repeat risks (`ledger.py --files`): P58-38 (the hook) recurred, see Retro; PR9-02/P58-67/PR9-04
-(M6 never touches `--record`/`--plant`); P58-97/D3-34 (M2 sets `live()`'s budget before it arms);
-D1-36, D1-38 (no guarded caller added); P58-95 (`--check main` 0). Nightly: red `security` on
-12-11/12 was orjson, fixed on main; rate 12 features, 6 fixes, 0 reverts.
+Nightly: red `security` on 12-11/12 was orjson, fixed on main; rate 12 features, 6 fixes, 0 reverts.
+
+Repeat risks (`ledger.py --files`):
+- P58-38: the new hook, which recurred (see Retro)
+- PR9-02: M6 never touches `--record`/`--plant`; also P58-67, PR9-04
+- P58-97: M2 sets `live()`'s budget before it arms; also D3-34
+- D1-36: S6 doesn't touch the hard rules
+- D1-38: no guarded caller added
+- P58-95: `--check main` 0
 
 Built (branch `5.8c-1b-3a`):
 - S3: `scripts/hooks/no_pkill_f.sh` refuses `pkill` with `-f`/`--full` at any command position (paths,
@@ -1137,9 +1142,10 @@ Built (branch `5.8c-1b-3a`):
 - `docs/prose_audit.md`: S3/S6/M2/M6 → check. The handoff's 1b-3 split into 1b-3a ✓ / b / c / d.
 
 Gates:
-- live browser at 1440 px, finished domains' filter reads, all-domain answer probe: not done: no UI
-  code; the one product file is `evals/run.py`, $0
-- playwright specs: pre-push hook
+- live browser at 1440 px: not done (no UI code; the one product file is `evals/run.py`, the eval harness)
+- finished domains' filter reads: not done (the one product file is `evals/run.py`, no domain code)
+- all-domain answer probe: not done (the one product file is `evals/run.py`; a $0 part)
+- playwright specs: done (pre-push hook)
 - AWS (m6a.2xlarge, CI's four databases, `taskset -c 0-3`), env from `scripts/aws_host.sh`
 - touched tests: red at the red commits, green at HEAD (`docs/proof/1b-3a/red.txt`); 21 plants, two
   survivors fixed and caught on rerun (`plants.txt`); touched files at fc9d336: 269 passed
@@ -1158,9 +1164,10 @@ hook and review tests were iterated on the Mac in short runs while the AWS suite
 (one run at a time); every result in the proof is from AWS.
 
 Retro:
-- the pkill hook refused its own branch's heredoc commit (a commit message naming the rule) → P58-38 (rec 2)
-- two plants survived (allow cases passing for the wrong reason; a prefix test matching a later error's words) → PR9-07 (rec 1)
+- the pkill hook refused its own branch's heredoc commit (a commit message naming the rule) → P58-38 (recurrence: the hook read text, not only commands)
+- two plants survived (allow cases passing for the wrong reason; a prefix test matching a later error's words) → PR9-07 (recurrence: tests asserted outcomes a wrong path also gives)
 - `--max-usd` let runs in flight cross the cap: it was a start gate, not a ceiling → P58-104 (new)
+- CI's first run went red on this note's form (gates, repeat risks, retro lines), green in the pre-push hook → P58-102 (recurrence: outside CI the PR's own branch was never due; now the checked-out branch is)
 
 **Spend:** $0 in model calls; AWS EC2 m6a.2xlarge: `~/hours.sh` 1.96 h over 3 boots before the
 last job, + ~0.3 h for it ≈ 2.3 h ≈ $0.80 (terminated, `describe-instances` empty).
