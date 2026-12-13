@@ -59,7 +59,8 @@ def unresolved(src: str, path: str) -> list[str]:
 def test_an_import_nothing_runs_still_has_to_resolve():
     assert unresolved("def f():\n    import nosuchpkg\n", "x.py") == ["x.py:2 nosuchpkg"]
     assert unresolved("from sqlalchemy.nope import x\n", "x.py") == ["x.py:1 sqlalchemy.nope"]
-    assert unresolved("from scripts.nosuch import x\nfrom scripts.ledger import tables\n", "x.py") == [
+    # an ungated module: naming a gated one makes this a mutation caller, run where git lists nothing
+    assert unresolved("from scripts.nosuch import x\nfrom evals.snapshot import x\n", "x.py") == [
         "x.py:1 scripts.nosuch"]
     assert unresolved("import sqlalchemy.engine\nfrom test_oracle import x\n", "x.py") == []
     assert unresolved("try:\n    import nosuchpkg\nexcept ImportError:\n    pass\n", "x.py") == []

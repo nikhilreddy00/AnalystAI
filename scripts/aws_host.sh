@@ -49,6 +49,8 @@ if [ "$1" = --inner ]; then
   exit
 fi
 log=$1; limit=$2
+# a limit that isn't minutes would cancel the stop timer and arm none
+[[ $limit =~ ^[0-9]+$ ]] || { echo "usage: run.sh <log> <limit-min> <cmd...>" >&2; exit 2; }
 rm -f "$log.rc"
 sudo shutdown -c 2>/dev/null; sudo shutdown -h +"$limit"
 nohup $(command -v setsid) bash "$0" --inner "$@" > "$log" 2>&1 < /dev/null &

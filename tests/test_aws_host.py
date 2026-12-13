@@ -101,6 +101,19 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     assert calls.read_text().splitlines() == ["-c", "-h +60", "-h +15"], out
 
 
+def test_a_run_without_minutes_keeps_the_hosts_timer(tmp_path):
+    """`run.sh log uv run pytest` (no limit) would cancel the boot's +600 and arm nothing."""
+    import subprocess
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    calls = tmp_path / "shutdown.calls"
+    env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
+    p = subprocess.run(["bash", str(run), str(tmp_path / "x.log"), "uv", "run", "pytest"],
+                       capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    assert p.returncode == 2 and "usage: run.sh" in p.stderr
+    assert not calls.exists()
+
+
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import json
     import subprocess
