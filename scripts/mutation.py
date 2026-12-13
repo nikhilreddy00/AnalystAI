@@ -67,7 +67,7 @@ def child_env(extra: dict = ENV) -> dict:
     """THE environment of every pytest this run starts. Prose audit M2 (1b-3a): they run in a
     worktree with no .env, so the API refused to start without ENCRYPTION_KEY; "x" as CI and the
     AWS host set it, the caller's own key kept."""
-    return {"ENCRYPTION_KEY": "x", **os.environ, **extra}
+    return {**os.environ, **extra, "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
 
 
 def budget_minutes(argv: list[str]) -> int:
@@ -103,6 +103,14 @@ SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
 # narrow files take, and a 4 h narrow run with it never finished (cut, its results were lost).
 # A --record (the callers' own tests) and a --plant keep them.
 NARROW_SLOW = {"tests/test_oracle.py", "tests/test_properties.py"}
+
+
+def _holds_slow(test: str) -> bool:
+    """A --tests entry naming a NARROW_SLOW file however it's spelled (./, absolute, a node id)
+    or a directory holding one (1b-3a review: the raw string let `./tests/test_oracle.py` by)."""
+    p = Path(test.split("::", 1)[0])
+    p = (p if p.is_absolute() else ROOT / p).resolve()
+    return any((ROOT / s).resolve() == p or (ROOT / s).resolve().is_relative_to(p) for s in NARROW_SLOW)
 # the pre-push gate's files: spell, ledger, pack-column and scorer functions (kpi's _spell and
 # rows' with_spell_events are spell functions: the 5.7b-1 baseline scored them); 5.7b-3: the
 # typed claims and the bridge (story's `bridge`, read by the story and the chart)
@@ -680,7 +688,7 @@ def record(changed: dict[str, set[int]], metas: list[dict], placed: dict, functi
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)   # budget_minutes reads `--record` whole
     ap.add_argument("functions", nargs="*", help="function names (any module)")
     ap.add_argument("--tests", nargs="+", help="test files or node ids to run")
     ap.add_argument("-k", dest="keyword", help="pytest -k over the tests (leave slow ones out)")
@@ -716,8 +724,7 @@ def main() -> int:
             ap.error(str(e))
     if not args.tests:
         ap.error("--tests is required (a --record finds its own: the callers' tests)")
-    if not (args.record or args.plant) and (
-            slow := [t for t in args.tests if t.split("::", 1)[0] in NARROW_SLOW]):
+    if not (args.record or args.plant) and (slow := [t for t in args.tests if _holds_slow(t)]):
         ap.error(f"a narrow run refuses {' '.join(slow)} (whatever -k): the oracle is ~6 of the "
                  "8.5 min the narrow files take and a 4 h run with it never finished; --record "
                  "runs them when they call the code")

@@ -1500,11 +1500,15 @@ def _explicit_error_ok(hard: list[dict], error: str | None) -> list[dict]:
 # checking spend at the start and adding it at the end let every run in flight cross the cap).
 # Known limit: a run that costs more than its price passes the cap by that excess.
 _budget = {"max": float("inf"), "spent": 0.0, "reserved": 0.0}
-JUDGE_USD = 0.009   # the faithfulness judge's price per report
+# the faithfulness judge's price per report: e2e calls on record cost up to $0.0136 (1b-3a review:
+# $0.009 let an estimate that fit spend ~50% past the cap); a test reads the record against it
+JUDGE_USD = 0.014
 
 
 def _starts(spent: float, reserved: float, price: float, cap: float) -> bool:
-    return spent < cap and spent + reserved + price <= cap
+    # in cents, as main's estimate is: float sums (0.1 + 0.1 + 0.1 > 0.3) and unrounded prices
+    # refused the last run of a plan whose estimate fit (1b-3a review)
+    return spent < cap and round(spent + reserved + price, 2) <= cap
 
 
 def _dataset_of(case: dict) -> str | None:
@@ -1579,7 +1583,7 @@ async def run_once(suite: str, case: dict, sem: asyncio.Semaphore, price: float 
             return await _run(suite, case, meter)
         finally:   # settled however the run ends: the price released, what it metered spent
             b["reserved"] -= price
-            b["spent"] += sum(r["cost_usd"] for r in meter if "model" in r)
+            b["spent"] += sum(r.get("cost_usd", 0) for r in meter if "model" in r)
 
 
 async def _run(suite: str, case: dict, meter: list[dict]) -> dict:
@@ -1687,11 +1691,12 @@ async def judge(path: Path, max_usd: float, first_only: bool = False) -> Path:
     if estimate > max_usd:   # main's rule for runs: an estimate over the cap starts nothing
         raise SystemExit(f"judge estimate ${round(estimate, 3)} over --max-usd {max_usd}; "
                          "judge first_only or raise the cap deliberately")
-    sem, spent, reserved = asyncio.Semaphore(6), [0.0], [0.0]
+    sem, spent, reserved, skipped = asyncio.Semaphore(6), [0.0], [0.0], [0]
 
     async def one(r: dict) -> None:
         async with sem:
             if not _starts(spent[0], reserved[0], JUDGE_USD, max_usd):
+                skipped[0] += 1   # said and stored: a partly judged report must not read as whole
                 return
             reserved[0] += JUDGE_USD   # as run_once: reserved before any await
             meter: list[dict] = []
@@ -1709,7 +1714,10 @@ async def judge(path: Path, max_usd: float, first_only: bool = False) -> Path:
             r["judge"]["cost_usd"] = round(sum(m.get("cost_usd", 0) for m in meter), 5)
     await asyncio.gather(*(one(r) for r in todo))
     report["summary"] = summarize(report["runs"])
-    report["meta"]["judged"] = {"prompt_version": PROMPT_VERSION, "cost_usd": round(spent[0], 4)}
+    report["meta"]["judged"] = {"prompt_version": PROMPT_VERSION, "cost_usd": round(spent[0], 4),
+                                "skipped_over_budget": skipped[0]}
+    if skipped[0]:
+        print(f"budget cap ${max_usd} reached: {skipped[0]} reports not judged", flush=True)
     name = report["meta"]["report"] + ("" if report["meta"]["report"].endswith("-judged") else "-judged")
     report["meta"]["report"] = name
     out = write_report(path.parent, name, report)
@@ -2259,6 +2267,8 @@ async def main() -> None:
         print(json.dumps(report["compare"], indent=1))
     print(f"→ {out / name}.md")
     summary = report["summary"]
+    if args.fail_under is not None and skipped:   # 1b-3a code review: the rate read only the rest
+        raise SystemExit(f"gate failed: {skipped} runs not started (budget cap ${args.max_usd})")
     if args.fail_under is not None and (summary["pass_rate"] < args.fail_under
                                         or summary["hard_rule_violations"]):
         raise SystemExit(f"gate failed: pass rate {summary['pass_rate']} < {args.fail_under} "
