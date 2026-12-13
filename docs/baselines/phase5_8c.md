@@ -1171,3 +1171,29 @@ Retro:
 
 **Spend:** $0 in model calls; AWS EC2 m6a.2xlarge: `~/hours.sh` 1.96 h over 3 boots before the
 last job, + ~0.3 h for it ≈ 2.3 h ≈ $0.80 (terminated, `describe-instances` empty).
+
+## Part 6c-fixes-1b-3b-1 (2026-12-13, `5.8c-1b-3b-1`): the delete lock, the executor's errors, the refresh cap
+
+Estimate 5.75 h, stop line 8.6 h (150%). $0, the Mac only.
+
+Plan: `~/.claude/plans/pasted-content-id-31ec-5-8c-p-refactored-toast-of-42cc6a66-13ee-4c30-a81e-9b817062b19e.md`.
+Its steps: brainstorming (1b-3b's five items ~9.25 h → split by fixed cost: items 1, 2, 5 here, the
+two compose items 3, 4 and the cap's measurement in 1b-3b-2, one colima session), tdd per item,
+plan debate two rounds (round 1: 4 major, 7 minor + 12 cuts; round 2: no blockers, 1 major, 4 minor;
+all folded in).
+
+Nightly: red `security` on 12-11/12 at 17c6304 was orjson, fixed on main; rate 12 features, 6 fixes, 0 reverts.
+
+Repeat risks (`ledger.py --files`):
+- D1-38: the refresh cap changes `ROUTES`' refresh reason; its readers (the shutdown in `api/main.py`) checked
+- P58-55: the item itself
+- P58-30: route classification stays the one `ROUTES` list
+- P58-88: the executor's output join and guard not moved
+- P58-83: measurements for Linux limits not taken on the Mac (moved to 1b-3b-2, colima); also P58-84
+- P58-102: this note in the checked form from the first commit
+
+Gates:
+- live browser at 1440 px: not done (no UI code; `ImportSources` already shows a 503's `detail`)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent or domain code; a $0 part)
+- playwright specs: not done (pending: the pre-push hook)
