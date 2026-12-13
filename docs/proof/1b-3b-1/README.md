@@ -1,6 +1,12 @@
 # Part 6c-fixes-1b-3b-1: proof (2026-12-13, branch `5.8c-1b-3b-1`, the Mac, $0)
 
-Red before each fix and green after it: `red.txt`. 17 plants, all caught: `plants.txt`.
+Red before each fix and green after it: [red.txt](red.txt). 17 plants, all caught:
+[plants.txt](plants.txt).
+
+## Tests changed
+
+- `tests/test_imports_audit.py::<module>` (module changed): additions only. New constants `FULL` and `YOURS` (the 503s' exact words), the `held` fixture (refreshes held, then released and settled at teardown so a failing test never hangs) and the `_create` helper (a 10 s bound). No existing test or helper is rebound.
+- `tests/test_sandbox_output.py::<module>` (module skip): additions only. The new `_Failing` fake and the module-level `pytest.mark.parametrize` lists of the new executor tests. Nothing is skipped and no existing test changed.
 
 ## 1. The refresh cap on the live stack (P58-55)
 
