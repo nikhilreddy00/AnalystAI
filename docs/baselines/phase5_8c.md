@@ -1103,3 +1103,64 @@ Retro:
 - run.sh wrote `.rc` before arming the +15 stop, so a waiter could see "done" with no timer set: green on AWS, red 3 of 3 in the pre-push hook on the Mac; `.rc` is now written last → P58-103 (new)
 
 Ledger: D1-59 (10th) and P58-37 (2nd) recurrences; P58-102, P58-103 new, each widened by the review.
+
+## Part 6c-fixes-1b-3a (2026-12-13, `5.8c-1b-3a`): the prose audit's four make-a-check rows
+
+Wall clock: 3.6 h (session start 2026-12-13 12:30 → last commit 2026-12-13 16:07)
+
+Estimate 6 h, stop line 9 h: not reached. $0 in model calls.
+
+Plan: `~/.claude/plans/pasted-content-id-5210-5-8c-p-elegant-hare-of-e9e7b321-e1cb-4195-b76e-d8fc44b5484a.md`.
+Its steps: brainstorming (split 1b-3 by fixed cost), domain-modeling (one budget: spent + reserved),
+codebase-design (`run_once` keeps its seam, `_run` holds the body), research (procps `pkill(1)`,
+argparse `allow_abbrev`), grilling and red-team (plan debate two rounds: round 1 2 blockers,
+3 majors; round 2 1 blocker, 2 majors; all folded in), sizing (two sweeps: 1b-3 ~25 h, so it was
+split into a/b/c/d), stop rule (9 h).
+
+Repeat risks (`ledger.py --files`): P58-38 (the hook) recurred, see Retro; PR9-02/P58-67/PR9-04
+(M6 never touches `--record`/`--plant`); P58-97/D3-34 (M2 sets `live()`'s budget before it arms);
+D1-36, D1-38 (no guarded caller added); P58-95 (`--check main` 0). Nightly: red `security` on
+12-11/12 was orjson, fixed on main; rate 12 features, 6 fixes, 0 reverts.
+
+Built (branch `5.8c-1b-3a`):
+- S3: `scripts/hooks/no_pkill_f.sh` refuses `pkill` with `-f`/`--full` at any command position (paths,
+  sudo/nohup/xargs, `then`, backticks, `$()`), after removing heredoc bodies and quoted text; fails
+  closed without jq or readable input. `.claude/settings.local.json` calls it (the user's call).
+- S6: `--max-usd` is a ceiling: a run starts only if spent + reserved + its price ≤ cap (to the
+  cent), reserves the price and settles in a `finally`; `main` prices every case through its three
+  branches; the judge reserves $0.014 per report (the most any judged call on record cost),
+  refuses an estimate over its cap, and counts what it skipped; a `--fail-under` gate with runs
+  left unstarted fails.
+- M2: every mutation child gets `ENCRYPTION_KEY` (the caller's unless empty, else `x`); a
+  `--record` asks 600 min of `live()`; flags must be spelled whole.
+- M6: a narrow `--tests` run refuses the oracle and the properties files, however spelled.
+- `docs/prose_audit.md`: S3/S6/M2/M6 → check. The handoff's 1b-3 split into 1b-3a ✓ / b / c / d.
+
+Gates:
+- live browser at 1440 px, finished domains' filter reads, all-domain answer probe: not done: no UI
+  code; the one product file is `evals/run.py`, $0
+- playwright specs: pre-push hook
+- AWS (m6a.2xlarge, CI's four databases, `taskset -c 0-3`), env from `scripts/aws_host.sh`
+- touched tests: red at the red commits, green at HEAD (`docs/proof/1b-3a/red.txt`); 21 plants, two
+  survivors fixed and caught on rerun (`plants.txt`); touched files at fc9d336: 269 passed
+- full suite on AWS at 09ea60f (every code commit): 5,809 passed, 3 skipped, 9 xfailed, 0 failed, 49 min
+- mutation `--check main`: exit 0; evidence gate: exit 0
+
+Audit: code-review 2 important; silent-failure-hunter 3 major, 6 minor; pr-test-analyzer 2
+critical, 2 important; security-review none. All fixed red first (5ff4850, bdcd6c9, be152d9 →
+09ea60f), but the minors carried: `bash -c "pkill -f x"` and `bash <<EOF` bodies are not read; a
+run costing more than its price passes the cap by that excess; the judge's settle-on-raise has no
+test; `estimate_usd`'s `case_ids is None` path fills no prices (main never takes it).
+
+Deviations: the host halted mid-session twice (a 30 min `run.sh` limit on a ~28 min job; the
+suite's +15 stop while I waited) and was started again through the API (new IP each time). The
+hook and review tests were iterated on the Mac in short runs while the AWS suite held the host
+(one run at a time); every result in the proof is from AWS.
+
+Retro:
+- the pkill hook refused its own branch's heredoc commit (a commit message naming the rule) → P58-38 (rec 2)
+- two plants survived (allow cases passing for the wrong reason; a prefix test matching a later error's words) → PR9-07 (rec 1)
+- `--max-usd` let runs in flight cross the cap: it was a start gate, not a ceiling → P58-104 (new)
+
+**Spend:** $0 in model calls; AWS EC2 m6a.2xlarge: `~/hours.sh` 1.96 h over 3 boots before the
+last job, + ~0.3 h for it ≈ 2.3 h ≈ $0.80 (terminated, `describe-instances` empty).
