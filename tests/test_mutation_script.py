@@ -670,3 +670,77 @@ def test_no_docker_names_nothing(monkeypatch):
         raise FileNotFoundError(argv[0])
     monkeypatch.setattr(mutation.subprocess, "run", run)
     assert mutation.killed_beside(0) == ""
+
+
+@pytest.mark.parametrize("caller_key,child_key", [(None, "x"), ("caller-key", "caller-key"),
+                                                  ("", "x")])   # review: an empty key refused too
+def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, child_key):
+    """Prose audit M2 (1b-3a): a run's children start in a worktree with no .env, so without the
+    caller's ENCRYPTION_KEY each pytest that starts the API refused to start. The key is set for
+    them ("x", as CI and the AWS host); a caller's own key is never overwritten."""
+    from scripts import mutation
+    if caller_key is None:
+        monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+    else:
+        monkeypatch.setenv("ENCRYPTION_KEY", caller_key)
+    env = mutation.child_env()
+    assert env["ENCRYPTION_KEY"] == child_key
+    assert env["HYPOTHESIS_PROFILE"] == "mutation" and env["PATH"] == os.environ["PATH"]
+    assert mutation.child_env({"PYTEST_TIMEOUT": "9"})["PYTEST_TIMEOUT"] == "9"
+
+
+@pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),
+                                          (["f", "--tests", "tests/test_a.py"], 120),
+                                          (["--check", "main"], 120)])
+def test_a_record_sets_its_own_budget(argv, minutes):
+    """Prose audit M2: live()'s 120 min cut a record (hours on AWS) unless LIVE_MAX_MINUTES was
+    remembered; a --record now asks for 600 itself (LIVE_MAX_MINUTES still overrides, in live())."""
+    from scripts import mutation
+    assert mutation.budget_minutes(argv) == minutes
+
+
+def test_the_flags_are_spelled_whole(monkeypatch, capsys):
+    """1b-3a review: argparse took `--rec` for `--record`, so a record ran on the narrow budget
+    (budget_minutes reads argv before parsing) and was cut. Prefixes are refused."""
+    from scripts import mutation
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "main", "--rec"])
+    with pytest.raises(SystemExit) as e:
+        mutation.main()
+    # argparse's own refusal: a prefix read as --record fails later, with "--record" in its words
+    assert e.value.code == 2 and "unrecognized arguments: --rec" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv,refused", [
+    (["f", "--tests", "tests/test_oracle.py"], True),
+    (["f", "--tests", "tests/test_a.py", "tests/test_properties.py::test_p2"], True),
+    (["f", "--tests", "tests/test_oracle.py", "-k", "fast"], True),
+    (["f", "--tests", "./tests/test_oracle.py"], True),   # review: other spellings, the same file
+    (["f", "--tests", str(ROOT / "tests" / "test_properties.py")], True),
+    (["f", "--tests", "tests/"], True),                    # a directory that holds them
+    (["f", "--tests", "tests/test_a.py"], False),
+    (["--plant", "connectors/base.py", "a", "b", "--tests", "tests/test_properties.py"], False),
+    (["f", "--lines", "main", "--record"], False),   # the callers' tests may hold the oracle
+])
+def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys, argv, refused):
+    """Prose audit M6 (1b-3a): the oracle is ~6 of the 8.5 min the narrow files take, and a 4 h
+    narrow run with it never finished (its results are lost when it's cut). A narrow --tests run
+    refuses both files, whatever -k; a --record (the callers' own tests) and a --plant keep them."""
+    from scripts import mutation
+
+    class _PastTheRefusal(Exception):
+        pass
+
+    def past(*a, **k):
+        raise _PastTheRefusal
+    monkeypatch.setattr(mutation, "_refuse_uncommitted", past)
+    monkeypatch.setattr(mutation, "record_tests", lambda names, tests: ["tests/test_oracle.py"])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
+    if refused:
+        with pytest.raises(SystemExit) as e:
+            mutation.main()
+        assert e.value.code == 2
+        err = capsys.readouterr().err
+        assert "narrow" in err and "--record" in err
+    else:
+        with pytest.raises(_PastTheRefusal):
+            mutation.main()

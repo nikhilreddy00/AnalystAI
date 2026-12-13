@@ -1,0 +1,24 @@
+1b-3a red/green, on AWS (m6a.2xlarge, CI's four databases, `taskset -c 0-3`), copied from the
+host's logs (~/rg2.log, ~/rg3.log). Each red commit's tests run on its parent's code.
+
+== red commit 96da425 (test(1b-3a): S3 red: a pkill by full command line is refused, a quoted)
+12 failed, 35 deselected in 5.99s
+== red commit fc28003 (test(1b-3a): S6 red: runs in flight never spend past --max-usd; the ju)
+4 failed, 1 passed in 2.64s
+== red commit c12bf71 (test(1b-3a): M2/M6 red: children get a key, a record its budget; a nar)
+8 failed, 3 passed, 40 deselected in 3.01s
+== HEAD dbe46bd: the three new tests' files
+103 passed in 39.42s
+
+The four reviews' findings, red first:
+== red 5ff4850 (test(1b-3a follow-up): the reviews' findings red: cents at the cap, the jud)
+24 failed, 31 passed, 81 deselected in 4.25s
+== red bdcd6c9 (test(1b-3a follow-up): code review red: a --fail-under gate with runs left )
+1 failed, 12 deselected in 2.58s
+== red be152d9 (test(1b-3a follow-up): red: a heredoc body is text, the hook reads only the)
+17 failed, 20 passed, 35 deselected in 3.09s
+== HEAD 09ea60f: the touched test files
+141 passed in 38.87s
+
+The neighbours at 1636028 (S6's fix: test_replay, test_eval_scorer, test_evals beside the new files):
+422 passed, 30 warnings in 1607.56s (0:26:47)

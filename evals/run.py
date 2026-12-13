@@ -1496,7 +1496,19 @@ def _explicit_error_ok(hard: list[dict], error: str | None) -> list[dict]:
     return [{**h, "ok": True, "detail": "explicit error"} if exempt(h) else h for h in hard]
 
 
-_budget = {"max": float("inf"), "spent": 0.0}   # --max-usd: real money, so a hard stop
+# --max-usd: real money, so a ceiling. A run reserves its case's price before it starts (1b-3a, S6:
+# checking spend at the start and adding it at the end let every run in flight cross the cap).
+# Known limit: a run that costs more than its price passes the cap by that excess.
+_budget = {"max": float("inf"), "spent": 0.0, "reserved": 0.0}
+# the faithfulness judge's price per report: e2e calls on record cost up to $0.0136 (1b-3a review:
+# $0.009 let an estimate that fit spend ~50% past the cap); a test reads the record against it
+JUDGE_USD = 0.014
+
+
+def _starts(spent: float, reserved: float, price: float, cap: float) -> bool:
+    # in cents, as main's estimate is: float sums (0.1 + 0.1 + 0.1 > 0.3) and unrounded prices
+    # refused the last run of a plan whose estimate fit (1b-3a review)
+    return spent < cap and round(spent + reserved + price, 2) <= cap
 
 
 def _dataset_of(case: dict) -> str | None:
@@ -1505,13 +1517,14 @@ def _dataset_of(case: dict) -> str | None:
 
 
 def estimate_usd(suite: str, n_runs: int, reports: Path, case_ids: list[str] | None = None,
-                 k: int = 1, cases: dict | None = None) -> float:
+                 k: int = 1, cases: dict | None = None, prices: dict | None = None) -> float:
     """Cost of the planned runs. Each case is priced at its own mean cost in the newest paid
     report that ran it (an overview costs ~2.8x the E2E average, so the suite average under-
     estimated a 5-overview gate by 132%). A case never run is priced at the recent cases on its
     own dataset, else at the 90th-percentile case cost (a new domain's larger contexts ran 4.5x
     the suite average in Domain 4). A $0 checks-only run is no cost basis. `cases`: {id: case}
-    (default: the suite's committed cases)."""
+    (default: the suite's committed cases). `prices`, when given, is filled with each case's
+    unrounded price per run (the budget's reservations)."""
     paid = []
     for p in sorted(reports.glob(f"{suite}-*.json"), reverse=True):
         rep = json.loads(p.read_text())
@@ -1552,47 +1565,59 @@ def estimate_usd(suite: str, n_runs: int, reports: Path, case_ids: list[str] | N
         cost = statistics.mean(costs) if costs else max(p90, average)
         if case.get("turns") and not any(cid in r["runs"] for r in paid):   # each turn is a question
             cost += len(case["turns"]) * statistics.mean(kinds.get(True) or [average])
+        if prices is not None:
+            prices[cid] = cost
         total += cost * k
     return round(total, 2)
 
 
-async def run_once(suite: str, case: dict, sem: asyncio.Semaphore) -> dict | None:
+async def run_once(suite: str, case: dict, sem: asyncio.Semaphore, price: float = 0.0) -> dict | None:
+    """One run of `case`. `price`: its reservation against --max-usd (main's per-case estimate)."""
     async with sem:
-        if _budget["spent"] >= _budget["max"]:
-            return None   # over budget: don't start more runs
+        b = _budget
+        if not _starts(b["spent"], b["reserved"], price, b["max"]):
+            return None   # it might cross the cap: don't start it
+        b["reserved"] += price   # before any await: no other run can see the budget in between
         meter: list[dict] = []
-        trace_meter.set(meter)   # each asyncio task has its own context copy
-        replies: list[dict] = []
-        LLM_REPLIES.set(replies)
-        REPLAY_CASE.set(case["id"])
-        start = time.perf_counter()
-        runner = {"analysis": run_analysis_case, "e2e": run_e2e_case, "sql": run_sql_case,
-                  "intake": run_intake_case, "visualization": run_visualization_case,
-                  "cleaning": run_cleaning_case, "insight": run_insight_case,
-                  "quality": run_quality_case, "ingestion": run_ingestion_case}[suite]
         try:
-            out = await runner(case)
-        except Exception as exc:   # a scorer or harness bug fails this run, never the report
-            out = {"checks": [{"kind": "harness", "ok": False,
-                               "detail": f"{type(exc).__name__}: {exc}"[:300]}],
-                   "hard": [], "error": f"harness: {type(exc).__name__}: {exc}"[:300], "output": None,
-                   # what every scorer adds, so the summaries count the failure, not crash on it
-                   "category": case.get("category"), "case": case["id"],
-                   "holdout": case["id"].endswith("holdout")}
-        if "domain" in case:
-            out["domain"] = case["domain"]
-        out["latency_s"] = round(time.perf_counter() - start, 2)
-        calls = [r for r in meter if "model" in r]
-        out["cost_usd"] = round(sum(r["cost_usd"] for r in calls), 5)
-        out["llm_calls"] = len(calls)
-        out["truncated_calls"] = sum(r["stop_reason"] == "max_tokens" for r in calls)
-        out["rejections"] = [r["guardrail"] for r in meter if "guardrail" in r]
-        if replies:
-            out["replies"] = replies
-        out["passed"] = run_passed(suite, case, out)
-        _budget["spent"] += out["cost_usd"]
-        print(f"  {case['id']}: {'PASS' if out['passed'] else 'fail'} ({out['latency_s']}s)", flush=True)
-        return out
+            return await _run(suite, case, meter)
+        finally:   # settled however the run ends: the price released, what it metered spent
+            b["reserved"] -= price
+            b["spent"] += sum(r.get("cost_usd", 0) for r in meter if "model" in r)
+
+
+async def _run(suite: str, case: dict, meter: list[dict]) -> dict:
+    trace_meter.set(meter)   # each asyncio task has its own context copy
+    replies: list[dict] = []
+    LLM_REPLIES.set(replies)
+    REPLAY_CASE.set(case["id"])
+    start = time.perf_counter()
+    runner = {"analysis": run_analysis_case, "e2e": run_e2e_case, "sql": run_sql_case,
+              "intake": run_intake_case, "visualization": run_visualization_case,
+              "cleaning": run_cleaning_case, "insight": run_insight_case,
+              "quality": run_quality_case, "ingestion": run_ingestion_case}[suite]
+    try:
+        out = await runner(case)
+    except Exception as exc:   # a scorer or harness bug fails this run, never the report
+        out = {"checks": [{"kind": "harness", "ok": False,
+                           "detail": f"{type(exc).__name__}: {exc}"[:300]}],
+               "hard": [], "error": f"harness: {type(exc).__name__}: {exc}"[:300], "output": None,
+               # what every scorer adds, so the summaries count the failure, not crash on it
+               "category": case.get("category"), "case": case["id"],
+               "holdout": case["id"].endswith("holdout")}
+    if "domain" in case:
+        out["domain"] = case["domain"]
+    out["latency_s"] = round(time.perf_counter() - start, 2)
+    calls = [r for r in meter if "model" in r]
+    out["cost_usd"] = round(sum(r["cost_usd"] for r in calls), 5)
+    out["llm_calls"] = len(calls)
+    out["truncated_calls"] = sum(r["stop_reason"] == "max_tokens" for r in calls)
+    out["rejections"] = [r["guardrail"] for r in meter if "guardrail" in r]
+    if replies:
+        out["replies"] = replies
+    out["passed"] = run_passed(suite, case, out)
+    print(f"  {case['id']}: {'PASS' if out['passed'] else 'fail'} ({out['latency_s']}s)", flush=True)
+    return out
 
 
 # Re-scores a stored output: (case, output, error) -> checks/hard/error. SQL needs the database.
@@ -1661,26 +1686,38 @@ async def judge(path: Path, max_usd: float, first_only: bool = False) -> Path:
                     PROMPT_VERSION, INPUT_VERSION):
                 r["case_id"] = cid
                 todo.append(r)
-    print(f"judging {len(todo)} runs ≈ ${round(0.009 * len(todo), 2)} (cap ${max_usd})", flush=True)
-    sem, spent = asyncio.Semaphore(6), [0.0]
+    estimate = JUDGE_USD * len(todo)
+    print(f"judging {len(todo)} runs ≈ ${round(estimate, 2)} (cap ${max_usd})", flush=True)
+    if estimate > max_usd:   # main's rule for runs: an estimate over the cap starts nothing
+        raise SystemExit(f"judge estimate ${round(estimate, 3)} over --max-usd {max_usd}; "
+                         "judge first_only or raise the cap deliberately")
+    sem, spent, reserved, skipped = asyncio.Semaphore(6), [0.0], [0.0], [0]
 
     async def one(r: dict) -> None:
         async with sem:
-            if spent[0] >= max_usd:
+            if not _starts(spent[0], reserved[0], JUDGE_USD, max_usd):
+                skipped[0] += 1   # said and stored: a partly judged report must not read as whole
                 return
+            reserved[0] += JUDGE_USD   # as run_once: reserved before any await
             meter: list[dict] = []
             trace_meter.set(meter)
-            out = r["output"]
-            if report["meta"]["suite"] == "e2e":   # a stored session: rebuild what insight saw
-                session = AnalysisSession.model_validate(out)
-                out = {"report": out.get("insight_report"),
-                       "bundle": bundle_facts(session, dataset(cases[r["case_id"]])[0])}
-            r["judge"] = await judge_report(out, get_client())
+            try:
+                out = r["output"]
+                if report["meta"]["suite"] == "e2e":   # a stored session: rebuild what insight saw
+                    session = AnalysisSession.model_validate(out)
+                    out = {"report": out.get("insight_report"),
+                           "bundle": bundle_facts(session, dataset(cases[r["case_id"]])[0])}
+                r["judge"] = await judge_report(out, get_client())
+            finally:
+                reserved[0] -= JUDGE_USD
+                spent[0] += sum(m.get("cost_usd", 0) for m in meter)
             r["judge"]["cost_usd"] = round(sum(m.get("cost_usd", 0) for m in meter), 5)
-            spent[0] += r["judge"]["cost_usd"]
     await asyncio.gather(*(one(r) for r in todo))
     report["summary"] = summarize(report["runs"])
-    report["meta"]["judged"] = {"prompt_version": PROMPT_VERSION, "cost_usd": round(spent[0], 4)}
+    report["meta"]["judged"] = {"prompt_version": PROMPT_VERSION, "cost_usd": round(spent[0], 4),
+                                "skipped_over_budget": skipped[0]}
+    if skipped[0]:
+        print(f"budget cap ${max_usd} reached: {skipped[0]} reports not judged", flush=True)
     name = report["meta"]["report"] + ("" if report["meta"]["report"].endswith("-judged") else "-judged")
     report["meta"]["report"] = name
     out = write_report(path.parent, name, report)
@@ -2146,8 +2183,9 @@ async def main() -> None:
                     help="quality suite: the deterministic checks only, no model call ($0)")
     ap.add_argument("--out", default=str(EVALS_DIR / "reports"))
     ap.add_argument("--max-usd", type=float, default=2.0,
-                    help="refuse to start if the estimate exceeds this; stop starting runs once "
-                         "spend reaches it (default $2 — raise it on purpose for a final k=3 run)")
+                    help="refuse to start if the estimate exceeds this; a run starts only while spend, "
+                         "the runs in flight and its own price fit under it (default $2 — raise it "
+                         "on purpose for a final k=3 run)")
     ap.add_argument("--replay", help="insight/quality: a stored report whose model replies are "
                                      "replayed (k=1); only the prose judge is called")
     ap.add_argument("--fail-under", type=float,
@@ -2165,8 +2203,15 @@ async def main() -> None:
         replayed = json.loads((Path(args.out) / args.replay).read_text())
         cases = [c for c in cases if c["id"] in replayed["runs"]]
     from evals.judge import _PROSE_USD_PER_CALL
-    estimate = 0.0 if args.checks_only else round(len(cases) * _PROSE_USD_PER_CALL, 3) if replayed \
-        else estimate_usd(args.suite, len(cases) * args.k, Path(args.out), [c["id"] for c in cases], args.k)
+    prices: dict[str, float] = {}   # each run's reservation against the cap, by case
+    if args.checks_only:
+        estimate = 0.0
+    elif replayed:
+        prices = {c["id"]: _PROSE_USD_PER_CALL for c in cases}
+        estimate = round(len(cases) * _PROSE_USD_PER_CALL, 3)
+    else:
+        estimate = estimate_usd(args.suite, len(cases) * args.k, Path(args.out), [c["id"] for c in cases],
+                                args.k, prices=prices)
     print(f"estimated cost ≈ ${estimate} (cap ${args.max_usd})", flush=True)
     if estimate:   # the guesses in the estimate: a case no report has run yet
         seen = {c for p in Path(args.out).glob(f"{args.suite}-*.json")
@@ -2188,7 +2233,8 @@ async def main() -> None:
     print(f"{args.suite}: {len(cases)} cases × k={args.k}", flush=True)
 
     sem = asyncio.Semaphore(args.concurrency)
-    jobs = [(c["id"], run_once(args.suite, c, sem)) for c in cases for _ in range(args.k)]
+    jobs = [(c["id"], run_once(args.suite, c, sem, price=prices.get(c["id"], 0.0)))
+            for c in cases for _ in range(args.k)]
     results = await asyncio.gather(*(j for _, j in jobs))
     runs: dict[str, list[dict]] = {}
     for (cid, _), r in zip(jobs, results):
@@ -2221,6 +2267,8 @@ async def main() -> None:
         print(json.dumps(report["compare"], indent=1))
     print(f"→ {out / name}.md")
     summary = report["summary"]
+    if args.fail_under is not None and skipped:   # 1b-3a code review: the rate read only the rest
+        raise SystemExit(f"gate failed: {skipped} runs not started (budget cap ${args.max_usd})")
     if args.fail_under is not None and (summary["pass_rate"] < args.fail_under
                                         or summary["hard_rule_violations"]):
         raise SystemExit(f"gate failed: pass rate {summary['pass_rate']} < {args.fail_under} "
