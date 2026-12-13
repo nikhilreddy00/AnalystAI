@@ -35,7 +35,8 @@ ROADMAP say "built, finishing in parts" until Part 5.
   `DYLD_LIBRARY_PATH`, so SQL Server's driver loses OpenSSL and the stats phase dies. `scripts/live.py`
   already holds the Mac awake beside the run (`caffeinate -i -w <pid>`); `tests/conftest.py` refuses
   a run whose path was dropped.
-- Set `LIVE_MAX_MINUTES` (the script's default is 120) and `ENCRYPTION_KEY=x`.
+- Set `LIVE_MAX_MINUTES` (the script's default is 120) and `ENCRYPTION_KEY=x` only to override: since
+  1b-3a a `--record` asks 600 min and every child gets the key itself.
 - Nothing that runs containers or memory probes beside a gated run (suite or record; P58-83): a
   reviewer's Linux probes in colima OOM-killed SQL Server mid-preflight. Read a red preflight against
   `docker events --filter container=aai-mssql` before fixing anything.
@@ -43,7 +44,8 @@ ROADMAP say "built, finishing in parts" until Part 5.
   by hand (a hand list missed `Role.reads` and `detect`).
 - Narrow runs (`--tests`, no `--record`) find survivors fast. Leave `tests/test_oracle.py` and
   `tests/test_properties.py` out of them: the oracle is ~6 of the 8.5 min the narrow files take, and a
-  4 h narrow run with it never finished (its results are lost when it's cut).
+  4 h narrow run with it never finished (its results are lost when it's cut). Since 1b-3a the script
+  refuses them there.
 - Only survivors can be named in `gate.json` (`{old, new, n, reason}`, the exact lines from the log);
   timeouts and no_tests count as unexplained.
 
@@ -280,10 +282,25 @@ Order:
           assert calling a function with side effects is free; the gate's own files (`scripts/evidence.py`,
           `push_checks.py`, `ledger.py`, ci.yml) can be edited by the PR it checks (CODEOWNERS or run
           main's copy); the hook reads the local `origin/main` (stale after a long-lived branch merges main).
-    - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons, and from 1b-v-2:
-      - the prose audit's "make a check" rows (`docs/prose_audit.md`): S3 (`pkill -f` refused by a
-        hook), S6 (a test that `evals.run --max-usd` stops before the cap), M2 (`mutation.py --record`
-        sets its own budget and `ENCRYPTION_KEY`), M6 (narrow runs refuse the oracle and properties);
+    - [ ] **1b-3** (after 1b-v, plan mode first), carried from 1b-2 with their reasons, and from 1b-v-2.
+      Sized at its plan (2026-12-13) at ~25 h, split by fixed cost (a proof session, a mutation record):
+      - [x] **1b-3a** (2026-12-13, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-3a): the prose
+        audit's "make a check" rows: S3 (`scripts/hooks/no_pkill_f.sh`), S6 (`--max-usd` a ceiling:
+        a run reserves its price), M2 (children get `ENCRYPTION_KEY`, a `--record` 600 min), M6
+        (a narrow run refuses the oracle and properties).
+      - [ ] **1b-3b** (~6 h, one live proof session): the in-memory store's delete takes the upload
+        lock (Postgres's already does); the executor's broad `except` → e2b's `SandboxException`,
+        `AuthenticationException`, `ServiceBusyException` + `httpx.HTTPError` (e2b-code-interpreter
+        re-raises raw httpx errors); per-IP ceilings behind a proxy (compose's `api` doesn't pass
+        `FORWARDED_ALLOW_IPS` today); `mem_limit` per compose service; P58-55's refresh cap (a 503).
+      - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
+        `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
+        `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports
+        *resolved*, `domain_pack` uses 8; star imports refused) and `nested_pytest_env`'s `LC_ALL`.
+      - [ ] **1b-3d** (~10 h+, re-planned at its start): hash-first refresh with a reader version per
+        dataset version (one without the other re-opens the stale-reader gap); the briefing as one
+        map; the langgraph bump (reproduce first); the REST source and `get_json` in the child.
+      The items as carried, with their reasons:
       - stated limits, revisit on a recurrence: a new assert with side effects is free (a position
         rule still frees a trailing one, a "calls anything" rule flags nearly every assert); a
         changed `.ts` test or e2e helper reports "expected value changed" whatever changed (so a
