@@ -65,6 +65,29 @@ def test_a_piped_test_run_never_commits(want, cmd):
     assert ("deny" if '"deny"' in out else "allow") == want, cmd
 
 
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
+@pytest.mark.parametrize("want,cmd", [
+    # prose audit S3: `pkill -f` matches full command lines, the caller's own shell among them
+    ("deny", "pkill -f uvicorn"),
+    ("deny", "pkill -9f next-server"),
+    ("deny", "pkill --full uvicorn"),
+    ("deny", "cd /tmp; pkill -f uvicorn"),
+    ("deny", "sudo pkill -f uvicorn"),
+    ("deny", "echo x && pkill -fx worker"),
+    ("deny", "pkill -TERM -f uvicorn"),
+    ("allow", "pkill -TERM -P 123"),
+    ("allow", "pkill uvicorn"),
+    ("allow", 'grep -n "pkill -f" docs/handoff/phase5_8c.md'),
+    ("allow", 'git commit -m "no pkill -f: stop by pid"'),
+    ("allow", "pgrep -f uvicorn"),
+])
+def test_a_pkill_by_full_command_line_is_refused(want, cmd):
+    hook = HOOK.with_name("no_pkill_f.sh")
+    out = subprocess.run(["bash", str(hook)], input=json.dumps({"tool_input": {"command": cmd}}),
+                         capture_output=True, text=True, check=True).stdout
+    assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
 @pytest.mark.parametrize("starts,warned", [("1", True), ("9999999999", False), ("", False),
                                            ("9999999999 1", True)])
 def test_a_pyright_server_older_than_its_config_is_said_at_session_start(starts, warned):
