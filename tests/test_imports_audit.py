@@ -138,6 +138,92 @@ async def test_a_user_has_at_most_five_imports(client, monkeypatch):
     assert r.status_code == 409 and "five" in r.json()["detail"]
 
 
+FULL = "The server is running as many refreshes as it can. Try again in a minute."
+
+
+def _held(monkeypatch, cap: int):
+    """P58-55 (1b-3b-1): refreshes that run until `go` is set (as a refresh waiting on the one
+    reader with its rows in memory); the process's cap set to `cap`."""
+    import asyncio
+    import api.routes.imports as routes
+    monkeypatch.setattr(routes, "MAX_REFRESHES", cap, raising=False)
+    go = asyncio.Event()
+
+    async def refresh(*_):
+        await go.wait()
+    monkeypatch.setattr(routes.imp, "refresh", refresh)
+    return go
+
+
+async def _create(client):
+    return await client.post("/api/imports", json={"vendor": "stripe", "key": _ti.KEY})
+
+
+async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothing(client,
+                                                                                monkeypatch):
+    """P58-55: each refresh holds up to ROW_CAP rows a table while it waits for the reader, and
+    a process ran any number of them."""
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    done = (await _connect(client)).json()   # its refresh ran to its end: free to refresh again
+    _no_gap(monkeypatch)
+    go = _held(monkeypatch, 2)
+    assert [(await _create(client)).status_code for _ in range(2)] == [201, 201]
+    r = await _create(client)
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", FULL)
+    assert len((await client.get("/api/imports")).json()) == 3   # the refused create made none
+    before = (await client.get(f"/api/imports/{done['id']}")).json()
+    r = await client.post(f"/api/imports/{done['id']}/refresh")
+    assert (r.status_code, r.json().get("detail")) == (503, FULL)
+    assert (await client.get(f"/api/imports/{done['id']}")).json() == before   # claim untouched
+    go.set()
+    await _settle(client)
+    assert (await client.post(f"/api/imports/{done['id']}/refresh")).status_code == 202
+    await _settle(client)
+
+
+async def test_a_running_refresh_at_the_cap_is_still_said_as_running(client, monkeypatch):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    go = _held(monkeypatch, 1)
+    body = (await _create(client)).json()
+    r = await client.post(f"/api/imports/{body['id']}/refresh")
+    assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
+    go.set()
+    await _settle(client)
+
+
+def _ti_busy(verdict: str) -> str:
+    from api.routes.imports import _BUSY
+    return _BUSY[verdict]
+
+
+async def test_a_refused_key_never_takes_a_refresh_slot(client, monkeypatch):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)], key="another"))
+    go = _held(monkeypatch, 1)
+    for _ in range(3):
+        r = await _create(client)
+        assert r.status_code == 400 and "rejected the key" in r.json()["detail"]
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    assert (await _create(client)).status_code == 201
+    go.set()
+    await _settle(client)
+
+
+async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, monkeypatch):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    go = _held(monkeypatch, 1)
+    store = client._transport.app.state.session_store
+    real = store.create_import
+
+    async def broken(*a, **kw):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(store, "create_import", broken)
+    assert (await _create(client)).status_code == 500   # production's handler says it
+    monkeypatch.setattr(store, "create_import", real)
+    assert (await _create(client)).status_code == 201   # the slot came back
+    go.set()
+    await _settle(client)
+
+
 async def test_last_12_months_moves_with_each_refresh(client, monkeypatch):
     """Senior audit m2: the window's first day was stored once, so a year on it held two."""
     import datetime as dt
