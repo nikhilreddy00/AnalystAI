@@ -189,3 +189,93 @@ def test_the_analysis_says_the_budget_in_words(recorded_llm, monkeypatch):
     assert e.value.user_message == ("The analysis code produced more than 64 MB of output, so "
                                     "it was stopped. Try a narrower question.")
     assert e.value.retryable
+
+
+# 1b-3b-1: the executor catches e2b's own errors only (e2b's SandboxException family,
+# AuthenticationException and ServiceBusyException outside it, the raw httpx errors
+# e2b-code-interpreter re-raises); a bug of ours is never read as "the sandbox failed".
+class _Failing(_Sandbox):
+    def __init__(self, run=None, write=None, kill=None):
+        super().__init__([_stdout('{"ok": 1}\n')])
+        self.run_exc, self.write_exc, self.kill_exc, self.files = run, write, kill, self
+
+    async def write(self, path, data):
+        if self.write_exc:
+            raise self.write_exc
+
+    async def run_code(self, code, **kw):
+        if self.run_exc:
+            raise self.run_exc
+        return await super().run_code(code, **kw)
+
+    async def kill(self):
+        self.killed = True
+        if self.kill_exc:
+            raise self.kill_exc
+
+
+def _go(monkeypatch, box=None, create_exc=None, frame=False):
+    async def create(**_):
+        if create_exc:
+            raise create_exc
+        return box
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setattr(ex.AsyncSandbox, "create", create)
+    parquet = None
+    if frame:
+        buf = io.BytesIO()
+        pd.DataFrame({"a": [1, 2]}).to_parquet(buf)
+        parquet = buf.getvalue()
+    return asyncio.run(ex.run_code("print(1)", parquet))
+
+
+def test_a_bug_at_create_is_never_read_as_the_sandbox_unavailable(monkeypatch):
+    with pytest.raises(TypeError, match="ours"):
+        _go(monkeypatch, create_exc=TypeError("ours"))
+
+
+def test_a_bug_in_the_run_escapes_and_the_sandbox_is_still_killed(monkeypatch):
+    from e2b import SandboxException
+    box = _Failing(run=TypeError("ours"), kill=SandboxException("kill failed"))
+    with pytest.raises(TypeError, match="ours"):   # never hidden by the kill's own error
+        _go(monkeypatch, box)
+    assert box.killed
+
+
+def _create_errors():
+    import httpx
+    from e2b import (AuthenticationException, RateLimitException, SandboxException,
+                     ServiceBusyException)
+    return [AuthenticationException("401"), ServiceBusyException("503"),
+            RateLimitException("429"), SandboxException("x"), httpx.ConnectError("down"),
+            Exception("Body of the request is None")]   # e2b/sandbox_async/sandbox_api.py:306
+
+
+@pytest.mark.parametrize("exc", _create_errors(), ids=lambda e: type(e).__name__)
+def test_each_e2b_error_at_create_is_the_sandbox_unavailable(monkeypatch, exc):
+    result = _go(monkeypatch, create_exc=exc)
+    assert result.error_name == "SandboxUnavailable"
+
+
+def _run_errors():
+    import httpx
+    from e2b import TimeoutException
+    return [(TimeoutException("Execution timed out"), "SandboxTimeout"),
+            (httpx.ReadError("reset"), "ReadError"),
+            (httpx.RemoteProtocolError("closed"), "RemoteProtocolError")]
+
+
+@pytest.mark.parametrize("exc,name", _run_errors(), ids=lambda e: type(e).__name__)
+def test_each_e2b_error_in_the_run_is_named(monkeypatch, exc, name):
+    box = _Failing(run=exc)
+    result = _go(monkeypatch, box)
+    assert result.error_name == name and box.killed
+
+
+def test_a_failed_upload_of_the_frame_is_the_sandbox_unavailable_never_the_codes_failure(
+        monkeypatch):
+    """An infrastructure failure: "the code failed" would ask the model for new code (a paid call)."""
+    from e2b import SandboxException
+    box = _Failing(write=SandboxException("write failed"))
+    result = _go(monkeypatch, box, frame=True)
+    assert result.error_name == "SandboxUnavailable" and box.killed
