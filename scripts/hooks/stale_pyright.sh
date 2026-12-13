@@ -5,7 +5,8 @@
 # Wired in .claude/settings.local.json; tracked here so tests/test_shell_edit_hook.py holds it.
 # PYRIGHT_STARTS (epoch seconds, space-separated) stands in for the running servers in tests.
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
-changed=$(git log -1 --format=%ct -G'tool\.pyright|^venv' -- pyproject.toml 2>/dev/null)
+# the [tool.pyright] section's whole history (1b-v-2: a line pattern missed a new key in it)
+changed=$(git log -1 --format=%ct -s -L '/^\[tool\.pyright\]/,/^\[/:pyproject.toml' 2>/dev/null)
 [ -n "$changed" ] || exit 0
 starts=${PYRIGHT_STARTS-$(for p in $(pgrep -f pyright-langserver); do
   date -j -f "%a %b %d %T %Y" "$(ps -o lstart= -p "$p" | xargs)" +%s 2>/dev/null; done)}

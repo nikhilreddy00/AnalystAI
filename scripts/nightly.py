@@ -24,15 +24,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:   # run as a script
     sys.path.insert(0, str(ROOT))
+from scripts.ledger import MERGE_GITHUB as _GITHUB  # noqa: E402  (one rule: ledger's part_commits reads it too)
+from scripts.ledger import MERGE_LOCAL as _LOCAL  # noqa: E402
 from scripts.ledger import tables  # noqa: E402
 FOLLOWS = ROOT / "docs" / "follows.md"
 WINDOW = (7, 37)   # a feature PR's age in days: old enough for its follow-ups to have landed
 FOLLOW_DAYS = 7
 BACKFILLED = 47    # rows up to this PR were written from the merge history (docs/follows.md)
 KINDS = {"feature", "fix", "retro", "proof", "revert"}   # docs/follows.md's list
-# the two merge subjects main has: GitHub's, and the local `git merge` of PRs #1–#8
-_GITHUB = re.compile(r"^Merge pull request #(\d+) from [^/\s]+/(\S+)$")
-_LOCAL = re.compile(r"^Merge (?!branch ')([^\s:]+): (.*?)(?: \(PR #(\d+)\))?$")
 
 _STAMP = re.compile(r"^[^\t]*\t[^\t]*\t\S+Z ?", re.M)   # gh's "job<TAB>step<TAB>timestamp " prefix
 _FAILED = re.compile(r"^FAILED (tests/\S+)", re.M)

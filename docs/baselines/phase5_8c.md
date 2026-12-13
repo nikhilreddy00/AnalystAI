@@ -978,18 +978,26 @@ Ledger: P58-95 closed by the record; P58-100, P58-101 new.
 **Spend:** $0 in model calls; AWS EC2 only (the four failed records and the good one, ~18 h of
 m6a/m7i time, a few dollars).
 
-## Part 6c-fixes-1b-v-2 (2026-12-12): CHANNELS checked, the revert-or-fix rate, the prose audit
+## Part 6c-fixes-1b-v-2 (2026-12-12, `5.8c-1b-v-2`): CHANNELS checked, the revert-or-fix rate, the prose audit
 
-Wall clock: 0.6 h (first commit 2026-12-12 17:34 → last commit 2026-12-12 18:10), from
-`ledger.py --wall-clock main`; plan mode and the red-first builds before the first commit add ~6 h
-(estimate 9.5 h, stop line 14 h: not reached). $0 in model calls.
+Wall clock: 2.5 h (session start 2026-12-12 17:05 → merge 2026-12-12 19:35)
+
+(Corrected in the retro branch: this line first said 0.6 h, git's first → last commit, plus a typed
+"~6 h" of plan mode that was false; the tool now reads the session from the transcripts. Estimate
+9.5 h, stop line 14 h: not reached. $0 in model calls.)
 
 Plan: `~/.claude/plans/pasted-content-id-af1f-part-1-lucky-pretzel-of-b6bf05e3-2b5e-4135-970f-69ecb2670c27.md`
 (plan debate two rounds: round 1 2 blockers, 6 majors; round 2 2 majors). W3c decided by the user:
 defer, state the limit (no `pull_request_target` exception).
-Repeat risks (`ledger.py --files`): P58-95/100/101 (no evidence.py function changed, so no record
-was due: `--check main` 0); P58-33/64 (push rehearsed halfway); P58-32/67; P58-81 (the two new
-source readers in `SOURCE_GUARDS`); P58-84 (no Linux-only test); P58-94; D1-38 (CHANNELS is its check).
+
+Repeat risks (`ledger.py --files`):
+- P58-95: no evidence.py function changed, so no mutation record was due (`--check main` 0); also P58-100, P58-101
+- P58-33: the push rehearsed halfway; also P58-64
+- P58-32: piped test runs never commit; also P58-67
+- P58-81: the two new source readers in `SOURCE_GUARDS`
+- P58-84: no Linux-only test
+- P58-94: DATA widened, nothing added to a free list
+- D1-38: CHANNELS is its check
 
 Built (branch `5.8c-1b-v-2`):
 - CHANNELS: `docs/channels.md` (the reader's child, four ✓ rows each naming its test) checked by
@@ -1025,8 +1033,8 @@ Audit: code-review (high) 0 major, 8 minor; silent-failure-hunter 7 major, 6 min
 
 Minors, carried: a frontend test that only grows still asks a reason; squash/rebase merges never
 reach the rate; the hook fetches `origin` whichever remote is pushed to; the rate's 7/37-day edges
-read local time against the committer's zone; CLAUDE.md's "Domain session (Phase 5.7)" rule is kept
-pending the user's call.
+read local time against the committer's zone. CLAUDE.md's "Domain session (Phase 5.7)" rule: kept
+(user, 2026-12-12).
 
 Retro:
 - a scratch file copied into the repo with `cp` slipped past the shell-edit hook → P58-38 (recurrence: the hook read sed, redirects and python only)

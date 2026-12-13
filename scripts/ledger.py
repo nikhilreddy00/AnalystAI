@@ -98,14 +98,129 @@ def commit_msg(path: str) -> int:
     return 0
 
 
-def wall_clock(times: list[str]) -> str:
-    """A session note's `Wall clock:` line from its commits' ISO times (retro 1b-v-1: typed by hand,
-    it said 13:30 for a last commit at 13:23)."""
+ROOT = LEDGER.parents[1]
+# the two merge subjects main has: GitHub's, and a local `git merge` with its own message
+MERGE_GITHUB = re.compile(r"^Merge pull request #(\d+) from [^/\s]+/(\S+)$")
+MERGE_LOCAL = re.compile(r"^Merge (?!branch ')([^\s:]+): (.*?)(?: \(PR #(\d+)\))?$")
+# an idle gap this long ends a session: plan reviews waited 77 min, the break before 1b-v-2 150
+SESSION_GAP_MIN = 90
+
+
+def _git(*args: str) -> str:
+    import subprocess
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def _when(iso: str):
     from datetime import datetime
-    at = sorted(datetime.fromisoformat(t) for t in times)
-    hours = (at[-1] - at[0]).total_seconds() / 3600
-    return (f"Wall clock: {hours:.1f} h (first commit {at[0]:%Y-%m-%d %H:%M} → "
-            f"last commit {at[-1]:%Y-%m-%d %H:%M})")
+    return datetime.fromisoformat(iso.strip())
+
+
+def note_parts(text: str) -> list[str]:
+    """Each `## Part` section of a session note (retro 1b-v-2: checks read only a file's first)."""
+    return re.split(r"(?m)^(?=## Part )", text)[1:]
+
+
+def merged_branches(since: str) -> list[str]:
+    """Branches merged on HEAD's first-parent line after `since`, oldest first."""
+    out = []
+    for subject in reversed(_git("log", "--first-parent", "--merges", "--format=%s",
+                                 f"{since}..HEAD").splitlines()):
+        if m := MERGE_GITHUB.match(subject):
+            out.append(m.group(2))
+        elif m := MERGE_LOCAL.match(subject):
+            out.append(m.group(1))
+    return out
+
+
+def part_commits(branch: str, base: str = "main") -> dict | None:
+    """A branch's work in git: `floor` (its base: the merge before it), `times` (its commits),
+    `merge` (when it merged, or None) and `files`. A merged branch is found by its merge
+    subject on HEAD's line (no branch ref needed: CI has none); an unmerged one only when checked out."""
+    for line in _git("log", "--first-parent", "--merges", "--format=%P\x1f%cI\x1f%s", "HEAD").splitlines():
+        parents, when, subject = line.split("\x1f")
+        m = MERGE_GITHUB.match(subject) or MERGE_LOCAL.match(subject)
+        if m and m.group(2 if subject.startswith("Merge pull") else 1) == branch:
+            p1, p2 = parents.split()[:2]
+            return {"floor": _when(_git("log", "-1", "--format=%cI", p1)), "merge": _when(when),
+                    "times": [_when(t) for t in _git("log", "--format=%cI", f"{p1}..{p2}").split()],
+                    "files": _git("diff", "--name-only", f"{p1}...{p2}").split()}
+    if _git("rev-parse", "--abbrev-ref", "HEAD").strip() != branch:
+        return None
+    fork = _git("merge-base", base, "HEAD").strip()
+    times = _git("log", "--format=%cI", f"{fork}..HEAD").split()
+    return {"floor": _when(_git("log", "-1", "--format=%cI", fork)), "merge": None,
+            "times": [_when(t) for t in times], "files": _git("diff", "--name-only", f"{fork}...HEAD").split()} \
+        if times else None
+
+
+def transcript_points(since) -> list | None:
+    """(time, git branch) of every Claude Code transcript line for this repo (its worktrees and
+    subagents included) from files touched since `since`, by time; None where this machine keeps
+    no transcripts (CI, AWS). The session is not in git: plan mode runs before the first commit."""
+    import json
+    from pathlib import Path as P
+    home = P.home() / ".claude" / "projects"
+    if not home.is_dir():
+        return None
+    out = []
+    for d in home.glob(re.sub(r"[^A-Za-z0-9]", "-", str(ROOT)) + "*"):
+        for f in d.rglob("*.jsonl"):
+            if f.stat().st_mtime < since.timestamp():
+                continue
+            for ln in f.open(errors="replace"):
+                if '"timestamp"' not in ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(ts := rec.get("timestamp"), str):
+                    out.append((_when(ts.replace("Z", "+00:00")), rec.get("gitBranch")))
+    return sorted(out, key=lambda p: p[0])
+
+
+def session_start(points: list, branch: str, floor):
+    """When the work on `branch` began: its first transcript line, back over the lines just before
+    it (main's: plan mode and the brief run there) until an idle gap of SESSION_GAP_MIN, another
+    branch's work, or `floor` (the merge before it). None: no line on the branch."""
+    from datetime import timedelta
+    gap = timedelta(minutes=SESSION_GAP_MIN)
+    i = next((n for n, (t, b) in enumerate(points) if b == branch and t >= floor), None)
+    if i is None:
+        return None
+    while i and points[i][0] - points[i - 1][0] < gap and points[i - 1][0] >= floor \
+            and points[i - 1][1] in (branch, "main", None):
+        i -= 1
+    return points[i][0]
+
+
+def wall_clock(start, end, label: str) -> str:
+    """A session note's `Wall clock:` line (D1-59: typed by hand it was wrong ten times): from the
+    session's start to `label` (merge or last commit), in the commits' zone, hours as the printed
+    minutes' span."""
+    start = start.astimezone(end.tzinfo).replace(second=0, microsecond=0)
+    end = end.replace(second=0, microsecond=0)
+    hours = (end - start).total_seconds() / 3600
+    return (f"Wall clock: {hours:.1f} h (session start {start:%Y-%m-%d %H:%M} → "
+            f"{label} {end:%Y-%m-%d %H:%M})")
+
+
+def clock_line(base: str, branch: str) -> str:
+    """The line for a part, from git and this machine's transcripts; SystemExit when either is
+    missing (never a guess)."""
+    got = part_commits(branch, base)
+    if not got:
+        raise SystemExit(f"no commits of {branch} (merged on HEAD's line, or checked out)")
+    points = transcript_points(got["floor"])
+    if points is None:
+        raise SystemExit("no Claude Code transcripts on this machine: run it where the part was worked")
+    start = session_start(points, branch, got["floor"])
+    if start is None:
+        raise SystemExit(f"no transcript line on {branch} after {got['floor']}")
+    end, label = (got["merge"], "merge") if got["merge"] else (max(got["times"]), "last commit")
+    return wall_clock(start, end, label)
 
 
 def main() -> int:
@@ -130,10 +245,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base>: base..HEAD's line
-        import subprocess
-        times = subprocess.run(["git", "log", "--format=%cI", f"{sys.argv[2]}..HEAD"], capture_output=True,
-                               text=True, check=True).stdout.split()
-        print(wall_clock(times) if times else f"no commits past {sys.argv[2]}")
+    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base> [branch]: the part's line
+        branch = sys.argv[3] if len(sys.argv) > 3 else _git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        print(clock_line(sys.argv[2], branch))
         sys.exit(0)
     sys.exit(main())
