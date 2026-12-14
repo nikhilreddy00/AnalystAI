@@ -20,7 +20,7 @@ from api.routes.connectors import readable_file
 from connectors import imports as imp
 from connectors.base import _SCOPE, credential_scope, register_secrets
 from connectors.csv_connector import reading_for
-from memory.session_store import _REFRESH_MARGIN_S, claim_verdict
+from memory.session_store import claim_verdict
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -31,8 +31,9 @@ MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security rev
 # while it waits for the reader; others wait their turn (P58-105). ponytail: unmeasured;
 # 1b-3b-2-2 sizes it by one refresh's peak RSS at ROW_CAP in colima, with api's mem_limit
 MAX_REFRESHES = 4
-# a waiting refresh re-stamps its claim this often: within the margin, so it never reads interrupted
-_BEAT_S = _REFRESH_MARGIN_S // 2
+# a waiting refresh re-stamps its claim this often: a claim reads interrupted only once its stamp is
+# older than the deadline and margin (17 min), so a slow store or a busy loop has 16 min to spare
+_BEAT_S = 60
 _TOO_MANY_IMPORTS = "You have five imports, the most there can be: delete one to add another."
 _BUSY = {
     "running": "A refresh is already running. It shows here when it ends.",
@@ -194,31 +195,38 @@ def _slots(app) -> _Slots:
     return state["refresh_slots"]
 
 
-async def _in_turn(store, slots: _Slots, rec, token: str) -> None:
+async def _in_turn(store, slots: _Slots, import_id: str, uid: str, token: str) -> None:
     """The refresh once a slot is its: waiting, its claim re-stamped every _BEAT_S (never read as
     interrupted while it waits; the card says it waits), then stamped at its turn (its deadline
-    starts there) and run on the row as it is then (a window changed while it waited is used).
-    Ends without a refresh when the row is gone (deleted, re-keyed). A waiter cancelled (a
-    shutdown) writes nothing: its row reads interrupted after the deadline and margin, as after a
-    kill. Whatever ends it, its slot or its place in line is given back."""
+    starts there, the card stops saying it waits) and run on the row as it is then (a window
+    changed while it waited is used; no key held while it waits). A row gone meanwhile (deleted,
+    re-keyed) ends it, logged. Anything else that ends it before the refresh begins (a shutdown's
+    cancel, the store failing) ends the claim as failed at once, never a "waiting" card for the
+    deadline and margin; once begun, the refresh says its own end. Whatever ends it, its slot or
+    its place in line is given back."""
     now = lambda: dt.datetime.now(dt.timezone.utc)   # noqa: E731
-    fut = slots.take(rec.user_id)
+    fut, begun = slots.take(uid), False
     try:
-        if not fut.done():
-            if not await store.save_refresh(rec.id, token, progress={"queued": True},
-                                            started_at=now()):
-                return
-            while not fut.done():
-                await asyncio.wait({fut}, timeout=_BEAT_S)
-                if not fut.done() and not await store.save_refresh(rec.id, token,
-                                                                   started_at=now()):
-                    return
-        if not await store.save_refresh(rec.id, token, started_at=now()):
-            return
-        if (fresh := await store.get_import(rec.id, rec.user_id)) is not None:
-            await imp.refresh(store, fresh, token, _file_table(store))
+        fields: dict = {"progress": {"queued": True}}   # the first stamp says it waits
+        while not fut.done():
+            if not await store.save_refresh(import_id, token, started_at=now(), **fields):
+                return log.info("queued refresh lost its row: %s", import_id)
+            fields = {}
+            await asyncio.wait({fut}, timeout=_BEAT_S)
+        if not await store.save_refresh(import_id, token, started_at=now(), progress={}) \
+                or (fresh := await store.get_import(import_id, uid)) is None:
+            return log.info("queued refresh lost its row: %s", import_id)
+        begun = True
+        await imp.refresh(store, fresh, token, _file_table(store))
+    except BaseException:
+        if not begun:
+            try:
+                await store.save_refresh(import_id, token, state="failed")
+            except Exception:
+                log.exception("queued refresh's end not saved: %s", import_id)
+        raise
     finally:
-        slots.done(rec.user_id, fut)
+        slots.done(uid, fut)
 
 
 def _start(request: Request, rec, token: str) -> None:
@@ -232,7 +240,8 @@ def _start(request: Request, rec, token: str) -> None:
     # busy (no one waits on a refresh to be told; it would read as "store failed")
     reading = reading_for.set((rec.user_id, False))
     try:
-        task = asyncio.create_task(_in_turn(store, _slots(request.app), rec, token))
+        task = asyncio.create_task(_in_turn(store, _slots(request.app), rec.id, rec.user_id, token),
+                                   name=f"import-refresh:{rec.id}")
     finally:
         reading_for.reset(reading)
         _SCOPE.reset(scope)
