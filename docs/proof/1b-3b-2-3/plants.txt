@@ -1,0 +1,68 @@
+# 13 plants on connectors/imports.py at 534694a, each in a scratch copy of the tree (restored before
+# the next), the test that must catch it, its first failure line. All caught, each for its own reason.
+# P1-P8: the first fix (b831808); P9-P13: the review round (534694a). P8 rewritten for `charge`.
+
+## P1 invoices kept whole, projected after the whole list
+$ pytest tests/test_import_engine.py::test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects
+E       AssertionError: (2047275, 7786962)
+1 failed in 4.80s
+
+## P2 no freeing line: the last table's rows and frame live on
+$ pytest tests/test_import_engine.py::test_a_tables_frame_is_freed_before_the_next_table_is_fetched
+E       AssertionError: the subscriptions frame was alive when invoices were fetched
+1 failed in 1.54s
+
+## P3 `first` dropped from the projection
+$ pytest tests/test_imports.py -k shopify
+E       assert np.float64(813.6) == 550.1 ± 5.5e-04
+1 failed, 32 deselected in 2.14s
+
+## P4 sorted by values, not the key
+$ pytest tests/test_imports.py -k shopify
+E   AssertionError: DataFrame.iloc[:, 0] (column name="Name") are different
+1 failed, 1 passed, 32 deselected in 2.23s
+
+## P5 every embedded item valued, the cap applied after
+$ pytest tests/test_import_stripe.py::test_only_the_items_under_the_cap_have_their_prices_asked
+E       AssertionError: assert ['/v1/prices/...ices/price_1'] == ['/v1/prices/price_0']
+1 failed in 1.51s
+
+## P6 the budget's boundary off by one (>= for >)
+$ pytest tests/test_import_engine.py::test_rows_summing_exactly_to_the_budget_file_and_one_byte_more_refuses
+E           connectors.imports.ImportFailure: too_large_table
+1 failed in 1.53s
+
+## P7 the budget counted but never refusing (a silent pass)
+$ pytest tests/test_import_engine.py::test_a_table_past_its_bytes_budget_fails_too_large_in_words_and_keeps_its_last_copy
+E       AssertionError: {'invoices': {'as_of': '2026-12-14T17:35:30.222232+00:00', 'cut_by': None, 'cut_from': None, 'error': None, ...}, 'subscriptions': {'as_of': '2026-12-14T17:35:30.192707+00:00', 'cut_by': None, 'cut_from': None, 'error': None, ...}}
+1 failed in 1.55s
+
+## P8 one counter across the refresh's tables
+$ pytest tests/test_import_engine.py::test_each_table_has_its_own_budget
+E       AssertionError: {'now': datetime.datetime(2026, 12, 14, 17, 35, 32, 525236, tzinfo=datetime.timezone.utc), 'state': 'failed', 'status'...ns': {'error': {'code': 'too_large_table', 'what': 'Subscriptions'}, 'failed_at': '2026-12-14T17:35:32.524838+00:00'}}}
+1 failed in 1.51s
+
+## P9 product names held outside the budget
+$ pytest tests/test_import_engine.py::test_product_names_count_toward_the_budget_and_every_product_is_named
+E       Failed: DID NOT RAISE <class 'connectors.imports.ImportFailure'>
+1 failed in 1.51s
+
+## P10 the products list capped at ROW_CAP again
+$ pytest tests/test_import_engine.py::test_product_names_count_toward_the_budget_and_every_product_is_named
+E       AssertionError: assert [nan] == ['P2']
+1 failed in 1.51s
+
+## P11 an order's lines paged past the rows left
+$ pytest tests/test_import_shopify.py::test_the_cap_inside_an_order_keeps_its_first_lines_and_pages_no_further
+E       AssertionError: assert 2 == 1
+1 failed in 1.52s
+
+## P12 the 12-month hint given to an import already on it
+$ pytest tests/test_import_engine.py::test_the_12_month_hint_is_never_given_to_an_import_already_on_the_last_12_months
+E           AssertionError: too_large_table
+1 failed in 1.51s
+
+## P13 a fact's members uncounted
+$ pytest tests/test_import_engine.py::test_a_rows_fact_is_counted_with_what_it_holds
+E       AssertionError: assert (200 - 160) == ((56 + 401) - 16)
+1 failed in 1.51s

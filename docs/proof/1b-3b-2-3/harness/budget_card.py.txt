@@ -1,0 +1,34 @@
+"""1b-3b-2-3: a Stripe refresh over the harness's fake Stripe with TABLE_BYTES at 1 MiB: what the
+card says (said_for, the route's words) and the record's status.
+    ROWS=2000 PAD=0 python budget_card.py <repo>"""
+import asyncio, datetime as dt, os, sys
+root = sys.argv[1]; os.chdir(root); sys.path.insert(0, root); sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("ENCRYPTION_KEY", "x")
+import harness_api; harness_api._install()
+from connectors import imports as imp
+from memory.session_store import ImportRecord
+imp.TABLE_BYTES = 2**20
+class Held:
+    end = None; status = {}
+    async def save_refresh(self, _i, _t, **f):
+        if "state" in f: self.end = f
+        return True
+    async def set_import_window(self, *_a): return True
+async def main():
+    for window in (None, "2025-12-14"):
+        t0 = dt.datetime.now(dt.timezone.utc)
+        rec = ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                           secrets={"key": "rk_test_x"}, tables={"subscriptions": "d1", "invoices": "d2"},
+                           window_from=window, state="refreshing", owner="t", started_at=t0,
+                           last_success_at=None, attempts=0, attempts_since=None, status={},
+                           progress=None, created_at=t0)
+        store = Held(); filed = []
+        async def file_table(rec, table, frame, cut, note): filed.append(table.name); return f"d{len(filed)}"
+        await imp.refresh(store, rec, "t", file_table)
+        rec.status = store.end["status"]; rec.state = store.end["state"]
+        print(f"window_from={window}: filed={filed} state={rec.state}")
+        for t in ("subscriptions", "invoices"):
+            e = rec.status[t].get("error")
+            print(f"  {t}: error={e}")
+            if e: print(f"    card: {imp.said_for(rec, e)}")
+asyncio.run(main())

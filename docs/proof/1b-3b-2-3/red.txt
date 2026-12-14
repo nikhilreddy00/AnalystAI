@@ -1,0 +1,41 @@
+## 1. The red commit (4cabc5e), on main's connectors/imports.py
+$ git stash (product + rewired tests); uv run pytest tests/test_import_engine.py -k '<the six new tests>' -p no:randomly
+E       AssertionError: (2999967, 20274300)
+E       assert 20274300 <= (1.25 * 2999967)
+E       AssertionError: (4751785, 12519696)
+E       assert 12519696 <= (1.25 * 4751785)
+E       AssertionError: the subscriptions frame was alive when invoices were fetched
+E       assert [False] == [True]
+E       AssertionError: {'invoices': {'as_of': '2026-12-14T17:14:23.626570+00:00', 'cut_by': None, 'cut_from': None, 'error': None, ...}, 'subscriptions': {'as_of': '2026-12-14T17:14:23.600187+00:00', 'cut_by': None, 'cut_from': None, 'error': None, ...}}
+E       assert None == {'code': 'too_large_table', 'what': 'Invoices'}
+E       AssertionError: assert {'code': 'store', 'what': ''} == {'code': 'too...at': 'Orders'}
+E           AttributeError: 'Table' object has no attribute 'rows'
+FAILED tests/test_import_engine.py::test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects[stripe]
+FAILED tests/test_import_engine.py::test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects[shopify]
+FAILED tests/test_import_engine.py::test_a_tables_frame_is_freed_before_the_next_table_is_fetched
+FAILED tests/test_import_engine.py::test_a_table_past_its_bytes_budget_fails_too_large_in_words_and_keeps_its_last_copy
+FAILED tests/test_import_engine.py::test_shopify_orders_past_the_budget_fail_too_large
+FAILED tests/test_import_engine.py::test_rows_summing_exactly_to_the_budget_file_and_one_byte_more_refuses
+6 failed, 39 deselected in 6.32s
+(T1 with its final measure, `_held_most` sampled at each request, on main: (4997486, 28027769) and (4751100, 12523057).)
+
+## 2. The review round's red commit (6477365), on the first fix (b831808)
+$ uv run pytest tests/test_import_engine.py tests/test_import_shopify.py -q -p no:randomly -k "12_month_hint or product_names_count or fact_is_counted or cap_inside_an_order"
+E           AssertionError: too_large_table
+E           assert '12 months' not in "Stale: this...oday's data."
+E       Failed: DID NOT RAISE <class 'connectors.imports.ImportFailure'>
+E       AssertionError: assert (200 - 160) == ((56 + 401) - 16)
+E       AssertionError: assert 2 == 1
+FAILED tests/test_import_engine.py::test_the_12_month_hint_is_never_given_to_an_import_already_on_the_last_12_months
+FAILED tests/test_import_engine.py::test_product_names_count_toward_the_budget_and_a_cut_product_list_fails
+FAILED tests/test_import_engine.py::test_a_rows_fact_is_counted_with_what_it_holds
+FAILED tests/test_import_shopify.py::test_the_cap_inside_an_order_keeps_its_first_lines_and_pages_no_further
+4 failed, 120 deselected in 1.61s
+The product test's second half was rewritten in the fix (every product named, not refused: the
+products list is bounded by the budget, never ROW_CAP); rerun on b831808's imports.py in a scratch
+tree: `Failed: DID NOT RAISE <class 'connectors.imports.ImportFailure'>` (names uncounted), and
+plant P10 (plants.txt) shows its second half red: `assert [nan] == ['P2']`.
+
+## Green (534694a)
+$ uv run pytest tests/test_import_stripe.py tests/test_import_shopify.py tests/test_imports.py tests/test_import_answers.py tests/test_imports_audit.py tests/test_imports_store.py tests/test_one_definition.py tests/test_import_engine.py -q -n 8
+366 passed, 16 skipped, 14 warnings in 15.88s
