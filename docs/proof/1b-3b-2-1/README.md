@@ -95,6 +95,15 @@ The card now reads "The last refresh didn't finish. The last good copy is kept."
 refresh's own words, `ImportSources.tsx`), and the import refreshes again at once. Its earlier
 tables stay stale: `test_a_waiting_refresh_cancelled_takes_no_slot_and_ends_as_failed`.
 
+## 2b. c839b2a: only a refresh that waited clears its line
+
+CI's first run on PR #56 was red (backend 3): `test_a_refresh_says_each_table_and_its_rows_as_it_goes`
+read the turn's `progress={}` as the engine's first progress write. That was a refresh that never
+waited, so it had no line to clear. Now the turn writes `progress` only for a refresh that waited.
+The live runs above were all waiters (the victim and the restart), so what they show is unchanged.
+At c839b2a: the import tests 193 passed (Postgres up), the 12 plants all caught, q3 and r2
+retargeted at the new stamp (`plants.txt`'s run, rerun).
+
 ## 3. The executor's kill
 
 Covered by the fakes in `tests/test_sandbox_output.py` (a kill raising `RuntimeError` keeps the
