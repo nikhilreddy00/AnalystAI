@@ -1409,3 +1409,86 @@ Retro:
 - CI's first run was red: the turn's `progress={}` was read as the engine's first progress write (`test_import_engine.py`), a reader the fix's Readers line missed; now only a refresh that waited clears its line (c839b2a), and the 12 plants rerun caught → D1-38 (recurrence: its readers grep covered `progress`'s product readers, not a test reading the whole write sequence)
 
 **Spend:** $0 in model calls (the Stripe calls used a test key); no AWS.
+
+## Part 6c-fixes-1b-3b-2-2 (2026-12-14, `5.8c-1b-3b-2-2`): the refresh's memory measured, Postgres protected, FORWARDED_ALLOW_IPS
+
+Wall clock: 0.9 h (session start 2026-12-14 10:19 → last commit 2026-12-14 11:15)
+
+Estimate 4.5 h, stop line 6.75 h (150%). $0: the Mac and colima only, no AWS.
+
+Plan: `~/.claude/plans/pasted-content-id-c720-5-8c-p-misty-lecun-of-5b9c3398-fce0-4ac1-93a5-f3424dcd511e.md`.
+Its steps: brainstorming (the handoff as the spec; the measurement through the production image
+with only the vendor's socket faked), domain-modeling (no term changes), codebase-design (no new
+module: measured numbers and their math beside `MAX_REFRESHES`), research (uvicorn 0.46 reads
+`FORWARDED_ALLOW_IPS` in `Config`; colima's kernel 6.8 can't reset `memory.peak`, so a fresh
+container per scenario; Moby clears `OOMKilled` on restart), grilling by the debate, red-team (two
+rounds: 3 blockers, 5 major, 5 minor, then 2 blockers, 3 major, 4 minor; all folded in), sizing
+(~8.5 h for the whole brief → the four other services' limits split to a later Part), stop rule
+above. Two user calls: the padded shape (Stripe's metadata maximum) is a known limit, measured
+small and scaled; and after +3.2 GB per refresh, the refresh's memory is fixed first (1b-3b-2-3).
+
+Nightly: the last runs are on old commits (12-11/12 `security` red = orjson, fixed on main); rate
+13 features, 6 fixes, 0 reverts. Nothing new.
+
+Repeat risks (`ledger.py --files`):
+- D1-38: compose's readers grepped in full (test_read_gate's text count, now YAML through one
+  `_compose()`; test_connectors_sources' YAML read; live_check; linux_tests) and `MAX_REFRESHES`'s
+  (unchanged)
+- P58-55: the item itself: measured, and the cap's sizing moved to the refresh-memory Part
+- P58-107: every harness wait bounded (a poll with a deadline); the OOM scripts end on their own
+- P58-108: each plant's failure line read by hand (p1/p2's first draft failed on a TypeError)
+- P58-102: this note in the checked form from its first commit
+
+Built (branch `5.8c-1b-3b-2-2`):
+- Measured (`docs/proof/1b-3b-2-2/rss.txt`, colima aarch64, 4 cores, the production image, a real
+  Postgres; only api.stripe.com's socket faked, pages from the recorded objects): the API idles at
+  ~0.5 GB; one Stripe refresh at `ROW_CAP` (two tables × 100k) peaks at +3.2 GB; at Stripe's
+  metadata maximum ~3.3× that. No `MAX_REFRESHES` fits the README's 6 GB host, so it stays 4 and
+  its comment says why (a `ponytail:` naming 1b-3b-2-3); api's limit and the sizing test are
+  strict xfails until then.
+- Postgres: `mem_limit` 1536m (its own settings' budget ~1.16 GB; measured 88 MiB), no swap past
+  it, `oom_score_adj: -900` (never -1000: unkillable inside its own limit). Proven
+  (`oom.txt`): an OOM inside a 2 GB api (CONSTRAINT_MEMCG, OOMKilled) and the whole VM out
+  (global_oom, run again at 1536m) each killed the api's python3 while Postgres kept its start
+  time and answered a new connection.
+- `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}` on compose's api (default: nothing
+  trusted). Live (`xff.txt`): behind the trusted stand-in proxy, client A got 60 then a 429 and
+  client B its own bucket; the Mac's forged header was ignored; unset, B shared A's 429.
+- README: a proxy on compose's network with a fixed address, or a host proxy with the API on
+  loopback; imports' memory; what Postgres at its limit looks like; rootless engines.
+- Every compose service needs a limit (worker, qdrant, ollama, frontend: strict xfails for
+  1b-3b-2-4); every limit set is above 0 with swap equal to it, never xfailed.
+
+Gates:
+- live browser at 1440 px: not done (no UI change; the proofs are the compose stack's own logs)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- colima for the measurement, the OOMs and XFF; touched tests red against main and at each test
+  commit, green at HEAD (`docs/proof/1b-3b-2-2/red.txt`); 15 plants, 15 caught (`plants.txt`).
+- Full suite: CI (the merge gate); no local full suite. mutation `--check main`: no GATED file
+  touched; evidence gate: exit 0.
+
+Audit: code-review 0 important, 1 minor; silent-failure-hunter 1 high, 2 medium, 2 low;
+pr-test-analyzer 5 gaps (none critical); security-review 1 medium, 1 low-medium, 3 low.
+- Fixed red-first (7a3040a → c9f80b7, e5faa41): Postgres's 1g missed autovacuum (two reviewers);
+  a half-done limit on a pending service hid in its xfail (two reviewers); the README left a host
+  proxy no safe setting (two reviewers); `UVICORN_*` or a second `FORWARDED_ALLOW_IPS` could
+  undo the proxy setting; a forged entry left of the client's; the proxy test pinned to one
+  fixed window; a username in the proof. OOM (b) rerun at 1536m.
+- Not taken: a boot sweep ending refreshes an OOM kill leaves "refreshing" for 17 minutes
+  (silent-failure high; any crash does it today) → 1b-3b-2-3, in the handoff; logging
+  `FORWARDED_ALLOW_IPS` or warning on an untrusted XFF (the README's setups cover it); IPv6 keyed
+  per /128 and CDN ranges (before this branch); the postmaster's own score (one score for the
+  container; Postgres is last for the host's killer either way).
+
+Retro:
+- one refresh holds +3.2 GB, so the count cap bounds how many run, never their memory → P58-55 (recurrence: the cap was set before any measurement; now measured, and the refresh's memory is its own Part)
+- Postgres's first limit left autovacuum out of its own budget → P58-111 (new)
+- a strict xfail over a test that also checked swap hid a half-done limit → P58-112 (new)
+- p1 and p2's first draft keyed `lambda r:` and failed on slowapi's TypeError, not the bucket → P58-108 (recurrence: read by hand, rewritten as `lambda request:`)
+
+Surprises (no row): `scripts/test_dbs.sh down` stopped colima itself; a cleanup filter on the
+base image removed the api too (the harness now removes its holder by id).
+
+**Spend:** $0 in model calls; no AWS.
