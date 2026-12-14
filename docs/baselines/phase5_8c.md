@@ -1495,7 +1495,7 @@ base image removed the api too (the harness now removes its holder by id).
 
 ## Part 6c-fixes-1b-3b-2-3a (2026-12-14, `5.8c-1b-3b-2-3`): the refresh holds rows, not vendor objects; a bytes budget
 
-Wall clock: set from `scripts/ledger.py --wall-clock` at the last commit.
+Wall clock: 2.0 h (session start 2026-12-14 11:53 → last commit 2026-12-14 13:51)
 
 Estimate ~7 h (the brief's ~11 h split by fixed cost: items 1–2 + the AWS mutation record here,
 items 3–4 in colima as 1b-3b-2-3b), stop line 10.5 h (150%). The Mac, $0, except the one AWS
