@@ -688,7 +688,9 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     assert env["HYPOTHESIS_PROFILE"] == "mutation" and env["PATH"] == os.environ["PATH"]
     assert mutation.child_env({"PYTEST_TIMEOUT": "9"})["PYTEST_TIMEOUT"] == "9"
     # the preflight and the stats run stay unbounded under pyproject's 300 s (1b-3b-1 guards'
-    # review: AWS's slowest call is 294 s, its setup on top crosses 300)
+    # review: AWS's slowest call is 294 s, its setup on top crosses 300); not inherited: the plant
+    # run's own environment had it
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
     assert mutation.child_env()["PYTEST_TIMEOUT"] == "0"
 
 

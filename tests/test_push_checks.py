@@ -344,7 +344,8 @@ def test_the_importers_command_reads_base_and_head_deletions_and_only_test_files
     def run(cmd, **kw):
         calls.append(cmd)
         if cmd[1] == "ls-files":
-            return subprocess.CompletedProcess(cmd, 0, "tests/test_read_gate.py\0tests/test_x -p evil.py\0", "")
+            return subprocess.CompletedProcess(
+                cmd, 0, "tests/test_read_gate.py\0tests/test_retro_ledger.py\0tests/test_x -p evil.py\0", "")
         if cmd[1] == "diff":
             return subprocess.CompletedProcess(cmd, 0, diffed["out"], "")
         ref, path = cmd[2].split(":", 1)
@@ -360,9 +361,9 @@ def test_the_importers_command_reads_base_and_head_deletions_and_only_test_files
     del head["api/routes/imports.py"]                                   # deleted: every importer
     assert pc.main(["importers", "base"]) == 0
     assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
-    diffed["out"] = "tests/conftest.py\0"                               # its fixtures reach all
+    diffed["out"] = "tests/conftest.py\0"                     # its fixtures reach all, importer or not
     assert pc.main(["importers", "base"]) == 0
-    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py", "tests/test_retro_ledger.py"]
 
 
 def test_a_module_named_in_a_string_is_imported():
