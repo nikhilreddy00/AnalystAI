@@ -166,7 +166,9 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
     finally:
         try:
             await sandbox.kill()
-        except E2B_ERRORS:   # an e2b error here never hides the run's; e2b ends an idle sandbox
+        # cleanup: nothing it raises hides the run's result or error (e2b ends an idle sandbox);
+        # a cancel (BaseException) still goes through
+        except Exception:
             log.warning("sandbox kill failed", exc_info=True)
 
 

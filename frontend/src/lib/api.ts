@@ -276,7 +276,8 @@ export interface ImportView {
   said?: string;
   started_at: string | null;
   last_success_at: string | null;
-  progress: { table: number; of: number; name: string } | null;
+  // queued: the refresh waits for the server's turn (the server says when, never the browser)
+  progress: { table: number; of: number; name: string } | { queued: true } | null;
   tables: ImportTable[];
 }
 

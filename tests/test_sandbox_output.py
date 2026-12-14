@@ -242,6 +242,29 @@ def test_a_bug_in_the_run_escapes_and_the_sandbox_is_still_killed(monkeypatch):
     assert box.killed
 
 
+def test_a_kill_raising_a_non_e2b_error_keeps_the_runs_result(monkeypatch, caplog):
+    """1b-3b-1 audit (carried): a kill raising anything but e2b's errors replaced the run's
+    result. The kill is cleanup: whatever it raises is logged, the run's answer stands."""
+    import logging
+    box = _Failing(kill=RuntimeError("the SDK's own bug"))
+    with caplog.at_level(logging.WARNING, logger=ex.log.name):
+        result = _go(monkeypatch, box)
+    assert result.output_json == '{"ok": 1}' and box.killed
+    assert "sandbox kill failed" in caplog.text and "the SDK's own bug" in caplog.text
+
+
+def test_a_failed_kill_is_logged(monkeypatch, caplog):
+    """1b-3b-1 audit (carried): the line had no test; an e2b error at the kill is said, never lost."""
+    import logging
+    from e2b import SandboxException
+    box = _Failing(kill=SandboxException("kill failed"))
+    with caplog.at_level(logging.WARNING, logger=ex.log.name):
+        result = _go(monkeypatch, box)
+    assert result.output_json == '{"ok": 1}'
+    assert [(r.levelname, r.getMessage()) for r in caplog.records
+            if r.name == ex.log.name] == [("WARNING", "sandbox kill failed")]
+
+
 def _create_errors():
     import httpx
     from e2b import RateLimitException, SandboxException, ServiceBusyException

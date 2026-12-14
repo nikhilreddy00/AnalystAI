@@ -900,14 +900,17 @@ class InMemorySessionStore:
 
     async def save_refresh(self, import_id: str, token: str, *, status: dict | None = None,
                            progress: dict | None = None, state: str | None = None,
-                           now: datetime | None = None) -> bool:
+                           now: datetime | None = None,
+                           started_at: datetime | None = None) -> bool:
         """The refresh holding `token` records its progress, a table's status, or its end
         (`state` idle: every table whole; failed: one wasn't). A write from a refresh that lost
-        the row (taken over as interrupted) changes nothing."""
+        the row (taken over as interrupted) changes nothing. `started_at`: a refresh waiting for
+        its turn re-stamps its claim (never read as interrupted while it waits), and stamps it
+        once more at its turn (its deadline starts there: api/routes/imports.py)."""
         rec = self._import_rec(import_id)
         if rec is None or rec.owner != token:
             return False
-        fields: dict = {}
+        fields: dict = {} if started_at is None else {"started_at": started_at}
         if status is not None:
             fields["status"] = status
         if progress is not None:
@@ -1507,11 +1510,14 @@ class SessionStore:
 
     async def save_refresh(self, import_id: str, token: str, *, status: dict | None = None,
                            progress: dict | None = None, state: str | None = None,
-                           now: datetime | None = None) -> bool:
+                           now: datetime | None = None,
+                           started_at: datetime | None = None) -> bool:
         async with self._session_factory() as db:
             row = await self._locked_import(db, import_id)
             if row is None or row.owner != token:
                 return False
+            if started_at is not None:
+                row.started_at = started_at
             if status is not None:
                 row.status = json.dumps(status)
             if progress is not None:

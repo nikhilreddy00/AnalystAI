@@ -1,0 +1,34 @@
+1b-3b-2-1 plants: each applied alone to a plain worktree of 1154cf8 (after the review round; first
+run at cfa5195, 9 of 9), the named tests run (Postgres cases deselected: the in-memory store
+carries the same rule), then reverted. 12 plants, 12 caught, each failing on the assertion its
+name says. q3's first draft left `await True` (it failed on a TypeError, not on the turn's stamp:
+P58-108's class); rewritten to drop the whole awaited call, it fails on the stamp.
+
+r1 no end written before the refresh begins (`if not begun:` → `if False:`): caught
+  test_a_waiting_refresh_cancelled_takes_no_slot_and_ends_as_failed:
+  ('refreshing', {'queued': True}) == ('failed', None) is false
+r2 the turn keeps the waiting line (the turn's stamp without progress={}): caught
+  test_a_waiting_refreshs_deadline_starts_at_its_turn: {'queued': True} != {'queued': True}
+r3 a lost row unlogged (the loop's `return log.info(...)` → `return None`): caught
+  test_a_waiter_that_loses_its_row_or_store_leaves_the_line: 'queued refresh lost its row: …' in ''
+
+q1 FIFO, not fewest running (ready = [(0, (0, 0), i) ...]): caught
+  test_two_accounts_never_keep_a_third_from_importing: assert 'attacker-1' == 'victim'
+  test_k_accounts_wait_in_turn: failed (2 failed)
+q2 ties by line order, not by user (ready = [(running, (0, 0), i) ...]): caught
+  test_k_accounts_wait_in_turn: assert 'x' == 'z' (the account that had run went before one that never had)
+q3 no stamp at the turn (the turn's `await store.save_refresh(..., started_at=now(), progress={})` → True): caught
+  test_a_waiting_refreshs_deadline_starts_at_its_turn: started_at 03:34:59.165 >= turn 03:34:59.466 is false
+q4 no beat (`await asyncio.wait({fut}, timeout=_BEAT_S)` → `await fut`: no re-stamp while it waits): caught
+  test_a_waiting_refresh_never_reads_interrupted: ('failed', True, None) == ('refreshing', False, {'queued': True})
+q5 a second done frees a second slot (release keyed on fut.done(), not on holding a slot): caught
+  test_a_slot_given_back_twice_frees_one_and_a_granted_waiter_gone_gives_it_on:
+  Counter({'a': -1}) != {} (the second release drove the user's count below zero: past its share later)
+s1 started_at ignored (in-memory save_refresh): caught
+  test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress[memory]: started_at 12:00 == 12:16 is false
+s2 no owner check (in-memory save_refresh): caught
+  test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[memory]: assert not True
+x1 the kill catches e2b's errors only (except E2B_ERRORS, as before): caught
+  test_a_kill_raising_a_non_e2b_error_keeps_the_runs_result: RuntimeError: the SDK's own bug
+x2 the kill's failure not logged: caught
+  test_a_failed_kill_is_logged: [] == [('WARNING', 'sandbox kill failed')]

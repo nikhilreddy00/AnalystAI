@@ -1328,3 +1328,84 @@ Retro:
 - two untouched tests failed first in CI: a doc's size cap, and a window that #54's merge outgrew → PR2-04 (recurrence: the importer selection reads Python imports, not a doc a test reads or the time)
 
 **Spend:** $0; no AWS.
+
+## Part 6c-fixes-1b-3b-2-1 (2026-12-13, `5.8c-1b-3b-2-1`): a refresh past the cap waits its turn
+
+Wall clock: 1.5 h (session start 2026-12-13 21:47 → last commit 2026-12-13 23:17)
+
+Estimate 6.0 h, stop line 9.0 h (150%). $0, the Mac only.
+
+Plan: `~/.claude/plans/pasted-content-id-2b1e-5-8c-p-zazzy-seahorse-of-17a64ded-9335-4e8f-b328-1a7e0b1fdfb0.md`.
+Its steps: brainstorming (1b-3b-2's items ~10.5 h → split by fixed cost: the queue (P58-105) and
+1b-3b-1's carried items here; the colima items (RSS at `ROW_CAP`, `mem_limit`,
+`FORWARDED_ALLOW_IPS`) in 1b-3b-2-2), domain-modeling (a waiting refresh is a refresh, not a state
+of its own: GLOSSARY Refresh), tdd per item, plan debate two rounds (round 1: 2 blockers, 4 major,
+4 minor + cuts; round 2: 1 blocker, 3 minor; all folded in).
+
+Nightly: the last runs are on old commits (12-11/12 `security` red = orjson, fixed on main); rate
+12 features, 6 fixes, 0 reverts. Nothing new.
+
+Repeat risks (`ledger.py --files`):
+- D1-38: the queue widens who reads `started_at` and `progress`; every reader grepped in full
+  (interrupted, claim_verdict, table_state, the card, api.ts, the shutdown, test_read_gate's `_start`)
+- P58-50: a waiter's stamp is owner-checked under the row lock (a deleted or re-keyed import leaves the line)
+- P58-55: its cap stays; the 503 goes
+- P58-105: the item itself
+- P58-107: every queue test request bounded (10 s), the `held` fixture drains under a bound
+- P58-108: each plant checked to fail on the assertion it names
+- P58-102: this note in the checked form from its first commit
+
+Built (branch `5.8c-1b-3b-2-1`):
+- Past the cap a refresh waits its turn, never a 503 (P58-105). The request claims the import as
+  before (the hourly tries, "running" on a double click), then the task waits for a slot:
+  - a free slot goes to the waiting user running fewest; among equals a user never served (by
+    arrival) before one served (by its last grant); a user holds at most half the slots;
+  - while it waits it re-stamps its claim every `_BEAT_S` (half the margin), so it never reads
+    interrupted, and the card says "Waiting for the server: other refreshes are running.";
+  - at its turn it stamps the claim again (the 15 minutes start there) and re-reads the row (a
+    window changed while it waited is used);
+  - whatever ends it (done, cancelled, its row deleted or re-keyed, the store failing) gives its
+    slot or its place in line back, once; a cancelled waiter writes nothing.
+- `save_refresh(started_at=)` on both stores, owner-checked.
+- What a few users can do to the rest (CODING_STANDARDS): one user holds 2 of 4 slots, the rest
+  wait; two users hold all 4, and a third user gets the next slot that frees (at most one
+  refresh's 15 minutes); k accounts: about ⌈k / 4⌉ + 1 refreshes' time; a user's line is at most
+  5 (one claim an import), each waiter a coroutine and one store write a minute.
+- The executor's kill logs any `Exception` and never replaces the run's result (1b-3b-1 carried);
+  a double release and the kill's log line have direct tests.
+
+Gates:
+- live browser at 1440 px: done (the victim's card waiting, then up to date: `docs/proof/1b-3b-2-1/`)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- Mac only, $0. Touched tests red against main and green at HEAD (`docs/proof/1b-3b-2-1/red.txt`).
+  12 plants, 12 caught (`plants.txt`).
+- Live (`docs/proof/1b-3b-2-1/README.md`): the cap on the live_check stack, the reader lock held,
+  a Stripe test key. Two accounts × 3, then a victim → all 201; the victim's turn came 1 ms
+  after the first refresh ended, before either account's waiting third; all seven finished.
+  Rerun after the review round: same order. And the API restarted while a refresh waited: its
+  card said failed at once, and a click got a 202.
+- Full suite: CI (the merge gate); no local full suite. mutation `--check main`: no GATED file
+  touched; evidence gate: exit 0.
+
+Audit: code-review 3 important, 4 minor; silent-failure-hunter 2 high, 2 medium, 2 low;
+pr-test-analyzer 7 gaps (6 at 4 or more); security-review 1 medium, 3 low.
+- Fixed red-first (bee12b6 → 1154cf8): a waiter ended before its refresh (a shutdown's cancel,
+  the store failing) wrote nothing and read "waiting" for 17 minutes with the key locked (two
+  reviewers); the waiting line outlived the turn; a lost row ended a waiter unlogged; a waiter
+  held the decrypted key while it waited; the beat tied to a private name. Tests: the turn's own
+  stamp, wider timing, a beat alone on Postgres, a click on a waiting import, a user's
+  re-entry, `held(cap)` dropping idle slots made earlier.
+- Not taken: the kill's log level stays WARNING (e2b ends an idle sandbox); the card line's
+  Playwright test (the live shots cover it).
+- Open, the user's call (security medium): many accounts acting together can make a victim wait
+  about ⌈K / 4⌉ refreshes' time with no ceiling; and the key can't be replaced while it waits.
+
+Retro:
+- a waiter ended before its refresh wrote nothing, so its card said "waiting" for 17 minutes after a restart: two reviewers found it; the plan debate had chosen "write nothing" → P58-110 (new)
+- the q3 plant's first draft left `await True` and failed on a TypeError, not on the stamp it removed → P58-108 (recurrence: each plant's failure is read by hand; this one was read, so it was caught here)
+- the queue's code was written before its tests, so its red came from main's code in a worktree → D2-31 (recurrence: the tdd step is a step of the session, which no check sees)
+- CI's first run was red: the turn's `progress={}` was read as the engine's first progress write (`test_import_engine.py`), a reader the fix's Readers line missed; now only a refresh that waited clears its line (c839b2a), and the 12 plants rerun caught → D1-38 (recurrence: its readers grep covered `progress`'s product readers, not a test reading the whole write sequence)
+
+**Spend:** $0 in model calls (the Stripe calls used a test key); no AWS.

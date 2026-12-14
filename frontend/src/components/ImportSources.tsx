@@ -145,8 +145,11 @@ function ImportCard({ imp, onChange, onRemoved, onAnalyse }: {
     try { onChange(await f()); return true; } catch (err) { setNote(err instanceof Error ? err.message : "That didn't work"); return false; }
   }
 
-  const status = refreshing
-    ? `Getting the latest data… table ${imp.progress?.table ?? 1} of ${imp.progress?.of ?? imp.tables.length}${imp.progress?.name ? ` · ${imp.progress.name}` : ""} · ${minutesSince(imp.started_at)} min of 15`
+  const p = imp.progress && !("queued" in imp.progress) ? imp.progress : null;   // a table's
+  const status = refreshing && imp.progress && !p
+    ? "Waiting for the server: other refreshes are running."
+    : refreshing
+    ? `Getting the latest data… table ${p?.table ?? 1} of ${p?.of ?? imp.tables.length}${p?.name ? ` · ${p.name}` : ""} · ${minutesSince(imp.started_at)} min of 15`
     : failed ? (imp.said ?? "The last refresh didn't finish. The last good copy is kept.")
       : imp.last_success_at ? `Up to date as of ${when(imp.last_success_at)}` : "No copy yet";
 
