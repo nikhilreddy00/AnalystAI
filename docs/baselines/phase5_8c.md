@@ -1331,7 +1331,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3b-2-1 (2026-12-13, `5.8c-1b-3b-2-1`): a refresh past the cap waits its turn
 
-Wall clock: 0.6 h (session start 2026-12-13 21:47 → last commit 2026-12-13 22:21)
+Wall clock: 0.9 h (session start 2026-12-13 21:47 → last commit 2026-12-13 22:40)
 
 Estimate 6.0 h, stop line 9.0 h (150%). $0, the Mac only.
 
