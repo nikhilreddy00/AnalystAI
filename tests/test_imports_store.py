@@ -191,6 +191,11 @@ async def test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress(s
     got = await store.get_import(imp.id, "u1")
     assert got.started_at == turn and got.progress == {"queued": True}
     assert not got.public(turn + timedelta(minutes=1))["interrupted"]
+    beat = turn + timedelta(minutes=1)   # a beat alone: the progress kept (review: Postgres path)
+    assert await store.save_refresh(imp.id, "tok", started_at=beat)
+    got = await store.get_import(imp.id, "u1")
+    assert (got.started_at, got.progress) == (beat, {"queued": True})
+    turn = beat
     assert got.public(turn + timedelta(seconds=REFRESH_DEADLINE_S + 3 * 60))["interrupted"]
     # an end without started_at clears the queued marker as any progress (never left showing)
     assert await store.save_refresh(imp.id, "tok", state="failed")

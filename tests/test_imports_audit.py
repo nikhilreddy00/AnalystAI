@@ -150,7 +150,7 @@ class _Held:
     async def refresh(self, store, rec, token, file_table) -> None:
         import asyncio
         gate = asyncio.Event()
-        self.started.append((rec.user_id, rec.id, rec.window_from, rec.started_at))
+        self.started.append((rec.user_id, rec.id, rec.window_from, rec.started_at, rec.progress))
         self._gates.append(gate)
         await gate.wait()
 
@@ -177,14 +177,19 @@ class _Held:
 async def held(client, monkeypatch):
     """P58-55 (1b-3b-1), P58-105 (1b-3b-2-1): `held(cap)` → a `_Held` whose refreshes run until
     freed, the process's cap set to `cap`. Every held refresh is let go and settled at the end, so
-    a failing test never hangs. The app makes its slots on its first refresh: set the cap before
-    any."""
+    a failing test never hangs. The app makes its slots on its first refresh, with the cap then:
+    idle slots made earlier (a `_connect`'s real refresh) are dropped, so the new cap holds
+    (review: code-review 5)."""
     import api.routes.imports as routes
     h = _Held()
 
     def hold(cap: int) -> _Held:
         monkeypatch.setattr(routes, "MAX_REFRESHES", cap, raising=False)
         monkeypatch.setattr(routes.imp, "refresh", h.refresh)
+        state = client._transport.app.state.__dict__
+        if (s := state.get("refresh_slots")) is not None:
+            assert not (s.granted or s.waiting), "held(cap) after a refresh is under way"
+            del state["refresh_slots"]
         return h
     yield hold
     import asyncio
@@ -291,14 +296,14 @@ async def test_a_waiting_refresh_never_reads_interrupted(client, monkeypatch, he
     import asyncio
     import api.routes.imports as routes
     import memory.session_store as ss
-    monkeypatch.setattr(ss, "REFRESH_DEADLINE_S", 0.1)
-    monkeypatch.setattr(ss, "_REFRESH_MARGIN_S", 0.1)
+    monkeypatch.setattr(ss, "REFRESH_DEADLINE_S", 0.5)   # 10x the beat: a slow runner's pause
+    monkeypatch.setattr(ss, "_REFRESH_MARGIN_S", 0.5)    # never reads as a missed beat
     monkeypatch.setattr(routes, "_BEAT_S", 0.05)
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     h = held(1)
     await _create(client, "u1")
     waiting = (await _create(client, "u2")).json()
-    await asyncio.sleep(0.5)   # past deadline + margin
+    await asyncio.sleep(1.5)   # past deadline + margin
     got = await _get(client, waiting["id"])
     assert (got["state"], got["interrupted"], got["progress"]) == ("refreshing", False, QUEUED)
     h.free(1)
@@ -319,6 +324,9 @@ async def test_a_waiting_refreshs_deadline_starts_at_its_turn(client, monkeypatc
     h.free(1)
     await h.until(2)
     assert h.started[1][3] >= turn
+    # and the card stops saying it waits at its turn, before the refresh's first write (review:
+    # code-review 3, silent-failure hunt 4)
+    assert h.started[1][4] != QUEUED
 
 
 async def test_a_waiting_refresh_uses_the_window_set_while_it_waited(client, monkeypatch, held):
@@ -339,48 +347,63 @@ async def test_a_waiting_refresh_uses_the_window_set_while_it_waited(client, mon
 async def test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing(client, monkeypatch,
                                                                              held):
     """A shutdown cancels the task: a waiter releases nothing it never took, and its row is left
-    as it was (it reads interrupted after the deadline and margin, as after a kill; its earlier
-    tables stay stale: table_state needs its started_at)."""
+    ended as failed at once (review round: code-review 1 and the silent-failure hunt 1 found it
+    read "waiting" for 17 minutes, the key locked); its earlier tables stay stale (older than
+    the claim's stamp)."""
     import asyncio
+    from api.auth import get_current_user
+    from tests.conftest import signed_in
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    done = (await _connect(client)).json()   # u1's, run to its end: its tables filed
+    _no_gap(monkeypatch)
     h = held(1)
-    await _create(client, "u1")
-    waiting = (await _create(client, "u2")).json()
+    await _create(client, "u2")   # holds the one slot
+    client._transport.app.dependency_overrides[get_current_user] = signed_in("u1")
+    assert (await asyncio.wait_for(client.post(f"/api/imports/{done['id']}/refresh"), 10)
+            ).status_code == 202
     await asyncio.sleep(0.05)
-    before = await _get(client, waiting["id"])
-    tasks = client._transport.app.state.import_tasks
-    task = next(t for t in tasks if t.get_coro().cr_frame.f_locals.get("rec").id == waiting["id"])
+    assert (await _get(client, done["id"]))["progress"] == QUEUED
+    task = next(t for t in client._transport.app.state.import_tasks
+                if t.get_name() == f"import-refresh:{done['id']}")
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     slots = _slots_of(client)
     assert (len(slots.granted), slots.waiting) == (1, [])
-    assert await _get(client, waiting["id"]) == before
+    got = await _get(client, done["id"])   # the card: "The last refresh didn't finish" (a failed
+    assert (got["state"], got["progress"]) == ("failed", None)   # refresh's own words), free again
+    did = done["tables"][0]["dataset_id"]
+    assert (await asyncio.wait_for(client.get(f"/api/datasets/{did}"), 10)).json()["import"]["stale"]
     h.free(1)
     await _create(client, "u3")
     await h.until(2)
-    assert h.users() == ["u1", "u3"]
+    assert h.users() == ["u2", "u3"]
 
 
 @pytest.mark.parametrize("how", ["deleted", "beat raises", "lost at its turn"])
 async def test_a_waiter_that_loses_its_row_or_store_leaves_the_line(client, monkeypatch, held,
-                                                                    how):
+                                                                    caplog, how):
     """Plan debate round 1: whatever ends a waiter (its import deleted, the store failing on a
     beat, the row lost at its turn), it never refreshes and its place or slot comes back."""
     import asyncio
+    import logging
     import api.routes.imports as routes
-    monkeypatch.setattr(routes, "_BEAT_S", 0.02)
+    # lost at its turn: no beat between (review: pr-test-analyzer 2, a beat's False ended it)
+    monkeypatch.setattr(routes, "_BEAT_S", 10 if how == "lost at its turn" else 0.02)
+    caplog.set_level(logging.INFO, logger=routes.log.name)
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     h = held(1)
     await _create(client, "u1")
     waiting = (await _create(client, "u2")).json()
     store = client._transport.app.state.session_store
-    real, turn = store.save_refresh, asyncio.Event()
+    real, turn, at_turn = store.save_refresh, asyncio.Event(), []
 
     async def save(import_id, token, **kw):
-        if import_id == waiting["id"] and set(kw) == {"started_at"}:   # a beat, or its turn's
+        if import_id == waiting["id"] and set(kw) == {"started_at"}:   # a beat
             if how == "beat raises":
                 raise RuntimeError("store down")
-            if how == "lost at its turn" and turn.is_set():
+        if import_id == waiting["id"] and turn.is_set() and "started_at" in kw:   # its turn's
+            at_turn.append(kw)
+            if how == "lost at its turn":
                 return False
         return await real(import_id, token, **kw)
     monkeypatch.setattr(store, "save_refresh", save)
@@ -395,6 +418,40 @@ async def test_a_waiter_that_loses_its_row_or_store_leaves_the_line(client, monk
     assert h.users() == ["u1", "u3"]
     slots = _slots_of(client)
     assert len(slots.granted) == 1 and slots.waiting == []
+    if how == "lost at its turn":
+        assert len(at_turn) == 1   # the turn's own stamp ended it, once
+    if how != "beat raises":   # (a raise is logged by the task's done-callback)
+        assert f"queued refresh lost its row: {waiting['id']}" in caplog.text   # (silent hunt 3)
+
+
+async def test_a_waiting_refresh_is_said_as_running_when_asked_again(client, monkeypatch, held):
+    """Review (pr-test-analyzer 6): a second click on a waiting import takes no second claim."""
+    import asyncio
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
+    await _create(client, "u1")
+    waiting = (await _create(client, "u2")).json()
+    r = await asyncio.wait_for(client.post(f"/api/imports/{waiting['id']}/refresh"), 10)
+    assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
+
+
+def test_a_user_who_left_the_line_comes_back_as_new():
+    """Review (pr-test-analyzer 1, security low): a user's mark goes with its last waiter and
+    slot, so one who comes back ranks as never served. Pinned as the stated behaviour: no key is
+    kept per user who ever refreshed, and the running count still ranks first."""
+    import asyncio
+    from api.routes.imports import _Slots
+
+    async def go() -> None:
+        s = _Slots(2)
+        a, _, c = s.take("a"), s.take("b"), s.take("c")
+        b2 = s.take("b")
+        s.done("a", a)   # c (never served) before b's second (served)
+        assert (c.done(), b2.done()) == (True, False)
+        a2 = s.take("a")   # a left the line entirely: back as never served
+        s.done("c", c)
+        assert (a2.done(), b2.done()) == (True, False)
+    asyncio.run(go())
 
 
 def test_a_slot_given_back_twice_frees_one_and_a_granted_waiter_gone_gives_it_on():
