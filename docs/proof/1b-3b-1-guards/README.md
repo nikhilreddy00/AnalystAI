@@ -118,5 +118,6 @@ The same error on the Mac, with git off the PATH, in 4 s:
 - `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 300`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 5 minutes, which CI's run on this branch checks.
 - `tests/test_push_checks.py::<module>` (module changed): six tests added, none changed.
 - `tests/test_retro_ledger.py::<module>` (module changed): `UNENFORCED` goes from 76 to 75 because PR2-04 got a check. This is the ratchet going down, as its docstring says.
+- `tests/test_mutation_script.py::<module>` (module changed): `_IN_GIT` is false where there is no git binary (the Linux image), so `needs_git` skips there as it does in mutmut's untracked copy. It changes nothing where git exists (the Mac, CI). P58-109.
 - `tests/test_mutation_script.py::test_every_child_has_a_key_and_the_callers_wins` (body changed): two lines added and none changed. With the inherited variable cleared, `child_env()` sets `PYTEST_TIMEOUT=0`; this is the review's preflight bound (plant g7). Stronger, not weaker.
 - `tests/test_retro_ledger.py::test_summary_counts_match_the_rows` (body changed): the same `got == want` assertion, now with a message that prints the corrected rows. Not weaker.
