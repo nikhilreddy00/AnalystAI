@@ -301,7 +301,7 @@ Order:
             items (a double release's test, the kill's log test, a kill's non-e2b error).
           - [x] **1b-3b-2-2** (2026-12-14, `docs/baselines/phase5_8c.md` → Part
             6c-fixes-1b-3b-2-2): `FORWARDED_ALLOW_IPS` passed to compose's api (loopback default;
-            two proxied clients, two buckets, live); postgres `mem_limit: 1g` + `oom_score_adj:
+            two proxied clients, two buckets, live); postgres `mem_limit: 1536m` + `oom_score_adj:
             -900` (an OOM inside a capped api, and the whole VM out of memory, both left postgres
             serving). Measured: one Stripe refresh at `ROW_CAP` = **+3.2 GB** in the api (the
             metadata maximum ~3.3× that), so no `MAX_REFRESHES` fits the 6 GB host: the user chose

@@ -1412,7 +1412,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3b-2-2 (2026-12-14, `5.8c-1b-3b-2-2`): the refresh's memory measured, Postgres protected, FORWARDED_ALLOW_IPS
 
-Wall clock: 0.9 h (session start 2026-12-14 10:19 → last commit 2026-12-14 11:15)
+Wall clock: 0.9 h (session start 2026-12-14 10:19 → last commit 2026-12-14 11:16)
 
 Estimate 4.5 h, stop line 6.75 h (150%). $0: the Mac and colima only, no AWS.
 
