@@ -1,0 +1,48 @@
+1b-3b-2-1 red: the branch's test files (1509301) run against main's code (25b583e) in a plain
+worktree, the repo's venv, Postgres up (TEST_PG_URL). Green at cfa5195 and HEAD.
+
+$ python -m pytest tests/test_imports_audit.py tests/test_imports_store.py tests/test_read_gate.py tests/test_sandbox_output.py -n 8 --timeout 120
+FAILED tests/test_imports_audit.py::test_a_waiting_refresh_never_reads_interrupted
+FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[lost at its turn]
+FAILED tests/test_imports_audit.py::test_a_slot_given_back_twice_frees_one_and_a_granted_waiter_gone_gives_it_on
+FAILED tests/test_imports_audit.py::test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing
+FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[deleted]
+FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[beat raises]
+FAILED tests/test_imports_audit.py::test_a_create_cancelled_takes_no_slot
+FAILED tests/test_imports_store.py::test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress[memory]
+FAILED tests/test_imports_store.py::test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress[postgres]
+FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[memory]
+FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[postgres]
+FAILED tests/test_imports_audit.py::test_one_user_waits_past_their_share_and_a_full_server_queues
+FAILED tests/test_imports_audit.py::test_two_accounts_never_keep_a_third_from_importing
+FAILED tests/test_read_gate.py::test_an_import_refresh_reads_as_its_owner_in_the_background
+FAILED tests/test_sandbox_output.py::test_a_kill_raising_a_non_e2b_error_keeps_the_runs_result
+FAILED tests/test_imports_audit.py::test_a_waiting_refreshs_deadline_starts_at_its_turn
+FAILED tests/test_imports_audit.py::test_a_waiting_refresh_uses_the_window_set_while_it_waited
+FAILED tests/test_imports_audit.py::test_k_accounts_wait_in_turn - TimeoutError
+18 failed, 87 passed in 24.95s
+
+The errors, counted:
+   4 AttributeError: module 'api.routes.imports' has no attribute '_BEAT_S'
+   3 KeyError: 'id'                      (a create refused with a 503 has no import)
+   2 TypeError: SessionStore.save_refresh() got an unexpected keyword argument 'started_at'
+   2 TypeError: InMemorySessionStore.save_refresh() got an unexpected keyword argument 'started_at'
+   2 asyncio.exceptions.CancelledError
+   2 TimeoutError                        (a refresh past the cap never started: it was refused)
+   1 TypeError: _start() missing 1 required positional argument: 'release'
+   1 ImportError: cannot import name '_Slots' from 'api.routes.imports'
+   1 AttributeError: 'BoundedSemaphore' object has no attribute 'granted'
+   1 RuntimeError: the SDK's own bug     (the kill's error replaced the run's result)
+   1 assert 503 == 201                   (P58-105: the victim's import refused)
+
+The new store tests alone, before the store change (the Mac, both stores):
+FAILED tests/test_imports_store.py::test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress[memory]
+FAILED tests/test_imports_store.py::test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress[postgres]
+FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[memory]
+FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[postgres]
+4 failed, 28 deselected in 2.44s   (TypeError: unexpected keyword argument 'started_at')
+
+Unexpected red while building (not at main): test_k_accounts_wait_in_turn failed on the first
+draft of _Slots ('x' == 'z'): ties went to the user whose last grant was oldest, and x's grant
+predated z's arrival. The plan debate's round 2 had named this; fixed by "never served before
+served" (a user's mark is (0, arrival) until its first grant, then (1, last grant)).
