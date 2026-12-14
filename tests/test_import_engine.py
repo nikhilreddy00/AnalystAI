@@ -549,13 +549,15 @@ async def _held_most(monkeypatch, vendor: str, n: int, padded: bool) -> int:
         held.append(tracemalloc.get_traced_memory()[0] - base)
         return "new_version"
     gc.collect()
+    ours = not tracemalloc.is_tracing()   # (never stop a run's own -X tracemalloc)
     tracemalloc.start()
     try:
         base = tracemalloc.get_traced_memory()[0]
         store = _Held()
         await imp.refresh(store, _import_rec(vendor), "t", file_table)
     finally:
-        tracemalloc.stop()
+        if ours:
+            tracemalloc.stop()
     assert store.end["state"] == "idle", store.end
     return max(held)
 
@@ -573,6 +575,8 @@ async def test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects(
                 - await _held_most(monkeypatch, vendor, 1000, padded))
     real, padded = await slope(False), await slope(True)
     assert real > 0
+    # measured: Stripe ~0.76 (its padded pages are fewer objects held between requests), Shopify
+    # ~1.0; main: 5.6 and 2.6. The floor catches a measure that stopped seeing the rows at all.
     assert 0.5 * real < padded <= 1.25 * real, (real, padded)
 
 
@@ -663,6 +667,47 @@ async def test_rows_summing_exactly_to_the_budget_file_and_one_byte_more_refuses
         with pytest.raises(ImportFailure) as e:
             await imp.STRIPE_INVOICES.rows(c, headers, None)
     assert e.value.public() == {"code": "too_large_table", "what": "Invoices"}
+
+
+def test_the_12_month_hint_is_never_given_to_an_import_already_on_the_last_12_months():
+    """1b-3b-2-3 review (silent-failure hunt 1): an import already on "the last 12 months" was
+    told to import the last 12 months, for a deadline as for a table too large."""
+    import datetime as dt
+    now = dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc)
+    for code in ("too_large_table", "deadline"):
+        rec = _import_rec("stripe")
+        rec.state, rec.status = "failed", {"invoices": {
+            "as_of": "2026-11-01T00:00:00+00:00", "error": {"code": code, "what": "Invoices"}}}
+        assert "12 months" in " ".join(imp.table_state(rec, "invoices", now)["notes"])
+        rec.window_from = "2025-12-02"
+        assert "12 months" not in " ".join(imp.table_state(rec, "invoices", now)["notes"]), code
+
+
+async def test_product_names_count_toward_the_budget_and_a_cut_product_list_fails(monkeypatch):
+    """1b-3b-2-3 review (security review, silent-failure hunt 3): every product's name was held
+    outside the budget (100k names before any subscription), and a list past ROW_CAP products
+    left the rest of the subscriptions' Product blank, said nowhere."""
+    from tests.test_import_stripe import _rows
+    named = [{"id": f"prod_{k}", "name": f"P{k}" + "n" * 20_000} for k in range(3)]
+    monkeypatch.setattr(_ti, "PRODUCTS", named)
+    monkeypatch.setattr(imp, "TABLE_BYTES", 40_000)
+    with pytest.raises(ImportFailure) as e:
+        await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([_sub(1)]))
+    assert e.value.public() == {"code": "too_large_table", "what": "Subscriptions"}
+    monkeypatch.setattr(imp, "TABLE_BYTES", 2**30)
+    monkeypatch.setattr(imp, "ROW_CAP", 2)
+    with pytest.raises(ImportFailure) as e:
+        await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([_sub(1)]))
+    assert e.value.public() == {"code": "too_large_table", "what": "Products"}
+
+
+def test_a_rows_fact_is_counted_with_what_it_holds():
+    """1b-3b-2-3 review: `_held` counted a fact's tuple, not the strings inside it."""
+    import sys
+    bare = imp.Row((), (), None)
+    fact = ("EUR" * 100, "USD")
+    assert imp._held(bare._replace(fact=fact)) - imp._held(bare) == \
+        sys.getsizeof(fact) + sum(map(sys.getsizeof, fact)) - sys.getsizeof(None)
 
 
 async def test_each_table_has_its_own_budget(monkeypatch):

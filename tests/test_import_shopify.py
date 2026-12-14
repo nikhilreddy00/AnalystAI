@@ -429,6 +429,21 @@ async def test_orders_at_the_row_cap_are_said_cut_from_the_last_orders_day(monke
     assert len(rows) == 4 and cut == imp.Cut("2026-11-21", "row_limit")
 
 
+async def test_the_cap_inside_an_order_keeps_its_first_lines_and_pages_no_further(monkeypatch):
+    """1b-3b-2-3 review: the cap falling inside an order keeps that order's first lines only (its
+    day said), and its lines past the rows left are never asked for (held before projection)."""
+    monkeypatch.setattr(imp, "ROW_CAP", 3)
+    shop = Shop([_order(2, 2, "2026-11-20T23:30:00Z"), _order(1, 2, "2026-11-19T10:00:00Z")])
+    rows, cut = await _orders(monkeypatch, shop)
+    assert [(r["order"]["id"][-1], r["i"]) for r in rows] == [("2", 0), ("2", 1), ("1", 0)]
+    assert cut == imp.Cut("2026-11-19", "row_limit")
+    monkeypatch.setattr(imp, "ROW_CAP", 60)
+    shop = Shop([_order(1, 120, "2026-11-20T10:00:00Z")])
+    rows, _ = await _orders(monkeypatch, shop)
+    assert len(rows) == 60
+    assert [k for k, _ in shop.asked].count("lines") == 1   # 50 embedded + one page: 100 ≥ 60
+
+
 @pytest.mark.parametrize("created, tz, now, scope, cut", [
     # Kolkata: 60 days before 1 Dec 17:30 is 2 Oct 17:30; 2 Oct is partly there, 3 Oct whole (R6)
     ("2025-03-01T00:00:00Z", "Asia/Kolkata", "2026-12-01T12:00:00Z", "read_orders",
