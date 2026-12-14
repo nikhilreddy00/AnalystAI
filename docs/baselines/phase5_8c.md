@@ -1574,6 +1574,7 @@ Retro:
 - the 12-month hint, widened to a new error, read the vendor's window at both callers, never the import's own → D1-38 (recurrence: a widened rule missed its readers' condition; now one `said_for`)
 - the budget first counted only what passed `project`: product names and a ROW_CAP-cut products list sat outside it → P58-55 (recurrence: a bound over one path, not over what the refresh holds)
 - plant P1 passed the memory test's first draft (sampled at filing only) → P58-108 (recurrence: read by hand; now sampled at each request)
+- the record's preflight was red on `test_imports_resolve` (`git ls-files` in mutmut's untracked copy), never added to `SOURCE_GUARDS` → P58-81 (recurrence: a list kept by hand; now read from the tests' text)
 
 Surprises (no row): the AWS security group still allowed only an old home IP (swapped before
 launch); `mutation.py` without `--record` needs `--tests`.
