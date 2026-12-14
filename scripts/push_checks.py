@@ -3,16 +3,19 @@
     uv run python scripts/push_checks.py e2e <base>       # prints yes / no: the push needs Playwright
     uv run python scripts/push_checks.py linux <base>     # prints yes / no: the Linux-only tests run
     uv run python scripts/push_checks.py linux-tests      # those test files
+    uv run python scripts/push_checks.py importers <base> # the tests that import a changed module
     uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
+import ast
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 # a push of only these never changes what the browser shows: every other path runs Playwright
@@ -118,6 +121,81 @@ def needs_linux(paths: list[str], tests: list[str]) -> bool:
     return any(p in tests or p.startswith(LINUX_READS) for p in paths if p)
 
 
+TEST_FILE = re.compile(r"tests/test_\w+\.py")
+DOTTED = re.compile(r"[A-Za-z_]\w*(\.\w+)+")
+
+
+def _imported(text: str) -> set[str]:
+    """Every module a file imports: `from a.b import c` counts as both a.b and a.b.c, and a dotted
+    string (`monkeypatch.setattr("a.b.X", …)`, `import_module("a.b")`) as the path it names."""
+    names = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
+            names.add(node.value)
+        elif isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            names.update(f"{node.module}.{a.name}" for a in node.names)
+    return names
+
+
+def _bound(node: ast.stmt) -> list[str] | None:
+    """The names a top-level statement binds; None when a test can't reach its change by a name
+    (a call at import, an `if`/`try` block, a tuple or subscript target)."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return [(a.asname or a.name).split(".")[0] for a in node.names]
+    targets = (node.targets if isinstance(node, ast.Assign)
+               else [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+    if targets and all(isinstance(t, ast.Name) for t in targets):
+        return [t.id for t in targets if isinstance(t, ast.Name)]
+    return None
+
+
+def changed_defs(old: str | None, new: str | None) -> set[str] | None:
+    """The names bound by each top-level statement that changed, was added or removed (compared
+    one statement at a time, by ast.dump: moved lines and comments don't count). None, meaning
+    every importer, for a new or deleted file, one that doesn't parse, or a changed statement
+    no name covers (the guards' review: those gave an empty set, so no importer ran)."""
+    if old is None or new is None:
+        return None
+    try:
+        a, b = ({ast.dump(n): n for n in ast.parse(t).body} for t in (old, new))
+    except SyntaxError:
+        return None
+    names = set()
+    for key in a.keys() ^ b.keys():
+        node = a.get(key) or b[key]
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue   # a docstring
+        if (bound := _bound(node)) is None:
+            return None
+        names.update(bound)
+    return names
+
+
+def importers(paths: list[str], tests: dict[str, str],
+              names: Mapping[str, set[str] | None] | None = None) -> list[str]:
+    """The test files that import a changed module and name one of its changed definitions
+    (retro 1b-3b-1, PR2-04: a changed signature's caller in an untouched test failed first in CI).
+    A module with no `names` entry counts every importer. ponytail: a caller reached through
+    another module, or by a name the test never spells, is CI's to find."""
+    mods = {p: p[:-3].removesuffix("/__init__").replace("/", ".") for p in paths if p.endswith(".py")}
+    names = names or {}
+
+    def uses(text: str) -> bool:
+        imported = _imported(text)
+        for path, m in mods.items():
+            if any(n == m or n.startswith(m + ".") for n in imported):
+                want = names.get(path)
+                if want is None or any(re.search(rf"\b{re.escape(w)}\b", text) for w in want):
+                    return True
+        return False
+    return sorted(t for t, text in tests.items() if uses(text))
+
+
 def failed(directory: Path) -> list[str]:
     """One line per failing case of each report in `directory`, with the command that shows it."""
     out = []
@@ -161,6 +239,28 @@ def main(argv: list[str]) -> int:
                                  text=True, check=True).stdout.splitlines()
         need = needs_e2e(changed) if cmd == "e2e" else needs_linux(changed, linux_tests())
         print("yes" if need else "no")   # an answer; any failure is a non-zero exit
+        return 0
+    if cmd == "importers":   # push_checks.py importers <base>: the tests importing a changed module
+        root = Path(__file__).resolve().parents[1]
+
+        def git(*a: str) -> list[str]:   # -z: a path is never quoted or split
+            return [p for p in subprocess.run(["git", *a, "-z"], cwd=root, capture_output=True,
+                                              text=True, check=True).stdout.split("\0") if p]
+        # deleted and renamed modules too, by their old path (the guards' review)
+        changed = git("diff", "--name-only", "--no-renames", arg, "HEAD")
+        # tracked test files with plain names only: each word goes to pytest's command line
+        paths = [p for p in git("ls-files", "tests/test_*.py") if TEST_FILE.fullmatch(p)]
+        if "tests/conftest.py" in changed:   # its fixtures reach every test
+            print(" ".join(paths))
+            return 0
+        tests = {p: (root / p).read_text() for p in paths if (root / p).exists()}
+
+        def at(ref: str, path: str) -> str | None:
+            r = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True,
+                               text=True)
+            return r.stdout if r.returncode == 0 else None
+        names = {p: changed_defs(at(arg, p), at("HEAD", p)) for p in changed if p.endswith(".py")}
+        print(" ".join(importers(changed, tests, names)))
         return 0
     if cmd == "linux-tests":
         print(" ".join(linux_tests()))

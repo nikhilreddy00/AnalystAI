@@ -1,6 +1,7 @@
 """scripts/mutation.py turns mutmut's per-file .meta results into a score per function."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -300,9 +301,11 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
 
 
 # caller_tests finds files with `git grep`: mutmut's copy is an untracked folder (5.8c: the gate's
-# own baseline failed here, the search finding nothing in it)
-_IN_GIT = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
-                          "scripts/mutation.py"], capture_output=True).returncode == 0
+# own baseline failed here, the search finding nothing in it); no git at all (the Linux image's
+# copies) is no checkout either
+_IN_GIT = bool(shutil.which("git")) and subprocess.run(
+    ["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "scripts/mutation.py"],
+    capture_output=True).returncode == 0
 needs_git = pytest.mark.skipif(not _IN_GIT, reason="the caller search reads git; this copy isn't")
 
 
@@ -443,6 +446,7 @@ def test_a_test_too_slow_for_the_hang_bound_is_refused_by_the_preflight(tmp_path
         m.preflight(["test_slow.py"], tmp_path)
 
 
+@needs_git   # it reads this checkout's HEAD tree; the Linux image gets copies (P58-109)
 def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monkeypatch):
     """1b-v-m m2 on AWS: each failure after the stats run (hang bound, OOM-killed mutants) cost
     the whole 3 h again: the worktree took mutmut-stats.json with it. A run keeps the stats under
@@ -687,6 +691,11 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     assert env["ENCRYPTION_KEY"] == child_key
     assert env["HYPOTHESIS_PROFILE"] == "mutation" and env["PATH"] == os.environ["PATH"]
     assert mutation.child_env({"PYTEST_TIMEOUT": "9"})["PYTEST_TIMEOUT"] == "9"
+    # the preflight and the stats run stay unbounded under pyproject's per-test bound (1b-3b-1
+    # guards' review: AWS's slowest instrumented call is 294 s); not inherited: the plant run's
+    # own environment had it
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
+    assert mutation.child_env()["PYTEST_TIMEOUT"] == "0"
 
 
 @pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),

@@ -83,10 +83,14 @@ if [ "${PREPUSH_FULL:-0}" = 1 ]; then
   uv run pytest -q -n 8 -rf
 else
   touched=$(git diff --name-only --diff-filter=d "$base" -- 'tests/test_*.py')
+  # and the untouched tests that import a changed module (retro 1b-3b-1, PR2-04: a changed
+  # signature's caller in an untouched test failed first in CI)
+  importers=$(uv run python scripts/push_checks.py importers "$base") ||
+    { echo "pre-push: push_checks.py importers failed (above)"; exit 1; }
   # the session notes' checks too: only this Mac has the transcripts that make a wall clock's
   # start checkable (retro 1b-v-2: CI can check its form, never its truth)
   # shellcheck disable=SC2086
-  uv run pytest -q -n 8 -rf $touched tests/test_one_definition.py tests/test_second_pack.py \
+  uv run pytest -q -n 8 -rf $touched $importers tests/test_one_definition.py tests/test_second_pack.py \
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
     tests/test_wall_clock.py tests/test_plan_steps.py
 fi

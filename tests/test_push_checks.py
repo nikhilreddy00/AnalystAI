@@ -261,3 +261,140 @@ def test_the_hooks_linux_block_runs_stops_or_warns(tmp_path, answer, code, force
 def test_the_hook_calls_both_decisions():
     hook = (ROOT / ".githooks" / "pre-push").read_text()
     assert "scripts/push_checks.py e2e" in hook and "scripts/push_checks.py failed" in hook
+
+
+def test_the_linux_tests_collect_where_git_is_missing():
+    """The guards' push: the Linux image has no git and gets copies, never a checkout, and
+    test_mutation_script.py ran git at import (since 2026-11-23, unseen: no push touched what the
+    Linux run reads). Each Linux-only test file collects with git off the PATH."""
+    import os
+    import sys
+    from scripts.push_checks import linux_tests
+    env = {**os.environ, "PATH": str(Path(sys.executable).parent), "ENCRYPTION_KEY": "x"}
+    got = subprocess.run([sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider",
+                          *linux_tests()], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout[-600:]
+
+
+def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
+    """Retro 1b-3b-1 (P58-107): a planted bug left a request waiting on a semaphore for ever and the
+    plant run hung for 10 min. Every test has a bound (mutation.py's PYTEST_TIMEOUT overrides it)."""
+    assert pytestconfig.getini("timeout") == "900"
+
+
+# Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
+# but the branch never touched that file, so the hook skipped it and CI went red first.
+_TESTS = {
+    "tests/test_a.py": "from api.routes import imports as route\n",
+    "tests/test_b.py": "import api.routes.imports\n",
+    "tests/test_c.py": "from api.routes.imports import _start\n",
+    "tests/test_d.py": "from api.routes import (\n    datasets,\n    imports,\n)\n",
+    "tests/test_e.py": "from api.routes import datasets\nimport api.routes.importsx\n",
+    "tests/test_f.py": "def f():\n    from api.routes import imports\n",
+}
+
+
+def test_a_push_runs_every_test_that_imports_a_changed_module():
+    from scripts.push_checks import importers
+    changed = ["api/routes/imports.py", "docs/x.md", "frontend/a.ts"]
+    assert importers(changed, _TESTS) == ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py",
+                                          "tests/test_d.py", "tests/test_f.py"]
+
+
+def test_a_changed_package_init_runs_every_test_under_the_package():
+    from scripts.push_checks import importers
+    assert importers(["api/routes/__init__.py"], _TESTS) == sorted(_TESTS)
+
+
+def test_an_importer_runs_only_when_it_names_a_changed_definition():
+    """Every importer of a module whose message text changed was 53 of 133 files, 10 min: a test
+    runs when it names a top-level definition whose code changed."""
+    from scripts.push_checks import importers
+    names = {"api/routes/imports.py": {"_start"}}
+    tests = {**_TESTS, "tests/test_g.py": "from api.routes import imports\nimports._start(1)\n"}
+    assert importers(["api/routes/imports.py"], tests, names) == ["tests/test_c.py", "tests/test_g.py"]
+
+
+def test_the_changed_definitions_are_read_from_the_code_not_the_lines():
+    from scripts.push_checks import changed_defs
+    old = "import os\nX = 1\n\ndef f():\n    return 1\n\nclass C:\n    def m(self):\n        pass\n"
+    new = "import os\nX = 1\n\n\ndef f():  # moved\n    return 2\n\nclass C:\n    def m(self):\n        return 0\n\ndef g():\n    pass\n"
+    assert changed_defs(old, new) == {"f", "C", "g"}
+    assert changed_defs(None, new) is None and changed_defs(old, "def (") is None
+
+
+@pytest.mark.parametrize("old, new", [
+    ("try:\n    import a\nexcept ImportError:\n    a = None\n",
+     "try:\n    import b\nexcept ImportError:\n    b = None\n"),         # a fallback block
+    ("app.add_middleware(A)\n", "app.add_middleware(B)\n"),          # a call at import
+    ("a, b = 1, 2\n", "a, b = 1, 3\n"),                              # a tuple target
+    ("D = {}\nD['k'] = 1\n", "D = {}\nD['k'] = 2\n"),                # a subscript target
+    ("X = 1\n", None),                                               # the module deleted
+])
+def test_a_change_no_name_covers_runs_every_importer(old, new):
+    """The guards' review: these gave an empty set, so no importer ran (PR2-04 again)."""
+    from scripts.push_checks import changed_defs
+    assert changed_defs(old, new) is None
+
+
+def test_an_import_a_rebinding_or_an_overload_is_its_names_change():
+    from scripts.push_checks import changed_defs
+    assert changed_defs("from a import f\n", "from b import f\n") == {"f"}
+    assert changed_defs("import a.b as c\n", "import a.d as c\n") == {"c"}
+    assert changed_defs("X = [1]\nX += [2]\n", "X = [3]\nX += [2]\n") == {"X"}
+    assert changed_defs("@o\ndef f(a): ...\n@o\ndef f(b): ...\n",
+                        "@o\ndef f(c): ...\n@o\ndef f(b): ...\n") == {"f"}
+    assert changed_defs('"""One."""\nX = 1\n', '"""Two."""\nX = 1\n') == set()   # docstring
+
+
+def test_the_importers_command_reads_base_and_head_deletions_and_only_test_files(monkeypatch, capsys):
+    """PR2-04 replayed through main: `_start` gained a parameter, test_read_gate names it. A
+    deleted module runs every importer; a file name that isn't a test file is never passed on."""
+    import scripts.push_checks as pc
+    calls, head = [], {"api/routes/imports.py": "def _start(a, b):\n    pass\n"}
+    diffed = {"out": "api/routes/imports.py\0docs/a.md\0"}
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[1] == "ls-files":
+            return subprocess.CompletedProcess(
+                cmd, 0, "tests/test_read_gate.py\0tests/test_retro_ledger.py\0tests/test_x -p evil.py\0", "")
+        if cmd[1] == "diff":
+            return subprocess.CompletedProcess(cmd, 0, diffed["out"], "")
+        ref, path = cmd[2].split(":", 1)
+        text = "def _start(a):\n    pass\n" if ref == "base" else head.get(path)
+        return subprocess.CompletedProcess(cmd, 0 if text is not None else 128, text or "", "")
+    monkeypatch.setattr(pc.subprocess, "run", run)
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+    diff = next(c for c in calls if c[1] == "diff")
+    assert "--no-renames" in diff and not any(c.startswith("--diff-filter") for c in diff)
+    head["api/routes/imports.py"] = "def _start(a):\n    pass\n"         # no change: no importer
+    assert pc.main(["importers", "base"]) == 0 and capsys.readouterr().out.split() == []
+    del head["api/routes/imports.py"]                                   # deleted: every importer
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+    diffed["out"] = "tests/conftest.py\0"                     # its fixtures reach all, importer or not
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py", "tests/test_retro_ledger.py"]
+
+
+def test_a_module_named_in_a_string_is_imported():
+    """The guards' review: `monkeypatch.setattr("connectors.imports.X", …)` reaches the module
+    with no import statement (tests/test_reader_guards.py)."""
+    from scripts.push_checks import importers
+    tests = {"tests/test_i.py": 'def t(mp):\n    mp.setattr("connectors.imports.THROTTLE_WAIT_S", 0)\n'}
+    assert importers(["connectors/imports.py"], tests,
+                     {"connectors/imports.py": {"THROTTLE_WAIT_S"}}) == ["tests/test_i.py"]
+
+
+def test_an_importer_must_spell_the_name_whole():
+    from scripts.push_checks import importers
+    tests = {"tests/test_h.py": "from api.routes import imports\nimports._start_x()\n"}
+    assert importers(["api/routes/imports.py"], tests, {"api/routes/imports.py": {"_start"}}) == []
+    assert importers(["api/routes/imports.py"], tests, {"api/routes/imports.py": None}) == ["tests/test_h.py"]
+
+
+def test_the_hook_runs_the_changed_modules_importers():
+    hook = (ROOT / ".githooks" / "pre-push").read_text()
+    assert "scripts/push_checks.py importers" in hook and "$importers" in hook

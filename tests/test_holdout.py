@@ -55,4 +55,6 @@ def test_prs_lists_merged_ranges_newest_first():
     got = prs(3)
     assert len(got) == 3 and [n for n, _, _ in got] == sorted((n for n, _, _ in got), reverse=True)
     assert all(re.fullmatch(r"[0-9a-f]{7}", s) for _, b, h in got for s in (b, h))
-    assert (39, "273e0c9", "7f20a5f") in prs(15)   # PR #39: the range 1b-v-1 measured
+    # PR #39: the range 1b-v-1 measured; the window reaches back to it however many merged since
+    # (a fixed 15 dropped it once #54 merged)
+    assert (39, "273e0c9", "7f20a5f") in prs(got[0][0] - 38)

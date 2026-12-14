@@ -111,3 +111,10 @@ match no true reading of the data, or it is an obvious non-reading (1.13×, not 
 
 **Why:** in 5.7b-2b scorer tests planted factors that equalled real readings of the data, so a
 "false" claim scored true and the test passed for the wrong reason.
+
+## A shared limit says what a few users can do to the rest
+
+A shared cap, semaphore, queue, pool or lock states what one user, and a few together, can do to
+everyone else and for how long; a test pins it (fair, or an open ledger row the user chose).
+
+**Why:** 1b-3b-1's refresh cap passed two plan debates, yet two accounts held all slots (P58-105).

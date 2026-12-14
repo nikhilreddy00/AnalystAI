@@ -66,8 +66,11 @@ ENV = {"ANALYSTAI_TODAY": "2026-11-01", "HYPOTHESIS_PROFILE": "mutation"}
 def child_env(extra: dict = ENV) -> dict:
     """THE environment of every pytest this run starts. Prose audit M2 (1b-3a): they run in a
     worktree with no .env, so the API refused to start without ENCRYPTION_KEY; "x" as CI and the
-    AWS host set it, the caller's own key kept."""
-    return {**os.environ, **extra, "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
+    AWS host set it, the caller's own key kept. No test bound unless one is given (the mutants'
+    is mutant_env's): pyproject's per-test bound never stops the preflight or the stats run,
+    whose instrumented calls run slower (AWS: 294 s)."""
+    return {"PYTEST_TIMEOUT": "0", **os.environ, **extra,
+            "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
 
 
 def budget_minutes(argv: list[str]) -> int:
