@@ -1,7 +1,10 @@
 # Part 6c-fixes-1b-3b-2-2: proof (2026-12-14, branch `5.8c-1b-3b-2-2`, the Mac + colima, $0)
 
-Red at each test commit and green after: [red.txt](red.txt). 12 plants, all caught, each for the
-reason it names (p1 and p2's first draft failed on a TypeError and was rewritten): [plants.txt](plants.txt).
+Red at each test commit and green after, the review round's included: [red.txt](red.txt). 15
+plants, all caught, each for the reason it names (p1 and p2's first draft failed on a TypeError
+and was rewritten): [plants.txt](plants.txt). The review round (c9f80b7) raised Postgres to
+`1536m` (its own settings' budget, autovacuum included, is ~1.16 GB). OOM proof (b) was rerun on
+it, with the same result.
 
 ## Tests changed
 
@@ -28,12 +31,12 @@ refresh's memory first, in the next Part: rows instead of whole vendor objects, 
 freed before the next. That Part then sizes `MAX_REFRESHES` and api's `mem_limit` from a new
 measurement. Until then `MAX_REFRESHES` stays 4, the comment in `api/routes/imports.py` gives the
 numbers, and api's limit tests are strict xfails. Postgres: 88 MiB measured; its config's bound is
-~0.97 GB, so its limit is `1g`.
+~1.16 GB (autovacuum included), so its limit is `1536m` (`1g` before the review round).
 
 ## 2. An OOM inside api while Postgres stays up and serves
 
-[oom.txt](oom.txt), two runs, both with Postgres on compose's new `mem_limit: 1g`,
-`memswap_limit: 1g` and `oom_score_adj: -900`:
+[oom.txt](oom.txt), two runs, both with Postgres on compose's new `mem_limit` (1g, and (b)
+again at 1536m), `memswap_limit` equal to it and `oom_score_adj: -900`:
 - (a) api capped at 2 GiB (a scratch override): one refresh was killed inside api's own cgroup
   (`CONSTRAINT_MEMCG`, the app's python3 at 1.98 GB). Docker reported `OOMKilled=true` with exit
   code 1, not 137: uv, PID 1, reports its killed child as 1. Postgres kept the same `StartedAt`

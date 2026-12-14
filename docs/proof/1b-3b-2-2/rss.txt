@@ -52,9 +52,10 @@ OOM killer taking the api, as designed.
   not whole objects, and each table freed before the next), then size MAX_REFRESHES and api's
   mem_limit from a new measurement. MAX_REFRESHES stays 4; api's limit cases are strict xfails.
 - Postgres: 88 MiB measured while this refresh filed 2 x 100k rows (`memory.peak` of
-  aai1b-postgres-1; anon 15 MB, file 66 MB, shmem 17 MB); its config's own bound is 128 MB
+  aai1b-postgres-1; anon 15 MB, file 66 MB, shmem 17 MB); its own settings can use 128 MB
   shared_buffers + 60 pooled connections (api and worker, two engines each, SQLAlchemy's 5 + 10)
-  x ~14 MB = ~0.97 GB -> mem_limit 1g, memswap_limit 1g.
+  x ~14 MB + autovacuum's 3 x 64 MB = ~1.16 GB -> mem_limit 1536m, memswap_limit 1536m (1g at
+  9ec79b5; the review round found autovacuum missing and no headroom: c9f80b7).
 
 ## Stripe chosen over Shopify (bytes a row, from the recorded pages)
 stripe /v1/subscriptions 4,648 B/object (customer expanded); /v1/invoices 7,088 B/object; two tables at ROW_CAP

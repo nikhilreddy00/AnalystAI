@@ -19,3 +19,10 @@ FAILED tests/test_rate_limits.py::test_compose_passes_forwarded_allow_ips_and_tr
 
 ## 9ec79b5 (compose: postgres's limit and score, FORWARDED_ALLOW_IPS), with test_connectors_sources' compose test
 6 passed, 336 deselected, 6 xfailed in 2.56s
+
+## 7a3040a (the review round's tests; -k adds "postgres_limit")
+FAILED tests/test_read_gate.py::test_postgres_limit_holds_what_its_own_settings_let_it_use
+1 failed, 6 passed, 26 deselected, 6 xfailed in 1.82s
+
+## c9f80b7 (postgres 1536m, README), with test_connectors_sources' compose test
+8 passed, 336 deselected, 6 xfailed in 2.27s
