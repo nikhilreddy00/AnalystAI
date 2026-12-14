@@ -136,7 +136,7 @@ there: `6 failed, 523 passed, 119 skipped`, each a `FileNotFoundError: … 'git'
 ## Tests changed
 
 - `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 900`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 15 minutes. CI's first run on this branch checked that at 300 s and found one that does (a dashboard-filter test), which is why the bound is 900.
-- `tests/test_holdout.py::test_prs_lists_merged_ranges_newest_first` (body changed): its window was the last 15 merged PRs, and #54's merge pushed #39 out of it, so it failed on main as well. The window now reaches back to #39 however many PRs have merged since. Same assertion, no time bomb.
+- `tests/test_holdout.py::test_prs_lists_merged_ranges_newest_first` (check changed): its window was the last 15 merged PRs, and #54's merge pushed #39 out of it, so it failed on main as well. The window now reaches back to #39 however many PRs have merged since. Same assertion, no time bomb.
 - `tests/test_push_checks.py::<module>` (module changed): six tests added, none changed.
 - `tests/test_retro_ledger.py::<module>` (module changed): `UNENFORCED` goes from 76 to 75 because PR2-04 got a check. This is the ratchet going down, as its docstring says.
 - `tests/test_mutation_script.py::<module>` (module changed): `_IN_GIT` is false where there is no git binary (the Linux image), so `needs_git` skips there as it does in mutmut's untracked copy. It changes nothing where git exists (the Mac, CI). P58-109.
