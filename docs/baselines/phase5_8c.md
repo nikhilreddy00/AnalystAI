@@ -1258,7 +1258,7 @@ key); no AWS.
 
 ## Part 6c-fixes-1b-3b-1 retro (2026-12-13, `5.8c-1b-3b-1-guards`): the four guards from its retro
 
-Wall clock: 0.4 h (session start 2026-12-13 19:38 → last commit 2026-12-13 20:04)
+Wall clock: 0.5 h (session start 2026-12-13 19:38 → last commit 2026-12-13 20:07)
 
 No estimate set (a retro follow-up, the user's "fix all of those"); $0 in model calls, no AWS.
 
