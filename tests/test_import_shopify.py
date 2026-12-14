@@ -113,9 +113,21 @@ async def _with(monkeypatch, shop, call):
         return await call(c)
 
 
+def _record(r):   # the records as the fetcher builds them, before the table's projection
+    return r
+
+
 async def _orders(monkeypatch, shop, window=None):
     async def go(c):
-        return await imp.SHOPIFY_ORDERS.fetch(c, await imp._shopify_auth(c, SECRETS), window)
+        return await imp.SHOPIFY_ORDERS.fetch(c, await imp._shopify_auth(c, SECRETS), window,
+                                              _record)
+    return await _with(monkeypatch, shop, go)
+
+
+async def _rows(monkeypatch, shop, window=None):
+    """The table's rows as a refresh takes them (Table.rows: projected, under the budget)."""
+    async def go(c):
+        return await imp.SHOPIFY_ORDERS.rows(c, await imp._shopify_auth(c, SECRETS), window)
     return await _with(monkeypatch, shop, go)
 
 
@@ -452,7 +464,7 @@ async def test_an_orders_moments_are_in_the_shops_zone_and_its_own_fields_on_its
         monkeypatch):
     o = _order(1, lines=2, created="2026-11-20T20:00:00Z")
     o["totalRefundedSet"] = {"shopMoney": {"amount": None}}
-    rows, _ = await _orders(monkeypatch, Shop([o]))
+    rows, _ = await _rows(monkeypatch, Shop([o]))
     frame = imp.SHOPIFY_ORDERS.frame(rows)
     assert frame["Created at"].astype(str).tolist() == ["2026-11-21 01:30:00+05:30"] * 2
     assert frame["Total"].isna().tolist() == [False, True]
@@ -490,7 +502,7 @@ async def test_a_partial_refund_takes_off_its_lines_never_its_shipping_or_tax(mo
     first = _sold(1, refunded="15.80")
     first["displayFinancialStatus"] = "PARTIALLY_REFUNDED"
     _refund(first, 1, (0, "10.00"))
-    rows, _ = await _orders(monkeypatch, Shop([first, _sold(2), _sold(3)]))
+    rows, _ = await _rows(monkeypatch, Shop([first, _sold(2), _sold(3)]))
     frame = imp.SHOPIFY_ORDERS.frame(rows)
     assert frame["Lineitem refunded"].astype(float).tolist() == [0, 0, 0, 0, 10.0, 0]
     assert frame["Refunded Amount"].astype(float).sum() == 15.80   # the export's column, as is
@@ -510,7 +522,7 @@ async def test_a_return_with_no_money_refunded_still_takes_its_line_off(monkeypa
     read all the same: asking for them only when money was refunded left the return in sales."""
     order = _sold(1, refunded="0.00")
     _refund(order, 1, (0, "10.00"), (1, "0.00"))   # a line of 0.00 back takes off 0.00
-    rows, _ = await _orders(monkeypatch, Shop([order, _sold(2)]))
+    rows, _ = await _rows(monkeypatch, Shop([order, _sold(2)]))
     assert imp.SHOPIFY_ORDERS.frame(rows)["Lineitem refunded"].astype(float).tolist() == \
         [0, 0, 10.0, 0]
 
@@ -526,7 +538,7 @@ async def test_a_refunds_lines_are_paged_and_a_refund_of_shipping_only_takes_off
     shipping["totalRefundedSet"] = {"shopMoney": {"amount": "5.00"}}
     _refund(shipping, 3)
     shop = Shop([big, shipping])
-    rows, _ = await _orders(monkeypatch, shop)
+    rows, _ = await _rows(monkeypatch, shop)
     got = imp.SHOPIFY_ORDERS.frame(rows)["Lineitem refunded"].astype(float).tolist()
     assert got == [6.0] + [1.0] * 59 + [0.0]
     asked = [v.get("after") for k, v in shop.asked if k == "refund_lines"]
@@ -542,20 +554,20 @@ async def test_orders_billed_in_another_currency_are_said_as_converted_by_shopif
     paid in another currency, never silently."""
     eur, usd, cad = _sold(1), _sold(2), _sold(3)
     eur["presentmentCurrencyCode"], cad["presentmentCurrencyCode"] = "EUR", "CAD"
-    rows, _ = await _orders(monkeypatch, Shop([eur, usd, cad]))
-    assert imp.SHOPIFY_ORDERS.note(rows) == (
+    rows, _ = await _rows(monkeypatch, Shop([eur, usd, cad]))
+    assert imp.SHOPIFY_ORDERS.notes(rows) == (
         "2 orders were paid in another currency (CAD, EUR); Shopify converted them to the "
         "shop's currency (USD) when it charged them, as its own reports do.")
-    rows, _ = await _orders(monkeypatch, Shop([eur, usd]))   # one: 'it', never 'them'
-    assert imp.SHOPIFY_ORDERS.note(rows) == (
+    rows, _ = await _rows(monkeypatch, Shop([eur, usd]))   # one: 'it', never 'them'
+    assert imp.SHOPIFY_ORDERS.notes(rows) == (
         "1 order was paid in another currency (EUR); Shopify converted it to the shop's currency "
         "(USD) when it charged it, as its own reports do.")
     moved = _sold(4)   # a shop that changed its currency: both shop currencies named
     moved["currencyCode"], moved["presentmentCurrencyCode"] = "CAD", "EUR"
-    rows, _ = await _orders(monkeypatch, Shop([eur, moved]))
-    assert "converted them to the shop's currency (CAD, USD) when" in imp.SHOPIFY_ORDERS.note(rows)
-    rows, _ = await _orders(monkeypatch, Shop([usd]))
-    assert imp.SHOPIFY_ORDERS.note(rows) is None
+    rows, _ = await _rows(monkeypatch, Shop([eur, moved]))
+    assert "converted them to the shop's currency (CAD, USD) when" in imp.SHOPIFY_ORDERS.notes(rows)
+    rows, _ = await _rows(monkeypatch, Shop([usd]))
+    assert imp.SHOPIFY_ORDERS.notes(rows) is None
 
 
 @pytest.mark.parametrize("first, unnamed", [(1001, False), (1, True)])
@@ -575,7 +587,7 @@ async def test_a_shop_that_changed_its_currency_sums_money_in_one_and_counts_eve
     orders = [_sold(o) for o in range(first, first + 5)]
     for o in orders[3:]:
         o["currencyCode"] = o["presentmentCurrencyCode"] = "CAD"
-    rows, _ = await _orders(monkeypatch, Shop(orders))
+    rows, _ = await _rows(monkeypatch, Shop(orders))
     buf = io.BytesIO()
     imp.SHOPIFY_ORDERS.frame(rows).to_parquet(buf, index=False)
     df = _read_bytes(buf.getvalue(), ".parquet")[0]
@@ -620,7 +632,7 @@ async def test_a_graphql_internal_error_is_asked_once_more_then_said_as_shopify(
     assert len(rows) == 1 and [k for k, _ in shop.asked][:3] == ["zone", "zone", "orders"]
     got = await _failure(monkeypatch, Shop([_order(1)], fail_first=2),
                          lambda c: imp.SHOPIFY_ORDERS.fetch(c, {"X-Shopify-Access-Token": TOKEN,
-                                                                "_shop": HOST}, None))
+                                                                "_shop": HOST}, None, _record))
     assert got == {"code": "vendor_down", "what": "GraphQL"}
 
 

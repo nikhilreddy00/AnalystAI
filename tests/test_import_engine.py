@@ -531,13 +531,19 @@ def _vendor_at(vendor: str, n: int, padded: bool):
     return Shop([_shop_order(1000 + o, padded) for o in range(n // 2)])   # two lines an order
 
 
-async def _held_at_filing(monkeypatch, vendor: str, n: int, padded: bool) -> int:
-    """The bytes a refresh holds when it files its largest table (tracemalloc's current, the
-    baseline taken before it starts): what it keeps, never a page in flight."""
+async def _held_most(monkeypatch, vendor: str, n: int, padded: bool) -> int:
+    """The most bytes a refresh holds (tracemalloc's current, the baseline taken before it
+    starts) as each request is sent and as each table is filed: what it keeps between pages,
+    with at most the last page read (one page, the same at any size)."""
     import gc
     import tracemalloc
-    serve(monkeypatch, _vendor_at(vendor, n, padded))
+    answer = _vendor_at(vendor, n, padded)
     held = []
+
+    def measured(request):
+        held.append(tracemalloc.get_traced_memory()[0] - base)
+        return answer(request)
+    serve(monkeypatch, measured)
 
     async def file_table(_uid, _ds, frame):
         held.append(tracemalloc.get_traced_memory()[0] - base)
@@ -560,11 +566,11 @@ async def test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects(
     fields no column reads (metadata at its maximum, a field the vendor adds) cost nothing kept.
     Slopes between two sizes: what both runs share (the app, the client) cancels; a first
     refresh warms what a process does once (lazy imports, caches: ~0.8 MB, measured)."""
-    await _held_at_filing(monkeypatch, vendor, 100, False)
+    await _held_most(monkeypatch, vendor, 100, False)
 
     async def slope(padded):
-        return (await _held_at_filing(monkeypatch, vendor, 2000, padded)
-                - await _held_at_filing(monkeypatch, vendor, 1000, padded))
+        return (await _held_most(monkeypatch, vendor, 2000, padded)
+                - await _held_most(monkeypatch, vendor, 1000, padded))
     real, padded = await slope(False), await slope(True)
     assert real > 0
     assert 0.5 * real < padded <= 1.25 * real, (real, padded)
@@ -657,3 +663,24 @@ async def test_rows_summing_exactly_to_the_budget_file_and_one_byte_more_refuses
         with pytest.raises(ImportFailure) as e:
             await imp.STRIPE_INVOICES.rows(c, headers, None)
     assert e.value.public() == {"code": "too_large_table", "what": "Invoices"}
+
+
+async def test_each_table_has_its_own_budget(monkeypatch):
+    """The budget bounds what one table holds (the last one is freed before the next): two
+    tables each under it both file, though together they are over it."""
+    stripe = Stripe([_sub(i) for i in range(1, 6)], [_inv(i) for i in range(1, 6)])
+    serve(monkeypatch, stripe)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        headers = await imp._stripe_auth(c, {"key": _ti.KEY})
+        each = [sum(imp._held(r) for r in (await t.rows(c, headers, None))[0])
+                for t in imp.VENDORS["stripe"].tables]
+    monkeypatch.setattr(imp, "TABLE_BYTES", max(each))
+    assert sum(each) > max(each)
+    filed = []
+
+    async def file_table(_uid, ds, _frame):
+        filed.append(ds)
+        return "new_version"
+    store = _Held()
+    await imp.refresh(store, _import_rec("stripe"), "t", file_table)
+    assert filed == ["d1", "d2"] and store.end["state"] == "idle", store.end

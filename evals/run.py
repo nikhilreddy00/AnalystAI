@@ -164,11 +164,11 @@ def imported(case: dict, stem: str) -> Path:
         for _ in range(2 if case.get("refresh") else 1):
             async with vendor.client(secrets) as client:
                 headers = await vendor.auth(client, secrets)
-                records, cut = await table.fetch(client, headers, None)
-                frame = table.frame(records)
+                rows, cut = await table.rows(client, headers, None)
+                frame = table.frame(rows)
                 # what a refresh files beside the copy (6b: the run reads its words)
                 status = {"cut_from": cut and cut.from_, "cut_by": cut and cut.by,
-                          "note": table.note(records) if table.note else None,
+                          "note": table.notes(rows),
                           "window_days": vendor.window(headers)}
         return frame, status
     with ThreadPoolExecutor(1) as one:   # its own loop: a case runs inside one

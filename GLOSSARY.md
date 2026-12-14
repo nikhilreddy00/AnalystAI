@@ -161,7 +161,10 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   process runs at most `MAX_REFRESHES` at once; past it a refresh waits its turn ("Waiting for the
   server"), and the next turn goes to the waiting user running fewest. A waiting refresh is a
   refresh, not a state of its own: it counts as one of the hour's tries, its key can't be replaced
-  meanwhile, and its 15 minutes start at its turn.
+  meanwhile, and its 15 minutes start at its turn. A refresh keeps each record as its table's row
+  values, never the vendor's object, and one table at a time. A table's rows have a bytes budget
+  (`TABLE_BYTES`): past it the table fails "too large" in words and keeps its last good copy, never
+  a silent cut; the row limit is checked first, so a table at both is Cut.
 - **Last good copy** — a table's newest version from a whole fetch; questions read it.
 - **Stale** — a table whose last refresh failed, timed out or was interrupted: shown with its last good
   time and the reason, never as fresh.
