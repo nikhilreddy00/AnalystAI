@@ -185,7 +185,12 @@ async def test_behind_a_trusted_proxy_each_client_has_its_own_ip_bucket_and_an_u
     FORWARDED_ALLOW_IPS, uvicorn keys it on the client in X-Forwarded-For, so two clients get two
     buckets; from any other address the header is ignored, so a client can't pick its bucket.
     A characterization: uvicorn does this today; the test fails if our key stops using it."""
+    import types
+
     import httpx
+    import limits.storage.memory
+    # one fixed-window minute for all 122 requests (pr-test-analyzer: never split by the clock)
+    monkeypatch.setattr(limits.storage.memory, "time", types.SimpleNamespace(time=lambda: 1e9))
     app = _behind_uvicorn(monkeypatch)
     limiter.reset()
 
