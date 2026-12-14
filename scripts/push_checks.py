@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 # a push of only these never changes what the browser shows: every other path runs Playwright
@@ -132,13 +133,48 @@ def _imported(text: str) -> set[str]:
     return names
 
 
-def importers(paths: list[str], tests: dict[str, str]) -> list[str]:
-    """The test files that import a changed module (retro 1b-3b-1, PR2-04: a changed signature's
-    caller in an untouched test failed first in CI). Direct importers only. ponytail: a caller
-    reached through another module is CI's to find."""
-    mods = [p[:-3].removesuffix("/__init__").replace("/", ".") for p in paths if p.endswith(".py")]
-    return sorted(t for t, text in tests.items()
-                  if any(n == m or n.startswith(m + ".") for n in _imported(text) for m in mods))
+def _defs(text: str) -> dict[str, str]:
+    """Each top-level definition's name and code (ast.dump: no line numbers, no comments)."""
+    out = {}
+    for node in ast.parse(text).body:
+        names = ([node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                 else [t.id for t in getattr(node, "targets", [getattr(node, "target", None)])
+                       if isinstance(t, ast.Name)])
+        for n in names:
+            out[n] = ast.dump(node)
+    return out
+
+
+def changed_defs(old: str | None, new: str) -> set[str] | None:
+    """The top-level names whose code changed, was added or removed; None (every importer) for a
+    new file or one that doesn't parse."""
+    if old is None:
+        return None
+    try:
+        a, b = _defs(old), _defs(new)
+    except SyntaxError:
+        return None
+    return {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)}
+
+
+def importers(paths: list[str], tests: dict[str, str],
+              names: Mapping[str, set[str] | None] | None = None) -> list[str]:
+    """The test files that import a changed module and name one of its changed definitions
+    (retro 1b-3b-1, PR2-04: a changed signature's caller in an untouched test failed first in CI).
+    A module with no `names` entry counts every importer. ponytail: a caller reached through
+    another module, or by a name the test never spells, is CI's to find."""
+    mods = {p: p[:-3].removesuffix("/__init__").replace("/", ".") for p in paths if p.endswith(".py")}
+    names = names or {}
+
+    def uses(text: str) -> bool:
+        imported = _imported(text)
+        for path, m in mods.items():
+            if any(n == m or n.startswith(m + ".") for n in imported):
+                want = names.get(path)
+                if want is None or any(re.search(rf"\b{re.escape(w)}\b", text) for w in want):
+                    return True
+        return False
+    return sorted(t for t, text in tests.items() if uses(text))
 
 
 def failed(directory: Path) -> list[str]:
@@ -190,7 +226,12 @@ def main(argv: list[str]) -> int:
         changed = subprocess.run(["git", "diff", "--name-only", "--diff-filter=d", arg, "HEAD"],
                                  capture_output=True, text=True, check=True).stdout.splitlines()
         tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
-        print(" ".join(importers(changed, tests)))
+
+        def at(ref: str, path: str) -> str | None:
+            r = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
+            return r.stdout if r.returncode == 0 else None
+        names = {p: changed_defs(at(arg, p), at("HEAD", p) or "") for p in changed if p.endswith(".py")}
+        print(" ".join(importers(changed, tests, names)))
         return 0
     if cmd == "linux-tests":
         print(" ".join(linux_tests()))

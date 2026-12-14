@@ -293,6 +293,23 @@ def test_a_changed_package_init_runs_every_test_under_the_package():
     assert importers(["api/routes/__init__.py"], _TESTS) == sorted(_TESTS)
 
 
+def test_an_importer_runs_only_when_it_names_a_changed_definition():
+    """Every importer of a module whose message text changed was 53 of 133 files, 10 min: a test
+    runs when it names a top-level definition whose code changed."""
+    from scripts.push_checks import importers
+    names = {"api/routes/imports.py": {"_start"}}
+    tests = {**_TESTS, "tests/test_g.py": "from api.routes import imports\nimports._start(1)\n"}
+    assert importers(["api/routes/imports.py"], tests, names) == ["tests/test_c.py", "tests/test_g.py"]
+
+
+def test_the_changed_definitions_are_read_from_the_code_not_the_lines():
+    from scripts.push_checks import changed_defs
+    old = "import os\nX = 1\n\ndef f():\n    return 1\n\nclass C:\n    def m(self):\n        pass\n"
+    new = "import os\nX = 1\n\n\ndef f():  # moved\n    return 2\n\nclass C:\n    def m(self):\n        return 0\n\ndef g():\n    pass\n"
+    assert changed_defs(old, new) == {"f", "C", "g"}
+    assert changed_defs(None, new) is None and changed_defs(old, "def (") is None
+
+
 def test_the_hook_runs_the_changed_modules_importers():
     hook = (ROOT / ".githooks" / "pre-push").read_text()
     assert "scripts/push_checks.py importers" in hook and "$importers" in hook
