@@ -1524,12 +1524,56 @@ Repeat risks (`ledger.py --files`):
 - P58-55: updated with this Part's numbers; closes in 1b-3b-2-3b
 
 Built (branch `5.8c-1b-3b-2-3`):
-- (in progress)
+- `Row(key, values, fact)` and `Table.row`: the one projection; every fetcher takes a required
+  `project` and turns each record into its row as its page arrives, so the vendor's object is
+  dropped with its page (Shopify: once the order's lines and refunds are read). `frame(rows)` and
+  `notes(rows)` read only rows (a note reads each row's kept `fact`).
+- `refresh()` frees the previous table's rows and frame before the next table is fetched.
+- `TABLE_BYTES` (2**30, provisional: ROW_CAP × 2,030 B a row × 4): `Table.rows` counts what each
+  row holds (`_held`, `sys.getsizeof`) and what else the fetch holds (`charge`: Stripe's product
+  names); past it `too_large_table`: "{vendor}'s {what} hold more than this server imports at
+  once, so this table wasn't updated; the last good copy is kept." GLOSSARY "Refresh" says it.
+- `_stripe_list` counts objects kept and rows taken, stops at either cap: an item past the cap
+  is never valued (no `/prices` call for it). Request order differs from main (said, deliberate):
+  products are listed before subscriptions, every product (bounded by the budget, never
+  ROW_CAP), and subscription paging stops at the cap (a failing page past the cap no longer
+  fails the table).
+- Review round: `said_for(rec, error)` (no 12-month hint for an import already on it; the
+  deadline's words had the same gap); Shopify pages an order's lines only to the rows left;
+  `_held` counts a fact's members.
+- Readers moved in the same commits: `evals/run.py`, `scripts/record_import.py`, the import tests
+  (rewiring listed in `docs/proof/1b-3b-2-3/README.md`).
+- Measured (Mac, `docs/proof/1b-3b-2-3/mac.txt`): one Stripe refresh at ROW_CAP +3,245 MiB →
+  **+321 MiB**; at Stripe's metadata maximum **+508 MiB** (main: ×3.3 at 2k rows, +1,869 MiB at
+  10k against +232 MiB here).
 
 Gates:
-- (in progress)
+- live browser at 1440 px: not done (no UI change; the card's words shown in `budget.txt`)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- touched tests red on main and at each test commit, green at HEAD
+  (`docs/proof/1b-3b-2-3/red.txt`); 13 plants, 13 caught (`plants.txt`); the import tests 366
+  passed; `evals/run.py`'s import path run offline on the recordings (shapes unchanged).
+- mutation: AWS record on the changed functions of `connectors/imports.py` (see below);
+  `--check main` exit 0 after it. Evidence gate: exit 0. Full suite: CI (the merge gate).
 
-Audit: (in progress: code-review, silent-failure-hunter, pr-test-analyzer, security-review)
+Audit: code-review 0 important, 3 minor; silent-failure-hunter 0 high, 1 medium, 3 low;
+pr-test-analyzer 3 gaps (none critical); security-review 1 medium, 2 low.
+- Fixed red-first (6477365 → 534694a): the 12-month hint given to an import already on it
+  (silent-failure); product names held outside the budget (security, code review) and the
+  products list cut at ROW_CAP, a later product's Product blank, said nowhere (silent-failure);
+  an order's lines paged past the rows left (security, pr-test-analyzer); a fact's strings
+  uncounted (code review, security); the slope test never stops a run's own tracemalloc, and says
+  why its floor is 0.5 (pr-test-analyzer). Plants P9–P13 for them.
+- Not taken: the frame built while its rows are held (peak ≈ rows + frame: the ratio is
+  1b-3b-2-3b's sizing input); a cut by subscription count labelled `row_limit` (still said cut);
+  the freed-on-failure probe (P2's freeing line is at the loop's top, the one path for both).
 
 Retro:
-- (in progress)
+- the 12-month hint, widened to a new error, read the vendor's window at both callers, never the import's own → D1-38 (recurrence: a widened rule missed its readers' condition; now one `said_for`)
+- the budget first counted only what passed `project`: product names and a ROW_CAP-cut products list sat outside it → P58-55 (recurrence: a bound over one path, not over what the refresh holds)
+- plant P1 passed the memory test's first draft (sampled at filing only) → P58-108 (recurrence: read by hand; now sampled at each request)
+
+Surprises (no row): the AWS security group still allowed only an old home IP (swapped before
+launch); `mutation.py` without `--record` needs `--tests`.
