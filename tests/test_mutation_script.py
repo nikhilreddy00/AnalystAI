@@ -687,6 +687,9 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     assert env["ENCRYPTION_KEY"] == child_key
     assert env["HYPOTHESIS_PROFILE"] == "mutation" and env["PATH"] == os.environ["PATH"]
     assert mutation.child_env({"PYTEST_TIMEOUT": "9"})["PYTEST_TIMEOUT"] == "9"
+    # the preflight and the stats run stay unbounded under pyproject's 300 s (1b-3b-1 guards'
+    # review: AWS's slowest call is 294 s, its setup on top crosses 300)
+    assert mutation.child_env()["PYTEST_TIMEOUT"] == "0"
 
 
 @pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),

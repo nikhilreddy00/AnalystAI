@@ -121,11 +121,18 @@ def needs_linux(paths: list[str], tests: list[str]) -> bool:
     return any(p in tests or p.startswith(LINUX_READS) for p in paths if p)
 
 
+TEST_FILE = re.compile(r"tests/test_\w+\.py")
+DOTTED = re.compile(r"[A-Za-z_]\w*(\.\w+)+")
+
+
 def _imported(text: str) -> set[str]:
-    """Every module a file imports: `from a.b import c` counts as both a.b and a.b.c."""
+    """Every module a file imports: `from a.b import c` counts as both a.b and a.b.c, and a dotted
+    string (`monkeypatch.setattr("a.b.X", …)`, `import_module("a.b")`) as the path it names."""
     names = set()
     for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.Import):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
+            names.add(node.value)
+        elif isinstance(node, ast.Import):
             names.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             names.add(node.module)
@@ -133,28 +140,40 @@ def _imported(text: str) -> set[str]:
     return names
 
 
-def _defs(text: str) -> dict[str, str]:
-    """Each top-level definition's name and code (ast.dump: no line numbers, no comments)."""
-    out = {}
-    for node in ast.parse(text).body:
-        names = ([node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                 else [t.id for t in getattr(node, "targets", [getattr(node, "target", None)])
-                       if isinstance(t, ast.Name)])
-        for n in names:
-            out[n] = ast.dump(node)
-    return out
+def _bound(node: ast.stmt) -> list[str] | None:
+    """The names a top-level statement binds; None when a test can't reach its change by a name
+    (a call at import, an `if`/`try` block, a tuple or subscript target)."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return [(a.asname or a.name).split(".")[0] for a in node.names]
+    targets = (node.targets if isinstance(node, ast.Assign)
+               else [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+    if targets and all(isinstance(t, ast.Name) for t in targets):
+        return [t.id for t in targets if isinstance(t, ast.Name)]
+    return None
 
 
-def changed_defs(old: str | None, new: str) -> set[str] | None:
-    """The top-level names whose code changed, was added or removed; None (every importer) for a
-    new file or one that doesn't parse."""
-    if old is None:
+def changed_defs(old: str | None, new: str | None) -> set[str] | None:
+    """The names bound by each top-level statement that changed, was added or removed (compared
+    one statement at a time, by ast.dump: moved lines and comments don't count). None, meaning
+    every importer, for a new or deleted file, one that doesn't parse, or a changed statement
+    no name covers (the guards' review: those gave an empty set, so no importer ran)."""
+    if old is None or new is None:
         return None
     try:
-        a, b = _defs(old), _defs(new)
+        a, b = ({ast.dump(n): n for n in ast.parse(t).body} for t in (old, new))
     except SyntaxError:
         return None
-    return {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)}
+    names = set()
+    for key in a.keys() ^ b.keys():
+        node = a.get(key) or b[key]
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue   # a docstring
+        if (bound := _bound(node)) is None:
+            return None
+        names.update(bound)
+    return names
 
 
 def importers(paths: list[str], tests: dict[str, str],
@@ -223,14 +242,24 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "importers":   # push_checks.py importers <base>: the tests importing a changed module
         root = Path(__file__).resolve().parents[1]
-        changed = subprocess.run(["git", "diff", "--name-only", "--diff-filter=d", arg, "HEAD"],
-                                 capture_output=True, text=True, check=True).stdout.splitlines()
-        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
+
+        def git(*a: str) -> list[str]:   # -z: a path is never quoted or split
+            return [p for p in subprocess.run(["git", *a, "-z"], cwd=root, capture_output=True,
+                                              text=True, check=True).stdout.split("\0") if p]
+        # deleted and renamed modules too, by their old path (the guards' review)
+        changed = git("diff", "--name-only", "--no-renames", arg, "HEAD")
+        # tracked test files with plain names only: each word goes to pytest's command line
+        paths = [p for p in git("ls-files", "tests/test_*.py") if TEST_FILE.fullmatch(p)]
+        if "tests/conftest.py" in changed:   # its fixtures reach every test
+            print(" ".join(paths))
+            return 0
+        tests = {p: (root / p).read_text() for p in paths if (root / p).exists()}
 
         def at(ref: str, path: str) -> str | None:
-            r = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
+            r = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True,
+                               text=True)
             return r.stdout if r.returncode == 0 else None
-        names = {p: changed_defs(at(arg, p), at("HEAD", p) or "") for p in changed if p.endswith(".py")}
+        names = {p: changed_defs(at(arg, p), at("HEAD", p)) for p in changed if p.endswith(".py")}
         print(" ".join(importers(changed, tests, names)))
         return 0
     if cmd == "linux-tests":

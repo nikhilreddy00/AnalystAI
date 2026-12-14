@@ -85,7 +85,8 @@ else
   touched=$(git diff --name-only --diff-filter=d "$base" -- 'tests/test_*.py')
   # and the untouched tests that import a changed module (retro 1b-3b-1, PR2-04: a changed
   # signature's caller in an untouched test failed first in CI)
-  importers=$(uv run python scripts/push_checks.py importers "$base") || exit 1
+  importers=$(uv run python scripts/push_checks.py importers "$base") ||
+    { echo "pre-push: push_checks.py importers failed (above)"; exit 1; }
   # the session notes' checks too: only this Mac has the transcripts that make a wall clock's
   # start checkable (retro 1b-v-2: CI can check its form, never its truth)
   # shellcheck disable=SC2086

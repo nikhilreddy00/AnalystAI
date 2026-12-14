@@ -310,6 +310,77 @@ def test_the_changed_definitions_are_read_from_the_code_not_the_lines():
     assert changed_defs(None, new) is None and changed_defs(old, "def (") is None
 
 
+@pytest.mark.parametrize("old, new", [
+    ("try:\n    import a\nexcept ImportError:\n    a = None\n",
+     "try:\n    import b\nexcept ImportError:\n    b = None\n"),         # a fallback block
+    ("app.add_middleware(A)\n", "app.add_middleware(B)\n"),          # a call at import
+    ("a, b = 1, 2\n", "a, b = 1, 3\n"),                              # a tuple target
+    ("D = {}\nD['k'] = 1\n", "D = {}\nD['k'] = 2\n"),                # a subscript target
+    ("X = 1\n", None),                                               # the module deleted
+])
+def test_a_change_no_name_covers_runs_every_importer(old, new):
+    """The guards' review: these gave an empty set, so no importer ran (PR2-04 again)."""
+    from scripts.push_checks import changed_defs
+    assert changed_defs(old, new) is None
+
+
+def test_an_import_a_rebinding_or_an_overload_is_its_names_change():
+    from scripts.push_checks import changed_defs
+    assert changed_defs("from a import f\n", "from b import f\n") == {"f"}
+    assert changed_defs("import a.b as c\n", "import a.d as c\n") == {"c"}
+    assert changed_defs("X = [1]\nX += [2]\n", "X = [3]\nX += [2]\n") == {"X"}
+    assert changed_defs("@o\ndef f(a): ...\n@o\ndef f(b): ...\n",
+                        "@o\ndef f(c): ...\n@o\ndef f(b): ...\n") == {"f"}
+    assert changed_defs('"""One."""\nX = 1\n', '"""Two."""\nX = 1\n') == set()   # docstring
+
+
+def test_the_importers_command_reads_base_and_head_deletions_and_only_test_files(monkeypatch, capsys):
+    """PR2-04 replayed through main: `_start` gained a parameter, test_read_gate names it. A
+    deleted module runs every importer; a file name that isn't a test file is never passed on."""
+    import scripts.push_checks as pc
+    calls, head = [], {"api/routes/imports.py": "def _start(a, b):\n    pass\n"}
+    diffed = {"out": "api/routes/imports.py\0docs/a.md\0"}
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[1] == "ls-files":
+            return subprocess.CompletedProcess(cmd, 0, "tests/test_read_gate.py\0tests/test_x -p evil.py\0", "")
+        if cmd[1] == "diff":
+            return subprocess.CompletedProcess(cmd, 0, diffed["out"], "")
+        ref, path = cmd[2].split(":", 1)
+        text = "def _start(a):\n    pass\n" if ref == "base" else head.get(path)
+        return subprocess.CompletedProcess(cmd, 0 if text is not None else 128, text or "", "")
+    monkeypatch.setattr(pc.subprocess, "run", run)
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+    diff = next(c for c in calls if c[1] == "diff")
+    assert "--no-renames" in diff and not any(c.startswith("--diff-filter") for c in diff)
+    head["api/routes/imports.py"] = "def _start(a):\n    pass\n"         # no change: no importer
+    assert pc.main(["importers", "base"]) == 0 and capsys.readouterr().out.split() == []
+    del head["api/routes/imports.py"]                                   # deleted: every importer
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+    diffed["out"] = "tests/conftest.py\0"                               # its fixtures reach all
+    assert pc.main(["importers", "base"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_read_gate.py"]
+
+
+def test_a_module_named_in_a_string_is_imported():
+    """The guards' review: `monkeypatch.setattr("connectors.imports.X", …)` reaches the module
+    with no import statement (tests/test_reader_guards.py)."""
+    from scripts.push_checks import importers
+    tests = {"tests/test_i.py": 'def t(mp):\n    mp.setattr("connectors.imports.THROTTLE_WAIT_S", 0)\n'}
+    assert importers(["connectors/imports.py"], tests,
+                     {"connectors/imports.py": {"THROTTLE_WAIT_S"}}) == ["tests/test_i.py"]
+
+
+def test_an_importer_must_spell_the_name_whole():
+    from scripts.push_checks import importers
+    tests = {"tests/test_h.py": "from api.routes import imports\nimports._start_x()\n"}
+    assert importers(["api/routes/imports.py"], tests, {"api/routes/imports.py": {"_start"}}) == []
+    assert importers(["api/routes/imports.py"], tests, {"api/routes/imports.py": None}) == ["tests/test_h.py"]
+
+
 def test_the_hook_runs_the_changed_modules_importers():
     hook = (ROOT / ".githooks" / "pre-push").read_text()
     assert "scripts/push_checks.py importers" in hook and "$importers" in hook
