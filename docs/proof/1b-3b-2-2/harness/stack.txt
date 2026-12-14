@@ -1,0 +1,38 @@
+# The 1b-3b-2-2 stack in colima (all under ~/aai-1b-3b-2-2/, which colima mounts from $HOME)
+
+# the image: from a clean archive of the commit (the checkout's .live/ is 7 GB and not in .dockerignore)
+git archive HEAD | tar -x -C ~/aai-1b-3b-2-2/ctx && (cd ~/aai-1b-3b-2-2/ctx && docker build -t aai-api:1b-3b-2-2 .)
+
+# dc.sh: docker compose for the measurement stack (project aai1b: the archived commit's own compose + measure.yml)
+docker compose -p aai1b --env-file measure.env -f ctx/docker-compose.yml -f measure.yml "$@"
+
+# measure.env (throwaway values): SUPABASE_URL=http://127.0.0.1:54321, SUPABASE_JWT_SECRET=<the driver's>,
+# ENCRYPTION_KEY=<a fresh Fernet key>, APP_ENV=production, ANTHROPIC_API_KEY/E2B_API_KEY/SUPABASE_ANON_KEY=unused
+
+# measure.yml: the api runs the harness in place of the CMD; everything else is compose's own service
+services:
+  api:
+    image: aai-api:1b-3b-2-2
+    command: ["uv", "run", "python", "/h/measure_api.py"]
+    environment:
+      - ROWS=${ROWS:-110000}
+      - PAD=${PAD:-0}
+      - PYTHONPATH=/app
+    volumes:
+      - ~/aai-1b-3b-2-2/h:/h:ro   # (the absolute path under $HOME)
+      - sd:/app/session_data     # a docker volume: flock holds across containers (the lock holder)
+      - up:/app/uploads
+    restart: "no"                # Docker clears OOMKilled when it restarts a container
+volumes:
+  sd: {}
+  up: {}
+
+# oom.yml (proof (a) only): api capped below one refresh
+services:
+  api:
+    mem_limit: 2g
+    memswap_limit: 2g
+
+# each scenario on a fresh container (memory.peak can't be reset on kernel 6.8):
+./dc.sh up -d postgres && ./dc.sh up -d --no-deps --no-build --force-recreate api
+uv run python ~/aai-1b-3b-2-2/h/drive.py [--users N --each M --hold-lock --rows R]

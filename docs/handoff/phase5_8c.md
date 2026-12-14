@@ -299,12 +299,27 @@ Order:
             P58-105: past the cap a refresh waits its turn (fair by user; the claim re-stamped
             while it waits and at its turn), the xfail-strict test passes; 1b-3b-1's carried
             items (a double release's test, the kill's log test, a kill's non-e2b error).
-          - [ ] **1b-3b-2-2** (~4.5 h, one colima session, one image build): per-IP ceilings
-            behind a proxy (compose's `api` doesn't pass `FORWARDED_ALLOW_IPS` today; a test that
-            two clients behind a trusted proxy get separate buckets); `mem_limit` per compose
-            service (an OOM in `api` while `postgres` stays up); one refresh's peak RSS at
-            `ROW_CAP` on Linux (1 and 4 at once), which sizes `MAX_REFRESHES` and `api`'s
-            `mem_limit` together (replace the "unmeasured" `ponytail:` in api/routes/imports.py).
+          - [x] **1b-3b-2-2** (2026-12-14, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-2): `FORWARDED_ALLOW_IPS` passed to compose's api (loopback default;
+            two proxied clients, two buckets, live); postgres `mem_limit: 1536m` + `oom_score_adj:
+            -900` (an OOM inside a capped api, and the whole VM out of memory, both left postgres
+            serving). Measured: one Stripe refresh at `ROW_CAP` = **+3.2 GB** in the api (the
+            metadata maximum ~3.3× that), so no `MAX_REFRESHES` fits the 6 GB host: the user chose
+            (2026-12-14) to fix the refresh's memory first (below), `MAX_REFRESHES` stays 4.
+          - [ ] **1b-3b-2-3** (plan mode first; GATED `connectors/imports.py` → one AWS mutation
+            record): the refresh holds rows, not whole vendor objects (each page projected to its
+            table's values as it arrives; the previous table's records and frame freed before the
+            next is fetched); a bytes budget so objects at a vendor's metadata maximum can't
+            multiply it (the padded shape: ×3.3); then remeasure in colima with
+            `docs/proof/1b-3b-2-2/harness/` (1 and 4 at once, under a limit) and size
+            `MAX_REFRESHES` + api's `mem_limit` together (`tests/test_read_gate.py`'s strict xfails
+            turn green; its sum uses measured upload peaks, not `_READ_DATA` + `_QUEUE_BYTES`, which
+            alone pass the host). Also: a refresh killed by an OOM reads "refreshing" for up to
+            17 minutes with its key locked (`docs/proof/1b-3b-2-2/oom.txt`): end such claims at
+            start. Until it lands the API can exhaust the host (postgres is protected by its score).
+          - [ ] **1b-3b-2-4** (~4 h, colima, the full stack): `mem_limit` on worker, qdrant, ollama
+            (its model loaded), frontend (its in-container `npm run build`), each from a
+            measurement; then the README's host size from the sum of the limits.
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports

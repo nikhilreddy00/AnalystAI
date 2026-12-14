@@ -169,8 +169,21 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   lock (a dev script shares a dev server's). A proxy in front of the API should allow requests of
   4 minutes: a read waits up to 2 minutes for its turn, then reads. Rate limits count per API
   process: the image runs one. Uploads, links and chat also have a per-address ceiling: behind a
-  proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then reads the client's from
-  `X-Forwarded-For`), or every user shares the proxy's.
+  proxy, set `FORWARDED_ALLOW_IPS` (compose passes it to the API) to the proxy's own address on
+  compose's network (uvicorn then reads the client's from `X-Forwarded-For`), or every user shares
+  the proxy's. Run the proxy as a compose service with a fixed `ipv4_address` (an address compose
+  assigns changes when the container is recreated, and then every user shares one ceiling again);
+  a proxy on the host arrives as the network's gateway, so publish the API on loopback only
+  (`127.0.0.1:8000:8000`) before trusting the gateway. Never trust the gateway, a network range or
+  `*` while the API's port is open to others: a client could then name any address and take a
+  fresh ceiling.
+- **Imports need memory too.** One Stripe refresh at the 100,000-row cap a table measured
+  **+3.2 GB** in the API (Linux, the production image): it holds each table's whole vendor objects
+  until the table is built. Plan for it beside the 6 GB above, or keep imports small, until a
+  coming release holds only the rows. Postgres is capped at 1.5 GB ("terminated by signal 9" in
+  its log means it reached it) and is the last container the host's out-of-memory killer picks
+  (`oom_score_adj: -900`; rootless Docker or Podman may refuse a negative score), so a host that
+  runs out loses the API's work in progress, never the store.
 
 ---
 

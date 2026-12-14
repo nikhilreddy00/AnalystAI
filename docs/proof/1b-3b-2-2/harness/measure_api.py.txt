@@ -1,0 +1,106 @@
+"""1b-3b-2-2 harness: the production image's API with only Stripe's network swapped for a fake
+that serves the recorded real objects (tests/fixtures/imports/stripe/pages.json) cloned with fresh
+ids, newest first, paged on `starting_after`, ROWS of each. PAD=1 pads each object with Stripe's
+documented metadata maximum (50 keys x 500 chars) on the subscription, its customer, its items and
+the invoice. Run in the api container instead of the CMD; everything else is the real app.
+    ROWS=110000 uv run python /h/measure_api.py
+"""
+import copy
+import json
+import os
+import re
+
+import httpx
+
+ROWS = int(os.environ.get("ROWS", "110000"))
+PAD = os.environ.get("PAD") == "1"
+PAGES = json.load(open("/h/pages.json"))["pages"]
+META = {f"k{i:02d}": "x" * 500 for i in range(50)}   # Stripe: 50 keys, values up to 500 chars
+
+
+def _template(path: str) -> list[dict]:
+    return max((p for p in PAGES if p["path"] == path), key=lambda p: len(p["body"]["data"]))[
+        "body"]["data"]
+
+
+SUBS, INVOICES = _template("/v1/subscriptions"), _template("/v1/invoices")
+T0 = 1795447043
+
+
+def _sub(n: int) -> dict:
+    s = copy.deepcopy(SUBS[n % len(SUBS)])
+    s["id"], s["created"] = f"sub_{n:09d}", T0 - n * 60
+    s["items"]["has_more"] = False
+    for j, it in enumerate(s["items"]["data"]):
+        it["id"] = f"si_{n:09d}_{j}"
+        if PAD:
+            it["metadata"] = META
+    if isinstance(s.get("customer"), dict):
+        s["customer"]["id"] = f"cus_{n:09d}"
+        if PAD:
+            s["customer"]["metadata"] = META
+    if PAD:
+        s["metadata"] = META
+    return s
+
+
+def _invoice(n: int) -> dict:
+    i = copy.deepcopy(INVOICES[n % len(INVOICES)])
+    i["id"], i["number"], i["created"] = f"in_{n:09d}", f"M-{n:09d}", T0 - n * 60
+    if PAD:
+        i["metadata"] = META
+    return i
+
+
+MAKE = {"/v1/subscriptions": _sub, "/v1/invoices": _invoice}
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if path in MAKE:
+        limit = int(request.url.params.get("limit", "10"))
+        after = request.url.params.get("starting_after")
+        start = int(re.sub(r"\D", "", after)) + 1 if after else 0
+        end = min(start + limit, ROWS)
+        body = {"object": "list", "url": path, "has_more": end < ROWS,
+                "data": [MAKE[path](n) for n in range(start, end)]}
+        return httpx.Response(200, json=body)
+    if path.startswith("/v1/prices/"):
+        return httpx.Response(200, json={"id": path.rsplit("/", 1)[1], "currency_options": {}})
+    if path == "/v1/subscription_items":
+        return httpx.Response(200, json={"object": "list", "data": [], "has_more": False})
+    if path == "/v1/products":   # the whole recorded list, one page
+        return httpx.Response(200, json={"object": "list", "url": path, "has_more": False,
+                                         "data": _template(path)})
+    for p in PAGES:   # the account: as recorded
+        if p["path"] == path:
+            return httpx.Response(200, json=p["body"])
+    return httpx.Response(404, json={"error": {"message": "not faked"}})
+
+
+def _install() -> None:
+    """The repo's own fake network (tests/fake_network.py): only the socket is fake, so the
+    production client, its host list and its checks all run. DNS is faked for Stripe alone (the
+    app's Postgres still resolves), and the wire keeps no record of its requests."""
+    import collections
+    import socket
+
+    import connectors.base as base
+    from tests.fake_network import PUBLIC, Wire, _Backend
+    wire = Wire(handler)
+    wire.requests = collections.deque(maxlen=1)
+    real = socket.getaddrinfo
+
+    def getaddrinfo(host, *a, **k):
+        if host == "api.stripe.com":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))]
+        return real(host, *a, **k)
+    socket.getaddrinfo = getaddrinfo
+    base._NETWORK = lambda: _Backend(wire)
+
+
+_install()
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("api.main:app", host="0.0.0.0", port=8000, workers=1)

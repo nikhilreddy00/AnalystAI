@@ -1,0 +1,31 @@
+# FORWARDED_ALLOW_IPS live (1b-3b-2-2, colima, 2026-12-14)
+
+The api is compose's own service with the Dockerfile's CMD (no harness), from the archived
+commit's docker-compose.yml, which now passes FORWARDED_ALLOW_IPS. The postgres container stands
+in for a proxy on compose's network (BusyBox wget); the Mac arrives as the network's gateway.
+
+PGIP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' aai1b-postgres-1)   -> 172.18.0.2
+docker compose -p aai1b --env-file xff.env -f ctx/docker-compose.yml up -d --no-deps --no-build api     (xff.env: FORWARDED_ALLOW_IPS=172.18.0.2)
+api Cmd=["uv","run","uvicorn","api.main:app","--host","0.0.0.0","--port","8000","--workers","1"] Env FORWARDED_ALLOW_IPS=172.18.0.2
+
+uv run python ~/aai-1b-3b-2-2/h/xff.py
+(POST /connectors/link with a refused URL, http://10.0.0.1/a.csv: counted by the limits, a 400,
+nothing downloaded; 7 users round-robin so no user reaches its own 10 a minute)
+11:02:35 proxy, X-Forwarded-For 203.0.113.10, 7 users: 61 requests -> {400: 60, 429: 1} ; the 61st: 429
+11:02:35 proxy, X-Forwarded-For 203.0.113.20, another user -> 400
+11:02:35 the Mac (untrusted), X-Forwarded-For 203.0.113.10 -> 400
+the access log (the address each request was keyed on):
+INFO:     203.0.113.10:0 - "POST /connectors/link HTTP/1.1" 400 Bad Request        (the first two)
+INFO:     203.0.113.10:0 - "POST /connectors/link HTTP/1.1" 400 Bad Request
+INFO:     203.0.113.10:0 - "POST /connectors/link HTTP/1.1" 429 Too Many Requests  (the 61st)
+INFO:     203.0.113.20:0 - "POST /connectors/link HTTP/1.1" 400 Bad Request        (the second client: its own bucket)
+INFO:     172.18.0.1:55978 - "POST /connectors/link HTTP/1.1" 400 Bad Request      (the Mac: its header ignored)
+
+## Control: FORWARDED_ALLOW_IPS unset (compose's default, uvicorn's 127.0.0.1)
+docker compose -p aai1b --env-file measure.env -f ctx/docker-compose.yml up -d --no-deps --no-build api
+unset: FORWARDED_ALLOW_IPS=127.0.0.1
+11:03:00 proxy, X-Forwarded-For 203.0.113.10, 7 users: 61 requests -> {400: 60, 429: 1} ; the 61st: 429
+11:03:00 proxy, X-Forwarded-For 203.0.113.20, another user -> 429      (every client shares the proxy's bucket)
+11:03:00 the Mac (untrusted), X-Forwarded-For 203.0.113.10 -> 400
+INFO:     172.18.0.2:56042 - "POST /connectors/link HTTP/1.1" 429 Too Many Requests
+INFO:     172.18.0.1:39264 - "POST /connectors/link HTTP/1.1" 400 Bad Request

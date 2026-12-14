@@ -1,0 +1,80 @@
+# An OOM inside api while Postgres stays up and serves (1b-3b-2-2, colima, 2026-12-14)
+
+Postgres runs compose's new settings (9ec79b5):
+docker inspect -f '... {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.OomScoreAdj}}' aai1b-postgres-1
+postgres Memory=1073741824 MemorySwap=1073741824 OomScoreAdj=-900 StartedAt=2026-12-14T15:55:47.685561284Z RestartCount=0
+
+## (a) api capped at 2 GiB (harness/stack.txt oom.yml), restart "no"; one refresh at ROW_CAP (3.7 GB)
+bash ~/aai-1b-3b-2-2/oom_a.sh
+== 15:56:20 before
+api Memory=2147483648 MemorySwap=2147483648 RestartPolicy=no ROWS=110000
+postgres StartedAt=2026-12-14T15:55:47.685561284Z RestartCount=0
+api memory.events: low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0
+(the driver: httpx.ConnectError: All connection attempts failed -- the api is gone)
+== 15:56:44 after
+docker events (oom, die):
+oom exitCode=
+die exitCode=1
+api Status=exited OOMKilled=true ExitCode=1 FinishedAt=2026-12-14T15:56:41.025527193Z
+dmesg:
+[ 1018.821185] oom-kill:constraint=CONSTRAINT_MEMCG,...,oom_memcg=/docker/7b8a8018...,task_memcg=/docker/7b8a8018...,task=python3,pid=7710,uid=0
+[ 1018.821227] Memory cgroup out of memory: Killed process 7710 (python3) total-vm:4368444kB, anon-rss:1979316kB, file-rss:111744kB, shmem-rss:0kB, UID:0 pgtables:4700kB oom_score_adj:0
+postgres Status=running StartedAt=2026-12-14T15:55:47.685561284Z RestartCount=0
+a new connection: 2026-12-14 15:56:44.979948+00|5          (docker exec ... psql -tAc 'select now(), count(*) from imports')
+
+- The victim, as predicted: the app's python3 (the refresh's records, before any read), inside
+  api's own cgroup (CONSTRAINT_MEMCG). Docker says OOMKilled=true; the exit code is 1, not 137:
+  uv, PID 1, reports its killed child as 1.
+- After the api starts again, the killed refresh's card (nothing wrote its end):
+  10:57:02 after the api is back: {'state': 'refreshing', 'interrupted': False, 'said': None,
+  'progress': {'table': 2, 'of': 2, 'name': 'Stripe · Invoices', 'rows': 0, 'started_at': '2026-12-14T15:56:21.228911+00:00'}}
+  It reads "refreshing" until the existing rule (REFRESH_DEADLINE_S 15 min + _REFRESH_MARGIN_S
+  2 min) reads it as interrupted; its key can't be replaced until then. Carried to the
+  refresh-memory Part (an OOM kill is likelier there to be seen).
+
+## (b) api with NO limit (as compose ships it until the refresh-memory Part): 4 refreshes at
+## ROW_CAP at once (2 users x 2, the reader lock held): the whole VM runs out
+bash ~/aai-1b-3b-2-2/oom_b.sh
+== 15:58:07 before
+               total        used        free      shared  buff/cache   available
+Mem:            7922         896        4697          15        2542        7026
+api Memory=0 OomScoreAdj=0 RestartPolicy=no
+postgres Memory=1073741824 OomScoreAdj=-900 StartedAt=2026-12-14T15:55:47.685561284Z RestartCount=0
+(the driver: httpx.ConnectError: All connection attempts failed)
+== 16:01:32 after
+docker events (oom, die):
+aai1b-api-1 oom exitCode=
+aai1b-api-1 die exitCode=1
+api Status=exited OOMKilled=true ExitCode=1
+dmesg:
+[ 1307.129568] python3 invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+[ 1307.129802] oom-kill:constraint=CONSTRAINT_NONE,...,global_oom,task_memcg=/docker/9882f441...,task=python3,pid=9011,uid=0
+[ 1307.129892] Out of memory: Killed process 9011 (python3) total-vm:10218940kB, anon-rss:7621492kB, file-rss:128kB, shmem-rss:0kB, UID:0 pgtables:15968kB oom_score_adj:0
+postgres Status=running StartedAt=2026-12-14T15:55:47.685561284Z RestartCount=0
+a new connection: 2026-12-14 16:01:32.933821+00|11
+
+- The host itself ran out (CONSTRAINT_NONE, global_oom): the kernel took the api's python3
+  (7.6 GB), never Postgres (oom_score_adj -900). Postgres: same StartedAt, no restart, a new
+  connection answered after the kill.
+
+## (b) rerun after the review round (c9f80b7: postgres 1g -> 1536m), postgres recreated
+cp docker-compose.yml ~/aai-1b-3b-2-2/ctx/ && ./dc.sh up -d --force-recreate postgres && bash ~/aai-1b-3b-2-2/oom_b.sh
+== 16:10:38 before
+               total        used        free      shared  buff/cache   available
+Mem:            7922         816        6702          14         582        7106
+api Memory=0 OomScoreAdj=0 RestartPolicy=no
+postgres Memory=1610612736 OomScoreAdj=-900 StartedAt=2026-12-14T16:10:31.373123462Z RestartCount=0
+(the driver: httpx.ConnectError: All connection attempts failed)
+== 16:13:19 after
+docker events (oom, die):
+aai1b-api-1 oom exitCode=
+aai1b-api-1 die exitCode=1
+api Status=exited OOMKilled=true ExitCode=1
+dmesg:
+[ 2014.552353] python3 invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+[ 2014.552609] oom-kill:constraint=CONSTRAINT_NONE,...,global_oom,task_memcg=/docker/1ddd5331...,task=python3,pid=15533,uid=0
+[ 2014.552709] Out of memory: Killed process 15533 (python3) total-vm:10277076kB, anon-rss:7608404kB, file-rss:128kB, shmem-rss:0kB, UID:0 pgtables:15936kB oom_score_adj:0
+postgres Status=running StartedAt=2026-12-14T16:10:31.373123462Z RestartCount=0
+a new connection: 2026-12-14 16:13:20.146721+00|15
+(The same: the api's python3 taken, Postgres serving. Run (a) only depends on api's own cgroup
+limit, which the review round didn't change, so it isn't rerun.)

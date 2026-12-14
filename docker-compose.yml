@@ -17,6 +17,16 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    # 1b-3b-2-2 (docs/proof/1b-3b-2-2/rss.txt): 88 MiB measured while a refresh filed 2 x 100k
+    # rows; its own settings can use 128 MB shared_buffers + 60 pooled connections (api and
+    # worker, two engines each, SQLAlchemy's 5 + 10) x ~14 MB + autovacuum's 3 x 64 MB = ~1.16 GB.
+    # Past it a backend is killed and Postgres resets every connection ("terminated by signal 9"
+    # in its log). No swap past the limit.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    # the host's OOM killer takes any other container first (the API has no limit until the
+    # refresh-memory Part); not -1000, which would make Postgres unkillable inside its own limit
+    oom_score_adj: -900
 
   qdrant:
     image: qdrant/qdrant:latest
@@ -63,6 +73,10 @@ services:
       - SUPABASE_URL=${SUPABASE_URL:?set SUPABASE_URL}
       - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
+      # behind a proxy: its address on compose's network, so uvicorn keys the per-address limits
+      # on X-Forwarded-For's client; uvicorn's own default (loopback) when unset. Never `*` or a
+      # network: any client could then name its own address and take a fresh bucket.
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     depends_on:
       postgres:
         condition: service_healthy

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.routing import APIRoute
 from limits import parse
 
@@ -150,3 +150,78 @@ def test_the_api_runs_one_worker_so_its_limits_are_the_hosts():
 def test_slowapis_own_handler_is_never_installed(module):
     src = (ROOT / (module.replace(".", "/") + ".py")).read_text()
     assert "_rate_limit_exceeded_handler" not in src
+
+
+# ── the per-address ceiling behind a proxy (1b-3b-2-2) ─────────────────────────────────────────
+
+PROXY, STRANGER = "10.9.0.2", "10.9.0.7"
+
+
+def _behind_uvicorn(monkeypatch):
+    """A route under the real `ip_limit`, served as the Dockerfile's CMD serves the app: uvicorn's
+    own Config, its proxy settings read from FORWARDED_ALLOW_IPS (set before Config reads it)."""
+    import uvicorn
+    from slowapi.errors import RateLimitExceeded
+
+    from api.middleware import rate_limited
+    from api.rate_limit import ip_limit
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", PROXY)
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, rate_limited)
+
+    @app.post("/probe")
+    @ip_limit
+    async def probe(request: Request):
+        return {"ok": True}
+    config = uvicorn.Config(app, log_config=None)
+    config.load()
+    return config.loaded_app
+
+
+async def test_behind_a_trusted_proxy_each_client_has_its_own_ip_bucket_and_an_untrusted_xff_is_ignored(
+        monkeypatch):
+    """Uploads, links and chat have a per-address ceiling (60 a minute). Behind a proxy named in
+    FORWARDED_ALLOW_IPS, uvicorn keys it on the client in X-Forwarded-For, so two clients get two
+    buckets; from any other address the header is ignored, so a client can't pick its bucket.
+    A characterization: uvicorn does this today; the test fails if our key stops using it."""
+    import types
+
+    import httpx
+    import limits.storage.memory
+    # one fixed-window minute for all 122 requests (pr-test-analyzer: never split by the clock)
+    monkeypatch.setattr(limits.storage.memory, "time", types.SimpleNamespace(time=lambda: 1e9))
+    app = _behind_uvicorn(monkeypatch)
+    limiter.reset()
+
+    async def post(client: str, xff: str) -> int:
+        transport = httpx.ASGITransport(app=app, client=(client, 40000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://api") as c:
+            return (await c.post("/probe", headers={"X-Forwarded-For": xff})).status_code
+    try:
+        assert [await post(PROXY, "203.0.113.1") for _ in range(61)] == [200] * 60 + [429]
+        assert await post(PROXY, "203.0.113.2") == 200          # another client, its own bucket
+        # a client forging an entry left of its own: the proxy appends the real one, read last
+        assert await post(PROXY, "198.51.100.9, 203.0.113.1") == 429
+        # the stranger names the full client: ignored, its own address is its bucket
+        assert await post(STRANGER, "203.0.113.1") == 200
+        codes = [await post(STRANGER, f"203.0.113.{i}") for i in range(3, 63)]
+        assert codes == [200] * 59 + [429]                       # one bucket, whatever it names
+    finally:
+        limiter.reset()
+
+
+def test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default():
+    """README says to set FORWARDED_ALLOW_IPS behind a proxy: compose passes it to the API, with
+    uvicorn's own default when unset. A wider default (`*`, a network) would let any client that
+    reaches the port name its own address in X-Forwarded-For and take a fresh bucket."""
+    import yaml
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    env = compose["services"]["api"]["environment"]
+    assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}" in env, env
+    assert sum(e.startswith("FORWARDED_ALLOW_IPS=") for e in env) == 1, env   # one, never a rival
+    # uvicorn's CLI also reads UVICORN_* (UVICORN_PROXY_HEADERS=false turns the headers off)
+    assert not [e for e in env if e.startswith("UVICORN_")], env
+    cmd = next(line for line in (ROOT / "Dockerfile").read_text().splitlines()
+               if line.startswith("CMD"))
+    assert "--no-proxy-headers" not in cmd and "--forwarded-allow-ips" not in cmd, cmd
