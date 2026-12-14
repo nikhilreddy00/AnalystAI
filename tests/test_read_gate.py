@@ -178,13 +178,17 @@ def _bytes(size) -> int:
 
 
 HOST = 6 * 2**30   # README: "plan 6 GB of RAM for the host"
-# measured at 1b-3b-2-3 (the rest of the stack); until then their cases are strict xfails
-_LATER = {"worker", "qdrant", "ollama", "frontend"}
+# limits still to come, each a strict xfail until its Part lands. api: one Stripe refresh at
+# ROW_CAP measured +3.2 GB (docs/proof/1b-3b-2-2/rss.txt), so no MAX_REFRESHES fits the host
+# until the refresh holds rows, not whole vendor objects (user, 2026-12-14: that fix first)
+_REFRESH_MEMORY = "the refresh-memory Part sizes it (1b-3b-2-3)"
+_LATER = {"api": _REFRESH_MEMORY, **dict.fromkeys(
+    ("worker", "qdrant", "ollama", "frontend"), "measured on the full stack (1b-3b-2-4)")}
 
 
 @pytest.mark.parametrize("service", [
     pytest.param(s, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                            reason="1b-3b-2-3 measures it")) if s in _LATER else s
+                                            reason=_LATER[s])) if s in _LATER else s
     for s in _compose()["services"]])
 def test_every_compose_service_has_a_memory_limit_and_no_swap_past_it(service):
     """1b-3b-2-2: a service past its limit is killed inside its own container, so the kernel's
@@ -196,6 +200,18 @@ def test_every_compose_service_has_a_memory_limit_and_no_swap_past_it(service):
         f"{service} may swap past its limit"
 
 
+def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
+    """Until every service has its limit, the host itself can run out (the API holds +3.2 GB a
+    refresh): the kernel then kills the process with the highest score. Postgres's score is set
+    below every other service's, so the API (or the worker) goes first and the store stays up.
+    Not -1000: that would make Postgres unkillable even inside its own limit."""
+    services = _compose()["services"]
+    pg = services["postgres"].get("oom_score_adj", 0)
+    assert -1000 < pg < min(v.get("oom_score_adj", 0) for s, v in services.items()
+                            if s != "postgres"), pg
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_REFRESH_MEMORY)
 def test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks():
     """The API's limit holds what the code lets it hold at once: the idle process, the reader
     child at its own RLIMIT_DATA, the files waiting for it (the queue's bytes) and MAX_REFRESHES
