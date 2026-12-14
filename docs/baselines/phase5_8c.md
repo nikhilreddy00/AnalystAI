@@ -1492,3 +1492,44 @@ Surprises (no row): `scripts/test_dbs.sh down` stopped colima itself; a cleanup 
 base image removed the api too (the harness now removes its holder by id).
 
 **Spend:** $0 in model calls; no AWS.
+
+## Part 6c-fixes-1b-3b-2-3a (2026-12-14, `5.8c-1b-3b-2-3`): the refresh holds rows, not vendor objects; a bytes budget
+
+Wall clock: set from `scripts/ledger.py --wall-clock` at the last commit.
+
+Estimate ~7 h (the brief's ~11 h split by fixed cost: items 1–2 + the AWS mutation record here,
+items 3–4 in colima as 1b-3b-2-3b), stop line 10.5 h (150%). The Mac, $0, except the one AWS
+mutation record (asked first).
+
+Plan: `~/.claude/plans/pasted-content-id-fcb6-5-8c-p-gleaming-hennessy-of-2c0c93c2-d27d-4e55-991e-8556785dca2f.md`.
+Its steps: brainstorming (the handoff as the spec; three approaches, the projection through the
+columns chosen: a field list would be a second copy of what the columns read), domain-modeling
+(GLOSSARY "Refresh": the bytes budget), codebase-design (no new module: `Row`, `Table.row` the one
+projection, `Table.rows` with the budget), research (`sys.getsizeof` as the budget's unit;
+tracemalloc counts the in-process fake server, so tests compare slopes held at filing), grilling
+by the debate, red-team (two rounds: 2 blockers, 5 major, 4 minor; then 1 blocker, 4 major, 2
+minor; all folded in), sizing (above), stop rule (above).
+
+Nightly: the last runs are on old commits (12-11/12 `security` red = orjson, fixed on main); rate
+13 features, 6 fixes, 0 reverts. Nothing new.
+
+Repeat risks (`ledger.py --files`):
+- D1-38: `Table.fetch/frame/note`'s readers grepped in full (evals/run.py, scripts/record_import.py,
+  the Stripe and Shopify tests, test_import_answers, test_one_definition's paging guard); the
+  class: `Table.row` is the only projection, `frame`/`notes` take only `Row`s
+- P58-44: `ROW_CAP` and `TABLE_BYTES` read when a table is fetched
+- P58-43/70/72/40: every export-oracle and refund test unchanged and green
+- P58-75: the cursor rule still runs before any object is taken (`_unchecked_paging` unchanged)
+- P58-108: each plant's failure line read by hand
+- P58-55: updated with this Part's numbers; closes in 1b-3b-2-3b
+
+Built (branch `5.8c-1b-3b-2-3`):
+- (in progress)
+
+Gates:
+- (in progress)
+
+Audit: (in progress: code-review, silent-failure-hunter, pr-test-analyzer, security-review)
+
+Retro:
+- (in progress)
