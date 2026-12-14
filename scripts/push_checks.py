@@ -3,11 +3,13 @@
     uv run python scripts/push_checks.py e2e <base>       # prints yes / no: the push needs Playwright
     uv run python scripts/push_checks.py linux <base>     # prints yes / no: the Linux-only tests run
     uv run python scripts/push_checks.py linux-tests      # those test files
+    uv run python scripts/push_checks.py importers <base> # the tests that import a changed module
     uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
+import ast
 import json
 import os
 import re
@@ -118,6 +120,27 @@ def needs_linux(paths: list[str], tests: list[str]) -> bool:
     return any(p in tests or p.startswith(LINUX_READS) for p in paths if p)
 
 
+def _imported(text: str) -> set[str]:
+    """Every module a file imports: `from a.b import c` counts as both a.b and a.b.c."""
+    names = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            names.update(f"{node.module}.{a.name}" for a in node.names)
+    return names
+
+
+def importers(paths: list[str], tests: dict[str, str]) -> list[str]:
+    """The test files that import a changed module (retro 1b-3b-1, PR2-04: a changed signature's
+    caller in an untouched test failed first in CI). Direct importers only. ponytail: a caller
+    reached through another module is CI's to find."""
+    mods = [p[:-3].removesuffix("/__init__").replace("/", ".") for p in paths if p.endswith(".py")]
+    return sorted(t for t, text in tests.items()
+                  if any(n == m or n.startswith(m + ".") for n in _imported(text) for m in mods))
+
+
 def failed(directory: Path) -> list[str]:
     """One line per failing case of each report in `directory`, with the command that shows it."""
     out = []
@@ -161,6 +184,13 @@ def main(argv: list[str]) -> int:
                                  text=True, check=True).stdout.splitlines()
         need = needs_e2e(changed) if cmd == "e2e" else needs_linux(changed, linux_tests())
         print("yes" if need else "no")   # an answer; any failure is a non-zero exit
+        return 0
+    if cmd == "importers":   # push_checks.py importers <base>: the tests importing a changed module
+        root = Path(__file__).resolve().parents[1]
+        changed = subprocess.run(["git", "diff", "--name-only", "--diff-filter=d", arg, "HEAD"],
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
+        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
+        print(" ".join(importers(changed, tests)))
         return 0
     if cmd == "linux-tests":
         print(" ".join(linux_tests()))

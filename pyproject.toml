@@ -83,6 +83,9 @@ ignore = ["S101", "S603", "S607", "S110", "S112"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# a hung test fails with its stack, never hangs the run (retro 1b-3b-1, P58-107); mutation.py's
+# PYTEST_TIMEOUT overrides it
+timeout = 300
 
 [dependency-groups]
 dev = [

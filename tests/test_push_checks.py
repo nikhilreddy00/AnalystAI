@@ -261,3 +261,38 @@ def test_the_hooks_linux_block_runs_stops_or_warns(tmp_path, answer, code, force
 def test_the_hook_calls_both_decisions():
     hook = (ROOT / ".githooks" / "pre-push").read_text()
     assert "scripts/push_checks.py e2e" in hook and "scripts/push_checks.py failed" in hook
+
+
+def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
+    """Retro 1b-3b-1 (P58-107): a planted bug left a request waiting on a semaphore for ever and the
+    plant run hung for 10 min. Every test has a bound (mutation.py's PYTEST_TIMEOUT overrides it)."""
+    assert pytestconfig.getini("timeout") == "300"
+
+
+# Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
+# but the branch never touched that file, so the hook skipped it and CI went red first.
+_TESTS = {
+    "tests/test_a.py": "from api.routes import imports as route\n",
+    "tests/test_b.py": "import api.routes.imports\n",
+    "tests/test_c.py": "from api.routes.imports import _start\n",
+    "tests/test_d.py": "from api.routes import (\n    datasets,\n    imports,\n)\n",
+    "tests/test_e.py": "from api.routes import datasets\nimport api.routes.importsx\n",
+    "tests/test_f.py": "def f():\n    from api.routes import imports\n",
+}
+
+
+def test_a_push_runs_every_test_that_imports_a_changed_module():
+    from scripts.push_checks import importers
+    changed = ["api/routes/imports.py", "docs/x.md", "frontend/a.ts"]
+    assert importers(changed, _TESTS) == ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py",
+                                          "tests/test_d.py", "tests/test_f.py"]
+
+
+def test_a_changed_package_init_runs_every_test_under_the_package():
+    from scripts.push_checks import importers
+    assert importers(["api/routes/__init__.py"], _TESTS) == sorted(_TESTS)
+
+
+def test_the_hook_runs_the_changed_modules_importers():
+    hook = (ROOT / ".githooks" / "pre-push").read_text()
+    assert "scripts/push_checks.py importers" in hook and "$importers" in hook

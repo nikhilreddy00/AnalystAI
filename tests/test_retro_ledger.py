@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs" / "retro-ledger.md"
 COLUMNS = ["id", "class", "domain(s)", "finding", "fix", "enforced-by", "recurrences"]
 SUMMARY = ["class", "rows", "unenforced", "recurrences"]
-UNENFORCED = 76   # the ratchet: prose-only rows; it only goes down
+UNENFORCED = 75   # the ratchet: prose-only rows; it only goes down
 
 
 def _tables() -> list[list[list[str]]]:
@@ -86,7 +86,10 @@ def test_summary_counts_match_the_rows():
         n, u, rec = want.get(r[1], (0, 0, 0))
         want[r[1]] = (n + 1, u + (r[5] == "unenforced"), rec + int(r[6]))
     got = {r[0]: tuple(int(x) for x in r[1:]) for r in _table(SUMMARY)}
-    assert got == want
+    # the rows to paste over the wrong ones (retro 1b-3b-1: counted by hand, red twice)
+    fix = "\n".join(f"| {c} | {' | '.join(map(str, want.get(c, (0, 0, 0))))} |"
+                    for c in [*got, *(c for c in want if c not in got)] if got.get(c) != want.get(c))
+    assert got == want, f"paste these rows into the summary table:\n{fix}"
 
 
 def test_the_prose_only_fixes_never_grow():
