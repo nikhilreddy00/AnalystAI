@@ -1255,3 +1255,63 @@ Retro:
 
 **Spend:** $0 in model calls (no paid run; the e2b call used a refused key, the Stripe calls a test
 key); no AWS.
+
+## Part 6c-fixes-1b-3b-1 retro (2026-12-13, `5.8c-1b-3b-1-guards`): the four guards from its retro
+
+Wall clock: 0.4 h (session start 2026-12-13 19:38 → last commit 2026-12-13 20:04)
+
+No estimate set (a retro follow-up, the user's "fix all of those"); $0 in model calls, no AWS.
+
+The four findings of 1b-3b-1's retro, in the order they cost that session:
+1. A changed signature's caller in an untouched test went red first in CI (PR2-04).
+2. A planted hang stopped the plant run for 10 min (P58-107).
+3. Two security reviews found the cap's starvation; two plan debates missed it (P58-105).
+4. The ledger summary's counts were red twice, counted by hand.
+
+Repeat risks (`ledger.py --files`):
+- PR2-04: the item itself, now with a check
+- P58-107: the item itself; the bound reaches every test
+- P58-32: tests run as their own step before each commit
+- P58-102: this note in the checked form
+
+Built (branch `5.8c-1b-3b-1-guards`):
+- `push_checks.py importers <base>`, called by the pre-push hook. It adds each untouched test that
+  imports a changed module (or names it in a dotted string) and names one of its changed top-level
+  definitions.
+  - A statement no name covers, or a new, deleted or unparseable file, runs every importer.
+  - A changed `tests/conftest.py` runs every test.
+  - Only tracked `tests/test_\w+.py` names reach pytest.
+- `timeout = 300` for every test (pytest-timeout). `mutation.py`'s `child_env` sets
+  `PYTEST_TIMEOUT=0` unless given one, so its preflight and stats run stay unbounded and the mutants
+  keep their measured bound.
+- `CODING_STANDARDS.md`: a shared limit says what a few users can do to the rest.
+- `test_summary_counts_match_the_rows` prints the corrected rows. It printed both of this branch's.
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: scripts/, tests/, docs/, the hook)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 part)
+- playwright specs: done (pre-push hook)
+- Touched tests red, then green (`docs/proof/1b-3b-1-guards/README.md`). 7 plants, 7 caught, two
+  of them only after their tests were fixed (see Retro).
+- The selection replayed on 1b-3b-1: the first draft picked 53 files (10.7 min), the final rule
+  19 files (5.5 min), `test_read_gate.py` among them. A test that hangs fails at 300.3 s.
+
+Audit: code-review 3 important; silent-failure-hunter 3 high, 1 medium (and 2 medium, 4 low);
+pr-test-analyzer 3 at 8, 3 at 6-7 (and 6 lower); security-review 1 low.
+- Fixed red-first (c83455e, then two test fixes): an unnamed change, a deleted or renamed module,
+  conftest, dotted strings, the mutation preflight's bound, file names reaching pytest, the hook's
+  own line on a crash, a word-boundary case and a docstring-only case.
+- Carried:
+  - callers reached through another module, or by a name never spelled;
+  - a teardown that hangs after the bound fires (one timer, signal method);
+  - `scripts/live.py`'s `alarm(0)` cancels the bound for the tests after it;
+  - `PYTEST_TIMEOUT=0` in a shell turns the bound off unseen;
+  - the hook's crash and empty-selection paths have no shell test.
+
+Retro:
+- the first importer selection read an unnamed change as no change and dropped deleted and renamed modules: three of four reviewers found it → P58-108 (new)
+- two plants for the review's fixes passed at first (the test case imported conftest; the harness's env carried the bound) → P58-108 (new)
+- the hook's touched-tests-only run let a changed signature's caller fail first in CI → PR2-04 (recurrence: the class had no check; now one)
+
+**Spend:** $0; no AWS.

@@ -35,6 +35,37 @@ That's about 3 minutes more than the old hook for a branch like 1b-3b-1, and not
 that changes only docs or tests. The alternative was a red CI run (~24 min) plus another push.
 Choosing the tests takes 0.3 s.
 
+### The review round (P58-108)
+
+Three of the four reviewers found that the second draft selected **nothing** in these cases:
+- a changed statement it couldn't name: a call at import such as `app.add_middleware(...)`, a
+  re-export, an `if`/`try` block, a tuple or subscript target, a name bound twice;
+- a deleted module, or a renamed module's old path;
+- a changed `tests/conftest.py`;
+- a module named only in a string (`monkeypatch.setattr("connectors.imports.X", …)`).
+
+Red with the new tests on f3fda6b's code (the working tree, before c83455e): `7 failed, 45 passed`.
+Then green at c83455e: 108 passed with the mutation script's tests. The 1b-3b-1 replay still selects 19 files, `test_read_gate.py` among them.
+
+The mutation harness won't plant `scripts/push_checks.py`: it leaves `tests/test_push_checks.py`
+out, since that file reads the sources mutmut rewrites. So these plants ran in a plain worktree of
+HEAD, each counted as caught when the tests fail with it:
+
+```
+== g1 an unnamed change selects nothing: caught ['4 failed, 49 passed in 3.23s']
+== g2 deletions dropped again: caught ['1 failed, 52 passed in 3.35s']
+== g3 no conftest rule: caught ['1 failed, 52 passed in 3.25s']
+== g4 no dotted strings: caught ['1 failed, 52 passed in 3.18s']
+== g5 any file name passed on: caught ['1 failed, 52 passed in 3.21s']
+== g6 a substring match: caught ['1 failed, 52 passed in 3.20s']
+== g7 the preflight bounded at 300 s: caught ['3 failed, 53 deselected in 1.70s']
+== g7 (PYTEST_TIMEOUT=0 inherited): caught ['3 failed, 53 deselected in 1.68s']
+```
+
+g3 and g7 passed on the first try, and each test was fixed before the run above:
+- g3's case used `test_read_gate.py`, which imports `tests.conftest` itself.
+- g7's test inherited the harness's own `PYTEST_TIMEOUT`.
+
 ## 2. Every test is bounded at 300 s (P58-107)
 
 Red: `test_a_hung_test_fails_instead_of_hanging_the_run`, `assert '' == '300'`. Then green.
@@ -47,8 +78,10 @@ FAILED ::test_waits_for_ever - Failed: Timeout (>300.0s) from pytest-timeout.
 1 failed in 300.32s (0:05:00)
 ```
 
-The mutation runs keep their own bound: pytest-timeout reads `PYTEST_TIMEOUT` before the ini
-value (`get_env_settings`), and `tests/test_mutation_script.py` still passes.
+The mutant runs keep their own bound: pytest-timeout reads `PYTEST_TIMEOUT` before the ini value
+(`get_env_settings`). The code review found that the preflight and the stats run had none, so they
+would have taken the 300 s against AWS's 294 s call plus its setup. `child_env` now sets
+`PYTEST_TIMEOUT=0` unless given a bound (plant g7).
 
 ## 3. A shared limit says what a few users can do to the rest (P58-105)
 
