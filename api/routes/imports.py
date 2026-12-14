@@ -10,8 +10,6 @@ import datetime as dt
 import io
 import logging
 from collections import Counter
-from typing import Callable
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -22,7 +20,7 @@ from api.routes.connectors import readable_file
 from connectors import imports as imp
 from connectors.base import _SCOPE, credential_scope, register_secrets
 from connectors.csv_connector import reading_for
-from memory.session_store import claim_verdict
+from memory.session_store import _REFRESH_MARGIN_S, claim_verdict
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -30,11 +28,11 @@ KEY_TEST_S = 60   # a key's test answers within it, or is said too slow
 
 MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security review 1)
 # the refreshes one API process runs at once (P58-55): each holds up to ROW_CAP rows a table
-# while it waits for the reader. ponytail: unmeasured; 1b-3b-2 sizes it by one refresh's peak RSS
-# at ROW_CAP in colima, with the api container's mem_limit
+# while it waits for the reader; others wait their turn (P58-105). ponytail: unmeasured;
+# 1b-3b-2-2 sizes it by one refresh's peak RSS at ROW_CAP in colima, with api's mem_limit
 MAX_REFRESHES = 4
-_FULL = "The server is running as many refreshes as it can. Try again in a minute."
-_YOURS = "Your other imports are refreshing now. Try again when one of them ends."
+# a waiting refresh re-stamps its claim this often: within the margin, so it never reads interrupted
+_BEAT_S = _REFRESH_MARGIN_S // 2
 _TOO_MANY_IMPORTS = "You have five imports, the most there can be: delete one to add another."
 _BUSY = {
     "running": "A refresh is already running. It shows here when it ends.",
@@ -132,41 +130,101 @@ def _file_table(store):
     return file_table
 
 
-async def _slot(request: Request, uid: str) -> Callable[[], None]:
-    """One of this process's MAX_REFRESHES refresh slots, at most half of them a user's (one
-    account never holds every slot: 1b-3b-1 security review), or a 503 to try again. Taken
-    before the store changes anything (a refused refresh keeps its claim, a refused create makes
-    no import); returns its release (once only): the caller's if it fails before `_start`, else
-    the task's when it ends. Open (P58-105, the user's call 2026-12-13): two accounts can hold
-    every slot, up to REFRESH_DEADLINE_S each, and others get the 503 meanwhile; 1b-3b-2 queues
-    refreshes for a slot instead (the claim's deadline from the slot) with the measured cap."""
-    state = request.app.state.__dict__
-    if "refresh_slots" not in state:
-        state["refresh_slots"], state["refresh_users"] = (asyncio.BoundedSemaphore(MAX_REFRESHES),
-                                                          Counter())
-    slots, users = state["refresh_slots"], state["refresh_users"]
-    if users[uid] >= max(1, MAX_REFRESHES // 2):
-        raise HTTPException(status_code=503, detail=_YOURS, headers={"Retry-After": "60"})
-    if slots.locked():
-        raise HTTPException(status_code=503, detail=_FULL, headers={"Retry-After": "60"})
-    await slots.acquire()   # free: returns without yielding, so no other request takes it first
-    users[uid] += 1
-    held = [True]
+class _Slots:
+    """This process's MAX_REFRESHES refresh slots, taken in turn (P58-105: a refresh past the cap
+    waits, never a 503). A user holds at most half (one account never holds every slot); a free
+    slot goes to the waiting user running fewest; among equals, a user not yet served (by
+    arrival) before one served (by its last grant). So two accounts holding every slot never pass
+    a third user who waits, and an account that has just run goes behind one that never has.
+    Synchronous throughout: a grant is counted when made, never when its waiter wakes.
+    ponytail: per process (the image runs one API worker: tests/test_rate_limits.py)."""
 
-    def release() -> None:
-        if held:
-            held.pop()
-            users[uid] -= 1
-            if not users[uid]:
-                del users[uid]   # no key kept per user who ever refreshed
-            slots.release()
-    return release
+    def __init__(self, cap: int) -> None:
+        self.cap, self.share = cap, max(1, cap // 2)
+        self.running: Counter = Counter()
+        self.granted: set[asyncio.Future] = set()
+        self.waiting: list[tuple[str, asyncio.Future]] = []
+        # per user while it waits or runs, then dropped: (0, arrival) until served, (1, last grant)
+        self.turn: dict[str, tuple[int, int]] = {}
+        self.clock = 0
+
+    def _tick(self) -> int:
+        self.clock += 1
+        return self.clock
+
+    def take(self, uid: str) -> asyncio.Future:
+        """A future done when this waiter holds a slot (at once when one is free to it)."""
+        fut = asyncio.get_running_loop().create_future()
+        self.turn.setdefault(uid, (0, self._tick()))
+        self.waiting.append((uid, fut))
+        self._grant()
+        return fut
+
+    def done(self, uid: str, fut: asyncio.Future) -> None:
+        """The waiter ended, however: its slot back if it held one, else out of the line. Once
+        only: a second call changes nothing."""
+        if fut in self.granted:
+            self.granted.discard(fut)
+            self.running[uid] -= 1
+            if not self.running[uid]:
+                del self.running[uid]
+        else:
+            self.waiting = [(u, f) for u, f in self.waiting if f is not fut]
+        if uid not in self.running and all(u != uid for u, _ in self.waiting):
+            self.turn.pop(uid, None)   # no key kept per user who ever refreshed
+        self._grant()
+
+    def _grant(self) -> None:
+        while self.waiting and len(self.granted) < self.cap:
+            ready = [(self.running[u], self.turn[u], i) for i, (u, _) in enumerate(self.waiting)
+                     if self.running[u] < self.share]
+            if not ready:
+                return
+            uid, fut = self.waiting.pop(min(ready)[2])
+            self.running[uid] += 1
+            self.granted.add(fut)
+            self.turn[uid] = (1, self._tick())
+            fut.set_result(None)
 
 
-def _start(request: Request, rec, token: str, release: Callable[[], None]) -> None:
+def _slots(app) -> _Slots:
+    state = app.state.__dict__
+    if "refresh_slots" not in state:   # made on the first refresh, with the cap then
+        state["refresh_slots"] = _Slots(MAX_REFRESHES)
+    return state["refresh_slots"]
+
+
+async def _in_turn(store, slots: _Slots, rec, token: str) -> None:
+    """The refresh once a slot is its: waiting, its claim re-stamped every _BEAT_S (never read as
+    interrupted while it waits; the card says it waits), then stamped at its turn (its deadline
+    starts there) and run on the row as it is then (a window changed while it waited is used).
+    Ends without a refresh when the row is gone (deleted, re-keyed). A waiter cancelled (a
+    shutdown) writes nothing: its row reads interrupted after the deadline and margin, as after a
+    kill. Whatever ends it, its slot or its place in line is given back."""
+    now = lambda: dt.datetime.now(dt.timezone.utc)   # noqa: E731
+    fut = slots.take(rec.user_id)
+    try:
+        if not fut.done():
+            if not await store.save_refresh(rec.id, token, progress={"queued": True},
+                                            started_at=now()):
+                return
+            while not fut.done():
+                await asyncio.wait({fut}, timeout=_BEAT_S)
+                if not fut.done() and not await store.save_refresh(rec.id, token,
+                                                                   started_at=now()):
+                    return
+        if not await store.save_refresh(rec.id, token, started_at=now()):
+            return
+        if (fresh := await store.get_import(rec.id, rec.user_id)) is not None:
+            await imp.refresh(store, fresh, token, _file_table(store))
+    finally:
+        slots.done(rec.user_id, fut)
+
+
+def _start(request: Request, rec, token: str) -> None:
     """The refresh as a task of this process, kept referenced until it ends (an unreferenced
-    task can be collected mid-run: red-team 7); its own credential scope (imports.refresh);
-    its slot given back when it ends."""
+    task can be collected mid-run: red-team 7); its own credential scope (imports.refresh); its
+    turn taken in the task, so a request never waits for a slot."""
     store = request.app.state.session_store
     tasks = request.app.state.__dict__.setdefault("import_tasks", set())
     scope = credential_scope()   # a fresh registry the task copies: never this request's
@@ -174,12 +232,11 @@ def _start(request: Request, rec, token: str, release: Callable[[], None]) -> No
     # busy (no one waits on a refresh to be told; it would read as "store failed")
     reading = reading_for.set((rec.user_id, False))
     try:
-        task = asyncio.create_task(imp.refresh(store, rec, token, _file_table(store)))
+        task = asyncio.create_task(_in_turn(store, _slots(request.app), rec, token))
     finally:
         reading_for.reset(reading)
         _SCOPE.reset(scope)
     tasks.add(task)
-    task.add_done_callback(lambda _: release())
     task.add_done_callback(tasks.discard)
     task.add_done_callback(_logged)
 
@@ -205,19 +262,12 @@ async def create_import(request: Request, body: ImportKey,
     # two at once ever matters (the route allows 10 a minute)
     if len(await store.list_imports(current_user.uid)) >= MAX_IMPORTS:
         raise HTTPException(status_code=409, detail=_TOO_MANY_IMPORTS)
-    # after the key test: a slow or refused key never holds a slot
-    release = await _slot(request, current_user.uid)
-    try:
-        rec = await store.create_import(current_user.uid, vendor=vendor.name, account=account,
-                                        test_mode=test_mode, secrets=secrets,
-                                        tables={t.name: t.label for t in vendor.tables})
-        token = imp.new_token()
-        await store.claim_refresh(rec.id, current_user.uid, token,
-                                  dt.datetime.now(dt.timezone.utc))
-        _start(request, await store.get_import(rec.id, current_user.uid), token, release)
-    except BaseException:
-        release()
-        raise
+    rec = await store.create_import(current_user.uid, vendor=vendor.name, account=account,
+                                    test_mode=test_mode, secrets=secrets,
+                                    tables={t.name: t.label for t in vendor.tables})
+    token = imp.new_token()
+    await store.claim_refresh(rec.id, current_user.uid, token, dt.datetime.now(dt.timezone.utc))
+    _start(request, await store.get_import(rec.id, current_user.uid), token)
     return _public(await store.get_import(rec.id, current_user.uid), request)
 
 
@@ -249,17 +299,12 @@ async def refresh_import(import_id: str, request: Request,
     # why this import can't refresh comes before the server's cap (a running one says "running")
     if (verdict := claim_verdict(rec, dt.datetime.now(dt.timezone.utc))) != "claimed":
         raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
-    release = await _slot(request, current_user.uid)
-    try:
-        token = imp.new_token()
-        verdict = await store.claim_refresh(import_id, current_user.uid, token,
-                                            dt.datetime.now(dt.timezone.utc))
-        if verdict != "claimed":
-            raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
-        _start(request, await store.get_import(import_id, current_user.uid), token, release)
-    except BaseException:
-        release()
-        raise
+    token = imp.new_token()
+    verdict = await store.claim_refresh(import_id, current_user.uid, token,
+                                        dt.datetime.now(dt.timezone.utc))
+    if verdict != "claimed":
+        raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
+    _start(request, await store.get_import(import_id, current_user.uid), token)
     return _public(await store.get_import(import_id, current_user.uid), request)
 
 
