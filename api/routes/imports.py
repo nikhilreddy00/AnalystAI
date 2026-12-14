@@ -28,8 +28,12 @@ KEY_TEST_S = 60   # a key's test answers within it, or is said too slow
 
 MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security review 1)
 # the refreshes one API process runs at once (P58-55): each holds up to ROW_CAP rows a table
-# while it waits for the reader; others wait their turn (P58-105). ponytail: unmeasured;
-# 1b-3b-2-2 sizes it by one refresh's peak RSS at ROW_CAP in colima, with api's mem_limit
+# while it waits for the reader; others wait their turn (P58-105). Measured (1b-3b-2-2, colima,
+# the production image, docs/proof/1b-3b-2-2/rss.txt): one Stripe refresh at ROW_CAP peaks at
+# +3.2 GB over the idle API (0.5 GB), its whole vendor objects held until the frame is built;
+# objects at Stripe's metadata maximum, ~3.3x that. With the reader's 2.5 GiB and the queue's 1 GiB
+# no number of refreshes fits the 6 GB host. ponytail: 4 stays until the refresh holds rows, not
+# objects (1b-3b-2-3, user 2026-12-14), then it and api's mem_limit are sized from a new measurement
 MAX_REFRESHES = 4
 # a waiting refresh re-stamps its claim this often: a claim reads interrupted only once its stamp is
 # older than the deadline and margin (17 min), so a slow store or a busy loop has 16 min to spare

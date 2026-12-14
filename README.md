@@ -169,8 +169,16 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   lock (a dev script shares a dev server's). A proxy in front of the API should allow requests of
   4 minutes: a read waits up to 2 minutes for its turn, then reads. Rate limits count per API
   process: the image runs one. Uploads, links and chat also have a per-address ceiling: behind a
-  proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then reads the client's from
-  `X-Forwarded-For`), or every user shares the proxy's.
+  proxy, set `FORWARDED_ALLOW_IPS` (compose passes it to the API) to the proxy's own address on
+  compose's network (uvicorn then reads the client's from `X-Forwarded-For`), or every user shares
+  the proxy's. Never the network's gateway, a network range or `*`: a client reaching the API's
+  port could then name any address and take a fresh ceiling.
+- **Imports need memory too.** One Stripe refresh at the 100,000-row cap a table measured
+  **+3.2 GB** in the API (Linux, the production image): it holds each table's whole vendor objects
+  until the table is built. Plan for it beside the 6 GB above, or keep imports small, until a
+  coming release holds only the rows. Postgres is capped at 1 GB and is the last container the
+  host's out-of-memory killer picks, so a host that runs out loses the API's work in progress,
+  never the store.
 
 ---
 
