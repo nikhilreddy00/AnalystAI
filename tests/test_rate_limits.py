@@ -196,6 +196,8 @@ async def test_behind_a_trusted_proxy_each_client_has_its_own_ip_bucket_and_an_u
     try:
         assert [await post(PROXY, "203.0.113.1") for _ in range(61)] == [200] * 60 + [429]
         assert await post(PROXY, "203.0.113.2") == 200          # another client, its own bucket
+        # a client forging an entry left of its own: the proxy appends the real one, read last
+        assert await post(PROXY, "198.51.100.9, 203.0.113.1") == 429
         # the stranger names the full client: ignored, its own address is its bucket
         assert await post(STRANGER, "203.0.113.1") == 200
         codes = [await post(STRANGER, f"203.0.113.{i}") for i in range(3, 63)]
@@ -212,6 +214,9 @@ def test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default(
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     env = compose["services"]["api"]["environment"]
     assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}" in env, env
+    assert sum(e.startswith("FORWARDED_ALLOW_IPS=") for e in env) == 1, env   # one, never a rival
+    # uvicorn's CLI also reads UVICORN_* (UVICORN_PROXY_HEADERS=false turns the headers off)
+    assert not [e for e in env if e.startswith("UVICORN_")], env
     cmd = next(line for line in (ROOT / "Dockerfile").read_text().splitlines()
                if line.startswith("CMD"))
     assert "--no-proxy-headers" not in cmd and "--forwarded-allow-ips" not in cmd, cmd

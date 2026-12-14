@@ -190,14 +190,32 @@ _LATER = {"api": _REFRESH_MEMORY, **dict.fromkeys(
     pytest.param(s, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
                                             reason=_LATER[s])) if s in _LATER else s
     for s in _compose()["services"]])
-def test_every_compose_service_has_a_memory_limit_and_no_swap_past_it(service):
+def test_every_compose_service_has_a_memory_limit(service):
     """1b-3b-2-2: a service past its limit is killed inside its own container, so the kernel's
-    OOM killer never picks Postgres for the API's refreshes or reads. Swap equal to the limit: a
-    host with swap would otherwise let a container run past it (and thrash instead)."""
-    spec = _compose()["services"][service]
-    assert "mem_limit" in spec, f"{service} has no mem_limit"
-    assert _bytes(spec.get("memswap_limit", 0)) == _bytes(spec["mem_limit"]), \
-        f"{service} may swap past its limit"
+    OOM killer never picks Postgres for the API's refreshes or reads."""
+    assert "mem_limit" in _compose()["services"][service], f"{service} has no mem_limit"
+
+
+def test_every_memory_limit_is_real_and_no_swap_runs_past_it():
+    """Each limit compose sets, whichever Part set it (never an xfail: a half-done limit on a
+    service still waiting for its Part fails here): above zero (Docker reads 0 as none), and swap
+    equal to it (a host with swap would otherwise let the container run past it, and thrash)."""
+    limited = {s: v for s, v in _compose()["services"].items() if "mem_limit" in v}
+    assert "postgres" in limited   # no vacuous pass
+    for s, v in limited.items():
+        assert _bytes(v["mem_limit"]) > 0, f"{s}'s limit is no limit"
+        assert _bytes(v.get("memswap_limit", 0)) == _bytes(v["mem_limit"]), \
+            f"{s} may swap past its limit"
+
+
+def test_postgres_limit_holds_what_its_own_settings_let_it_use():
+    """Measured 88 MiB under a refresh at ROW_CAP (docs/proof/1b-3b-2-2/rss.txt); its own
+    settings can use more: shared_buffers 128 MB, 60 pooled connections (api and worker, two
+    engines each, SQLAlchemy's 5 + 10) at ~14 MB (a backend and a sort's work_mem), and
+    autovacuum's 3 workers x 64 MB. Past its limit a backend is killed and Postgres resets every
+    connection (security review, silent-failure hunt)."""
+    own = 128 * 2**20 + 60 * 14 * 2**20 + 3 * 64 * 2**20
+    assert _bytes(_compose()["services"]["postgres"]["mem_limit"]) >= own
 
 
 def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
