@@ -159,8 +159,56 @@ def test_the_lock_is_on_the_volume_the_api_and_the_worker_share(monkeypatch):
     monkeypatch.setattr(settings, "reader_lock_path", "")
     monkeypatch.setattr(settings, "session_data_dir", "/data/session")
     assert cc._lock_path() == Path("/data/session/reader.lock")
-    compose = (ROOT / "docker-compose.yml").read_text()
-    assert compose.count("./session_data:/app/session_data") == 2   # the api and the worker
+    services = _compose()["services"]
+    assert [s for s, v in services.items()
+            if "./session_data:/app/session_data" in v.get("volumes", [])] == ["api", "worker"]
+
+
+def _compose() -> dict:
+    """docker-compose.yml as compose reads it (YAML): one reading for every test of it."""
+    import yaml
+    return yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+
+
+def _bytes(size) -> int:
+    """A compose memory size (`512m`, `5g`, bytes) in bytes."""
+    text = str(size).strip().lower().removesuffix("b")
+    unit = {"k": 2**10, "m": 2**20, "g": 2**30}.get(text[-1:], 1)
+    return int(float(text.rstrip("kmg")) * unit)
+
+
+HOST = 6 * 2**30   # README: "plan 6 GB of RAM for the host"
+# measured at 1b-3b-2-3 (the rest of the stack); until then their cases are strict xfails
+_LATER = {"worker", "qdrant", "ollama", "frontend"}
+
+
+@pytest.mark.parametrize("service", [
+    pytest.param(s, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                            reason="1b-3b-2-3 measures it")) if s in _LATER else s
+    for s in _compose()["services"]])
+def test_every_compose_service_has_a_memory_limit_and_no_swap_past_it(service):
+    """1b-3b-2-2: a service past its limit is killed inside its own container, so the kernel's
+    OOM killer never picks Postgres for the API's refreshes or reads. Swap equal to the limit: a
+    host with swap would otherwise let a container run past it (and thrash instead)."""
+    spec = _compose()["services"][service]
+    assert "mem_limit" in spec, f"{service} has no mem_limit"
+    assert _bytes(spec.get("memswap_limit", 0)) == _bytes(spec["mem_limit"]), \
+        f"{service} may swap past its limit"
+
+
+def test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks():
+    """The API's limit holds what the code lets it hold at once: the idle process, the reader
+    child at its own RLIMIT_DATA, the files waiting for it (the queue's bytes) and MAX_REFRESHES
+    refreshes holding their tables at ROW_CAP (measured in colima: docs/proof/1b-3b-2-2/rss.txt).
+    Raising MAX_REFRESHES without the limit fails here; so does a limit the host can't hold."""
+    services = _compose()["services"]
+    assert "mem_limit" in services["api"], "api has no mem_limit"
+    assert "mem_limit" in services["postgres"], "postgres has no mem_limit"
+    from api.routes.imports import API_IDLE, MAX_REFRESHES, READER_BASE, REFRESH_PEAK
+    api, pg = _bytes(services["api"]["mem_limit"]), _bytes(services["postgres"]["mem_limit"])
+    need = API_IDLE + READER_BASE + cc._READ_DATA + cc._QUEUE_BYTES + MAX_REFRESHES * REFRESH_PEAK
+    assert api >= need, (api, need)
+    assert api + pg <= HOST - 2**30, "api and postgres leave the rest of the stack under 1 GiB"
 
 
 def test_a_filesystem_whose_locks_dont_hold_is_said_at_start(monkeypatch, caplog):
