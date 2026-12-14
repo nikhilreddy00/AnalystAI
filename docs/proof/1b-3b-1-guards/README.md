@@ -66,11 +66,21 @@ g3 and g7 passed on the first try, and each test was fixed before the run above:
 - g3's case used `test_read_gate.py`, which imports `tests.conftest` itself.
 - g7's test inherited the harness's own `PYTEST_TIMEOUT`.
 
-## 2. Every test is bounded at 300 s (P58-107)
+## 2. Every test is bounded, at 900 s (P58-107)
 
 Red: `test_a_hung_test_fails_instead_of_hanging_the_run`, `assert '' == '300'`. Then green.
 
-A test that awaits an `asyncio.Event` for ever, run under the repo's config:
+The first bound was 300 s. CI's first run on this branch had a legitimate test go past it:
+
+```
+FAILED tests/test_dashboard_filters.py::test_every_filter_partitions_and_matches_the_group_answer[saas_subscriptions] - Failed: Timeout (>300.0s) from pytest-timeout.
+```
+
+It's now 900 s, three times the slowest call measured anywhere (294 s, instrumented on AWS). That
+is still a bound: CI's shards run 14–21 min.
+
+A test that awaits an `asyncio.Event` for ever, run under the repo's config at the 300 s bound
+(the plugin behaves the same at 900):
 
 ```
 E           Failed: Timeout (>300.0s) from pytest-timeout.
@@ -80,7 +90,7 @@ FAILED ::test_waits_for_ever - Failed: Timeout (>300.0s) from pytest-timeout.
 
 The mutant runs keep their own bound: pytest-timeout reads `PYTEST_TIMEOUT` before the ini value
 (`get_env_settings`). The code review found that the preflight and the stats run had none, so they
-would have taken the 300 s against AWS's 294 s call plus its setup. `child_env` now sets
+would have taken pyproject's bound against AWS's 294 s instrumented call. `child_env` now sets
 `PYTEST_TIMEOUT=0` unless given a bound (plant g7).
 
 ## 3. A shared limit says what a few users can do to the rest (P58-105)
@@ -125,7 +135,8 @@ there: `6 failed, 523 passed, 119 skipped`, each a `FileNotFoundError: … 'git'
 
 ## Tests changed
 
-- `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 300`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 5 minutes, which CI's run on this branch checks.
+- `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 900`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 15 minutes. CI's first run on this branch checked that at 300 s and found one that does (a dashboard-filter test), which is why the bound is 900.
+- `tests/test_holdout.py::test_prs_lists_merged_ranges_newest_first` (body changed): its window was the last 15 merged PRs, and #54's merge pushed #39 out of it, so it failed on main as well. The window now reaches back to #39 however many PRs have merged since. Same assertion, no time bomb.
 - `tests/test_push_checks.py::<module>` (module changed): six tests added, none changed.
 - `tests/test_retro_ledger.py::<module>` (module changed): `UNENFORCED` goes from 76 to 75 because PR2-04 got a check. This is the ratchet going down, as its docstring says.
 - `tests/test_mutation_script.py::<module>` (module changed): `_IN_GIT` is false where there is no git binary (the Linux image), so `needs_git` skips there as it does in mutmut's untracked copy. It changes nothing where git exists (the Mac, CI). P58-109.

@@ -279,7 +279,7 @@ def test_the_linux_tests_collect_where_git_is_missing():
 def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     """Retro 1b-3b-1 (P58-107): a planted bug left a request waiting on a semaphore for ever and the
     plant run hung for 10 min. Every test has a bound (mutation.py's PYTEST_TIMEOUT overrides it)."""
-    assert pytestconfig.getini("timeout") == "300"
+    assert pytestconfig.getini("timeout") == "900"
 
 
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,

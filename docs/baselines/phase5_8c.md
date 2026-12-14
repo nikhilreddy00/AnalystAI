@@ -1281,7 +1281,7 @@ Built (branch `5.8c-1b-3b-1-guards`):
   - A statement no name covers, or a new, deleted or unparseable file, runs every importer.
   - A changed `tests/conftest.py` runs every test.
   - Only tracked `tests/test_\w+.py` names reach pytest.
-- `timeout = 300` for every test (pytest-timeout). `mutation.py`'s `child_env` sets
+- `timeout = 900` for every test (pytest-timeout; 300 s stopped a legitimate test in CI's first run). `mutation.py`'s `child_env` sets
   `PYTEST_TIMEOUT=0` unless given one, so its preflight and stats run stay unbounded and the mutants
   keep their measured bound.
 - `CODING_STANDARDS.md`: a shared limit says what a few users can do to the rest.
@@ -1295,7 +1295,13 @@ Gates:
 - Touched tests red, then green (`docs/proof/1b-3b-1-guards/README.md`). 7 plants, 7 caught, two
   of them only after their tests were fixed (see Retro).
 - The selection replayed on 1b-3b-1: the first draft picked 53 files (10.7 min), the final rule
-  19 files (5.5 min), `test_read_gate.py` among them. A test that hangs fails at 300.3 s.
+  19 files (5.5 min), `test_read_gate.py` among them. A test that hangs failed at 300.3 s (the
+  first bound).
+- CI's first run was red on three tests:
+  - the 300 s bound stopped `test_dashboard_filters` (saas), so the bound is now 900 s;
+  - `CODING_STANDARDS.md` was over its 120-line cap, so the rule was shortened;
+  - `test_holdout` had a fixed window of the last 15 PRs that #54's merge broke, on main too; its
+    window now grows.
 - Linux-only tests in colima:
   - the first push was red at collection (P58-109);
   - the second push collected, and six tests that had never passed there failed for want of git;
@@ -1318,5 +1324,7 @@ Retro:
 - two plants for the review's fixes passed at first (the test case imported conftest; the harness's env carried the bound) → P58-108 (new)
 - the hook's touched-tests-only run let a changed signature's caller fail first in CI → PR2-04 (recurrence: the class had no check; now one)
 - this branch's first push stopped in the Linux run: a test file ran git at import, and the image has none (since 11-23, never run since) → P58-109 (new)
+- the first bound (300 s) was set from a guess, never from CI's durations, and stopped a real test on CI → P58-107 (recurrence: a bound picked without measuring, as its plant's 300 s was)
+- two untouched tests failed first in CI: a doc's size cap, and a window that #54's merge outgrew → PR2-04 (recurrence: the importer selection reads Python imports, not a doc a test reads or the time)
 
 **Spend:** $0; no AWS.
