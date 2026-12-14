@@ -1,0 +1,63 @@
+# One import refresh's memory at ROW_CAP, Linux (1b-3b-2-2, 2026-12-14)
+
+Where: colima (vz, aarch64, 4 CPUs, 8 GiB; kernel 6.8.0-117-generic, cgroup v2), the production
+image built from 78aaa86's tree (`harness/stack.txt`), compose's own api service with the harness
+in place of its CMD (`harness/measure_api.py.txt`: only Stripe's socket is fake, the repo's
+tests/fake_network.py under the production client), APP_ENV=production on asyncpg, a fresh
+container per scenario. Numbers are the container's cgroup (`/sys/fs/cgroup/memory.peak`,
+`memory.current`, `memory.stat`, `memory.events`) read by `harness/drive.py.txt`.
+
+## Idle (fresh container, after start)
+docker exec aai1b-api-1 cat /sys/fs/cgroup/memory.peak            -> 499 MiB (497 at the next fresh start)
+docker exec aai1b-api-1 python3 /h/procs.py                       (VmRSS per process)
+  1  uv run python /h/measure_api.py                               51 MB
+  36 /app/.venv/bin/python3 /h/measure_api.py  (the app)           384 MB
+  41 multiprocessing.resource_tracker                              11 MB
+  42 multiprocessing.forkserver  (the reader's parent)             126 MB
+
+## One Stripe refresh at ROW_CAP (the recorded real objects, 100,000 rows a table)
+./dc.sh up -d --no-deps --no-build --force-recreate api
+uv run python ~/aai-1b-3b-2-2/h/drive.py --users 1 --each 1
+10:50:29 before: {'peak_MiB': 496.5, 'current_MiB': 494.7, 'anon_MiB': 375.9, 'file_MiB': 93.6, 'shmem_MiB': 0.0, 'oom_kill': 0}
+10:50:30 created 1
+7f067fea idle [('subscriptions', 100000, '2026-09-22', None), ('invoices', 100000, '2026-09-15', None)]
+10:51:12 after: {'peak_MiB': 3668.5, 'current_MiB': 2153.4, 'anon_MiB': 2026.8, 'file_MiB': 97.6, 'shmem_MiB': 0.0, 'oom_kill': 0}
+the app process after it ended: VmRSS 2,086,832 kB, VmHWM 3,638,124 kB
+
+=> one refresh: +3,172 MiB over idle (3,668 peak), 41 s, both tables cut at 100,000 rows.
+   2.1 GB stays with the process after it ends (CPython keeps its arenas; the next refresh reuses them).
+Why (connectors/imports.py, read, not changed): `_stripe_list` keeps every whole object (the
+subscription with its customer expanded, ~4.6 KB of JSON; an invoice ~7.1 KB) until the table's
+frame is built, and the previous table's records and frame are still referenced while the next
+table is fetched.
+
+## The padded shape (Stripe's documented metadata maximum: 50 keys x 500 chars on the
+## subscription, its customer, its items and the invoice), at 2,000 rows only (user, 2026-12-14:
+## a known limit, never run at ROW_CAP)
+ROWS=2000 PAD=0 ./dc.sh up -d --no-deps --no-build --force-recreate api ; drive.py --rows 2000
+  before peak 498.8 MiB -> after peak 604.4 MiB: +106 MiB  (2,222 subscription rows + 2,000 invoices)
+ROWS=2000 PAD=1 ./dc.sh up -d --no-deps --no-build --force-recreate api ; drive.py --rows 2000
+  before peak 500.4 MiB -> after peak 845.8 MiB: +345 MiB
+=> padded objects cost ~3.3x the real shape a row: ~10 GB for one refresh at ROW_CAP.
+   ROW_CAP bounds rows, not bytes: a refresh bytes budget is a later Part (GATED connectors/imports.py).
+
+## Four at once: not run at ROW_CAP without a limit on purpose
+4 x 3.2 GB is past the VM's 8 GiB. OOM proof (b) (oom.txt) is that run: it ended in the host's
+OOM killer taking the api, as designed.
+
+## What it sets
+- No MAX_REFRESHES fits the README's 6 GB host: the API's other bounds (idle 0.5 GB, the reader's
+  RLIMIT_DATA 2.5 GiB, the upload queue's 1 GiB) are already ~4.1 GB, so k = 1 needs ~9 GB of api
+  limit and k = 2 ~13 GB. Asked (2026-12-14): fix the refresh's memory first (the next Part: rows,
+  not whole objects, and each table freed before the next), then size MAX_REFRESHES and api's
+  mem_limit from a new measurement. MAX_REFRESHES stays 4; api's limit cases are strict xfails.
+- Postgres: 88 MiB measured while this refresh filed 2 x 100k rows (`memory.peak` of
+  aai1b-postgres-1; anon 15 MB, file 66 MB, shmem 17 MB); its config's own bound is 128 MB
+  shared_buffers + 60 pooled connections (api and worker, two engines each, SQLAlchemy's 5 + 10)
+  x ~14 MB = ~0.97 GB -> mem_limit 1g, memswap_limit 1g.
+
+## Stripe chosen over Shopify (bytes a row, from the recorded pages)
+stripe /v1/subscriptions 4,648 B/object (customer expanded); /v1/invoices 7,088 B/object; two tables at ROW_CAP
+shopify orders: 1,018 B a line (12 orders, 16 lines); one table at ROW_CAP
+Not compared: Shopify at its own maxima (many lines an order). Not measured: x86 (CPython's small
+objects come from pymalloc; glibc arenas scale with cores: 4 here).

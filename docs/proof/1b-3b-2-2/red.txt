@@ -1,0 +1,21 @@
+# Red at the test commits, on the Mac
+# uv run pytest tests/test_read_gate.py tests/test_rate_limits.py -q -p no:warnings \
+#   -k "compose or memory_limit or lock_is_on or proxy or forwarded or oom"
+
+## c010fb2 (the first test commit: api and postgres limits, FORWARDED_ALLOW_IPS)
+FAILED tests/test_read_gate.py::test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[postgres]
+FAILED tests/test_read_gate.py::test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[api]
+FAILED tests/test_read_gate.py::test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks
+FAILED tests/test_rate_limits.py::test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default
+4 failed, 2 passed, 26 deselected, 4 xfailed in 1.84s
+(passed: test_the_lock_is_on_the_volume_the_api_and_the_worker_share, read through the YAML helper;
+ test_behind_a_trusted_proxy_..., a characterization of uvicorn's proxy headers under our ip_limit)
+
+## 78aaa86 (after the measurement: api's cases wait for the refresh-memory Part; postgres's score)
+FAILED tests/test_read_gate.py::test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[postgres]
+FAILED tests/test_read_gate.py::test_postgres_is_the_last_container_the_hosts_oom_killer_picks
+FAILED tests/test_rate_limits.py::test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default
+3 failed, 2 passed, 26 deselected, 6 xfailed in 1.78s
+
+## 9ec79b5 (compose: postgres's limit and score, FORWARDED_ALLOW_IPS), with test_connectors_sources' compose test
+6 passed, 336 deselected, 6 xfailed in 2.56s

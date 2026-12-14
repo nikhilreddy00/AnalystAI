@@ -1,0 +1,41 @@
+# 1b-3b-2-2 plants: each applied alone to a scratch worktree of 9ec79b5, its test run, the failure
+# line read by hand (P58-108). p1 and p2's first draft keyed `lambda r:`; slowapi passes the
+# request only to a parameter named `request`, so both failed on a TypeError, not on the bucket:
+# rewritten as `lambda request:` and rerun (below).
+CAUGHT p1 ip_limit keys on X-Forwarded-For's leftmost entry itself
+  test_behind_a_trusted_proxy_each_client_has_its_own_ip_bucket_and_an_untrusted_xff_is_ignored
+  E           assert 429 == 200          (the stranger naming the full client took its bucket)
+CAUGHT p2 ip_limit keys every client on one bucket
+  test_behind_a_trusted_proxy_each_client_has_its_own_ip_bucket_and_an_untrusted_xff_is_ignored
+  E           assert 429 == 200          (the second proxied client had no bucket of its own)
+CAUGHT p3 compose drops FORWARDED_ALLOW_IPS
+  test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default
+  E       AssertionError: ['DATABASE_URL=...', ...]   (the line is not in api's environment)
+CAUGHT p4 compose's default trusts a network (172.16.0.0/12)
+  test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default
+  E       AssertionError: ['DATABASE_URL=...', ...]   (only the loopback default passes)
+CAUGHT p5 the CMD turns proxy headers off
+  test_compose_passes_forwarded_allow_ips_and_trusts_only_loopback_by_default
+  E       AssertionError: CMD ["uv", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers"]
+CAUGHT p6 postgres may swap past its limit
+  test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[postgres]
+  E       AssertionError: postgres may swap past its limit
+CAUGHT p6b postgres has no mem_limit
+  test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[postgres]
+  E       AssertionError: postgres has no mem_limit
+CAUGHT p7 a new service without a limit
+  test_every_compose_service_has_a_memory_limit_and_no_swap_past_it
+  E       AssertionError: probe has no mem_limit
+CAUGHT p8 postgres's oom_score_adj removed
+  test_postgres_is_the_last_container_the_hosts_oom_killer_picks
+  E       AssertionError: 0
+CAUGHT p9 postgres unkillable (-1000)
+  test_postgres_is_the_last_container_the_hosts_oom_killer_picks
+  E       AssertionError: -1000
+CAUGHT p10 the api scored below postgres (-950)
+  test_postgres_is_the_last_container_the_hosts_oom_killer_picks
+  E       AssertionError: -900
+CAUGHT p11 api gets a mem_limit before its Part (the strict xfail turns red)
+  test_every_compose_service_has_a_memory_limit_and_no_swap_past_it[api]
+  [XPASS(strict)] the refresh-memory Part sizes it (1b-3b-2-3)
+12/12 caught
