@@ -138,6 +138,170 @@ async def test_a_user_has_at_most_five_imports(client, monkeypatch):
     assert r.status_code == 409 and "five" in r.json()["detail"]
 
 
+FULL = "The server is running as many refreshes as it can. Try again in a minute."
+
+
+@pytest.fixture
+async def held(client, monkeypatch):
+    """P58-55 (1b-3b-1): `held(cap)` → refreshes that run until the returned event is set (as a
+    refresh waiting on the one reader with its rows in memory), the process's cap set to `cap`.
+    Every held refresh is let go and settled at the end, so a failing test never hangs. The app
+    makes its slots on its first refresh: set the cap before any (a later `held` changes only the
+    per-user share)."""
+    import asyncio
+    import api.routes.imports as routes
+    go = asyncio.Event()
+
+    def hold(cap: int) -> asyncio.Event:
+        monkeypatch.setattr(routes, "MAX_REFRESHES", cap, raising=False)
+
+        async def refresh(*_):
+            await go.wait()
+        monkeypatch.setattr(routes.imp, "refresh", refresh)
+        return go
+    yield hold
+    go.set()
+    await _settle(client)
+
+
+YOURS = "Your other imports are refreshing now. Try again when one of them ends."
+
+
+async def _create(client, uid: str | None = None):
+    if uid:   # the same app (its one set of slots), another signed-in user
+        from api.auth import get_current_user
+        from tests.conftest import signed_in
+        client._transport.app.dependency_overrides[get_current_user] = signed_in(uid)
+    import asyncio   # bounded: a request left waiting for a slot fails the test, never hangs it
+    return await asyncio.wait_for(
+        client.post("/api/imports", json={"vendor": "stripe", "key": _ti.KEY}), 10)
+
+
+async def test_past_the_cap_a_refresh_is_a_503_that_says_when_and_changes_nothing(client,
+                                                                                monkeypatch, held):
+    """P58-55: each refresh holds up to ROW_CAP rows a table while it waits for the reader, and
+    a process ran any number of them."""
+    import api.routes.imports as routes
+    monkeypatch.setattr(routes, "MAX_REFRESHES", 2, raising=False)   # before the app's first
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))                  # refresh makes its slots
+    done = (await _connect(client)).json()   # its refresh ran to its end: free to refresh again
+    _no_gap(monkeypatch)
+    go = held(2)
+    assert [(await _create(client, u)).status_code for u in ("u2", "u3")] == [201, 201]
+    r = await _create(client, "u1")
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", FULL)
+    assert len((await client.get("/api/imports")).json()) == 1   # the refused create made none
+    before = (await client.get(f"/api/imports/{done['id']}")).json()
+    r = await client.post(f"/api/imports/{done['id']}/refresh")
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", FULL)
+    assert (await client.get(f"/api/imports/{done['id']}")).json() == before   # claim untouched
+    go.set()
+    await _settle(client)
+    assert (await client.post(f"/api/imports/{done['id']}/refresh")).status_code == 202
+    await _settle(client)
+
+
+async def test_one_account_never_holds_every_slot(client, monkeypatch, held):
+    """1b-3b-1 security review: with five imports an account, one user could hold all four."""
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    go = held(4)
+    assert [(await _create(client, "u1")).status_code for _ in range(2)] == [201, 201]
+    r = await _create(client, "u1")
+    assert (r.status_code, r.headers.get("retry-after"), r.json().get("detail")) == (503, "60", YOURS)
+    assert (await _create(client, "u2")).status_code == 201   # another user still gets one
+    go.set()
+    await _settle(client)
+    assert (await _create(client, "u1")).status_code == 201   # each ended one gave its share back
+    await _settle(client)
+
+
+@pytest.mark.xfail(strict=True, reason="P58-105 open: two accounts fill every slot; 1b-3b-2 "
+                   "queues refreshes instead of refusing them")
+async def test_two_accounts_never_keep_a_third_from_importing(client, monkeypatch, held):
+    """1b-3b-1 security review (the user's call, 2026-12-13: ship the 503, track it): with 4
+    slots and 2 a user, two accounts hold them all and a third user's import is refused."""
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(4)
+    for u in ("attacker-1", "attacker-1", "attacker-2", "attacker-2"):
+        assert (await _create(client, u)).status_code == 201
+    assert (await _create(client, "victim")).status_code == 201
+
+
+async def test_a_running_refresh_at_the_cap_is_still_said_as_running(client, monkeypatch, held):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
+    body = (await _create(client)).json()
+    r = await client.post(f"/api/imports/{body['id']}/refresh")
+    assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
+
+
+def _ti_busy(verdict: str) -> str:
+    from api.routes.imports import _BUSY
+    return _BUSY[verdict]
+
+
+async def test_a_refused_key_never_takes_a_refresh_slot(client, monkeypatch, held):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)], key="another"))
+    held(1)
+    for _ in range(3):
+        r = await _create(client)
+        assert r.status_code == 400 and "rejected the key" in r.json()["detail"]
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    assert (await _create(client)).status_code == 201
+
+
+async def test_a_create_that_fails_after_taking_its_slot_gives_it_back(client, monkeypatch, held):
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
+    store = client._transport.app.state.session_store
+    real = store.create_import
+
+    async def broken(*a, **kw):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(store, "create_import", broken)
+    assert (await _create(client)).status_code == 500   # production's handler says it
+    monkeypatch.setattr(store, "create_import", real)
+    assert (await _create(client)).status_code == 201   # the slot came back
+
+
+async def test_a_refresh_that_loses_its_claim_gives_its_slot_back(client, monkeypatch, held):
+    """Review (pr-test-analyzer): the refresh route's own release; claim_verdict said 'claimed',
+    then claim_refresh lost the race (another request claimed it between)."""
+    import asyncio
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    done = (await _connect(client)).json()   # a real refresh, run to its end
+    _no_gap(monkeypatch)
+    held(1)
+    store = client._transport.app.state.session_store
+    real = store.claim_refresh
+
+    async def lost(*a, **kw):
+        return "running"
+    monkeypatch.setattr(store, "claim_refresh", lost)
+    r = await asyncio.wait_for(client.post(f"/api/imports/{done['id']}/refresh"), 10)
+    assert (r.status_code, r.json()["detail"]) == (409, _ti_busy("running"))
+    monkeypatch.setattr(store, "claim_refresh", real)
+    assert (await _create(client)).status_code == 201   # the slot came back
+
+
+async def test_a_create_cancelled_after_taking_its_slot_gives_it_back(client, monkeypatch, held):
+    """Review (pr-test-analyzer): a client gone mid-request cancels the handler (CancelledError,
+    a BaseException): the slot and the user's count still come back."""
+    import asyncio
+    serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    held(1)
+    store = client._transport.app.state.session_store
+    real = store.create_import
+
+    async def cancelled(*a, **kw):
+        raise asyncio.CancelledError
+    monkeypatch.setattr(store, "create_import", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await _create(client)
+    monkeypatch.setattr(store, "create_import", real)
+    assert (await _create(client)).status_code == 201
+
+
 async def test_last_12_months_moves_with_each_refresh(client, monkeypatch):
     """Senior audit m2: the window's first day was stored once, so a year on it held two."""
     import datetime as dt

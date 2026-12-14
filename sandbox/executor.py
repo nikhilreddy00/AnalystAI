@@ -13,10 +13,13 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 
-from e2b_code_interpreter import AsyncSandbox
+import httpx
+from e2b_code_interpreter import (AsyncSandbox, AuthenticationException, SandboxException,
+                                  ServiceBusyException, TimeoutException)
 
 from api.config import settings
 from memory.session_data import read_frame
@@ -30,6 +33,15 @@ from memory.session_data import read_frame
 # it, so a single message past the budget is held once (bounded by the sandbox's memory); the
 # analysis' kernel guard (analysis_agent.stdout_guard) refuses one such print before it leaves.
 OUTPUT_BUDGET = 64 * 2**20
+
+log = logging.getLogger(__name__)
+
+# What e2b raises (1b-3b-1): its SandboxException family (timeouts, rate limits, not found …),
+# AuthenticationException and ServiceBusyException (outside that family), and the raw httpx
+# errors e2b-code-interpreter re-raises (ReadError, RemoteProtocolError). Anything else is a bug
+# of ours or a change in e2b's output format (its parser's KeyError/TypeError/JSONDecodeError):
+# it escapes, loud, never read as "the sandbox failed".
+E2B_ERRORS = (SandboxException, AuthenticationException, ServiceBusyException, httpx.HTTPError)
 
 
 class SandboxOutputTooLarge(Exception):
@@ -96,17 +108,19 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
         # No internet: generated code can read the uploaded CSV but cannot send it anywhere.
         sandbox = await AsyncSandbox.create(allow_internet_access=False)
     except Exception as exc:
-        return ExecutionResult(
-            stdout="",
-            stderr=str(exc),
-            error=f"Code execution sandbox unavailable. Check E2B API key and connectivity. Detail: {exc}",
-            error_name="SandboxUnavailable",
-        )
+        # e2b's errors, and the one bare Exception its create raises
+        # (e2b/sandbox_async/sandbox_api.py: "Body of the request is None"); never a subclass
+        if not isinstance(exc, E2B_ERRORS) and type(exc) is not Exception:
+            raise
+        return _unavailable(exc)
 
     try:
         if df_parquet:
             csv_bytes = await asyncio.to_thread(_parquet_to_csv_bytes, df_parquet)
-            await sandbox.files.write("/data/df.csv", csv_bytes)
+            try:
+                await sandbox.files.write("/data/df.csv", csv_bytes)
+            except E2B_ERRORS as exc:   # infrastructure: never "the code failed" (a re-ask)
+                return _unavailable(exc)
 
         # BUG-40: Add timeout to prevent infinite loops in LLM-generated code
         try:
@@ -114,11 +128,12 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
         except SandboxOutputTooLarge as exc:   # nothing kept: the caller says the budget
             return ExecutionResult(stdout="", stderr="", error=f"Sandbox output too large: {exc}",
                                    error_name="SandboxOutputTooLarge")
-        except Exception as exc:   # e2b raises on timeout; callers get a typed SandboxError
-            return ExecutionResult(stdout="", stderr=str(exc),
+        except E2B_ERRORS as exc:   # the sandbox's failure, never the code's (that is
+            if not isinstance(exc, TimeoutException):   # execution.error): no re-ask for it
+                return _unavailable(exc)
+            return ExecutionResult(stdout="", stderr=str(exc),   # e2b's own: the run's 60 s
                                    error=f"Sandbox execution failed: {type(exc).__name__}: {exc}",
-                                   error_name="SandboxTimeout" if "timeout" in type(exc).__name__.lower()
-                                   else type(exc).__name__)
+                                   error_name="SandboxTimeout")
 
         figures: list[str] = []
         for result in execution.results:
@@ -149,4 +164,19 @@ async def run_code(code: str, df_parquet: bytes | None = None) -> ExecutionResul
             error_name=error_name,
         )
     finally:
-        await sandbox.kill()
+        try:
+            await sandbox.kill()
+        except E2B_ERRORS:   # an e2b error here never hides the run's; e2b ends an idle sandbox
+            log.warning("sandbox kill failed", exc_info=True)
+
+
+def _unavailable(exc: Exception) -> ExecutionResult:
+    """The sandbox couldn't serve the run. A key e2b refuses is a setup problem (no retry can fix
+    it), never "unavailable right now"."""
+    return ExecutionResult(
+        stdout="",
+        stderr=str(exc),
+        error=f"Code execution sandbox unavailable. Check E2B API key and connectivity. Detail: {exc}",
+        error_name="SandboxNotConfigured" if isinstance(exc, AuthenticationException)
+        else "SandboxUnavailable",
+    )

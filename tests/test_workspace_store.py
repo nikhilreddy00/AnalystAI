@@ -3,6 +3,7 @@
 (when TEST_PG_URL is set)."""
 import asyncio
 import os
+import threading
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -220,6 +221,98 @@ async def test_a_hash_only_in_a_deleted_dataset_makes_a_new_one(store, uploads):
     assert await store.tombstone_dataset(ds.id, "u1") == []
     (ds2, _, status), calls = await _upload(store, uploads, "H1")
     assert status == "new_dataset" and ds2.id != ds.id and len(calls) == 1
+
+
+async def test_a_delete_waits_for_an_upload_being_placed(store, uploads):
+    """1b-3b-1: the in-memory delete didn't take the upload lock (Postgres's does): deleted and
+    purged while an upload's file was being written, the upload then filed its version on a dataset
+    no longer there (KeyError) and its file stayed on disk, never purged."""
+    (ds, _, _), _ = await _upload(store, uploads, "H1")
+    write, _ = _writer(uploads)
+    writing, release = threading.Event(), threading.Event()
+
+    def blocked() -> str:
+        writing.set()
+        release.wait(10)
+        return write()
+    upload = asyncio.create_task(store.register_upload(
+        "u1", name="orders", content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+    try:
+        for _ in range(500):
+            if writing.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert writing.is_set(), "the upload's write never started"
+        delete = asyncio.create_task(store.tombstone_dataset(ds.id, "u1"))
+        await asyncio.sleep(0.2)
+        assert not delete.done(), "the delete ran while the upload was being placed"
+    finally:
+        release.set()   # never a blocked worker thread left behind
+    assert (await upload)[2] == "new_version"
+    assert await delete == []
+    assert await store.purge_dataset(ds.id) is True
+    assert [p for p in uploads.rglob("*") if p.is_file()] == []
+
+
+async def test_a_delete_waits_for_an_import_table_being_filed(store, uploads):
+    """1b-3b-1 review: the same gap for a refresh's table (Postgres's locks the dataset row)."""
+    rec = await store.create_import("u1", vendor="stripe", account="acct", test_mode=True,
+                                    secrets={"key": "k"}, tables={"subscriptions": "Subscriptions"})
+    did = rec.tables["subscriptions"]
+    write, _ = _writer(uploads)
+    writing, release = threading.Event(), threading.Event()
+
+    def blocked() -> str:
+        writing.set()
+        release.wait(10)
+        return write()
+    filing = asyncio.create_task(store.add_import_version(
+        "u1", did, content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+    try:
+        for _ in range(500):
+            if writing.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert writing.is_set(), "the table's write never started"
+        delete = asyncio.create_task(store.tombstone_dataset(did, "u1"))
+        await asyncio.sleep(0.2)
+        assert not delete.done(), "the delete ran while the table was being filed"
+    finally:
+        release.set()
+    assert (await filing)[1] == "new_version"
+    assert await delete == []
+    assert await store.purge_dataset(did) is True
+    assert [p for p in uploads.rglob("*") if p.is_file()] == []
+
+
+def test_every_in_memory_filing_writes_under_the_upload_lock():
+    """D1-38 recurrence (1b-3b-1): the delete-lock fix covered register_upload and missed its
+    twin, add_import_version. The class: any in-memory method that writes a file (calls a
+    `write_file`) does it inside `async with self._upload_lock`, as Postgres's take a lock."""
+    import ast
+    import inspect
+    import memory.session_store as ss
+    cls = next(n for n in ast.parse(inspect.getsource(ss)).body
+               if isinstance(n, ast.ClassDef) and n.name == "InMemorySessionStore")
+
+    def writes(node) -> bool:
+        return any(isinstance(x, ast.Name) and x.id == "write_file" and isinstance(x.ctx, ast.Load)
+                   for x in ast.walk(node))
+
+    def locked(w: ast.AsyncWith) -> bool:
+        return any(ast.unparse(i.context_expr) == "self._upload_lock" for i in w.items)
+    filers, unlocked = [], []
+    for fn in (n for n in cls.body if isinstance(n, ast.AsyncFunctionDef)):
+        if not writes(fn):
+            continue
+        filers.append(fn.name)
+        covered = {id(x) for w in ast.walk(fn) if isinstance(w, ast.AsyncWith) and locked(w)
+                   for x in ast.walk(w)}
+        if any(isinstance(x, ast.Name) and x.id == "write_file" and id(x) not in covered
+               for x in ast.walk(fn)):
+            unlocked.append(fn.name)
+    assert {"register_upload", "add_import_version"} <= set(filers)   # no vacuous pass
+    assert unlocked == []
 
 
 async def test_two_identical_uploads_at_once_make_one_version(store, uploads):

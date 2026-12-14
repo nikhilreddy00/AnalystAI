@@ -9,6 +9,8 @@ import asyncio
 import datetime as dt
 import io
 import logging
+from collections import Counter
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -20,12 +22,19 @@ from api.routes.connectors import readable_file
 from connectors import imports as imp
 from connectors.base import _SCOPE, credential_scope, register_secrets
 from connectors.csv_connector import reading_for
+from memory.session_store import claim_verdict
 
 router = APIRouter()
 log = logging.getLogger(__name__)
 KEY_TEST_S = 60   # a key's test answers within it, or is said too slow
 
 MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security review 1)
+# the refreshes one API process runs at once (P58-55): each holds up to ROW_CAP rows a table
+# while it waits for the reader. ponytail: unmeasured; 1b-3b-2 sizes it by one refresh's peak RSS
+# at ROW_CAP in colima, with the api container's mem_limit
+MAX_REFRESHES = 4
+_FULL = "The server is running as many refreshes as it can. Try again in a minute."
+_YOURS = "Your other imports are refreshing now. Try again when one of them ends."
 _TOO_MANY_IMPORTS = "You have five imports, the most there can be: delete one to add another."
 _BUSY = {
     "running": "A refresh is already running. It shows here when it ends.",
@@ -123,9 +132,41 @@ def _file_table(store):
     return file_table
 
 
-def _start(request: Request, rec, token: str) -> None:
+async def _slot(request: Request, uid: str) -> Callable[[], None]:
+    """One of this process's MAX_REFRESHES refresh slots, at most half of them a user's (one
+    account never holds every slot: 1b-3b-1 security review), or a 503 to try again. Taken
+    before the store changes anything (a refused refresh keeps its claim, a refused create makes
+    no import); returns its release (once only): the caller's if it fails before `_start`, else
+    the task's when it ends. Open (P58-105, the user's call 2026-12-13): two accounts can hold
+    every slot, up to REFRESH_DEADLINE_S each, and others get the 503 meanwhile; 1b-3b-2 queues
+    refreshes for a slot instead (the claim's deadline from the slot) with the measured cap."""
+    state = request.app.state.__dict__
+    if "refresh_slots" not in state:
+        state["refresh_slots"], state["refresh_users"] = (asyncio.BoundedSemaphore(MAX_REFRESHES),
+                                                          Counter())
+    slots, users = state["refresh_slots"], state["refresh_users"]
+    if users[uid] >= max(1, MAX_REFRESHES // 2):
+        raise HTTPException(status_code=503, detail=_YOURS, headers={"Retry-After": "60"})
+    if slots.locked():
+        raise HTTPException(status_code=503, detail=_FULL, headers={"Retry-After": "60"})
+    await slots.acquire()   # free: returns without yielding, so no other request takes it first
+    users[uid] += 1
+    held = [True]
+
+    def release() -> None:
+        if held:
+            held.pop()
+            users[uid] -= 1
+            if not users[uid]:
+                del users[uid]   # no key kept per user who ever refreshed
+            slots.release()
+    return release
+
+
+def _start(request: Request, rec, token: str, release: Callable[[], None]) -> None:
     """The refresh as a task of this process, kept referenced until it ends (an unreferenced
-    task can be collected mid-run: red-team 7); its own credential scope (imports.refresh)."""
+    task can be collected mid-run: red-team 7); its own credential scope (imports.refresh);
+    its slot given back when it ends."""
     store = request.app.state.session_store
     tasks = request.app.state.__dict__.setdefault("import_tasks", set())
     scope = credential_scope()   # a fresh registry the task copies: never this request's
@@ -138,6 +179,7 @@ def _start(request: Request, rec, token: str) -> None:
         reading_for.reset(reading)
         _SCOPE.reset(scope)
     tasks.add(task)
+    task.add_done_callback(lambda _: release())
     task.add_done_callback(tasks.discard)
     task.add_done_callback(_logged)
 
@@ -163,12 +205,19 @@ async def create_import(request: Request, body: ImportKey,
     # two at once ever matters (the route allows 10 a minute)
     if len(await store.list_imports(current_user.uid)) >= MAX_IMPORTS:
         raise HTTPException(status_code=409, detail=_TOO_MANY_IMPORTS)
-    rec = await store.create_import(current_user.uid, vendor=vendor.name, account=account,
-                                    test_mode=test_mode, secrets=secrets,
-                                    tables={t.name: t.label for t in vendor.tables})
-    token = imp.new_token()
-    await store.claim_refresh(rec.id, current_user.uid, token, dt.datetime.now(dt.timezone.utc))
-    _start(request, await store.get_import(rec.id, current_user.uid), token)
+    # after the key test: a slow or refused key never holds a slot
+    release = await _slot(request, current_user.uid)
+    try:
+        rec = await store.create_import(current_user.uid, vendor=vendor.name, account=account,
+                                        test_mode=test_mode, secrets=secrets,
+                                        tables={t.name: t.label for t in vendor.tables})
+        token = imp.new_token()
+        await store.claim_refresh(rec.id, current_user.uid, token,
+                                  dt.datetime.now(dt.timezone.utc))
+        _start(request, await store.get_import(rec.id, current_user.uid), token, release)
+    except BaseException:
+        release()
+        raise
     return _public(await store.get_import(rec.id, current_user.uid), request)
 
 
@@ -196,13 +245,21 @@ async def get_import(import_id: str, request: Request,
 async def refresh_import(import_id: str, request: Request,
                          current_user: UserProfile = Depends(get_current_user)) -> dict:
     store = request.app.state.session_store
-    await _own(request, import_id, current_user.uid)
-    token = imp.new_token()
-    verdict = await store.claim_refresh(import_id, current_user.uid, token,
-                                        dt.datetime.now(dt.timezone.utc))
-    if verdict != "claimed":
+    rec = await _own(request, import_id, current_user.uid)
+    # why this import can't refresh comes before the server's cap (a running one says "running")
+    if (verdict := claim_verdict(rec, dt.datetime.now(dt.timezone.utc))) != "claimed":
         raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
-    _start(request, await store.get_import(import_id, current_user.uid), token)
+    release = await _slot(request, current_user.uid)
+    try:
+        token = imp.new_token()
+        verdict = await store.claim_refresh(import_id, current_user.uid, token,
+                                            dt.datetime.now(dt.timezone.utc))
+        if verdict != "claimed":
+            raise HTTPException(status_code=409, detail=_BUSY.get(verdict, "Try again later."))
+        _start(request, await store.get_import(import_id, current_user.uid), token, release)
+    except BaseException:
+        release()
+        raise
     return _public(await store.get_import(import_id, current_user.uid), request)
 
 

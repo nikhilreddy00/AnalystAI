@@ -30,9 +30,10 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/connectors/test"): "10/minute",      # an outbound connection or sign-in a call
     ("POST", "/chat"): "30/minute",                 # a run (its reads), or a dataset switch's read
     ("POST", "/api/imports"): "10/minute",          # a vendor key test, then a refresh
-    ("PUT", "/api/imports/{import_id}/key"): "10/minute",   # a vendor key test, then a refresh
+    ("PUT", "/api/imports/{import_id}/key"): "10/minute",   # a vendor key test (no refresh)
     ("POST", "/api/imports/{import_id}/refresh"):
-        "no limiter: the store's claim_refresh allows three an hour an import",
+        "no limiter: the store's claim_refresh allows three an hour an import, and a process "
+        "runs at most MAX_REFRESHES at once (api/routes/imports.py, a 503 past it)",
     ("POST", "/runs/{run_id}/retry"): "10/minute",  # a run's read again: background, never refused
     ("POST", "/runs/{run_id}/cancel"): "no read: marks the run",
     ("PUT", "/api/imports/{import_id}/window"): "no read: stores the window for the next refresh",
