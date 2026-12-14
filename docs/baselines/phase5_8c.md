@@ -1406,5 +1406,6 @@ Retro:
 - a waiter ended before its refresh wrote nothing, so its card said "waiting" for 17 minutes after a restart: two reviewers found it; the plan debate had chosen "write nothing" → P58-110 (new)
 - the q3 plant's first draft left `await True` and failed on a TypeError, not on the stamp it removed → P58-108 (recurrence: each plant's failure is read by hand; this one was read, so it was caught here)
 - the queue's code was written before its tests, so its red came from main's code in a worktree → D2-31 (recurrence: the tdd step is a step of the session, which no check sees)
+- CI's first run was red: the turn's `progress={}` was read as the engine's first progress write (`test_import_engine.py`), a reader the fix's Readers line missed; now only a refresh that waited clears its line (c839b2a), and the 12 plants rerun caught → D1-38 (recurrence: its readers grep covered `progress`'s product readers, not a test reading the whole write sequence)
 
 **Spend:** $0 in model calls (the Stripe calls used a test key); no AWS.
