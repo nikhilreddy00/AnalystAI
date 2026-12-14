@@ -1380,9 +1380,31 @@ Gates:
 - all-domain answer probe: not done (no agent change; a $0 part)
 - playwright specs: done (pre-push hook)
 - Mac only, $0. Touched tests red against main and green at HEAD (`docs/proof/1b-3b-2-1/red.txt`).
-  9 plants, 9 caught (`plants.txt`).
+  12 plants, 12 caught (`plants.txt`).
 - Live (`docs/proof/1b-3b-2-1/README.md`): the cap on the live_check stack, the reader lock held,
   a Stripe test key. Two accounts × 3, then a victim → all 201; the victim's turn came 1 ms
   after the first refresh ended, before either account's waiting third; all seven finished.
+  Rerun after the review round: same order. And the API restarted while a refresh waited: its
+  card said failed at once, and a click got a 202.
+- Full suite: CI (the merge gate); no local full suite. mutation `--check main`: no GATED file
+  touched; evidence gate: exit 0.
+
+Audit: code-review 3 important, 4 minor; silent-failure-hunter 2 high, 2 medium, 2 low;
+pr-test-analyzer 7 gaps (6 at 4 or more); security-review 1 medium, 3 low.
+- Fixed red-first (bee12b6 → 1154cf8): a waiter ended before its refresh (a shutdown's cancel,
+  the store failing) wrote nothing and read "waiting" for 17 minutes with the key locked (two
+  reviewers); the waiting line outlived the turn; a lost row ended a waiter unlogged; a waiter
+  held the decrypted key while it waited; the beat tied to a private name. Tests: the turn's own
+  stamp, wider timing, a beat alone on Postgres, a click on a waiting import, a user's
+  re-entry, `held(cap)` dropping idle slots made earlier.
+- Not taken: the kill's log level stays WARNING (e2b ends an idle sandbox); the card line's
+  Playwright test (the live shots cover it).
+- Open, the user's call (security medium): many accounts acting together can make a victim wait
+  about ⌈K / 4⌉ refreshes' time with no ceiling; and the key can't be replaced while it waits.
+
+Retro:
+- a waiter ended before its refresh wrote nothing, so its card said "waiting" for 17 minutes after a restart: two reviewers found it; the plan debate had chosen "write nothing" → P58-110 (new)
+- the q3 plant's first draft left `await True` and failed on a TypeError, not on the stamp it removed → P58-108 (recurrence: each plant's failure is read by hand; this one was read, so it was caught here)
+- the queue's code was written before its tests, so its red came from main's code in a worktree → D2-31 (recurrence: the tdd step is a step of the session, which no check sees)
 
 **Spend:** $0 in model calls (the Stripe calls used a test key); no AWS.
