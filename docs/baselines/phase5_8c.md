@@ -1258,7 +1258,7 @@ key); no AWS.
 
 ## Part 6c-fixes-1b-3b-1 retro (2026-12-13, `5.8c-1b-3b-1-guards`): the four guards from its retro
 
-Wall clock: 0.6 h (session start 2026-12-13 19:38 → last commit 2026-12-13 20:14)
+Wall clock: 0.8 h (session start 2026-12-13 19:38 → last commit 2026-12-13 20:28)
 
 No estimate set (a retro follow-up, the user's "fix all of those"); $0 in model calls, no AWS.
 
@@ -1296,8 +1296,10 @@ Gates:
   of them only after their tests were fixed (see Retro).
 - The selection replayed on 1b-3b-1: the first draft picked 53 files (10.7 min), the final rule
   19 files (5.5 min), `test_read_gate.py` among them. A test that hangs fails at 300.3 s.
-- Linux-only tests in colima: the first push red at collection (P58-109), fixed; the second push
-  ran them.
+- Linux-only tests in colima:
+  - the first push was red at collection (P58-109);
+  - the second push collected, and six tests that had never passed there failed for want of git;
+  - the image now has git, and `test_mutation_script.py` there gives 53 passed, 3 skipped.
 
 Audit: code-review 3 important; silent-failure-hunter 3 high, 1 medium (and 2 medium, 4 low);
 pr-test-analyzer 3 at 8, 3 at 6-7 (and 6 lower); security-review 1 low.
