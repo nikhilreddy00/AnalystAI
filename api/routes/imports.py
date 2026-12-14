@@ -207,13 +207,16 @@ async def _in_turn(store, slots: _Slots, import_id: str, uid: str, token: str) -
     now = lambda: dt.datetime.now(dt.timezone.utc)   # noqa: E731
     fut, begun = slots.take(uid), False
     try:
+        waited = not fut.done()
         fields: dict = {"progress": {"queued": True}}   # the first stamp says it waits
         while not fut.done():
             if not await store.save_refresh(import_id, token, started_at=now(), **fields):
                 return log.info("queued refresh lost its row: %s", import_id)
             fields = {}
             await asyncio.wait({fut}, timeout=_BEAT_S)
-        if not await store.save_refresh(import_id, token, started_at=now(), progress={}) \
+        # the turn: its deadline starts here; a refresh that waited stops saying so
+        if not await store.save_refresh(import_id, token, started_at=now(),
+                                        **({"progress": {}} if waited else {})) \
                 or (fresh := await store.get_import(import_id, uid)) is None:
             return log.info("queued refresh lost its row: %s", import_id)
         begun = True
