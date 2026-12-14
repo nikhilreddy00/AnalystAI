@@ -446,6 +446,7 @@ def test_a_test_too_slow_for_the_hang_bound_is_refused_by_the_preflight(tmp_path
         m.preflight(["test_slow.py"], tmp_path)
 
 
+@needs_git   # it reads this checkout's HEAD tree; the Linux image gets copies (P58-109)
 def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monkeypatch):
     """1b-v-m m2 on AWS: each failure after the stats run (hang bound, OOM-killed mutants) cost
     the whole 3 h again: the worktree took mutmut-stats.json with it. A run keeps the stats under

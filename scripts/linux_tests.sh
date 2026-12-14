@@ -25,10 +25,11 @@ if [ "$mem" -lt $((8 * 1024 ** 3)) ]; then
 fi
 
 # The image holds only the dependencies. libodbc2: pyodbc's wheel loads it (a test builds an
-# mssql+pyodbc engine); no SQL Server driver. UV_PROJECT_ENVIRONMENT: the venv lives outside /src,
-# where the repo's files are copied at run time.
+# mssql+pyodbc engine); no SQL Server driver. git: as CI's runners, for the tests that build a
+# repo in tmp_path (P58-109: six failed here, unseen 3 weeks). UV_PROJECT_ENVIRONMENT: the venv
+# lives outside /src, where the repo's files are copied at run time.
 dockerfile='FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
-RUN apt-get update -q && apt-get install -yq --no-install-recommends libodbc2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -q && apt-get install -yq --no-install-recommends libodbc2 git && rm -rf /var/lib/apt/lists/*
 ENV UV_PROJECT_ENVIRONMENT=/venv PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml uv.lock ./

@@ -113,6 +113,16 @@ E   FileNotFoundError: [Errno 2] No such file or directory: 'git'
 The same error on the Mac, with git off the PATH, in 4 s:
 `test_the_linux_tests_collect_where_git_is_missing` failed, and passes with the fix.
 
+Once the file collected, the second push's Linux run showed six of its tests had never passed
+there: `6 failed, 523 passed, 119 skipped`, each a `FileNotFoundError: … 'git'`.
+- The image now installs git, as CI's runners have it. Five of the six build a repo in `tmp_path`.
+- The sixth reads this checkout's HEAD tree and is `needs_git`, because `/src` holds copies.
+
+`scripts/linux_tests.sh tests/test_mutation_script.py`:
+- before `needs_git`: `1 failed, 53 passed, 2 skipped` (the HEAD-tree test,
+  `git -C /src rev-parse HEAD^{tree}` exit 128);
+- after: `53 passed, 3 skipped`. On the Mac the test still runs (1 passed).
+
 ## Tests changed
 
 - `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 300`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 5 minutes, which CI's run on this branch checks.
