@@ -500,6 +500,18 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
 
 
+def test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard():
+    """1b-3b-2-3: test_imports_resolve (PR #52) asked `git ls-files` for the repo's files; mutmut's
+    copy is no git repo, so it listed none and a record's preflight was red at its first run. A
+    test file that lists files through git can't run there: it is a source guard by its text."""
+    import re
+    from scripts.mutation import SOURCE_GUARDS
+    lists = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py")
+             if re.search(r"""["']ls-files["']""", p.read_text())}
+    assert "tests/test_imports_resolve.py" in lists   # no vacuous pass
+    assert lists - SOURCE_GUARDS == set()
+
+
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
     """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
     mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. The mutant run
