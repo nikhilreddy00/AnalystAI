@@ -5,7 +5,7 @@ $ python -m pytest tests/test_imports_audit.py tests/test_imports_store.py tests
 FAILED tests/test_imports_audit.py::test_a_waiting_refresh_never_reads_interrupted
 FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[lost at its turn]
 FAILED tests/test_imports_audit.py::test_a_slot_given_back_twice_frees_one_and_a_granted_waiter_gone_gives_it_on
-FAILED tests/test_imports_audit.py::test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing
+FAILED tests/test_imports_audit.py::test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing   (since renamed ..._ends_as_failed)
 FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[deleted]
 FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[beat raises]
 FAILED tests/test_imports_audit.py::test_a_create_cancelled_takes_no_slot
@@ -41,6 +41,18 @@ FAILED tests/test_imports_store.py::test_a_stamp_moves_the_deadline_and_an_end_s
 FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[memory]
 FAILED tests/test_imports_store.py::test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing[postgres]
 4 failed, 28 deselected in 2.44s   (TypeError: unexpected keyword argument 'started_at')
+
+The review round (bee12b6's tests against b776ad9's route, the Mac, Postgres up):
+FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[lost at its turn]
+FAILED tests/test_imports_audit.py::test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing
+FAILED tests/test_imports_audit.py::test_a_waiter_that_loses_its_row_or_store_leaves_the_line[deleted]
+FAILED tests/test_imports_audit.py::test_a_waiting_refreshs_deadline_starts_at_its_turn
+4 failed, 57 passed in 9.86s
+  'queued refresh lost its row: d71dd1d0-…' in ''            (a lost row ended a waiter unlogged; twice)
+  assert {'queued': True} != {'queued': True}                  (the card said it waited past its turn)
+  StopIteration                                                 (the task had no name to find it by)
+The cancel test's red was the missing task name, not the behaviour; plant r1 (no end written
+before the refresh begins) shows the behaviour: ('refreshing', {'queued': True}) != ('failed', None).
 
 Unexpected red while building (not at main): test_k_accounts_wait_in_turn failed on the first
 draft of _Slots ('x' == 'z'): ties went to the user whose last grant was oldest, and x's grant

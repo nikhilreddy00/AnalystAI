@@ -1,7 +1,7 @@
 # Part 6c-fixes-1b-3b-2-1: proof (2026-12-13, branch `5.8c-1b-3b-2-1`, the Mac, $0)
 
-Red before the fix and green after it: [red.txt](red.txt). 9 plants, all caught, each for the
-reason it names: [plants.txt](plants.txt).
+Red before each fix and green after it: [red.txt](red.txt), including the review round's. 12 plants,
+all caught, each for the reason it names: [plants.txt](plants.txt).
 
 ## Tests changed
 
@@ -66,12 +66,36 @@ after ([victim_done.png](victim_done.png)):
 
 ![waiting](victim_waiting.png)
 
-Not shown live: a restart mid-wait reading "interrupted" only after the deadline and margin
-(17 minutes). `test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing` pins that the
-waiter writes nothing; `test_a_refresh_whose_process_died_is_interrupted_never_running_forever`
-pins the read.
+Rerun at 1154cf8, after the review round's fixes, on a restarted stack: the same order. The
+victim's turn was stamped at 03:36:11.968, the first slot that freed; the accounts' thirds went at
+12.185 and 12.403. All seven were idle with no table error, and `.live/api.log` had no error.
 
-## 2. The executor's kill
+## 2. The API restarts while a refresh waits (review round), live
+
+At 1b-3b-2-1's first commit, a waiter cancelled by the API's shutdown wrote nothing. Its card said
+"Waiting for the server" for up to 17 minutes after the restart, and a click got a 409, with
+the key locked. Two reviewers found it (code-review 1, silent-failure hunt 1). At 1154cf8, the
+same stack held the reader lock, two accounts filled the four slots, and a waiter queued. Then the
+API got a SIGTERM (its graceful shutdown) and was started again:
+
+```
+22:36:42 a: POST /api/imports -> 201 import 2a2bc2d9
+22:36:42 a: POST /api/imports -> 201 import fc0388da
+22:36:42 b: POST /api/imports -> 201 import e187d490
+22:36:43 b: POST /api/imports -> 201 import ec3a3946
+22:36:43 w: POST /api/imports -> 201 import 75a3147c
+22:36:45 waiter's card before the restart: state refreshing, progress {'queued': True}
+INFO:     Shutting down
+INFO:     Application shutdown complete.
+22:37:01 waiter's card after the restart: state failed, progress None, interrupted False, said None
+22:37:01 waiter asks again: POST refresh -> 202 refreshing
+```
+
+The card now reads "The last refresh didn't finish. The last good copy is kept." (a failed
+refresh's own words, `ImportSources.tsx`), and the import refreshes again at once. Its earlier
+tables stay stale: `test_a_waiting_refresh_cancelled_takes_no_slot_and_ends_as_failed`.
+
+## 3. The executor's kill
 
 Covered by the fakes in `tests/test_sandbox_output.py` (a kill raising `RuntimeError` keeps the
 run's result and logs "sandbox kill failed"). No live run: reaching a kill that raises would need

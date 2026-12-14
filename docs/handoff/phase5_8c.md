@@ -294,13 +294,17 @@ Order:
           `SandboxException`, `AuthenticationException`, `ServiceBusyException` + `httpx.HTTPError`
           (e2b-code-interpreter re-raises raw httpx errors); P58-55's refresh cap (a 503),
           `MAX_REFRESHES = 4` unmeasured.
-        - [ ] **1b-3b-2** (~6 h, one colima session, one image build): per-IP ceilings behind a
-          proxy (compose's `api` doesn't pass `FORWARDED_ALLOW_IPS` today; a test that two clients
-          behind a trusted proxy get separate buckets); `mem_limit` per compose service (an OOM in
-          `api` while `postgres` stays up); one refresh's peak RSS at `ROW_CAP` on Linux, which
-          sizes `MAX_REFRESHES` and `api`'s `mem_limit` together; P58-105 (open, the user's call
-          at 1b-3b-1): a refresh waits for a slot instead of a 503 (the claim's deadline from the
-          slot, so a queued refresh never reads as interrupted), its xfail-strict test then passes.
+        - [ ] **1b-3b-2** (~10.5 h at its plan, 2026-12-13, so split by fixed cost):
+          - [x] **1b-3b-2-1** (2026-12-13, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-3b-2-1):
+            P58-105: past the cap a refresh waits its turn (fair by user; the claim re-stamped
+            while it waits and at its turn), the xfail-strict test passes; 1b-3b-1's carried
+            items (a double release's test, the kill's log test, a kill's non-e2b error).
+          - [ ] **1b-3b-2-2** (~4.5 h, one colima session, one image build): per-IP ceilings
+            behind a proxy (compose's `api` doesn't pass `FORWARDED_ALLOW_IPS` today; a test that
+            two clients behind a trusted proxy get separate buckets); `mem_limit` per compose
+            service (an OOM in `api` while `postgres` stays up); one refresh's peak RSS at
+            `ROW_CAP` on Linux (1 and 4 at once), which sizes `MAX_REFRESHES` and `api`'s
+            `mem_limit` together (replace the "unmeasured" `ponytail:` in api/routes/imports.py).
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports

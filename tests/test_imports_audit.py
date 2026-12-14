@@ -344,9 +344,9 @@ async def test_a_waiting_refresh_uses_the_window_set_while_it_waited(client, mon
     assert h.started[1][2] == r.json()["window_from"] is not None
 
 
-async def test_a_waiting_refresh_cancelled_takes_no_slot_and_writes_nothing(client, monkeypatch,
-                                                                             held):
-    """A shutdown cancels the task: a waiter releases nothing it never took, and its row is left
+async def test_a_waiting_refresh_cancelled_takes_no_slot_and_ends_as_failed(client, monkeypatch,
+                                                                            held):
+    """A shutdown cancels the task: a waiter releases nothing it never took, and its row is
     ended as failed at once (review round: code-review 1 and the silent-failure hunt 1 found it
     read "waiting" for 17 minutes, the key locked); its earlier tables stay stale (older than
     the claim's stamp)."""
