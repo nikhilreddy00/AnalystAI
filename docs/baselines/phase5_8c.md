@@ -1296,6 +1296,8 @@ Gates:
   of them only after their tests were fixed (see Retro).
 - The selection replayed on 1b-3b-1: the first draft picked 53 files (10.7 min), the final rule
   19 files (5.5 min), `test_read_gate.py` among them. A test that hangs fails at 300.3 s.
+- Linux-only tests in colima: the first push red at collection (P58-109), fixed; the second push
+  ran them.
 
 Audit: code-review 3 important; silent-failure-hunter 3 high, 1 medium (and 2 medium, 4 low);
 pr-test-analyzer 3 at 8, 3 at 6-7 (and 6 lower); security-review 1 low.
@@ -1313,5 +1315,6 @@ Retro:
 - the first importer selection read an unnamed change as no change and dropped deleted and renamed modules: three of four reviewers found it → P58-108 (new)
 - two plants for the review's fixes passed at first (the test case imported conftest; the harness's env carried the bound) → P58-108 (new)
 - the hook's touched-tests-only run let a changed signature's caller fail first in CI → PR2-04 (recurrence: the class had no check; now one)
+- this branch's first push stopped in the Linux run: a test file ran git at import, and the image has none (since 11-23, never run since) → P58-109 (new)
 
 **Spend:** $0; no AWS.

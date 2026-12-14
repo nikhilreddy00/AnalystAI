@@ -98,6 +98,21 @@ E         | C0 | 154 | 40 | 53 |
 
 On its first real use in this branch, it printed `| D | 4 | 0 | 12 |` when PR2-04 got its check.
 
+## 5. The Linux run's collection (P58-109)
+
+This branch's first push stopped in the pre-push Linux run, because `pyproject.toml` is among the
+files that run reads:
+
+```
+ERROR collecting tests/test_mutation_script.py
+tests/test_mutation_script.py:304: in <module>
+    _IN_GIT = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
+E   FileNotFoundError: [Errno 2] No such file or directory: 'git'
+```
+
+The same error on the Mac, with git off the PATH, in 4 s:
+`test_the_linux_tests_collect_where_git_is_missing` failed, and passes with the fix.
+
 ## Tests changed
 
 - `pyproject.toml::tool.pytest` (pytest options): adds `timeout = 300`, a bound on every test. It changes no assertion: a test that passed still passes unless it runs for more than 5 minutes, which CI's run on this branch checks.

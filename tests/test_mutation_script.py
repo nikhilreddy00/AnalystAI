@@ -1,6 +1,7 @@
 """scripts/mutation.py turns mutmut's per-file .meta results into a score per function."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -300,9 +301,11 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
 
 
 # caller_tests finds files with `git grep`: mutmut's copy is an untracked folder (5.8c: the gate's
-# own baseline failed here, the search finding nothing in it)
-_IN_GIT = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
-                          "scripts/mutation.py"], capture_output=True).returncode == 0
+# own baseline failed here, the search finding nothing in it); no git at all (the Linux image's
+# copies) is no checkout either
+_IN_GIT = bool(shutil.which("git")) and subprocess.run(
+    ["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "scripts/mutation.py"],
+    capture_output=True).returncode == 0
 needs_git = pytest.mark.skipif(not _IN_GIT, reason="the caller search reads git; this copy isn't")
 
 

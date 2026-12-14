@@ -263,6 +263,19 @@ def test_the_hook_calls_both_decisions():
     assert "scripts/push_checks.py e2e" in hook and "scripts/push_checks.py failed" in hook
 
 
+def test_the_linux_tests_collect_where_git_is_missing():
+    """The guards' push: the Linux image has no git and gets copies, never a checkout, and
+    test_mutation_script.py ran git at import (since 2026-11-23, unseen: no push touched what the
+    Linux run reads). Each Linux-only test file collects with git off the PATH."""
+    import os
+    import sys
+    from scripts.push_checks import linux_tests
+    env = {**os.environ, "PATH": str(Path(sys.executable).parent), "ENCRYPTION_KEY": "x"}
+    got = subprocess.run([sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider",
+                          *linux_tests()], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout[-600:]
+
+
 def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     """Retro 1b-3b-1 (P58-107): a planted bug left a request waiting on a semaphore for ever and the
     plant run hung for 10 min. Every test has a bound (mutation.py's PYTEST_TIMEOUT overrides it)."""
