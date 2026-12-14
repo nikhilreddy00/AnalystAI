@@ -66,3 +66,15 @@ E           AssertionError: too_large_table
 $ pytest tests/test_import_engine.py::test_a_rows_fact_is_counted_with_what_it_holds
 E       AssertionError: assert (200 - 160) == ((56 + 401) - 16)
 1 failed in 1.51s
+
+## P14 part_commits ignores a detached checkout of the branch's tip (the code before 1685bfb)
+$ uv run python scripts/mutation.py --plant scripts/ledger.py 'head == branch or head == "HEAD" and branch in _git(' 'head == branch or False and branch in _git(' --tests tests/test_wall_clock.py -k detached_checkout_of_its_tip
+1 failed, 10 deselected in 1.77s
+plant in scripts/ledger.py: caught
+(its line, from the red commit d243c99, which is this code: E       assert (None))
+
+## P15 any detached HEAD reads as the branch's work
+$ uv run python scripts/mutation.py --plant scripts/ledger.py '<the `head == "HEAD" and branch in _git(…).split():` line>' 'head == "HEAD":' --tests tests/test_wall_clock.py -k detached_checkout_of_its_tip
+plant in scripts/ledger.py: caught
+(first try MISSED: the other checkout was main, whose span is empty, so None held by accident; 19c2a48
+moved it to another unmerged branch's tip; the failing assert is `part_commits("5.8c-c", root=other) is None`)

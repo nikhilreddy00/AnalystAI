@@ -1575,6 +1575,7 @@ Retro:
 - the budget first counted only what passed `project`: product names and a ROW_CAP-cut products list sat outside it → P58-55 (recurrence: a bound over one path, not over what the refresh holds)
 - plant P1 passed the memory test's first draft (sampled at filing only) → P58-108 (recurrence: read by hand; now sampled at each request)
 - the record's preflight was red on `test_imports_resolve` (`git ls-files` in mutmut's untracked copy), never added to `SOURCE_GUARDS` → P58-81 (recurrence: a list kept by hand; now read from the tests' text)
+- the rerun's preflight was red on `test_wall_clock`: mutation.py's worktree is `--detach`, so `part_commits` found no commits of the unmerged branch it ran on (second strike: plan mode) → P58-81 (recurrence: the guard read one git command's name, the class is git state that differs in mutmut's tree; fixed in the shared `part_commits`, which suite.py's detached worktree also reads)
 
 Surprises (no row): the AWS security group still allowed only an old home IP (swapped before
 launch); `mutation.py` without `--record` needs `--tests`.
