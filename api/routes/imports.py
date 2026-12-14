@@ -100,10 +100,10 @@ def _public(rec, request: Request) -> dict:
     out = rec.public(now)
     out["label"] = imp.VENDORS[rec.vendor].label if rec.vendor in imp.VENDORS else rec.vendor
     # the vendor's own window, shorter than 12 months (Shopify's 60 days): the card says it
-    out["window_days"] = days = imp.import_window(rec)   # this key's own (6b C3)
+    out["window_days"] = imp.import_window(rec)   # this key's own (6b C3)
     out["tables"] = [{"name": t.name, "label": t.label, "dataset_id": rec.tables.get(t.name),
                       **out["status"].get(t.name, {}),
-                      "said": imp.said(rec.vendor, out["status"][t.name]["error"], days)
+                      "said": imp.said_for(rec, out["status"][t.name]["error"])
                       if out["status"].get(t.name, {}).get("error") else None}
                      for t in imp.VENDORS[rec.vendor].tables]
     if out["interrupted"]:

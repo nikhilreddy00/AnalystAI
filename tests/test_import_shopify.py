@@ -117,10 +117,14 @@ def _record(r):   # the records as the fetcher builds them, before the table's p
     return r
 
 
+def _free(_nbytes):   # and no budget (Table.rows keeps it)
+    return None
+
+
 async def _orders(monkeypatch, shop, window=None):
     async def go(c):
         return await imp.SHOPIFY_ORDERS.fetch(c, await imp._shopify_auth(c, SECRETS), window,
-                                              _record)
+                                              _record, _free)
     return await _with(monkeypatch, shop, go)
 
 
@@ -647,7 +651,8 @@ async def test_a_graphql_internal_error_is_asked_once_more_then_said_as_shopify(
     assert len(rows) == 1 and [k for k, _ in shop.asked][:3] == ["zone", "zone", "orders"]
     got = await _failure(monkeypatch, Shop([_order(1)], fail_first=2),
                          lambda c: imp.SHOPIFY_ORDERS.fetch(c, {"X-Shopify-Access-Token": TOKEN,
-                                                                "_shop": HOST}, None, _record))
+                                                                "_shop": HOST}, None, _record,
+                                                               _free))
     assert got == {"code": "vendor_down", "what": "GraphQL"}
 
 

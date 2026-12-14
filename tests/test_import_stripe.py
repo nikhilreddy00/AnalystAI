@@ -44,10 +44,14 @@ def _record(r):   # the records as the fetcher builds them, before the table's p
     return r
 
 
+def _free(_nbytes):   # and no budget (Table.rows keeps it)
+    return None
+
+
 async def _fetch(monkeypatch, table, handler, window=None):
     serve(monkeypatch, handler)
     async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
-        return await table.fetch(c, HEADERS, window, _record)
+        return await table.fetch(c, HEADERS, window, _record, _free)
 
 
 async def _rows(monkeypatch, table, handler, window=None):

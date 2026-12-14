@@ -683,10 +683,10 @@ def test_the_12_month_hint_is_never_given_to_an_import_already_on_the_last_12_mo
         assert "12 months" not in " ".join(imp.table_state(rec, "invoices", now)["notes"]), code
 
 
-async def test_product_names_count_toward_the_budget_and_a_cut_product_list_fails(monkeypatch):
+async def test_product_names_count_toward_the_budget_and_every_product_is_named(monkeypatch):
     """1b-3b-2-3 review (security review, silent-failure hunt 3): every product's name was held
-    outside the budget (100k names before any subscription), and a list past ROW_CAP products
-    left the rest of the subscriptions' Product blank, said nowhere."""
+    outside the budget (100k names before any subscription), and the product list stopped at
+    ROW_CAP products, leaving a later product's items with a blank Product, said nowhere."""
     from tests.test_import_stripe import _rows
     named = [{"id": f"prod_{k}", "name": f"P{k}" + "n" * 20_000} for k in range(3)]
     monkeypatch.setattr(_ti, "PRODUCTS", named)
@@ -694,11 +694,13 @@ async def test_product_names_count_toward_the_budget_and_a_cut_product_list_fail
     with pytest.raises(ImportFailure) as e:
         await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([_sub(1)]))
     assert e.value.public() == {"code": "too_large_table", "what": "Subscriptions"}
+    monkeypatch.setattr(_ti, "PRODUCTS", [{"id": f"prod_{k}", "name": f"P{k}"} for k in range(3)])
     monkeypatch.setattr(imp, "TABLE_BYTES", 2**30)
     monkeypatch.setattr(imp, "ROW_CAP", 2)
-    with pytest.raises(ImportFailure) as e:
-        await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([_sub(1)]))
-    assert e.value.public() == {"code": "too_large_table", "what": "Products"}
+    sub = _sub(1)
+    sub["items"]["data"][0]["price"]["product"] = "prod_2"   # the third product: past ROW_CAP
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(rows)["Product"].tolist() == ["P2"]
 
 
 def test_a_rows_fact_is_counted_with_what_it_holds():

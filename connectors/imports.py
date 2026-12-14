@@ -102,17 +102,23 @@ class ImportFailure(Exception):
 _DEFAULT = object()
 
 
-def said(vendor: str, error: dict, window=_DEFAULT) -> str:
+def said(vendor: str, error: dict, window=_DEFAULT, *, on_12_months: bool = False) -> str:
     """A stored failure in words, with the last good copy's fate (Q1: kept, said). `window`:
-    the import's own (import_window); unknown, the vendor's default."""
+    the import's own (import_window); unknown, the vendor's default. An import's own failure is
+    said through `said_for`, which knows whether it is already on the last 12 months."""
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
     words = REASONS.get(error.get("code"), REASONS["unexpected"])
     if window is _DEFAULT:
         window = VENDORS[vendor].window_days if vendor in VENDORS else None
-    # (6b S9/C3: no choice with a window of the vendor's own)
-    if error.get("code") in ("deadline", "too_large_table") and not window:
+    # (6b S9/C3: no choice with a window of the vendor's own, nor once it is chosen: 1b-3b-2-3)
+    if error.get("code") in ("deadline", "too_large_table") and not window and not on_12_months:
         words += " Or import the last 12 months only."
     return words.format(vendor=label, what=error.get("what") or "")
+
+
+def said_for(rec, error: dict) -> str:
+    """THE words of one of an import's own failures (the card and every run's table state)."""
+    return said(rec.vendor, error, import_window(rec), on_12_months=bool(rec.window_from))
 
 
 def table_state(rec, name: str, now: dt.datetime) -> dict:
@@ -134,7 +140,7 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []
     if stale:
-        why = f"{said(rec.vendor, error, import_window(rec))} " if error else ""
+        why = f"{said_for(rec, error)} " if error else ""
         notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
                      "is the last good copy, not today's data.")
     if empty:
@@ -278,7 +284,8 @@ def _by_limit(day: str | None) -> Cut | None:
 
 class Row(NamedTuple):
     """One record as a table keeps it (1b-3b-2-3): its sort key, its columns' values and what its
-    note reads; the vendor's object is dropped as its page is read."""
+    note reads; the vendor's object is dropped as its page is read (Shopify: as its order's lines
+    and refunds are)."""
     key: tuple
     values: tuple
     fact: object = None
@@ -288,8 +295,9 @@ def _held(row: Row) -> int:
     """A row's bytes as held: its tuples and each value's own (a shared None or small int is
     counted each time: over, never under)."""
     size = sys.getsizeof
+    fact = row.fact if isinstance(row.fact, tuple) else ()
     return (size(row) + size(row.key) + sum(map(size, row.key)) + size(row.values)
-            + sum(map(size, row.values)) + size(row.fact))
+            + sum(map(size, row.values)) + size(row.fact) + sum(map(size, fact)))
 
 
 @dataclass
@@ -298,7 +306,8 @@ class Table:
     label: str                         # the dataset's name: "Stripe · Subscriptions"
     what: str                          # the permission it needs, in the vendor's words
     columns: list[Column]
-    # (client, headers, window, project) → (each kept record through `project`, its cut)
+    # (client, headers, window, project, charge) → (each kept record through `project`, its cut);
+    # `charge(bytes)`: what else the fetch holds for the table (Stripe's product names)
     fetch: Callable[..., Awaitable[tuple[list, Cut | None]]]
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
     # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state:
@@ -318,14 +327,17 @@ class Table:
         past it the table fails "too_large_table", never a cut."""
         budget, held = TABLE_BYTES, 0
 
-        def project(record: dict) -> Row:
+        def charge(nbytes: int) -> None:
             nonlocal held
-            row = self.row(record)
-            held += _held(row)
+            held += nbytes
             if held > budget:
                 raise ImportFailure("too_large_table", self.what)
+
+        def project(record: dict) -> Row:
+            row = self.row(record)
+            charge(_held(row))
             return row
-        return await self.fetch(client, headers, window, project)
+        return await self.fetch(client, headers, window, project, charge)
 
     def frame(self, rows: list[Row]) -> pd.DataFrame:
         """The table as its export reads: typed by the catalog, through QueryResult.frame."""
@@ -613,8 +625,8 @@ _STRIPE_FIRST = {
 }
 
 
-async def _stripe_subscriptions(client, headers, window_from,
-                                project) -> tuple[list, Cut | None]:
+async def _stripe_subscriptions(client, headers, window_from, project,
+                                charge) -> tuple[list, Cut | None]:
     """One row per subscription item, as Stripe's own export (a subscription with two prices is
     two rows), every status (the API's default leaves canceled ones out: churn would read 0), the
     product by its name (the export's Product: its id is too deep to expand, so one product list,
@@ -624,11 +636,15 @@ async def _stripe_subscriptions(client, headers, window_from,
     since = _since(window_from)
     names: dict = {}
 
-    async def name(p: dict) -> int:   # a product: its name only, never the object
+    async def name(p: dict) -> int:   # a product: its name only, never the object, budgeted
         names[p["id"]] = p.get("name")
+        charge(sys.getsizeof(p["id"]) + sys.getsizeof(names[p["id"]]))
         return 0
     path, what, params = _STRIPE_FIRST["products"]
-    await _stripe_list(client, headers, path, what=what, params=params, take=name)
+    # every product's name, bounded by the budget, never by ROW_CAP: a product past it left its
+    # items' Product blank, said nowhere (1b-3b-2-3 review)
+    await _stripe_list(client, headers, path, what=what, params=params, take=name,
+                       cap=sys.maxsize)
     rows: list = []
     # a price billed in another currency than its own: that currency's amount, from the price's
     # currency_options (not returned by default; too deep to expand from the list: research)
@@ -765,7 +781,8 @@ STRIPE_SUBSCRIPTIONS = Table(
     ])
 
 
-async def _stripe_invoices(client, headers, window_from, project) -> tuple[list, Cut | None]:
+async def _stripe_invoices(client, headers, window_from, project,
+                           _charge) -> tuple[list, Cut | None]:
     """One row per invoice, as Stripe's Invoices export: its totals are the invoice's own, so no
     line is fetched (an invoice's lines past the embedded handful never leave a total short)."""
     since = _since(window_from)
@@ -1031,7 +1048,8 @@ def _cursor(end: object, seen: set) -> str:
     return end   # text: the rule said so
 
 
-async def _shopify_orders(client, headers, window_from, project) -> tuple[list, Cut | None]:
+async def _shopify_orders(client, headers, window_from, project,
+                          _charge) -> tuple[list, Cut | None]:
     """Every order's lines, newest order first, as the Orders export lays them out (one row a
     line; the order's own fields on its first line only: red-team 2, a total on every line
     multiplied it). Paged on Shopify's cursors (only the cursor is read from an answer); an
@@ -1061,7 +1079,8 @@ async def _shopify_orders(client, headers, window_from, project) -> tuple[list, 
             lines, moved = need(o, "lineItems"), set()
             more = _arrive(lines, moved)
             own = [need(e, "node") for e in need(lines, "edges")]
-            while more is not None:
+            # never past the rows the table has left: an order's lines are held until projected
+            while more is not None and len(own) < ROW_CAP - len(rows):
                 lines = need(await _gql(client, headers, _MORE_LINES, "Orders", id=o["id"],
                                         after=more), "order", "lineItems")
                 more = _arrive(lines, moved)
