@@ -181,6 +181,34 @@ async def test_a_refresh_whose_process_died_is_interrupted_never_running_forever
     assert not await store.save_refresh(imp.id, "dead", state="idle", now=later)
 
 
+async def test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress(store):
+    """1b-3b-2-1 (P58-105): a refresh waiting for its turn re-stamps its claim, so it never reads
+    interrupted while it waits, and its 15 minutes start at its turn."""
+    imp = await _stripe(store)
+    await store.claim_refresh(imp.id, "u1", "tok", T0)
+    turn = T0 + timedelta(seconds=REFRESH_DEADLINE_S + 60)   # waited past deadline + margin
+    assert await store.save_refresh(imp.id, "tok", progress={"queued": True}, started_at=turn)
+    got = await store.get_import(imp.id, "u1")
+    assert got.started_at == turn and got.progress == {"queued": True}
+    assert not got.public(turn + timedelta(minutes=1))["interrupted"]
+    assert got.public(turn + timedelta(seconds=REFRESH_DEADLINE_S + 3 * 60))["interrupted"]
+    # an end without started_at clears the queued marker as any progress (never left showing)
+    assert await store.save_refresh(imp.id, "tok", state="failed")
+    got = await store.get_import(imp.id, "u1")
+    assert (got.started_at, got.progress, got.state) == (turn, None, "failed")
+
+
+async def test_a_stamp_from_a_refresh_that_lost_its_row_changes_nothing(store):
+    imp = await _stripe(store)
+    await store.claim_refresh(imp.id, "u1", "tok", T0)
+    await store.delete_import(imp.id, "u1", with_tables=False)   # the delete clears the owner
+    assert not await store.save_refresh(imp.id, "tok", started_at=T0 + timedelta(hours=1))
+    kept = await _stripe(store)
+    await store.claim_refresh(kept.id, "u1", "mine", T0)
+    assert not await store.save_refresh(kept.id, "other", started_at=T0 + timedelta(hours=1))
+    assert (await store.get_import(kept.id, "u1")).started_at == T0
+
+
 async def test_replace_key_keeps_the_tables_and_delete_takes_the_key_now(store, uploads):
     imp = await _stripe(store)
     assert await store.replace_import_key(imp.id, "u1", secrets={"key": "rk_test_NEWKEY123"},

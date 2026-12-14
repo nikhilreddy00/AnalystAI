@@ -273,9 +273,16 @@ async def test_an_import_refresh_reads_as_its_owner_in_the_background(monkeypatc
         seen.append(cc.reading_for.get())
     monkeypatch.setattr(route.imp, "refresh", refresh)
     cc.reading_for.set(("requester", True))
-    state = SimpleNamespace(session_store=None)
-    route._start(SimpleNamespace(app=SimpleNamespace(state=state)),
-                 SimpleNamespace(user_id="owner"), "tok", lambda: None)
+    rec = SimpleNamespace(user_id="owner", id="i1")
+
+    class Store:   # the claim held throughout: every stamp lands, the row reads back
+        async def save_refresh(self, *a, **k):
+            return True
+
+        async def get_import(self, *a):
+            return rec
+    state = SimpleNamespace(session_store=Store())
+    route._start(SimpleNamespace(app=SimpleNamespace(state=state)), rec, "tok")
     await asyncio.gather(*state.import_tasks)
     assert seen == [("owner", False)] and cc.reading_for.get() == ("requester", True)
     # a run's read: tests/test_durable_runs.py::test_a_runs_file_read_is_its_users_background_read
