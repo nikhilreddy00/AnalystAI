@@ -18,10 +18,12 @@ services:
       retries: 5
     restart: unless-stopped
     # 1b-3b-2-2 (docs/proof/1b-3b-2-2/rss.txt): 88 MiB measured while a refresh filed 2 x 100k
-    # rows; its own bound is 128 MB shared_buffers + 60 pooled connections (api and worker, two
-    # engines each, SQLAlchemy's 5 + 10) x ~14 MB = ~0.97 GB. No swap past the limit.
-    mem_limit: 1g
-    memswap_limit: 1g
+    # rows; its own settings can use 128 MB shared_buffers + 60 pooled connections (api and
+    # worker, two engines each, SQLAlchemy's 5 + 10) x ~14 MB + autovacuum's 3 x 64 MB = ~1.16 GB.
+    # Past it a backend is killed and Postgres resets every connection ("terminated by signal 9"
+    # in its log). No swap past the limit.
+    mem_limit: 1536m
+    memswap_limit: 1536m
     # the host's OOM killer takes any other container first (the API has no limit until the
     # refresh-memory Part); not -1000, which would make Postgres unkillable inside its own limit
     oom_score_adj: -900

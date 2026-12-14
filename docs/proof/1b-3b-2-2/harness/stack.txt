@@ -19,7 +19,7 @@ services:
       - PAD=${PAD:-0}
       - PYTHONPATH=/app
     volumes:
-      - /Users/uvnikhil/aai-1b-3b-2-2/h:/h:ro
+      - ~/aai-1b-3b-2-2/h:/h:ro   # (the absolute path under $HOME)
       - sd:/app/session_data     # a docker volume: flock holds across containers (the lock holder)
       - up:/app/uploads
     restart: "no"                # Docker clears OOMKilled when it restarts a container
