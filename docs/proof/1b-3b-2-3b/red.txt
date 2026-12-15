@@ -14,3 +14,21 @@ FAILED tests/test_read_gate.py::test_the_apis_memory_limit_holds_its_reads_and_m
 FAILED tests/test_read_gate.py::test_a_tables_budget_fits_its_refresh_share_and_never_refuses_an_ordinary_table
   E  ImportError: cannot import name 'FRAME_RATIO' from 'api.routes.imports'
 5 failed, 2 passed, 1 skipped (postgres: TEST_PG_URL unset here; run at S4), 18 deselected, 4 xfailed
+
+# green after the fixes (2789685, ebc3e70), both stores (eval "$(scripts/test_dbs.sh up)")
+store + boot: 75 passed; the touched files: 605 passed, 1 skipped, 4 xfailed
+
+# the review round, red at c7ffef2 (4d5d3c6's tests on ebc3e70's code), both stores
+FAILED tests/test_imports_store.py::test_the_start_keeps_a_tables_own_failure_and_ends_every_row_past_a_bad_stamp[memory]
+  E  ValueError: Invalid isoformat string: 'not a time'
+FAILED tests/test_imports_store.py::test_the_start_keeps_a_tables_own_failure_and_ends_every_row_past_a_bad_stamp[postgres]
+  E  ValueError: Invalid isoformat string: 'not a time'
+FAILED tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds
+  E  AssertionError: assert (... and 'plan **7 GiB of RAM**' in '# AnalystAI ...')
+3 failed, 1 passed (test_boot.py::test_a_store_that_fails_to_end_them_never_stops_the_api_starting:
+  it pins the existing guard; plant pf3 shows it bites)
+
+# green at 4d5d3c6, both stores
+ENCRYPTION_KEY=x uv run pytest -q -n 8 tests/test_imports_store.py tests/test_boot.py tests/test_read_queue.py \
+  tests/test_read_gate.py tests/test_imports_audit.py tests/test_steering_size.py
+120 passed, 4 xfailed

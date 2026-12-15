@@ -1656,3 +1656,107 @@ Retro:
 - the fix's own new test ran `ROOT/.venv` inside the detached worktree and turned this branch's new hook step red, found by the code review's run of it → P58-81 (recurrence: a test assuming the main checkout's files; the detached check now runs before every push)
 
 **Spend:** $0; no AWS.
+
+## Part 6c-fixes-1b-3b-2-3b (2026-12-15, `5.8c-1b-3b-2-3b`): api's limit, MAX_REFRESHES and TABLE_BYTES sized in colima; the start ends a dead process's refreshes
+
+Wall clock: 2.7 h (session start 2026-12-15 12:46 → last commit 2026-12-15 15:29)
+
+Estimate 5 h, stop line 7.5 h (150%); paused at 50% only if S2 (measuring) hadn't started (it
+had). Under the estimate. colima + the Mac, $0, no AWS (no GATED function changed).
+
+Plan: `~/.claude/plans/pasted-content-id-f97b-5-8c-p-graceful-seal-of-f14c8653-9539-485b-ae2d-e0bc3ae58ce8.md`.
+Its steps: brainstorming (three ways to end a dead process's claim: a sweep at API start
+**chosen**; clearing `started_at` so the 17-minute rule fires at once, rejected because one field
+would carry two meanings; a heartbeat lease, rejected as a new mechanism for a one-process
+deployment), domain-modeling (GLOSSARY "Refresh": one sentence on the interrupted end, no new
+term), codebase-design (no new module: a pure `_interrupted_end` beside `_claimed`, read by both
+stores' `end_interrupted_refreshes`; the sizing constants beside `MAX_REFRESHES`, `READER_BASE`
+gone), research (cgroup v2: page cache is reclaimed before an OOM kill, so the number is the
+sampled max of anon + shmem + kernel + sock, never `memory.peak`; Moby clears `OOMKilled` on
+restart; kernel 6.8 can't reset `memory.peak`, so each scenario gets a fresh container),
+grilling by the debate, red-team (two rounds: 1 blocker, 5 major and 5 minor, then converged;
+sizing went top-down from the host, parquet copies entered the bound, measured peaks became
+checks), sizing (above), stop rule (above).
+
+Nightly: the last runs are on old commits (the 12-11/12 `security` red = orjson, fixed on main);
+rate 14 features, 6 fixes, 0 reverts. Nothing new.
+
+Repeat risks (`ledger.py --files` and the brief):
+- P58-55: the item itself; closes here
+- P58-110: the sweep's end differs on purpose from a graceful waiter's end: with no process left,
+  every unfinished table says interrupted (T1's docstring)
+- P58-105/P58-107: the `_Slots(MAX_REFRESHES)` readers rerun with 2; every harness wait has a
+  deadline
+- P58-111/P58-112: the limits are read from compose; api's xfail is removed outright
+- P58-90: a start-up action never hurts a live peer: one API process (`--workers 1`, pinned by
+  `tests/test_rate_limits.py`), and the README says so
+- P58-67/P58-103: only the `TABLE_BYTES` constant in GATED `connectors/imports.py` (the user's
+  call), so no record; `--check main` exit 0
+- P58-81: `push_checks.py detached` in pre-push. P58-85: no test starts a pytest. P58-108: each
+  plant's `E` line pasted. P58-32: tests run as their own step (the hook refused one piped run)
+- D1-38: the readers were grepped before each fix (`:169`'s "no startup sweep" docstring
+  reversed, with its reason)
+
+Built (branch `5.8c-1b-3b-2-3b`):
+- Measured in colima (8 GiB, then 7 GiB as the host; aarch64, kernel 6.8, the production image):
+  idle 397 MiB; the busiest upload case +2,326 MiB; one Stripe refresh at ROW_CAP +291 (padded
+  +332); 4 at once padded +1,094. Ratios on the Mac: frame ×0.19 of the held rows, parquet and its
+  copy ×0.28 (incompressible), largest row 2,274 B, the largest table 191 MiB.
+- Sized top-down from the host: api `mem_limit` 4,608 MiB (7 GiB − 1 GiB − Postgres's 1,536),
+  `MAX_REFRESHES = 2` (each refresh's share is 558 MiB at a 1.2× margin), `TABLE_BYTES = 288 MiB`.
+  The README host is 7 GiB (6 fits no refresh, 8 fits 3, 9 fits 4: the user chose 7 with 2).
+  The tests hold the constants to the sum and the floors.
+- At the API's start, `end_interrupted_refreshes` ends every "refreshing" import as failed
+  (owner and progress cleared, attempts kept); each table unfinished since the claim says
+  interrupted; a table's own failure is kept; an unreadable stamp counts as unfinished. A store
+  error is logged and the API still starts (the 17-minute rule remains).
+- Live: one container under the limit ran 4 refreshes, then 8 uploads beside 2 refreshes (held
+  3,301 MiB ≤ 3,839), then 4 more, then the child at both upload caps, all with `oom_kill 0`. A
+  SIGKILL and a real cgroup OOM kill mid-refresh: after `docker start` the card read "failed"
+  with the interrupted words at once, and `PUT key` 200, `POST refresh` 202 (before: "refreshing"
+  for 17 min).
+
+Gates:
+- live browser at 1440 px: not done (no UI change; the card's state and words read over HTTP in
+  `kill.txt`)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- touched tests red at each test commit, then green on both stores (`docs/proof/1b-3b-2-3b/red.txt`);
+  16 plants, 16 caught (`plants.txt`); `pf3` shows the lifespan guard's test bites (it passed at
+  its first run, pinning an existing guard).
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite:
+  CI.
+
+Audit: code-review 0 important, 4 minor; silent-failure-hunter 1 high, 3 medium, 2 low;
+pr-test-analyzer 5 gaps (7, 6, 4, 3, 2); security-review 0 high, 2 medium, 3 low.
+- Fixed red-first (c7ffef2 → 4d5d3c6): one unreadable stamp rolled back the whole sweep
+  (silent-failure high, pr-test-analyzer); a table's own failure since the start and the
+  lifespan's guard were untested (pr-test-analyzer); the README in decimal GB against a sizing in
+  GiB, with its numbers typed by hand (code review, pr-test-analyzer); "one API process" said
+  plainly (code review); the import moved to the module top (code review).
+- Not taken: a second API process ending a live peer's refreshes (one process is pinned and the
+  README says so); generic words for an OOM-killed refresh (the words are true; changing them
+  touches GATED `REASONS`); logging the held bytes on a too-large table (a GATED function); the
+  compose default `APP_ENV=development` putting the worker in api's cgroup (said in compose and
+  the README; the worker's limit is 1b-3b-2-4); a crash loop spending an import's hourly tries
+  (the interrupted refresh did read the vendor; the brake is deliberate); the constants checked
+  against the proof files' text (rated 2).
+- Known limit (S5.2): no file within the upload caps drove the reader child to its 2.5 GiB
+  RLIMIT_DATA. If one did, beside the measured peaks ~74 MiB would be left and the kernel would
+  pick the largest process. Making the child the certain victim needs GATED `csv_connector.py`:
+  carried to 1b-3c.
+
+Retro:
+- the sweep's first draft parsed stamps inside its one transaction, so one bad stamp undid every row: found by two reviewers → P58-113 (new)
+- the README's sizes were in decimal GB against a sizing in GiB, and its counts typed by hand → P58-114 (new)
+
+P58-55 closes here: the count cap, the API's limit and the table budget are sized from one
+measurement, each a check.
+
+Surprises (no row): the harness took an upload's name by splitting its path on "/", and a bare
+name had none (phase B's first run sent no upload; fixed with `os.path.basename`, rerun). The
+test DBs' SQL Server and MariaDB containers came up in the 7 GiB VM and hold ~2 GB beyond the
+1 GiB the sizing leaves the rest of the stack, so they were stopped for the live runs.
+
+**Spend:** $0; no AWS.
