@@ -333,6 +333,39 @@ def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
     assert stats_estimate(runs, "new", 5) == "no stats phase measured on this host yet"
 
 
+def test_a_stats_phase_is_timed_only_when_it_ran_and_a_cut_line_is_skipped(tmp_path):
+    """The branch's review: the timing write was untested (a reused-stats run logged as ~2 s
+    makes the next estimate '~0 min'), and a line cut by a kill mid-append broke every later run."""
+    import os
+    from scripts.mutation import host_kind, note_stats_time, stats_estimate, stats_progress, stats_runs
+    path = tmp_path / "durations.jsonl"
+    note_stats_time(path, reused=True, wrote=True, files=3, s=2)
+    note_stats_time(path, reused=False, wrote=False, files=3, s=60)
+    assert stats_runs(path) == []
+    note_stats_time(path, reused=False, wrote=True, files=3, s=60)
+    with path.open("a") as f:
+        f.write('{"host": "x", "fi')   # a kill mid-append
+    assert stats_runs(path) == [{"host": host_kind(), "files": 3, "s": 60}]
+    assert stats_estimate(stats_runs(path), host_kind(), 6) == "~2 min (3 test files took 1 min on this host last time)"
+    # each run its own log: two runs from one checkout never read each other's output
+    assert str(os.getpid()) in stats_progress().name
+
+
+def test_a_record_naming_part_of_the_refused_functions_stops_in_main(monkeypatch, capsys):
+    """The branch's test review: record_split was tested, its call in main() wasn't (R1 planted
+    in the helper); a dropped call costs another ~3.4 h stats phase."""
+    import scripts.mutation as m
+    refused = ["a.py::f: changed since abc with no clean mutation gate recorded",
+               "a.py::P.k: changed since abc with no clean mutation gate recorded"]
+    monkeypatch.setattr(m, "check", lambda ref, root=m.ROOT: refused if ref == "abc" else [])
+    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT: ["tests/test_x.py"])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
+    with pytest.raises(SystemExit) as e:
+        m.main()
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "leaves out P.k" in err and "f P.k --lines abc --record" in err
+
+
 def test_a_record_names_every_function_the_gate_refuses_never_a_part():
     """Retro 1b-3b-2-3: a 'narrow' record of 9 refused functions, then a 'full' one of the other 9,
     each selected other callers' tests, so the second paid mutmut's serial stats phase again
