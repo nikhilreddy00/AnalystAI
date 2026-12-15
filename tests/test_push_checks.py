@@ -343,7 +343,8 @@ def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_
     assert done.returncode == 0, done.stdout + done.stderr
 
     def git(repo, *args):
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                              text=True).stdout.rstrip("\n")   # status's first column is a space
     assert git(src, "rev-parse", "HEAD") == git(ROOT, "rev-parse", "HEAD")
     # origin/main as the host last fetched it from GitHub, as CI's checkout has it, never the
     # host's local main (review: a stale main gave another base); CI's own checkout has no local main

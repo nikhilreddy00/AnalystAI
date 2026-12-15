@@ -233,15 +233,21 @@ def detached() -> int:
                                "-p", "no:cacheprovider", *files], cwd=wt).returncode
 
 
+HANDOFF_DIR = Path(__file__).resolve().parents[1] / "docs" / "handoff"
+
+
 def unticked(branch: str, handoffs: dict[str, str]) -> list[str]:
-    """Retro 1b-3b-2-3b: a branch `<phase>-<id>` whose handoff entry `- [ ] **<id>**` is still open.
-    The tick rides on the Part's own branch: a branch holding only the tick can't pass
-    tests/test_plan_steps.py (every merged branch needs its Part). Whole ids only."""
+    """Retro 1b-3b-2-3b: a branch `<phase>-<id>` whose entry `- [ ] **<id>` (the bold may go on in
+    words) is still open in its own phase's handoff (`phase5_8c.md` is 5.8c's). The tick rides on
+    the Part's own branch: a branch holding only the tick can't pass tests/test_plan_steps.py
+    (every merged branch needs its Part). Whole ids only."""
     if "-" not in branch:   # main, a detached HEAD, a push with no branch named
         return []
-    own = re.compile(rf"^\s*- \[ \] \*\*{re.escape(branch.split('-', 1)[1])}\*\*", re.M)
-    return [f"handoff not ticked: {branch} is {path}'s **{branch.split('-', 1)[1]}**: tick it in this branch"
-            for path, text in sorted(handoffs.items()) if own.search(text)]
+    phase, id_ = branch.split("-", 1)
+    own = re.compile(rf"^\s*- \[ \] \*\*{re.escape(id_)}(?:\*\*|[:\s])", re.M)
+    return [f"handoff not ticked: {branch} is {path}'s **{id_}**: tick it in this branch"
+            for path, text in sorted(handoffs.items())
+            if Path(path).stem == "phase" + phase.replace(".", "_") and own.search(text)]
 
 
 def main(argv: list[str]) -> int:
@@ -253,13 +259,19 @@ def main(argv: list[str]) -> int:
         from scripts.evidence import Unreadable, check
         try:
             problems = check(arg or "HEAD", os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
-            # the PR's branch in CI (it checks out a merge commit); the checked-out one in the hook
-            root = Path(__file__).resolve().parents[1]
-            branch = os.environ.get("GITHUB_HEAD_REF") or subprocess.run(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True,
+            # the PR's branch in CI (it checks out a merge commit), the merge gate: it stops there.
+            # The hook says it and lets the push through: a push of unfinished work is ordinary,
+            # and a block there pushes a false tick or --no-verify (review)
+            ci_branch = os.environ.get("GITHUB_HEAD_REF")
+            branch = ci_branch or subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=HANDOFF_DIR, capture_output=True,
                 text=True, check=True).stdout.strip()
-            problems += unticked(branch, {str(p.relative_to(root)): p.read_text()
-                                          for p in (root / "docs" / "handoff").glob("*.md")})
+            ticks = unticked(branch, {f"docs/handoff/{p.name}": p.read_text()
+                                      for p in HANDOFF_DIR.glob("*.md")})
+            if ci_branch:
+                problems += ticks
+            for line in ([] if ci_branch else ticks):
+                print(f"warning: {line} (CI, the merge gate, stops on it)")
         except subprocess.CalledProcessError as e:   # no origin/main, a head that isn't a commit
             print(f"evidence: {' '.join(e.cmd)} failed: {e.stderr.strip()}")
             return 2

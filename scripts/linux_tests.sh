@@ -62,10 +62,12 @@ fi
 code=0
 hist=$(mktemp -d)
 trap 'rm -rf "$hist"' EXIT
-git bundle create -q "$hist/.linux-history.bundle" HEAD --all
+# HEAD and GitHub's branches as last fetched (CI's checkout), never a local branch, stash or note
+git bundle create -q "$hist/.linux-history.bundle" HEAD --remotes=origin
 { git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do
     if [ -e "$f" ]; then printf '%s\0' "$f"; fi; done |   # a deleted, uncommitted file isn't sent
-    COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs --null -T -   # no ._* files: one read as an eval case
+    COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs --null -T - ||   # no ._* files: one read as an eval case
+    exit 1   # the first archive's failure, never lost to the group's last status (review)
   COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs -C "$hist" .linux-history.bundle; } |
   docker run -i --rm --memory 5g --memory-swap 5g --oom-score-adj 1000 \
   "$tag" sh -c 'tar -xi -C /src && sh /src/scripts/linux_checkout.sh /src &&
