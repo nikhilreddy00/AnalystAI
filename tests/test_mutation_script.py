@@ -10,8 +10,8 @@ import pytest
 
 from scripts.mutation import (GATED, ROOT, check, function_hashes, functions_touching,
                               mutant_lines, naming, outside_source_paths, plant, plant_verdict,
-                              planted, progress, record_tests, recorded, rerun, runnable, scores,
-                              uncommitted,
+                              planted, progress, record_split, record_tests, recorded, rerun,
+                              runnable, scores, uncommitted,
                               undefined, unnamed, unreached, without_spinner)
 
 
@@ -298,6 +298,20 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
                 f"{SPELL}::g: in docs/mutation/gate.json, but no such function (renamed or deleted)"]
     assert rerun(problems, "abc") == "run: uv run python scripts/mutation.py f P.k --lines abc --record"
     assert rerun(problems[2:], "abc") is None     # an orphan is fixed in gate.json, not by a run
+
+
+def test_a_record_names_every_function_the_gate_refuses_never_a_part():
+    """Retro 1b-3b-2-3: a 'narrow' record of 9 refused functions, then a 'full' one of the other 9,
+    each selected other callers' tests, so the second paid mutmut's serial stats phase again
+    (~3.4 h on AWS; the mutants took 2 min). One record of all of them pays it once."""
+    problems = [f"{SPELL}::f: changed since abc with no clean mutation gate recorded",
+                "domain_pack/story.py::P.k: changed since abc with no clean mutation gate recorded",
+                f"{SPELL}::g: in docs/mutation/gate.json, but no such function (renamed or deleted)"]
+    said = record_split(problems, ["f"])
+    assert said and "P.k" in said and "f P.k --lines" in said   # the one run, as rerun prints it
+    assert record_split(problems, ["P.k", "f"]) is None
+    assert record_split(problems, ["f", "P.k", "h"]) is None    # more than refused: a re-record
+    assert record_split(problems[2:], ["f"]) is None            # nothing refused
 
 
 # caller_tests finds files with `git grep`: mutmut's copy is an untracked folder (5.8c: the gate's
