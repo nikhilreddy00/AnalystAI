@@ -1,0 +1,59 @@
+Plants for the 1b-3b-2-3 retro fixes. Each was made in a scratch `--detach` worktree of HEAD
+(the source-guard test files, test_mutation_script and test_push_checks, are refused by
+`mutation.py --plant`) with the one exact replacement shown, then the named test ran there.
+
+## R1 a part of the refused functions records
+scripts/mutation.py: `if left := [n for n in _refused(problems) if n not in names]:` -> `if left := []:`
+$ pytest tests/test_mutation_script.py -k names_every_function
+E       assert (None)
+1 failed, 59 deselected in 1.61s
+
+## R2 the hook leaves the detached run out
+.githooks/pre-push: `uv run python scripts/push_checks.py detached` -> `true`
+$ pytest tests/test_push_checks.py -k detached_worktree
+E       assert 'scripts/push_checks.py detached' in '#!/usr/bin/env bash\n# The checks CI runs, before a push ...
+1 failed, 54 deselected in 1.63s
+
+## R3 the estimate isn't scaled to the files
+scripts/mutation.py: `last['s'] / last['files'] * files` -> `last['s']`
+$ pytest tests/test_mutation_script.py -k stats_phase_is_estimated
+E       AssertionError: assert '~3.4 h (115 ...st last time)' == '~6.8 h (115 ...st last time)'
+1 failed, 59 deselected in 1.64s
+
+## R4a run.sh without ~/.local/bin
+scripts/aws_host.sh: `export PATH="$HOME/.local/bin:$PATH"` -> `:`
+$ pytest tests/test_aws_host.py -k bare_ssh
+E               subprocess.CalledProcessError: Command '['bash', '.../run.sh', '.../job.log', '60', 'uvx_probe']' returned non-zero exit status 2.
+1 failed, 10 deselected in 1.59s
+
+## R4b run.sh arms the timer before the command check
+scripts/aws_host.sh: `command -v "$3" > /dev/null ||` -> `true ||`
+$ pytest tests/test_aws_host.py -k bare_ssh
+E       AssertionError: assert (0 == 2)
+1 failed, 10 deselected in 2.20s
+
+## R5a no E line (first MISSED: the test called only the helper; 63685bf "a real plant prints its E line" added)
+scripts/mutation.py: `print("\n".join(filter(None, [failure_line(run.stdout), ` -> `print("\n".join(filter(None, [`
+$ pytest tests/test_mutation_script.py -k failure_line_and_a_flag
+first:  1 passed, 59 deselected in 1.63s   (MISSED)
+then:   E       AssertionError: assert 'E       assert (None)' in 'FAILED tests/test_wall_clock.py::test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip\n!!!!...'
+        1 failed, 59 deselected in 7.95s
+control (no plant, same worktree shape): 1 passed, 59 deselected in 7.88s
+
+## R5b a flag passes as a test
+scripts/mutation.py: `if flags := [t for t in args.tests or [] if t.startswith("-")]:` -> `if flags := []:`
+$ pytest tests/test_mutation_script.py -k failure_line_and_a_flag
+E       AssertionError: assert (2 == 2 and '-rf' in 'usage: mutation.py ... error: no [tool.mutmut] source_paths file defines f ...')
+1 failed, 59 deselected in 1.96s
+
+## R6a a flat rate
+scripts/aws_host.sh: `"m6a.xlarge": 0.1728` -> `"m6a.xlarge": 0.35`
+$ pytest tests/test_aws_host.py -k hours
+E           AssertionError: 2.00 h over 2 boots, ~$0.70 at m6a.xlarge's $0.35/h (EBS while stopped not counted)
+1 failed, 10 deselected in 1.88s
+
+## R6b the IP compared without /32
+scripts/aws_ip.sh: `[ "$cidr" = "$ip/32" ]` -> `[ "$cidr" = "$ip" ]`
+$ pytest tests/test_aws_host.py -k ssh_check
+E           AssertionError:
+1 failed, 10 deselected in 2.00s
