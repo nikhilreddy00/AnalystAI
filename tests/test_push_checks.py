@@ -307,6 +307,42 @@ def test_the_linux_tests_collect_where_git_is_missing():
     assert got.returncode == 0, got.stdout[-600:]
 
 
+def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_path):
+    """Retro 1b-3b-2-3b (P58-81, 4th): the image got the repo's files with no `.git`, so a test that
+    reads git (a plant's `git worktree add`) failed only there, green in CI's full-history checkout.
+    The script, docker and colima stubbed: what it sends, unpacked as the container does, is a
+    checkout of HEAD with every ref CI fetches (origin/main among them)."""
+    import os
+    import tarfile
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True).returncode:
+        pytest.skip("not a git checkout")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    sent = tmp_path / "sent.tar"
+    (bin_ / "docker").write_text(f'#!/bin/sh\n[ "$1" = run ] && cat > "{sent}"\nexit 0\n')
+    (bin_ / "colima").write_text('#!/bin/sh\necho \'{"status": "Running", "memory": 8589934592}\'\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    got = subprocess.run(["bash", "scripts/linux_tests.sh", "tests/test_push_checks.py"], cwd=ROOT,
+                         env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"},
+                         capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout + got.stderr
+    src = tmp_path / "src"
+    with tarfile.open(sent, ignore_zeros=True) as tar:   # the container's `tar -xi`
+        tar.extractall(src, filter="tar")
+    done = subprocess.run(["sh", str(src / "scripts" / "linux_checkout.sh"), str(src)],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    def head(repo, ref="HEAD"):
+        return subprocess.run(["git", "-C", str(repo), "rev-parse", ref], capture_output=True,
+                              text=True).stdout.strip()
+    assert head(src) == head(ROOT)
+    assert head(src, "origin/main") == head(ROOT, "main")
+    assert subprocess.run(["git", "-C", str(src), "ls-files", "--error-unmatch", "scripts/mutation.py"],
+                          capture_output=True).returncode == 0
+
+
 def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     """Retro 1b-3b-1 (P58-107): a planted bug left a request waiting on a semaphore for ever and the
     plant run hung for 10 min. Every test has a bound (mutation.py's PYTEST_TIMEOUT overrides it)."""
