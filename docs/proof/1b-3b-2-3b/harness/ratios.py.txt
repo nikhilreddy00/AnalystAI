@@ -1,0 +1,68 @@
+"""1b-3b-2-3b S2 (Mac): what a table's rows cost once built, per vendor. For each table a refresh
+files: the rows' held bytes (Table.rows' `_held`), the frame built from them
+(memory_usage(deep=True)) and its parquet bytes (file_table's buffer; held twice while it waits:
+`buf` and `getvalue()`). sys.getsizeof-based on both sides: the same on any 64-bit CPython.
+    ROWS=100000 PAD=0 python ratios.py stripe      (the 1b-3b-2-2 harness's fake Stripe)
+    python ratios.py shopify                        (the recorded pages: tests/fixtures/imports/shopify)
+harness_api.py beside it = docs/proof/1b-3b-2-2/harness/measure_api.py.txt with its pages path set to
+"tests/fixtures/imports/stripe/pages.json" and its last line `_install()` removed; run from the repo root.
+"""
+import asyncio, datetime as dt, io, os, sys
+root = os.getcwd(); sys.path.insert(0, root); sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("ENCRYPTION_KEY", "x")
+import pytest
+from connectors import imports as imp
+from memory.session_store import ImportRecord
+from tests.fake_network import serve
+
+vendor = sys.argv[1]
+mp = pytest.MonkeyPatch()
+held_by = {}   # table (by its column count) -> [bytes, rows]
+real = imp._held
+def _held(row):
+    n = real(row); t = held_by.setdefault(len(row.values), [0, 0]); t[0] += n; t[1] += 1
+    return n
+imp._held = _held
+
+if vendor == "stripe":
+    import harness_api
+    serve(mp, harness_api.handler)
+    secrets, tables = {"key": "rk_test_x"}, {"subscriptions": "d1", "invoices": "d2"}
+else:
+    from tests.test_imports import SHOP, recorded
+    serve(mp, recorded("shopify"))
+    secrets = {k: SHOP[k] for k in ("shop", "client_id", "key")}
+    tables = {"orders": "d1"}
+
+class Store:
+    end = None
+    async def save_refresh(self, _i, _t, **f):
+        if "state" in f: self.end = f
+        return True
+    async def set_import_window(self, *_a): return True
+
+out = []
+async def file_table(_u, ds, frame):
+    buf = io.BytesIO(); frame.to_parquet(buf, index=False)
+    b, n = held_by[len(frame.columns)] if len(frame.columns) in held_by else (0, 0)
+    raw = io.BytesIO(); frame.to_parquet(raw, index=False, compression=None, use_dictionary=False)
+    fb, pb, rb = int(frame.memory_usage(deep=True).sum()), len(buf.getvalue()), len(raw.getvalue())
+    out.append((ds, len(frame), len(frame.columns), b, fb, pb, rb))
+    return "v"
+
+async def main():
+    t0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    rec = ImportRecord(id="i", user_id="u", vendor=vendor, account="a", test_mode=True,
+                       secrets=secrets, tables=tables, window_from=None, state="refreshing",
+                       owner="t", started_at=t0, last_success_at=None, attempts=0,
+                       attempts_since=None, status={}, progress=None, created_at=t0)
+    s = Store()
+    await imp.refresh(s, rec, "t", file_table)
+    print(f"{vendor} ROWS={os.environ.get('ROWS', '-')} PAD={os.environ.get('PAD', '-')} state={s.end['state']}"
+          f" errors={[v.get('error') for v in s.end['status'].values() if v.get('error')]}")
+    for ds, rows, cols, b, fb, pb, rb in out:
+        print(f"  {ds}: {rows} rows x {cols} cols  held {b / 2**20:.1f} MiB ({b / max(rows, 1):.0f} B a row)"
+              f"  frame {fb / 2**20:.1f} MiB (x{fb / b:.2f})  parquet {pb / 2**20:.1f} MiB (x{pb / b:.3f};"
+              f" held twice: x{2 * pb / b:.3f})"
+              f"  incompressible (no compression, no dictionary) {rb / 2**20:.1f} MiB, held twice x{2 * rb / b:.3f}")
+asyncio.run(main())

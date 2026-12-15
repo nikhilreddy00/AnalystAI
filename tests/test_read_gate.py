@@ -177,7 +177,7 @@ def _bytes(size) -> int:
     return int(float(text.rstrip("kmg")) * unit)
 
 
-HOST = 7 * 2**30   # README: "plan 7 GB of RAM for the host" (6 fits no refresh: 1b-3b-2-3b)
+HOST = 7 * 2**30   # README: "plan 7 GiB of RAM for the host" (6 fits no refresh: 1b-3b-2-3b)
 # limits still to come, each a strict xfail until its Part lands
 _LATER = dict.fromkeys(("worker", "qdrant", "ollama", "frontend"),
                        "measured on the full stack (1b-3b-2-4)")

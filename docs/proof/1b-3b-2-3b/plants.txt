@@ -8,3 +8,21 @@ p3   every table marked interrupted       caught  E assert {'as_of': '20...0', '
 p3b  the sweep resets the hour's tries    caught  E assert ('failed', None, None, 0) == ('failed', None, None, 1)
 p4   the lifespan never ends them         caught  E AssertionError: {... 'interrupted': False, ...} (the card reads "refreshing")
      (test_boot.py::test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts)
+
+## The sizing (HEAD ebc3e70; --tests tests/test_read_gate.py)
+p5   MAX_REFRESHES = 8                    caught  E AssertionError: (4831838208, 7536115712)   (api < 1.2 x need)
+     (first try: OLD matched twice, the comment's "MAX_REFRESHES = 2 is the most"; rerun on
+     "MAX_REFRESHES = 2\nREFRESH_SHARE")
+p6   api's limit at exactly need (3839m)  caught  E AssertionError: (4025483264, 4025483264)   (the 20 % margin)
+p7   TABLE_BYTES = 2**30                  caught  E assert ((1073741824 * ((1 + 0.19) + 0.28)) + 117440512) <= 585105408
+p8   TABLE_BYTES = 64 MiB                 caught  E assert 67108864 >= ((1.25 * 100000) * 2274)
+p9   HOST back to 6 GiB                   caught  E AssertionError: api and postgres leave the rest of the stack under 1 GiB
+p10  REFRESH_SHARE overstated (900 MiB)   caught  E AssertionError: (4831838208, 4742709248)
+
+## The review round's fixes (HEAD 4d5d3c6; both stores)
+pf1  a bad stamp raises again             caught  E ValueError: Invalid isoformat string: 'not a time'
+pf2  "finished" reads as_of only          caught  E assert {'error': {'c...:05:00+00:00'} == {'error': {'c...:01:00+00:00'}  (a table's own too_large overwritten)
+pf3  the lifespan's guard removed         caught  E RuntimeError: store down  (test_a_store_that_fails_to_end_them_never_stops_the_api_starting:
+     it passed at its first run, pinning the existing guard; this plant is what shows it bites)
+pf4  README says 4 at once                caught  E assert 'runs 2 at once' in '# AnalystAI ...'
+pf5  README back to "7 GB"                caught  E assert (... and 'plan **7 GiB of RAM**' in ...)

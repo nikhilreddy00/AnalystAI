@@ -1,0 +1,23 @@
+# What a table's rows cost once built, per vendor (1b-3b-2-3b, the Mac, $0): harness/ratios.py.txt
+# drives imports.refresh through the repo's fake network (tests/fake_network.py: only the socket is
+# fake); its file_table measures each table: the rows' held bytes (Table.rows' `_held`), the frame
+# (memory_usage(deep=True)) and its parquet (the buffer file_table holds, twice while it waits for
+# the reader: `buf` and `getvalue()`, api/routes/imports.py). getsizeof-based: any 64-bit CPython.
+#   ROWS=100000 PAD=0 .venv/bin/python ratios.py stripe ; .venv/bin/python ratios.py shopify
+
+stripe ROWS=100000 PAD=0 state=idle errors=[]
+  d1: 100000 rows x 24 cols  held 158.0 MiB (1657 B a row)  frame 29.7 MiB (x0.19)  parquet 1.9 MiB (x0.012; held twice: x0.024)  incompressible (no compression, no dictionary) 20.7 MiB, held twice x0.262
+  d2: 100000 rows x 23 cols  held 190.4 MiB (1997 B a row)  frame 30.6 MiB (x0.16)  parquet 2.0 MiB (x0.011; held twice: x0.021)  incompressible (no compression, no dictionary) 26.2 MiB, held twice x0.275
+stripe ROWS=100000 PAD=1: the same rows (metadata isn't a column: held, frame and parquet unchanged)
+shopify ROWS=- PAD=- state=idle errors=[]
+  d1: 16 rows x 28 cols  held 0.0 MiB (2088 B a row)  frame 0.0 MiB (x0.14)  parquet 0.0 MiB (x0.515; held twice: x1.030)  incompressible (no compression, no dictionary) 0.0 MiB, held twice x1.095
+
+Read:
+- FRAME_RATIO 0.19 (the larger, Stripe subscriptions). deep=True counts the strings the frame
+  shares with the rows (the same objects), so it overstates what the frame adds: conservative.
+- PARQUET_RATIO 0.28: the harness clones ~10 recorded objects, so compressed parquet (x0.024)
+  flatters real distinct text; the incompressible case (no compression, no dictionary: the bytes
+  the values hold) is x0.275, used. Shopify's 16 recorded rows say x1.03 / x1.10: a parquet file's
+  fixed footer and schema over 33 KB of rows, not a per-row cost (Stripe's 100k rows: x0.26-0.28).
+- ROW_BYTES_MAX 2,274 B: Shopify's largest recorded row (docs/proof/1b-3b-2-3/mac.txt; 2,088 B
+  average here). TABLE_HELD_MAX 191 MiB: Stripe invoices at ROW_CAP.

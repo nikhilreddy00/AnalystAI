@@ -1,0 +1,59 @@
+# The API's memory in colima, 1b-3b-2-3b (2026-12-15): what api's mem_limit, MAX_REFRESHES and TABLE_BYTES are sized from
+
+Where: colima (vz, aarch64, 4 CPUs, kernel 6.8.0-117-generic, cgroup v2, no swap). The VM had
+8 GiB for the measurements (the test DBs' MariaDB and SQL Server containers beside it: every number
+is the api container's own cgroup, so they don't enter) and 7 GiB for the live proofs (limits.txt,
+kill.txt): 7 GiB is "the host" in the formula (the user's choice, below). x86_64 is not measured:
+the ratios are getsizeof-based (the same on any 64-bit CPython); allocator slack is in the overhead.
+
+Stack: the production image built from 2789685's tree (`git archive HEAD`), compose's own api with
+the 1b-3b-2-2 harness in place of its CMD (harness/: only Stripe's socket is fake, the recorded
+real objects cloned with fresh ids), APP_ENV=production on asyncpg and a real Postgres, a fresh
+container per scenario (`fresh.sh`: memory.peak can't be reset on kernel 6.8).
+
+What is counted: "held" = anon + shmem + kernel + sock from memory.stat, sampled every 0.25 s by
+`drive.py --sample` (its max over the run). Page cache (file) is not counted: the kernel reclaims it
+before an OOM kill, and memory.peak includes it (u1: peak 3,320 MiB, held 2,721).
+
+## Idle (fresh container)
+drive.py --sample --each 0
+  held at start: 397 MiB {'anon': 371, 'shmem': 0, 'kernel': 25, 'sock': 0}
+  memory.peak 505 MiB (file 99 MiB)                                          -> API_IDLE 397 MiB
+
+## Uploads (no refresh), the busiest ordinary case (tests/test_read_queue.py's measurement)
+(u1) 8 users each POST /connectors/upload the 95 MB "csv 16 short code columns" file at once
+drive.py --sample --each 0 --upload corpus.csv --uploads 8
+  8 x 200, the last answered at 57.4 s
+  held max: 2721 MiB {'anon': 2678, 'shmem': 0, 'kernel': 43, 'sock': 0} (202 samples)
+  after: peak 3,320 MiB, current 1,590 (anon 908 kept, file 640)            -> +2,326 over idle
+(u2) the "jsonl 8 distinct values" file first (its child needs ~1.85 GiB), then 7 x the csv
+drive.py --sample --each 0 --first distinct.jsonl --upload corpus.csv --uploads 7
+  8 x 200 (the jsonl at 7.8 s)
+  held max: 2587 MiB {'anon': 2536, 'shmem': 0, 'kernel': 51, 'sock': 0} (192 samples)  -> +2,192
+=> UPLOAD_PEAK 2,326 MiB (u1)
+
+## Refreshes at ROW_CAP (Stripe, two tables x 100,000 rows; every card idle, both tables filed)
+one, recorded shape   (PAD=0 ./fresh.sh; drive.py --sample --users 1 --each 1)
+  held 396 -> max 687 MiB {'anon': 661, 'kernel': 25}, 34 s                 -> +291
+one, padded shape     (Stripe's metadata maximum: 50 keys x 500 chars on subscription, customer, items, invoice)
+  held 398 -> max 730 MiB {'anon': 704, 'kernel': 25}, 90 s                 -> +332
+four at once, recorded (2 users x 2, --hold-lock: all four held their first table at once)
+  all hold their first table: [100000, 100000, 100000, 100000]
+  held max: 1396 MiB {'anon': 1368, 'kernel': 28}                           -> +1,000 (250 each)
+four at once, padded
+  all hold their first table: [100000, 100000, 100000, 100000]
+  held max: 1490 MiB {'anon': 1462, 'kernel': 28}                           -> +1,094 (274 each)
+Main measured +3,172 MiB for one recorded refresh here (docs/proof/1b-3b-2-2/rss.txt): x10.9 less.
+=> REFRESH_OVERHEAD: the padded single +332 - (invoices' rows 190.4 + frame 30.6 + parquet 2 x 2.0)
+   = 107 MiB, rounded up to 112 MiB.
+
+## The sizing (api/routes/imports.py; tests/test_read_gate.py checks it)
+With Postgres's 1,536 MiB and 1 GiB for the rest of the stack, api's limit = host - 2,560 MiB,
+held with 20 % to spare; refreshes get (limit / 1.2 - 397 - 2,326); TABLE_BYTES = a refresh's share
+less 112 MiB, over 1.47 (ratios.txt), down to 16 MiB; it must stay >= 271 MiB (ROW_CAP x 2,274 B x 1.25).
+  host 6 GiB: limit 3,584, refreshes get 264 MiB in all     -> no refresh fits
+  host 7 GiB: limit 4,608, k=2: share 558, TABLE_BYTES 288  -> fits (k=3: 177 < 271)
+  host 8 GiB: k=3 (share 657, TABLE_BYTES 368); k=4: 259 < 271
+  host 9 GiB: k=4 (share 706, TABLE_BYTES 400)
+Asked (2026-12-15): the user chose 7 GB, MAX_REFRESHES = 2 (others wait their turn, P58-105).
+Checks: one refresh's measured +332 and four's 274 each are under the bound 288 x 1.47 + 112 = 535 MiB.

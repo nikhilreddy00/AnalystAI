@@ -1,0 +1,39 @@
+# A refresh killed mid-run, then the API started again (1b-3b-2-3b S5.3, colima at 7 GiB, the production
+# image from ebc3e70's tree). harness/kill.py.txt: start a refresh, kill, `docker start` the same container,
+# then at once: the card, the key replaced, a new refresh.
+
+Before (main, docs/proof/1b-3b-2-2/oom.txt): after an OOM kill and a restart the card read
+  {'state': 'refreshing', 'interrupted': False, 'progress': {'table': 2, 'of': 2, ...}}
+for the deadline and margin (17 minutes), its key locked ("A refresh is running with the current key").
+
+## (a) SIGKILL, the api under compose's limit
+API_LIMIT=4608m ./fresh.sh && uv run python h/kill.py --how kill
+15:25:05 created ec0b737b
+15:25:17 before the kill: refreshing {'table': 1, 'of': 2, 'name': 'Stripe · Subscriptions', 'rows': 100000, 'started_at': '2026-12-15T20:25:05.135654+00:00'}
+15:25:19 container: exited OOMKilled=false ExitCode=137
+15:25:21 the api answers 1.9 s after its start; the card at once:
+  state failed interrupted False progress None
+   subscriptions rows None said: The refresh was interrupted (the server restarted).
+   invoices rows None said: The refresh was interrupted (the server restarted).
+  PUT key -> 200
+  POST refresh -> 202
+['2026-12-15 20:25:21,511 [WARNING] api.main: ended 1 import refresh(es) a stopped API left running']
+
+## (b) a real OOM kill: the api capped below one refresh (600m), the kernel kills it mid-refresh
+API_LIMIT=600m ./fresh.sh && uv run python h/kill.py --how oom
+api Memory=629145600
+15:25:53 created 0a704cf8
+15:26:05 the api is gone (as the OOM run expects)
+15:26:07 container: exited OOMKilled=true ExitCode=1
+[ 2344.824387] oom-kill:constraint=CONSTRAINT_MEMCG,...,task=python3,pid=157954,uid=0
+[ 2344.824407] Memory cgroup out of memory: Killed process 157954 (python3) total-vm:2682544kB, anon-rss:491384kB, file-rss:106752kB, shmem-rss:0kB, UID:0 pgtables:1700kB oom_score_adj:0
+15:26:10 the api answers 2.1 s after its start; the card at once:
+  state failed interrupted False progress None
+   subscriptions rows None said: The refresh was interrupted (the server restarted).
+   invoices rows None said: The refresh was interrupted (the server restarted).
+  PUT key -> 200
+  POST refresh -> 202
+['2026-12-15 20:26:10,398 [WARNING] api.main: ended 1 import refresh(es) a stopped API left running']
+
+("interrupted False": the card's field for "past the deadline"; the state is failed and each table says
+why. "rows None": a new import, no last good copy yet.)
