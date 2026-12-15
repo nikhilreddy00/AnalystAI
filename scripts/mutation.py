@@ -558,6 +558,27 @@ def cached_stats(tests: list[str]) -> Path:
     return STATS_CACHE / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
 
 
+# retro 1b-3b-2-3: the stats phase ran 3.4 h silent and its length was guessed (1-2 h) to the
+# user; each phase's time is kept per host kind (an EC2 host's name changes every launch) and the
+# phase's own output streams to STATS_PROGRESS (pytest's [ 45%])
+STATS_TIMES = STATS_CACHE / "durations.jsonl"
+STATS_PROGRESS = ROOT / ".live" / "stats-progress.log"
+
+
+def host_kind() -> str:
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    return f"{sys.platform}-{cpus}cpu"
+
+
+def stats_estimate(runs: list[dict], host: str, files: int) -> str:
+    """The stats phase's expected length for `files` test files, scaled from its last run on host."""
+    last = next((r for r in reversed(runs) if r["host"] == host), None)
+    if last is None:
+        return "no stats phase measured on this host yet"
+    return (f"~{last['s'] / last['files'] * files / 3600:.1f} h ({last['files']} test files took "
+            f"{last['s'] / 3600:.1f} h on this host last time)")
+
+
 MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
 
 
@@ -804,8 +825,24 @@ def main() -> int:
             print(f"stats: reused {cached}", flush=True)
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
-        gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
-                             env=child_env(), capture_output=True, text=True)
+        files = len({t.split("::", 1)[0] for t in args.tests})
+        runs = [json.loads(ln) for ln in STATS_TIMES.read_text().splitlines()] \
+            if STATS_TIMES.is_file() else []
+        if not cached.is_file():
+            print(f"stats phase: {files} test files, serially: "
+                  f"{stats_estimate(runs, host_kind(), files)}; progress: tail {STATS_PROGRESS}",
+                  flush=True)
+        STATS_PROGRESS.parent.mkdir(exist_ok=True)
+        began = time.time()
+        with STATS_PROGRESS.open("w") as out:
+            gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
+                                 env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
+        gen.stdout, gen.stderr = STATS_PROGRESS.read_text(), ""
+        if not cached.is_file() and stats.is_file():
+            STATS_TIMES.parent.mkdir(parents=True, exist_ok=True)
+            with STATS_TIMES.open("a") as f:
+                f.write(json.dumps({"host": host_kind(), "files": files,
+                                    "s": round(time.time() - began)}) + "\n")
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
