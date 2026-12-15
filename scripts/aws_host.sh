@@ -65,7 +65,12 @@ if pgrep -f -- "$0 --inner" > /dev/null; then
   echo "run.sh: a run is going: wait for its .rc" >&2; exit 2
 fi
 # before the timer: a command that can't start would leave the host stopping in 15 min
-command -v "$3" > /dev/null || { echo "run.sh: no command $3 on PATH" >&2; exit 2; }
+# (the command a wrapper runs: the retro's was `taskset -c 0-3 uv run ...`)
+c=("${@:3}")
+while :; do
+  case ${c[0]:-} in env|nice) c=("${c[@]:1}") ;; taskset) c=("${c[@]:3}") ;; *) break ;; esac
+done
+command -v "${c[0]:-}" > /dev/null || { echo "run.sh: no command ${c[0]:-} on PATH" >&2; exit 2; }
 rm -f "$log.rc"
 sudo shutdown -c 2>/dev/null; sudo shutdown -h +"$limit"
 nohup $(command -v setsid) bash "$0" --inner "$@" > "$log" 2>&1 < /dev/null &
@@ -76,14 +81,18 @@ cat > /home/ubuntu/hours.sh <<'EOF'
 # The host's running hours over all its boots (per-second billing; disk while stopped not counted),
 # priced by its instance type (IMDSv2; us-east-2 on-demand Linux list prices, unchecked since 2024:
 # the bill is the truth; retro 1b-3b-2-3, a flat $0.35/h doubled an m6a.xlarge's cost)
-tok=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
-export KIND=$(curl -s -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-type)
+# curl -f: a failed read (a 401 body) is no type; it's said as unreadable
+tok=$(curl -fsX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60") \
+  && KIND=$(curl -fs -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-type) \
+  || KIND=""
+export KIND
 journalctl --list-boots -o json | python3 -c 'import json, os, sys
 b = json.load(sys.stdin); h = sum(x["last_entry"] - x["first_entry"] for x in b) / 3.6e9
 kind = os.environ["KIND"]
 rate = {"m6a.xlarge": 0.1728, "m6a.2xlarge": 0.3456, "m7i.2xlarge": 0.4032}.get(kind)
 print(f"{h:.2f} h over {len(b)} boots" + (f", ~${h * rate:.2f} at {kind}\x27s ${rate}/h (EBS while "
-      "stopped not counted)" if rate else f"; no price kept for {kind}"))'
+      "stopped not counted)" if rate else f"; no price kept for {kind}" if kind
+      else "; the instance type was unreadable"))'
 EOF
 chmod +x /home/ubuntu/run.sh /home/ubuntu/hours.sh
 chown ubuntu /home/ubuntu/env.sh /home/ubuntu/sync.sh /home/ubuntu/run.sh /home/ubuntu/hours.sh
