@@ -64,7 +64,7 @@ process. 1b-3c will carry the child's `oom_score_adj`, which needs the GATED csv
 
 ## 4. A killed refresh, then the start ([kill.txt](kill.txt))
 
-| | before (main, [../1b-3b-2-2/oom.txt](../1b-3b-2-2/oom.txt)) | after |
+| | before (main, `docs/proof/1b-3b-2-2/oom.txt`) | after |
 |---|---|---|
 | card after restart | `refreshing` for 17 min | **`failed`** at once, each table "The refresh was interrupted (the server restarted)." |
 | replace the key | refused ("A refresh is running…") | **200** |
