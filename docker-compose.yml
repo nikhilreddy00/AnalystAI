@@ -77,7 +77,7 @@ services:
       # on X-Forwarded-For's client; uvicorn's own default (loopback) when unset. Never `*` or a
       # network: any client could then name its own address and take a fresh bucket.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
-    # the API's memory, sized from the host's 7 GB in api/routes/imports.py (measured: the idle API,
+    # the API's memory, sized from the host's 7 GiB in api/routes/imports.py (measured: the idle API,
     # 8 users' uploads at once, MAX_REFRESHES refreshes at their share), swap equal so it never runs
     # past it; for APP_ENV=production (development also runs the worker inside the API)
     mem_limit: 4608m

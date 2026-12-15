@@ -1,4 +1,5 @@
 import asyncio
+import datetime as dt
 import logging
 from contextlib import asynccontextmanager
 
@@ -62,7 +63,6 @@ async def lifespan(app: FastAPI):
     # once, never a locked key for the 17-minute deadline (1b-3b-2-3b). A store that fails here
     # leaves them to that deadline; the API still starts.
     try:
-        import datetime as dt
         if ended := await deps.session_store.end_interrupted_refreshes(
                 dt.datetime.now(dt.timezone.utc)):
             logging.getLogger(__name__).warning(

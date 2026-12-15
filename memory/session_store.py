@@ -332,11 +332,16 @@ def _interrupted_end(tables, status: dict, started_at: datetime | None, now: dat
     since = _utc(started_at) if started_at else None
 
     def done(s: dict) -> bool:
-        return since is not None and any(
-            s.get(k) and datetime.fromisoformat(s[k]) >= since for k in ("as_of", "failed_at"))
-    out = dict(status)
+        """Finished since the start; a stamp that can't be read (malformed, naive) isn't: the table
+        is said interrupted and the other rows still end (one transaction: a raise rolls back all)."""
+        try:
+            return since is not None and any(
+                s.get(k) and datetime.fromisoformat(s[k]) >= since for k in ("as_of", "failed_at"))
+        except (TypeError, ValueError):
+            return False
+    out = dict(status) if isinstance(status, dict) else {}
     for t in tables:
-        s = status.get(t) or {}
+        s = out.get(t) if isinstance(out.get(t), dict) else {}
         if not done(s):
             out[t] = {**{k: v for k, v in s.items() if k != "filed"},
                       "error": {"code": "interrupted", "what": ""}, "failed_at": now.isoformat()}
