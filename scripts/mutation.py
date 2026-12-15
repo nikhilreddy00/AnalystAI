@@ -69,8 +69,10 @@ def child_env(extra: dict = ENV) -> dict:
     AWS host set it, the caller's own key kept. No test bound unless one is given (the mutants'
     is mutant_env's): pyproject's per-test bound never stops the preflight or the stats run,
     whose instrumented calls run slower (AWS: 294 s)."""
-    return {"PYTEST_TIMEOUT": "0", **os.environ, **extra,
-            "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
+    # never CI's shard or order (1b-3b-2-3 retro: a plant called from a sharded test deselected
+    # the one test it ran); main() also pops them, a caller of plant() from a test doesn't
+    return {"PYTEST_TIMEOUT": "0", **{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+            **extra, "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
 
 
 def budget_minutes(argv: list[str]) -> int:
