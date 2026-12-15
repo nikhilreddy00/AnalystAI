@@ -10,8 +10,8 @@ import pytest
 
 from scripts.mutation import (GATED, ROOT, check, function_hashes, functions_touching,
                               mutant_lines, naming, outside_source_paths, plant, plant_verdict,
-                              planted, progress, record_tests, recorded, rerun, runnable, scores,
-                              uncommitted,
+                              planted, progress, record_split, record_tests, recorded, rerun,
+                              runnable, scores, uncommitted,
                               undefined, unnamed, unreached, without_spinner)
 
 
@@ -298,6 +298,86 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
                 f"{SPELL}::g: in docs/mutation/gate.json, but no such function (renamed or deleted)"]
     assert rerun(problems, "abc") == "run: uv run python scripts/mutation.py f P.k --lines abc --record"
     assert rerun(problems[2:], "abc") is None     # an orphan is fixed in gate.json, not by a run
+
+
+def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test(capsys):
+    """Retro 1b-3b-2-3 (P58-108's paste): --plant printed pytest's last 3 lines, never the `E` line
+    a plant's proof pastes; `--tests=-rf`, tried to get it, ran the whole suite as a 'plant'."""
+    import subprocess
+    import sys
+    from scripts.mutation import failure_line
+    out = ("F\n___ test_x ___\n    def test_x():\n>       assert f() == 2\nE       assert 1 == 2\n"
+           "E        +  where 1 = f()\n1 failed in 0.1s\n")
+    assert failure_line(out) == "E       assert 1 == 2"
+    assert failure_line("1 passed in 0.1s\n") is None
+    # a real plant prints it (P14 of 1b-3b-2-3: its line was pasted from the red commit by hand)
+    assert plant("scripts/ledger.py", 'head == branch or head == "HEAD" and branch in _git(',
+                 'head == branch or False and branch in _git(',
+                 ["tests/test_wall_clock.py::test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip"],
+                 None) == 0
+    assert "E       assert (None)" in capsys.readouterr().out
+    p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf"],
+                       capture_output=True, text=True, timeout=60)   # the tests: ["-rf"]
+    assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
+
+
+def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
+    """Retro 1b-3b-2-3: the stats phase printed nothing for 3.4 h and a guess (1-2 h) was told to
+    the user, who asked twice what it would cost. Its time is measured per host and said first."""
+    from scripts.mutation import stats_estimate
+    runs = [{"host": "aws", "files": 100, "s": 7200.0}, {"host": "mac", "files": 2, "s": 60.0},
+            {"host": "aws", "files": 115, "s": 12240.0}]
+    assert stats_estimate(runs, "aws", 115) == "~3.4 h (115 test files took 3.4 h on this host last time)"
+    assert stats_estimate(runs, "aws", 230) == "~6.8 h (115 test files took 3.4 h on this host last time)"
+    assert stats_estimate(runs, "mac", 2) == "~1 min (2 test files took 1 min on this host last time)"
+    assert stats_estimate(runs, "new", 5) == "no stats phase measured on this host yet"
+
+
+def test_a_stats_phase_is_timed_only_when_it_ran_and_a_cut_line_is_skipped(tmp_path):
+    """The branch's review: the timing write was untested (a reused-stats run logged as ~2 s
+    makes the next estimate '~0 min'), and a line cut by a kill mid-append broke every later run."""
+    import os
+    from scripts.mutation import host_kind, note_stats_time, stats_estimate, stats_progress, stats_runs
+    path = tmp_path / "durations.jsonl"
+    note_stats_time(path, reused=True, wrote=True, files=3, s=2)
+    note_stats_time(path, reused=False, wrote=False, files=3, s=60)
+    assert stats_runs(path) == []
+    note_stats_time(path, reused=False, wrote=True, files=3, s=60)
+    with path.open("a") as f:
+        f.write('{"host": "x", "fi')   # a kill mid-append
+    assert stats_runs(path) == [{"host": host_kind(), "files": 3, "s": 60}]
+    assert stats_estimate(stats_runs(path), host_kind(), 6) == "~2 min (3 test files took 1 min on this host last time)"
+    # each run its own log: two runs from one checkout never read each other's output
+    assert str(os.getpid()) in stats_progress().name
+
+
+def test_a_record_naming_part_of_the_refused_functions_stops_in_main(monkeypatch, capsys):
+    """The branch's test review: record_split was tested, its call in main() wasn't (R1 planted
+    in the helper); a dropped call costs another ~3.4 h stats phase."""
+    import scripts.mutation as m
+    refused = ["a.py::f: changed since abc with no clean mutation gate recorded",
+               "a.py::P.k: changed since abc with no clean mutation gate recorded"]
+    monkeypatch.setattr(m, "check", lambda ref, root=m.ROOT: refused if ref == "abc" else [])
+    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT: ["tests/test_x.py"])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
+    with pytest.raises(SystemExit) as e:
+        m.main()
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "leaves out P.k" in err and "f P.k --lines abc --record" in err
+
+
+def test_a_record_names_every_function_the_gate_refuses_never_a_part():
+    """Retro 1b-3b-2-3: a 'narrow' record of 9 refused functions, then a 'full' one of the other 9,
+    each selected other callers' tests, so the second paid mutmut's serial stats phase again
+    (~3.4 h on AWS; the mutants took 2 min). One record of all of them pays it once."""
+    problems = [f"{SPELL}::f: changed since abc with no clean mutation gate recorded",
+                "domain_pack/story.py::P.k: changed since abc with no clean mutation gate recorded",
+                f"{SPELL}::g: in docs/mutation/gate.json, but no such function (renamed or deleted)"]
+    said = record_split(problems, ["f"])
+    assert said and "P.k" in said and "f P.k --lines" in said   # the one run, as rerun prints it
+    assert record_split(problems, ["P.k", "f"]) is None
+    assert record_split(problems, ["f", "P.k", "h"]) is None    # more than refused: a re-record
+    assert record_split(problems[2:], ["f"]) is None            # nothing refused
 
 
 # caller_tests finds files with `git grep`: mutmut's copy is an untracked folder (5.8c: the gate's
@@ -708,6 +788,11 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     # own environment had it
     monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
     assert mutation.child_env()["PYTEST_TIMEOUT"] == "0"
+    # 1b-3b-2-3 retro, CI: a plant called from a sharded test inherited CI_SHARD, and its child
+    # pytest deselected the one test it ran (exit 5); main() pops them, a caller of plant() didn't
+    for name in mutation.SELECTION_ENV:
+        monkeypatch.setenv(name, "2")
+    assert not set(mutation.SELECTION_ENV) & set(mutation.child_env())
 
 
 @pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),
@@ -755,6 +840,8 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
         raise _PastTheRefusal
     monkeypatch.setattr(mutation, "_refuse_uncommitted", past)
     monkeypatch.setattr(mutation, "record_tests", lambda names, tests: ["tests/test_oracle.py"])
+    # nothing refused: a record's split check reads git refs CI's checkout lacks (1b-3b-2-3 retro)
+    monkeypatch.setattr(mutation, "check", lambda ref, root=None: [])
     monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
     if refused:
         with pytest.raises(SystemExit) as e:

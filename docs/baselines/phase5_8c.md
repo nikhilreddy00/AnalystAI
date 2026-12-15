@@ -1587,3 +1587,72 @@ Retro:
 
 Surprises (no row): the AWS security group still allowed only an old home IP (swapped before
 launch); `mutation.py` without `--record` needs `--tests`.
+
+## Part 6c-fixes-1b-3b-2-3 retro (2026-12-15, `5.8c-1b-3b-2-3-retro`): the six fixes from 1b-3b-2-3a's retro
+
+Wall clock: 1.2 h (session start 2026-12-15 10:51 → last commit 2026-12-15 12:02)
+
+No estimate set (a retro follow-up, the user's "fix all of those, in the priority order"); $0 in
+model calls, no AWS.
+
+The six findings of 1b-3b-2-3a's retro, in the order they cost that session (12.1 h against 7 h,
+nearly all of it the mutation record):
+1. Two staged records each paid mutmut's ~3.4 h serial stats phase (P58-67).
+2. Git-reading tests red only in the record's `--detach` worktree, found by AWS twice (P58-81).
+3. The stats phase ran silent; its length was guessed to the user, twice wrong (P58-67).
+4. `run.sh` found no `uv` over a bare ssh and armed the 15-min stop (P58-103).
+5. `--plant` printed no `E` line; `--tests=-rf` ran the whole suite (P58-108).
+6. ssh from a new IP timed out unexplained; `hours.sh` doubled the cost (P58-103).
+
+Repeat risks (`ledger.py --files`):
+- P58-81: the item itself, now with a pre-push check
+- P58-67: the item itself; a record repeats no stats phase
+- P58-108: a plant of each fix, its failure line pasted
+- P58-32: tests run as their own step before each commit
+
+Built (branch `5.8c-1b-3b-2-3-retro`):
+- `mutation.py --record` refuses to name part of what `--check` refuses, printing the one run.
+- The stats phase prints its expected length (the last run on this host kind, scaled to the
+  files) and streams to a per-run `.live/stats-progress-<pid>.log`; each phase's time is kept in
+  `.live/stats/durations.jsonl` (a line cut by a kill is skipped).
+- `--plant` prints its first `E` line and runs this interpreter; a `--tests` entry starting with
+  `-` is refused.
+- `push_checks.py detached`, in the pre-push hook: the test files that read git (however git is
+  quoted), as HEAD has them, in a `--detach` worktree of HEAD (~1 min); none found is refused.
+- `run.sh` puts `~/.local/bin` on PATH and refuses a command it can't find (through `env`, `nice`,
+  `taskset`) before the timer; `hours.sh` prices by instance type (IMDSv2) or says it can't.
+- `scripts/aws_ip.sh`: is this IP allowed on port 22 (any rule holding it), and the swap commands
+  printed for the user (never run; a non-IPv4 checkip reply is refused).
+- Not built: a `run.sh` limit read from the job (the record's estimate is printed; size from it).
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: scripts/, tests/, docs/, the hook)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 part)
+- playwright specs: done (pre-push hook)
+- Touched tests red at each test commit, then green (`docs/proof/1b-3b-2-3-retro/README.md`);
+  9 plants, 9 caught, R5a only after its test ran a real plant (`plants.txt`).
+- The new check replayed: at c557325 (strike 2's code) `test_wall_clock` fails in a detached
+  worktree with strike 2's error; at HEAD `push_checks.py detached` gives 707 passed, 2 skipped (62 s).
+- mutation: no GATED file touched (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
+
+Audit: code-review 1 important, 4 minor; silent-failure-hunter 2 high, 4 medium, 2 low;
+pr-test-analyzer 5 gaps (6, 6, 5, 4, 3); security-review 0 high/medium, 2 low.
+- Fixed red-first (a1a0e91, b02c4c1, 6b98829 → d0a312f, 6f5aa2c, 6b70a80): the plant test
+  ran `ROOT/.venv` in the detached worktree, so this branch's own hook step was red (code review,
+  important; the new check caught it); git readers listed from the working tree; `aws_ip.sh`
+  pasted an unvalidated checkip reply into a command and read a wider rule as "not allowed";
+  `run.sh` checked `taskset`, not the command it wraps; an unreadable instance type read as an
+  unknown one; single-quoted `'git'` missed and an empty list running the whole suite; a cut
+  durations line breaking every later run; one progress log shared by concurrent runs; the stats
+  timing and `record_split`'s call in `main()` untested.
+- Not taken: mutmut's exit code to judge a stats phase (`no_such_mutant` always exits non-zero);
+  the IMDS token in the test stub (rated 3; `-f` now fails loudly); the progress log's mode
+  (`.live/` is gitignored, a shared host only); the hook checking HEAD (it refuses any other ref).
+
+Retro:
+- plant R5a passed: the fix's test called only the helper, never `plant()` → P58-108 (recurrence: the wiring untested; now a real plant)
+- CI's first run was red twice: the plant test's child pytest kept `CI_SHARD` and deselected its one test (exit 5); the narrow-run test's `--record` case met `record_split`'s check of a ref CI's checkout resolves otherwise (the test now stubs `check`) → P58-85 (recurrence: the shard rule lived in tests' conftest, mutation.py's children dropped it only in `main()`; now `child_env`)
+- the fix's own new test ran `ROOT/.venv` inside the detached worktree and turned this branch's new hook step red, found by the code review's run of it → P58-81 (recurrence: a test assuming the main checkout's files; the detached check now runs before every push)
+
+**Spend:** $0; no AWS.

@@ -14,6 +14,37 @@ from scripts.push_checks import CI_STEPS, ci_step, failed, needs_e2e
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_the_tests_that_read_git_run_in_a_detached_worktree_before_a_push():
+    """Retro 1b-3b-2-3 (P58-81's class, twice): tests reading git passed in the checkout and failed
+    in mutation.py's `--detach` worktree (an unmerged branch read as 'HEAD'), found only by AWS
+    records' preflights, ~50 min each. The hook runs them in that tree shape first (~1 min)."""
+    from scripts.push_checks import git_readers
+    got = git_readers(ROOT)
+    assert {"tests/test_wall_clock.py", "tests/test_plan_steps.py",   # the two strikes' files
+            "tests/test_imports_resolve.py"} <= set(got)
+    assert "tests/test_spell.py" not in got and got == sorted(got)
+    assert "scripts/push_checks.py detached" in (ROOT / ".githooks/pre-push").read_text()
+
+
+def test_a_git_reader_is_found_however_it_quotes_git_and_none_found_is_refused(tmp_path, capsys,
+                                                                             monkeypatch):
+    """The branch's review: the pattern read only `["git"` (double quotes); an empty list would
+    hand pytest no paths, so the hook ran the whole suite on every push, unseen; and the list
+    came from the working tree (an untracked test file, never pushed, failed the push in HEAD's
+    worktree): it is read in the worktree."""
+    import scripts.push_checks as pc
+    from scripts.push_checks import detached, git_readers
+    (tests := tmp_path / "tests").mkdir()
+    (tests / "test_a.py").write_text("subprocess.run(['git', 'log'])\n")
+    (tests / "test_b.py").write_text('run(("git", "status"))\n')
+    (tests / "test_c.py").write_text("def test_c():\n    assert 'digit' in 'a digit'\n")
+    assert git_readers(tmp_path) == ["tests/test_a.py", "tests/test_b.py"]
+    seen = []
+    monkeypatch.setattr(pc, "git_readers", lambda root: seen.append(root) or [])
+    assert detached() == 2 and "no test reads git" in capsys.readouterr().out
+    assert seen and seen[0] != ROOT   # read in HEAD's worktree, not this checkout
+
+
 def _ci_steps() -> list[str]:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     return [(s.get("uses") or "").split("@")[0] or s["run"].strip()

@@ -69,8 +69,10 @@ def child_env(extra: dict = ENV) -> dict:
     AWS host set it, the caller's own key kept. No test bound unless one is given (the mutants'
     is mutant_env's): pyproject's per-test bound never stops the preflight or the stats run,
     whose instrumented calls run slower (AWS: 294 s)."""
-    return {"PYTEST_TIMEOUT": "0", **os.environ, **extra,
-            "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
+    # never CI's shard or order (1b-3b-2-3 retro: a plant called from a sharded test deselected
+    # the one test it ran); main() also pops them, a caller of plant() from a test doesn't
+    return {"PYTEST_TIMEOUT": "0", **{k: v for k, v in os.environ.items() if k not in SELECTION_ENV},
+            **extra, "ENCRYPTION_KEY": os.environ.get("ENCRYPTION_KEY") or "x"}
 
 
 def budget_minutes(argv: list[str]) -> int:
@@ -284,9 +286,24 @@ def rerun(problems: list[str], ref: str) -> str | None:
     """The run that clears check's refusals: only the refused functions, never --changed-since
     (it mutates every changed function, gated or not), over their callers' tests; None when only
     orphans are left."""
-    names = [p.split("::", 1)[1].split(":", 1)[0] for p in problems if "no clean mutation" in p]
+    names = _refused(problems)
     return (f"run: uv run python scripts/mutation.py {' '.join(names)} --lines {ref} --record"
             if names else None)   # --record runs every caller's tests itself (record_tests)
+
+
+def _refused(problems: list[str]) -> list[str]:
+    return [p.split("::", 1)[1].split(":", 1)[0] for p in problems if "no clean mutation" in p]
+
+
+def record_split(problems: list[str], names: list[str], ref: str = "REF") -> str | None:
+    """The refusal of a --record naming only some of the functions the gate refuses; None when it
+    names them all. Retro 1b-3b-2-3: each part selects its own callers' tests, so each pays
+    mutmut's serial stats phase (~3.4 h on AWS for imports.py; its mutants took 2 min)."""
+    if left := [n for n in _refused(problems) if n not in names]:
+        return (f"--record leaves out {' '.join(left)}, which the gate also refuses: a second "
+                f"record pays the stats phase again; name them all, as the gate prints it:\n"
+                f"{rerun(problems, ref)}")
+    return None
 
 
 def unnamed(entry: dict, mutants: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -543,6 +560,53 @@ def cached_stats(tests: list[str]) -> Path:
     return STATS_CACHE / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
 
 
+# retro 1b-3b-2-3: the stats phase ran 3.4 h silent and its length was guessed (1-2 h) to the
+# user; each phase's time is kept per host kind (an EC2 host's name changes every launch) and the
+# phase's own output streams to stats_progress() (pytest's [ 45%])
+STATS_TIMES = STATS_CACHE / "durations.jsonl"
+
+
+def stats_progress() -> Path:
+    """This run's stats log: two runs from one checkout never read each other's output."""
+    return ROOT / ".live" / f"stats-progress-{os.getpid()}.log"
+
+
+def stats_runs(path: Path) -> list[dict]:
+    """The timed stats phases, a line each; a line a kill cut mid-append is skipped."""
+    out = []
+    for ln in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            out.append(json.loads(ln))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+def note_stats_time(path: Path, reused: bool, wrote: bool, files: int, s: float) -> None:
+    """Keep a stats phase's time, only when it ran (stats not reused) and wrote its stats."""
+    if reused or not wrote:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps({"host": host_kind(), "files": files, "s": round(s)}) + "\n")
+
+
+def host_kind() -> str:
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    return f"{sys.platform}-{cpus}cpu"
+
+
+def stats_estimate(runs: list[dict], host: str, files: int) -> str:
+    """The stats phase's expected length for `files` test files, scaled from its last run on host."""
+    last = next((r for r in reversed(runs) if r["host"] == host), None)
+    if last is None:
+        return "no stats phase measured on this host yet"
+    def span(s: float) -> str:
+        return f"{s / 3600:.1f} h" if s >= 3600 else f"{round(s / 60)} min"
+    return (f"~{span(last['s'] / last['files'] * files)} ({last['files']} test files took "
+            f"{span(last['s'])} on this host last time)")
+
+
 MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
 
 
@@ -644,6 +708,11 @@ def plant_verdict(clean: int, bugged: int) -> tuple[str, int]:
         bugged, (f"ERROR: pytest exit {bugged}", 2))
 
 
+def failure_line(stdout: str) -> str | None:
+    """pytest's first `E` line: what a plant's proof pastes (P58-108), absent from its tail."""
+    return next((ln for ln in stdout.splitlines() if ln.startswith("E ")), None)
+
+
 def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) -> int:
     """0 when the selected tests pass on HEAD and one fails on the planted bug, 1 when every
     test passes with it, 2 otherwise (an error is not a catch)."""
@@ -653,7 +722,8 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
     if not (tests := runnable(tests)):
         print(f"plant in {file}: ERROR: no --tests the gate runs; put the check in another file")
         return 2
-    cmd = [str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", "-x", "-p", "no:warnings",
+    # this interpreter: in a worktree (push_checks.py detached, suite.py) ROOT has no .venv
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
            *tests, *(["-k", keyword] if keyword else [])]
     with worktree() as wt:
         clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
@@ -662,7 +732,7 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
         src.write_text(planted(src.read_text(), old, new))
         run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
                              text=True) if not clean.returncode else clean
-    print("\n".join(run.stdout.strip().splitlines()[-3:]))
+    print("\n".join(filter(None, [failure_line(run.stdout), *run.stdout.strip().splitlines()[-3:]])))
     word, code = plant_verdict(clean.returncode, run.returncode)
     print(f"plant in {file}: {word}")
     return code
@@ -709,6 +779,10 @@ def main() -> int:
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
                     "GATED function whose left mutants are all named equivalents")
     args = ap.parse_args()
+    # retro 1b-3b-2-3: `--tests=-rf` passed a pytest flag as a test, and a plant ran the whole suite
+    if flags := [t for t in args.tests or [] if t.startswith("-")]:
+        ap.error(f"--tests {' '.join(flags)}: not a test (a test file or node id); "
+                 "-k is this script's own")
     for name in whole_selection():   # before any pytest starts: preflight, plant, mutmut
         print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
@@ -728,6 +802,8 @@ def main() -> int:
             args.tests = record_tests(names, args.tests)
         except ValueError as e:
             ap.error(str(e))
+        if split := record_split(check(args.lines), names, args.lines):
+            ap.error(split)
     if not args.tests:
         ap.error("--tests is required (a --record finds its own: the callers' tests)")
     if not (args.record or args.plant) and (slow := [t for t in args.tests if _holds_slow(t)]):
@@ -787,8 +863,19 @@ def main() -> int:
             print(f"stats: reused {cached}", flush=True)
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
-        gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
-                             env=child_env(), capture_output=True, text=True)
+        files = len({t.split("::", 1)[0] for t in args.tests})
+        reused, progress = cached.is_file(), stats_progress()
+        if not reused:
+            print(f"stats phase: {files} test files, serially: "
+                  f"{stats_estimate(stats_runs(STATS_TIMES), host_kind(), files)}; "
+                  f"progress: tail {progress}", flush=True)
+        progress.parent.mkdir(exist_ok=True)
+        began = time.time()
+        with progress.open("w") as out:
+            gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
+                                 env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
+        gen.stdout, gen.stderr = progress.read_text(), ""
+        note_stats_time(STATS_TIMES, reused, stats.is_file(), files, time.time() - began)
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():

@@ -53,7 +53,7 @@ def _written(name: str) -> str:
 def _stubs(tmp_path, **scripts: str) -> dict:
     import os
     bin_ = tmp_path / "bin"
-    bin_.mkdir()
+    bin_.mkdir(parents=True)
     for name, body in {"sudo": '"$@"', **scripts}.items():
         (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
         (bin_ / name).chmod(0o755)
@@ -144,13 +144,124 @@ def test_a_run_without_minutes_keeps_the_hosts_timer(tmp_path):
     assert not calls.exists()
 
 
+def test_a_run_finds_uv_over_a_bare_ssh_and_a_missing_command_keeps_the_timer(tmp_path):
+    """Retro 1b-3b-2-3: `ssh host '~/run.sh log 240 taskset -c 0-3 uv run ...'` found no uv (a
+    non-login shell's PATH lacks ~/.local/bin), and the failed job's exit re-armed the host to
+    stop in 15 min while a 3-hour record was due. run.sh puts ~/.local/bin on PATH, and refuses
+    a command it can't find before it touches the timer."""
+    import os
+    import subprocess
+    import time
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    calls = tmp_path / "shutdown.calls"
+    env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
+    env["PATH"] = f"{tmp_path / 'bin'}:/usr/bin:/bin"   # no ~/.local/bin, as over a bare ssh
+    env["HOME"] = str(tmp_path)
+    (local := tmp_path / ".local" / "bin").mkdir(parents=True)
+    (local / "uvx_probe").write_text("#!/bin/bash\necho found\n")
+    (local / "uvx_probe").chmod(0o755)
+    log = tmp_path / "job.log"
+    subprocess.run(["bash", str(run), str(log), "60", "uvx_probe"], env=env, check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+    rc = log.with_name(log.name + ".rc")
+    for _ in range(100):
+        if rc.exists() and rc.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert rc.read_text().strip() == "0" and "found" in log.read_text()
+    os.remove(calls)
+    p = subprocess.run(["bash", str(run), str(tmp_path / "x.log"), "60", "no_such_cmd", "x"],
+                       env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert p.returncode == 2 and "no_such_cmd" in p.stderr
+    assert not calls.exists()
+    # the branch's test review: the retro's own command was `taskset -c 0-3 uv run ...`; the
+    # check reads the command a wrapper runs, not the wrapper
+    (tmp_path / "bin" / "taskset").write_text('#!/bin/bash\nshift 2; exec "$@"\n')
+    (tmp_path / "bin" / "taskset").chmod(0o755)
+    for wrapped in (["taskset", "-c", "0-3", "no_such_cmd"], ["env", "no_such_cmd"],
+                    ["nice", "taskset", "-c", "0-3", "no_such_cmd"]):
+        p = subprocess.run(["bash", str(run), str(tmp_path / "w.log"), "60", *wrapped], env=env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        assert p.returncode == 2 and "no_such_cmd" in p.stderr, wrapped
+    assert not calls.exists()
+
+
+def _aws_stub(tmp_path, sg: str, perms: list[dict]) -> str:
+    """A stubbed `aws`: the group's id, its IpPermissions as JSON, and any other call logged."""
+    import json
+    return (f'case "$*" in *GroupId*) echo {sg} ;; *IpPermissions*) echo \'{json.dumps(perms)}\' ;; '
+            '*) echo "aws $*" >> ' + str(tmp_path / "aws.calls") + ' ;; esac')
+
+
+def test_the_ssh_check_reads_any_rule_that_lets_this_ip_in_and_a_missing_group(tmp_path):
+    """The branch's silent-failure hunt: an exact '$ip/32' match read a wider rule (a /16, every
+    port, every protocol) as 'not allowed' and printed a revoke for the rule that works; with no
+    group named analystai-ssh, the next call failed on the group id 'None'."""
+    import subprocess
+    script = ROOT / "scripts" / "aws_ip.sh"
+    for n, rule in enumerate([
+            {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "73.1.0.0/16"}]},
+            {"IpProtocol": "tcp", "FromPort": 0, "ToPort": 65535, "IpRanges": [{"CidrIp": "73.1.1.1/32"}]},
+            {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]):
+        env = _stubs(tmp_path / str(n), curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "sg-1", [rule]))
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == 0 and "allowed from 73.1.1.1" in p.stdout, (rule, p.stdout, p.stderr)
+    # a rule for another port is not ssh: neither allowed nor revoked
+    other = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "9.9.9.9/32"}]}
+    env = _stubs(tmp_path / "other", curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "sg-1", [other]))
+    p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+    assert p.returncode == 1 and "revoke" not in p.stdout and "--cidr 73.1.1.1/32" in p.stdout
+    env = _stubs(tmp_path / "none", curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "None", []))
+    p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+    assert p.returncode == 2 and "no security group analystai-ssh" in p.stderr
+    assert not (tmp_path / "aws.calls").exists()
+
+
+def test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_it(tmp_path):
+    """Retro 1b-3b-2-3: from home the host's ssh timed out (the group allowed the office IP), read
+    as the host being down. aws_ip.sh says which, and prints the swap, never runs it (each AWS
+    change is the user's to confirm)."""
+    import subprocess
+    script = ROOT / "scripts" / "aws_ip.sh"
+    aws = _aws_stub(tmp_path, "sg-1", [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+                                         "IpRanges": [{"CidrIp": "73.1.1.1/32"}]}])
+    for ip, rc in [("73.1.1.1", 0), ("108.2.2.2", 1)]:
+        env = _stubs(tmp_path / ip, curl=f"echo {ip}", aws=aws)
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == rc, p.stderr
+        if rc:
+            assert "authorize-security-group-ingress --region us-east-2 --group-id sg-1 " \
+                   "--protocol tcp --port 22 --cidr 108.2.2.2/32" in p.stdout
+            assert "revoke-security-group-ingress --region us-east-2 --group-id sg-1 " \
+                   "--protocol tcp --port 22 --cidr 73.1.1.1/32" in p.stdout
+        else:
+            assert "allowed from 73.1.1.1" in p.stdout
+    assert not (tmp_path / "aws.calls").exists()   # it read the group, changed nothing
+    # the branch's security review: a captive portal's or proxy's reply is never pasted into a
+    # command the user is asked to run (it could open port 22 to 0.0.0.0/0)
+    for reply in ["1.2.3.4/32 --cidr 0.0.0.0/0 #", "<html>login</html>", ""]:
+        env = _stubs(tmp_path / f"bad{len(reply)}", curl=f"echo '{reply}'", aws=aws)
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == 2 and "authorize" not in p.stdout, (reply, p.stdout)
+
+
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import json
     import subprocess
     boots = [{"first_entry": 0, "last_entry": 3_600_000_000},   # µs: an hour, then a stop, an hour
              {"first_entry": 10**10, "last_entry": 10**10 + 3_600_000_000}]
-    env = _stubs(tmp_path, journalctl=f"echo '{json.dumps(boots)}'")
     hours = tmp_path / "hours.sh"
     hours.write_text(_written("hours.sh"))
-    out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env, check=True).stdout
-    assert out.startswith("2.00 h over 2 boots, ~$0.70 at $0.35/h"), out
+    for kind, said in [("m6a.xlarge", "2.00 h over 2 boots, ~$0.35 at m6a.xlarge's $0.1728/h"),
+                       # retro 1b-3b-2-3: a flat $0.35/h told the user ~$3.96 for an m6a.xlarge's ~$2
+                       ("m6a.2xlarge", "2.00 h over 2 boots, ~$0.69 at m6a.2xlarge's $0.3456/h"),
+                       ("x9.huge", "2.00 h over 2 boots; no price kept for x9.huge"),
+                       # the branch's silent-failure hunt: a failed metadata read (curl -f's exit
+                       # 22) is said as such, never as an unknown type named by a 401 body
+                       ("", "2.00 h over 2 boots; the instance type was unreadable")]:
+        curl = f"echo {kind}" if kind else "exit 22"
+        env = _stubs(tmp_path / (kind or "none"), journalctl=f"echo '{json.dumps(boots)}'", curl=curl)
+        out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env,
+                             check=True).stdout
+        assert out.startswith(said), out
