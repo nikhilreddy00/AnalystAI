@@ -1766,7 +1766,7 @@ push was refused by the hook's reader guard: the sweep's `json.loads` of its own
 
 ## Part 6c-fixes-1b-3b-2-3b retro (2026-12-15, `5.8c-1b-3b-2-3b-retro`): the Linux image a checkout, the handoff tick checked
 
-Wall clock: 1.8 h (session start 2026-12-15 16:49 → last commit 2026-12-15 18:38)
+Wall clock: 2.0 h (session start 2026-12-15 16:49 → last commit 2026-12-15 18:51)
 
 No estimate set (a retro follow-up, the user's "fix all of those, in the right priority order";
 a fix that fails twice → plan mode). $0, no AWS.
