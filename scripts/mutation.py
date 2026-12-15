@@ -560,9 +560,33 @@ def cached_stats(tests: list[str]) -> Path:
 
 # retro 1b-3b-2-3: the stats phase ran 3.4 h silent and its length was guessed (1-2 h) to the
 # user; each phase's time is kept per host kind (an EC2 host's name changes every launch) and the
-# phase's own output streams to STATS_PROGRESS (pytest's [ 45%])
+# phase's own output streams to stats_progress() (pytest's [ 45%])
 STATS_TIMES = STATS_CACHE / "durations.jsonl"
-STATS_PROGRESS = ROOT / ".live" / "stats-progress.log"
+
+
+def stats_progress() -> Path:
+    """This run's stats log: two runs from one checkout never read each other's output."""
+    return ROOT / ".live" / f"stats-progress-{os.getpid()}.log"
+
+
+def stats_runs(path: Path) -> list[dict]:
+    """The timed stats phases, a line each; a line a kill cut mid-append is skipped."""
+    out = []
+    for ln in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            out.append(json.loads(ln))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+def note_stats_time(path: Path, reused: bool, wrote: bool, files: int, s: float) -> None:
+    """Keep a stats phase's time, only when it ran (stats not reused) and wrote its stats."""
+    if reused or not wrote:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps({"host": host_kind(), "files": files, "s": round(s)}) + "\n")
 
 
 def host_kind() -> str:
@@ -696,7 +720,8 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
     if not (tests := runnable(tests)):
         print(f"plant in {file}: ERROR: no --tests the gate runs; put the check in another file")
         return 2
-    cmd = [str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", "-x", "-p", "no:warnings",
+    # this interpreter: in a worktree (push_checks.py detached, suite.py) ROOT has no .venv
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
            *tests, *(["-k", keyword] if keyword else [])]
     with worktree() as wt:
         clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
@@ -837,23 +862,18 @@ def main() -> int:
         # generate the mutants and mutmut's stats (which tests reach each function); the run
         # below loads the same stats. pytest's own output, so a failed stats run says why
         files = len({t.split("::", 1)[0] for t in args.tests})
-        runs = [json.loads(ln) for ln in STATS_TIMES.read_text().splitlines()] \
-            if STATS_TIMES.is_file() else []
-        if not cached.is_file():
+        reused, progress = cached.is_file(), stats_progress()
+        if not reused:
             print(f"stats phase: {files} test files, serially: "
-                  f"{stats_estimate(runs, host_kind(), files)}; progress: tail {STATS_PROGRESS}",
-                  flush=True)
-        STATS_PROGRESS.parent.mkdir(exist_ok=True)
+                  f"{stats_estimate(stats_runs(STATS_TIMES), host_kind(), files)}; "
+                  f"progress: tail {progress}", flush=True)
+        progress.parent.mkdir(exist_ok=True)
         began = time.time()
-        with STATS_PROGRESS.open("w") as out:
+        with progress.open("w") as out:
             gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
                                  env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
-        gen.stdout, gen.stderr = STATS_PROGRESS.read_text(), ""
-        if not cached.is_file() and stats.is_file():
-            STATS_TIMES.parent.mkdir(parents=True, exist_ok=True)
-            with STATS_TIMES.open("a") as f:
-                f.write(json.dumps({"host": host_kind(), "files": files,
-                                    "s": round(time.time() - began)}) + "\n")
+        gen.stdout, gen.stderr = progress.read_text(), ""
+        note_stats_time(STATS_TIMES, reused, stats.is_file(), files, time.time() - began)
         cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
