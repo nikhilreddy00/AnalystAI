@@ -177,6 +177,28 @@ def test_a_run_finds_uv_over_a_bare_ssh_and_a_missing_command_keeps_the_timer(tm
     assert not calls.exists()
 
 
+def test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_it(tmp_path):
+    """Retro 1b-3b-2-3: from home the host's ssh timed out (the group allowed the office IP), read
+    as the host being down. aws_ip.sh says which, and prints the swap, never runs it (each AWS
+    change is the user's to confirm)."""
+    import subprocess
+    script = ROOT / "scripts" / "aws_ip.sh"
+    aws = ('case "$*" in *GroupId*) echo sg-1 ;; *IpRanges*) echo "73.1.1.1/32" ;; '
+           '*) echo "aws $*" >> ' + str(tmp_path / "aws.calls") + ' ;; esac')
+    for ip, rc in [("73.1.1.1", 0), ("108.2.2.2", 1)]:
+        env = _stubs(tmp_path / ip, curl=f"echo {ip}", aws=aws)
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == rc, p.stderr
+        if rc:
+            assert "authorize-security-group-ingress --region us-east-2 --group-id sg-1 " \
+                   "--protocol tcp --port 22 --cidr 108.2.2.2/32" in p.stdout
+            assert "revoke-security-group-ingress --region us-east-2 --group-id sg-1 " \
+                   "--protocol tcp --port 22 --cidr 73.1.1.1/32" in p.stdout
+        else:
+            assert "allowed from 73.1.1.1" in p.stdout
+    assert not (tmp_path / "aws.calls").exists()   # it read the group, changed nothing
+
+
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import json
     import subprocess
