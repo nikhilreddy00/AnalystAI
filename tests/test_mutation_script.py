@@ -300,6 +300,21 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
     assert rerun(problems[2:], "abc") is None     # an orphan is fixed in gate.json, not by a run
 
 
+def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test():
+    """Retro 1b-3b-2-3 (P58-108's paste): --plant printed pytest's last 3 lines, never the `E` line
+    a plant's proof pastes; `--tests=-rf`, tried to get it, ran the whole suite as a 'plant'."""
+    import subprocess
+    import sys
+    from scripts.mutation import failure_line
+    out = ("F\n___ test_x ___\n    def test_x():\n>       assert f() == 2\nE       assert 1 == 2\n"
+           "E        +  where 1 = f()\n1 failed in 0.1s\n")
+    assert failure_line(out) == "E       assert 1 == 2"
+    assert failure_line("1 passed in 0.1s\n") is None
+    p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf",
+                        "tests/test_x.py"], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
+
+
 def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
     """Retro 1b-3b-2-3: the stats phase printed nothing for 3.4 h and a guess (1-2 h) was told to
     the user, who asked twice what it would cost. Its time is measured per host and said first."""
