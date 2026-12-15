@@ -79,7 +79,7 @@ uv run python scripts/mutation.py --check "$base"
 # the tests that read git, in a detached worktree of HEAD: the tree a mutation record's preflight
 # and suite.py run them in (retro 1b-3b-2-3: twice red only there, each an AWS launch, ~1 min here)
 uv run python scripts/push_checks.py detached
-# CI (4 shards, ~8 min) is the merge gate; the hook catches the common failures fast: the tests
+# CI (4 shards, 13–30 min each, 2026-12-15) is the merge gate; the hook catches the common failures fast: the tests
 # this branch touched and the cross-domain contract gates, ~2 min. The whole suite as CI runs
 # it: PREPUSH_FULL=1 git push (retro 2026-11-06: 8 min per push, most of it CI's own suite).
 if [ "${PREPUSH_FULL:-0}" = 1 ]; then
