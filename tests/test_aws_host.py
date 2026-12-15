@@ -197,6 +197,12 @@ def test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_
         else:
             assert "allowed from 73.1.1.1" in p.stdout
     assert not (tmp_path / "aws.calls").exists()   # it read the group, changed nothing
+    # the branch's security review: a captive portal's or proxy's reply is never pasted into a
+    # command the user is asked to run (it could open port 22 to 0.0.0.0/0)
+    for reply in ["1.2.3.4/32 --cidr 0.0.0.0/0 #", "<html>login</html>", ""]:
+        env = _stubs(tmp_path / f"bad{len(reply)}", curl=f"echo '{reply}'", aws=aws)
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == 2 and "authorize" not in p.stdout, (reply, p.stdout)
 
 
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
