@@ -84,7 +84,7 @@ refresh(es) a stopped API left running".
 - `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (body changed): the README's new host (7 GiB), the API's cap (4.5 GiB), the refresh measurement, and now `MAX_REFRESHES` and `TABLE_BYTES` read from the constants, so the README can't drift from them (review). It also checks the one-API-process line.
 - `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (check changed): "6 GB" → "7 GiB": the host changed and is now in binary units (a 7.0 GB host is 6.5 GiB and fits no refresh: review).
 - `tests/test_reader_guards.py::<module>` (module changed): one `_BOUNDS` entry added: the start-up sweep's `json.loads` of the import row's own tables and status (`OUR_JSON`, as `_import_rec` and `delete_import`). Nothing removed. The pre-push hook's guard found the call.
-- `tests/test_mutation_script.py::test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test` (body changed): it skips where the copy isn't a git checkout (the Linux image copies files without `.git`; a real plant is a `git worktree add`), as the file's `needs_git` tests do. It still runs on the Mac and in CI (58 passed, 4 skipped in the image).
+- `tests/test_mutation_script.py::test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test` (early exit): it skips where the copy isn't a git checkout (the Linux image copies files without `.git`; a real plant is a `git worktree add`), as the file's `needs_git` tests do. It still runs on the Mac and in CI (58 passed, 4 skipped in the image).
 
 Also changed, not flagged by the gate: the docstring of
 `tests/test_imports_store.py::test_a_refresh_whose_process_died_is_interrupted_never_running_forever`
