@@ -181,6 +181,7 @@ _BOUNDS = {
     ("memory/session_store.py", "_own_upload", "AnalysisSession.model_validate_json"): OUR_JSON,
     ("memory/session_store.py", "_version", "json.loads"): OUR_JSON,
     ("memory/session_store.py", "delete_import", "json.loads"): OUR_JSON,
+    ("memory/session_store.py", "end_interrupted_refreshes", "json.loads"): OUR_JSON,
     ("memory/session_store.py", "get_dashboard", "ChartConfig.model_validate_json"): OUR_JSON,
     ("memory/session_store.py", "get_latest_analysis", "AnalysisSession.model_validate_json"):
         OUR_JSON,
