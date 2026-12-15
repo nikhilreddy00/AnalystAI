@@ -300,7 +300,7 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
     assert rerun(problems[2:], "abc") is None     # an orphan is fixed in gate.json, not by a run
 
 
-def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test():
+def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test(capsys):
     """Retro 1b-3b-2-3 (P58-108's paste): --plant printed pytest's last 3 lines, never the `E` line
     a plant's proof pastes; `--tests=-rf`, tried to get it, ran the whole suite as a 'plant'."""
     import subprocess
@@ -310,6 +310,12 @@ def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test():
            "E        +  where 1 = f()\n1 failed in 0.1s\n")
     assert failure_line(out) == "E       assert 1 == 2"
     assert failure_line("1 passed in 0.1s\n") is None
+    # a real plant prints it (P14 of 1b-3b-2-3: its line was pasted from the red commit by hand)
+    assert plant("scripts/ledger.py", 'head == branch or head == "HEAD" and branch in _git(',
+                 'head == branch or False and branch in _git(',
+                 ["tests/test_wall_clock.py::test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip"],
+                 None) == 0
+    assert "E       assert (None)" in capsys.readouterr().out
     p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf"],
                        capture_output=True, text=True, timeout=60)   # the tests: ["-rf"]
     assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
