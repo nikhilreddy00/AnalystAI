@@ -181,6 +181,62 @@ async def test_a_refresh_whose_process_died_is_interrupted_never_running_forever
     assert not await store.save_refresh(imp.id, "dead", state="idle", now=later)
 
 
+async def test_the_api_start_ends_every_refresh_a_dead_process_left(store):
+    """1b-3b-2-3b: an OOM kill (or any SIGKILL) leaves its refresh "refreshing", its key locked, for
+    the deadline and margin (docs/proof/1b-3b-2-2/oom.txt). One API process runs refreshes, so at
+    its start every "refreshing" row is a dead process's: it ends as failed at once. Each table the
+    dead run hadn't finished (no `as_of` or `failed_at` since its start) says interrupted with its
+    last good copy kept, as a graceful shutdown's `fail()` writes. A waiter gets the same words on
+    every table (its own graceful end writes only `failed`, P58-110: no process is left to say
+    more). The hour's tries are kept: they brake a refresh that kills the API on every retry.
+    Known window: a kill between a table's filing and its status write reads that table stale."""
+    from connectors.imports import ImportFailure
+    from memory.session_store import claim_verdict
+    interrupted = ImportFailure("interrupted").public()
+    old = (T0 - timedelta(hours=2)).isoformat()
+    a = await _stripe(store)   # refreshing: table 1 done since its start, table 2 not
+    await store.claim_refresh(a.id, "u1", "t0", T0 - timedelta(hours=2))
+    good = {t: {"as_of": old, "rows": 5, "filed": "v1", "error": None}
+            for t in ("subscriptions", "invoice_lines")}
+    await store.save_refresh(a.id, "t0", status=good, state="idle", now=T0 - timedelta(hours=2))
+    assert await store.claim_refresh(a.id, "u1", "ta", T0) == "claimed"
+    fresh = {**good, "subscriptions": {"as_of": (T0 + timedelta(minutes=1)).isoformat(),
+                                       "rows": 7, "filed": "v2", "error": None}}
+    await store.save_refresh(a.id, "ta", status=fresh, progress={"table": 2, "of": 2})
+    attempts = (await store.get_import(a.id, "u1")).attempts
+    b = await _stripe(store)   # waiting for its turn
+    await store.claim_refresh(b.id, "u1", "tb", T0)
+    await store.save_refresh(b.id, "tb", progress={"queued": True}, started_at=T0)
+    c = await _stripe(store)   # idle
+    await store.claim_refresh(c.id, "u1", "tc", T0)
+    await store.save_refresh(c.id, "tc", state="idle", now=T0)
+    d = await _stripe(store)   # failed
+    await store.claim_refresh(d.id, "u1", "td", T0)
+    await store.save_refresh(d.id, "td", state="failed")
+    e = await _stripe(store)   # deleted mid-refresh: never counted
+    await store.claim_refresh(e.id, "u1", "te", T0)
+    await store.delete_import(e.id, "u1", with_tables=False)
+    before = {r.id: r for r in [await store.get_import(i.id, "u1") for i in (c, d)]}
+    now = T0 + timedelta(minutes=5)
+
+    assert await store.end_interrupted_refreshes(now) == 2
+
+    got = await store.get_import(a.id, "u1")
+    assert (got.state, got.owner, got.progress, got.attempts) == ("failed", None, None, attempts)
+    assert got.status["subscriptions"] == fresh["subscriptions"]
+    assert got.status["invoice_lines"] == {"as_of": old, "rows": 5, "error": interrupted,
+                                           "failed_at": now.isoformat()}
+    assert got.public(now)["state"] == "failed" and claim_verdict(got, now) == "claimed"
+    assert not await store.save_refresh(a.id, "ta", state="idle", now=now)
+    got = await store.get_import(b.id, "u1")
+    assert (got.state, got.owner, got.progress) == ("failed", None, None)
+    assert {t: s["error"] for t, s in got.status.items()} == {
+        "subscriptions": interrupted, "invoice_lines": interrupted}
+    for i in (c, d):
+        assert await store.get_import(i.id, "u1") == before[i.id]
+    assert await store.end_interrupted_refreshes(now) == 0   # once ended, nothing to end
+
+
 async def test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress(store):
     """1b-3b-2-1 (P58-105): a refresh waiting for its turn re-stamps its claim, so it never reads
     interrupted while it waits, and its 15 minutes start at its turn."""

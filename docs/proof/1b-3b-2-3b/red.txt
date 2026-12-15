@@ -1,0 +1,16 @@
+# 1b-3b-2-3b: the touched tests, red at the test commit (main's code), each for its own reason
+ENCRYPTION_KEY=x uv run pytest -q -p no:randomly tests/test_imports_store.py::test_the_api_start_ends_every_refresh_a_dead_process_left \
+  tests/test_boot.py::test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts tests/test_read_gate.py \
+  -k "dead_process or killed_api or memory_limit or budget"
+
+FAILED tests/test_imports_store.py::test_the_api_start_ends_every_refresh_a_dead_process_left[memory]
+  E  AttributeError: 'InMemorySessionStore' object has no attribute 'end_interrupted_refreshes'
+FAILED tests/test_boot.py::test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts
+  E  assert 'refreshing' == 'failed'
+FAILED tests/test_read_gate.py::test_every_compose_service_has_a_memory_limit[api]
+  E  AssertionError: api has no mem_limit
+FAILED tests/test_read_gate.py::test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks
+  E  AssertionError: api has no mem_limit
+FAILED tests/test_read_gate.py::test_a_tables_budget_fits_its_refresh_share_and_never_refuses_an_ordinary_table
+  E  ImportError: cannot import name 'FRAME_RATIO' from 'api.routes.imports'
+5 failed, 2 passed, 1 skipped (postgres: TEST_PG_URL unset here; run at S4), 18 deselected, 4 xfailed

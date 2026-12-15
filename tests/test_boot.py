@@ -23,6 +23,33 @@ async def test_the_api_refuses_to_boot_in_production_without_postgres(prod):
             pass
 
 
+async def test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts(prod, monkeypatch):
+    """1b-3b-2-3b: the API's start ends the refreshes its dead predecessor left (an OOM kill: the
+    card read "refreshing" and the key was locked for 17 minutes, docs/proof/1b-3b-2-2/oom.txt)."""
+    from datetime import datetime, timedelta, timezone
+
+    from api.main import app, lifespan
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _client
+    deps = in_memory_deps()
+    store = deps.session_store
+    rec = await store.create_import("u1", vendor="stripe", account="Acme (test)", test_mode=True,
+                                    secrets={"key": "rk_test_" "boot"},
+                                    tables={"subscriptions": "S", "invoice_lines": "I"})
+    await store.claim_refresh(rec.id, "u1", "dead",
+                              datetime.now(timezone.utc) - timedelta(minutes=1))
+
+    async def opened(*a, **k):
+        return deps
+    monkeypatch.setattr("orchestrator.runner.open_deps", opened)
+    async with lifespan(app):
+        async with _client(deps) as client:
+            card = (await client.get(f"/api/imports/{rec.id}")).json()
+    assert card["state"] == "failed", card
+    assert all((t["said"] or "").startswith("The refresh was interrupted (the server restarted).")
+               for t in card["tables"]), card
+
+
 async def test_the_worker_refuses_to_start_without_postgres_in_any_env(prod, monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     from worker.__main__ import main
