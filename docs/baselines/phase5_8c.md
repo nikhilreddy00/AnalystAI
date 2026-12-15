@@ -1590,7 +1590,7 @@ launch); `mutation.py` without `--record` needs `--tests`.
 
 ## Part 6c-fixes-1b-3b-2-3 retro (2026-12-15, `5.8c-1b-3b-2-3-retro`): the six fixes from 1b-3b-2-3a's retro
 
-Wall clock: 0.6 h (session start 2026-12-15 10:51 → last commit 2026-12-15 11:24)
+Wall clock: 0.6 h (session start 2026-12-15 10:51 → last commit 2026-12-15 11:27)
 
 No estimate set (a retro follow-up, the user's "fix all of those, in the priority order"); $0 in
 model calls, no AWS.
