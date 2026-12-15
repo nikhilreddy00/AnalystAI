@@ -1659,7 +1659,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3b-2-3b (2026-12-15, `5.8c-1b-3b-2-3b`): api's limit, MAX_REFRESHES and TABLE_BYTES sized in colima; the start ends a dead process's refreshes
 
-Wall clock: 2.8 h (session start 2026-12-15 12:46 → last commit 2026-12-15 15:34)
+Wall clock: 3.1 h (session start 2026-12-15 12:46 → last commit 2026-12-15 15:54)
 
 Estimate 5 h, stop line 7.5 h (150%); paused at 50% only if S2 (measuring) hadn't started (it
 had). Under the estimate. colima + the Mac, $0, no AWS (no GATED function changed).
