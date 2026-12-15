@@ -72,10 +72,17 @@ echo "started: $log (exit code to $log.rc)"
 EOF
 cat > /home/ubuntu/hours.sh <<'EOF'
 #!/bin/bash
-# The host's running hours over all its boots (per-second billing; disk while stopped not counted).
-journalctl --list-boots -o json | python3 -c 'import json, sys
+# The host's running hours over all its boots (per-second billing; disk while stopped not counted),
+# priced by its instance type (IMDSv2; us-east-2 on-demand Linux list prices, unchecked since 2024:
+# the bill is the truth; retro 1b-3b-2-3, a flat $0.35/h doubled an m6a.xlarge's cost)
+tok=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+export KIND=$(curl -s -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-type)
+journalctl --list-boots -o json | python3 -c 'import json, os, sys
 b = json.load(sys.stdin); h = sum(x["last_entry"] - x["first_entry"] for x in b) / 3.6e9
-print(f"{h:.2f} h over {len(b)} boots, ~${h * 0.35:.2f} at $0.35/h (EBS while stopped not counted)")'
+kind = os.environ["KIND"]
+rate = {"m6a.xlarge": 0.1728, "m6a.2xlarge": 0.3456, "m7i.2xlarge": 0.4032}.get(kind)
+print(f"{h:.2f} h over {len(b)} boots" + (f", ~${h * rate:.2f} at {kind}\x27s ${rate}/h (EBS while "
+      "stopped not counted)" if rate else f"; no price kept for {kind}"))'
 EOF
 chmod +x /home/ubuntu/run.sh /home/ubuntu/hours.sh
 chown ubuntu /home/ubuntu/env.sh /home/ubuntu/sync.sh /home/ubuntu/run.sh /home/ubuntu/hours.sh
