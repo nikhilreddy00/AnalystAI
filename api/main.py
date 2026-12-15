@@ -57,6 +57,19 @@ async def lifespan(app: FastAPI):
     app.state.vector_store = deps.vector_store
     app.state.run_store = deps.run_store
 
+    # import refreshes run in this one API process (the image runs one), so a refresh still
+    # "refreshing" now belonged to a process that died (an OOM kill): ended as interrupted at
+    # once, never a locked key for the 17-minute deadline (1b-3b-2-3b). A store that fails here
+    # leaves them to that deadline; the API still starts.
+    try:
+        import datetime as dt
+        if ended := await deps.session_store.end_interrupted_refreshes(
+                dt.datetime.now(dt.timezone.utc)):
+            logging.getLogger(__name__).warning(
+                "ended %d import refresh(es) a stopped API left running", ended)
+    except Exception:
+        logging.getLogger(__name__).exception("interrupted import refreshes not ended at start")
+
     # Development runs the worker in-process (required in memory mode); production runs
     # `python -m worker` as its own service. Two workers on one Postgres queue are safe.
     stop = asyncio.Event()

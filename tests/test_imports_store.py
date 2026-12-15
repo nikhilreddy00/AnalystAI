@@ -166,9 +166,10 @@ async def test_at_most_three_attempts_an_hour(store):
 
 
 async def test_a_refresh_whose_process_died_is_interrupted_never_running_forever(store):
-    """Red-team 4: no startup sweep (a second process starting would kill a live refresh): a
-    refresh past its deadline and a margin reads as interrupted, and the next claim takes it;
-    the dead one's late writes change nothing."""
+    """A refresh past its deadline and a margin reads as interrupted, and the next claim takes it;
+    the dead one's late writes change nothing. (Red-team 4 kept this the only rule: a sweep at
+    start could end a live peer's refresh. 1b-3b-2-3b added the sweep, since one API process runs
+    refreshes, pinned by tests/test_rate_limits.py; this rule still covers a store down at start.)"""
     imp = await _stripe(store)
     await store.claim_refresh(imp.id, "u1", "dead", T0)
     late = T0 + timedelta(seconds=REFRESH_DEADLINE_S + 60)

@@ -35,7 +35,7 @@ async def test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts(pr
     store = deps.session_store
     rec = await store.create_import("u1", vendor="stripe", account="Acme (test)", test_mode=True,
                                     secrets={"key": "rk_test_" "boot"},
-                                    tables={"subscriptions": "S", "invoice_lines": "I"})
+                                    tables={"subscriptions": "S", "invoices": "I"})
     await store.claim_refresh(rec.id, "u1", "dead",
                               datetime.now(timezone.utc) - timedelta(minutes=1))
 
