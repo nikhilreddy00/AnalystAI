@@ -416,29 +416,6 @@ def test_every_branch_adds_a_follows_row(repo):
     assert _check(repo) == []
 
 
-HANDOFF = "## Parts\n- [x] **1a** done\n- [ ] **2** later\n- [ ] **{id}** (~4 h): the work\n"
-
-
-@pytest.mark.parametrize("branch,stops", [
-    ("5.8c-1b-x", True),         # its own entry, still unticked
-    ("5.8c-1b-x-retro", False),  # a retro has no entry of its own
-    ("5.8c-1b-2", False),        # ends like the entry "2" but is another id: whole ids only
-])
-def test_a_branch_ticks_its_own_handoff_entry_before_it_merges(repo, branch, stops):
-    """Retro 1b-3b-2-3b: the Part merged with its handoff entry unticked, and a branch holding only
-    the tick can't pass (every merged branch needs its Part). The tick rides on the Part's branch,
-    named by its follows row (CI checks out no branch)."""
-    repo.write("docs/handoff/p.md", HANDOFF.format(id="1b-x"))
-    repo.commit()
-    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    repo.write("docs/follows.md", FOLLOWS + f"| {branch} | — | feature |\n")
-    want = [f"handoff not ticked: {branch} is docs/handoff/p.md's **1b-x**: tick it in this branch"]
-    assert _check(repo) == (want if stops else [])
-    if stops:
-        repo.edit("docs/handoff/p.md", "- [ ] **1b-x**", "- [x] **1b-x**")
-        assert _check(repo) == []
-
-
 def test_a_follows_row_is_a_new_row_never_an_edited_one_or_the_header(repo):
     repo.write("docs/follows.md", FOLLOWS + "| old | — | feature |\n")
     repo.commit()

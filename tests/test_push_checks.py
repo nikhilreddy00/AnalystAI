@@ -2,6 +2,7 @@
 Part 6a: a golden re-pin pushed without Playwright (CI found stale tiles and a tile's wrong
 currency note); a red $0 eval named no case."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -341,6 +342,37 @@ def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_
     assert head(src, "origin/main") == head(ROOT, "main")
     assert subprocess.run(["git", "-C", str(src), "ls-files", "--error-unmatch", "scripts/mutation.py"],
                           capture_output=True).returncode == 0
+
+
+HANDOFF = "## Parts\n- [x] **1a** done\n- [ ] **2** later\n  - [ ] **1b-x** (~4 h): the work\n"
+
+
+@pytest.mark.parametrize("branch,stops", [
+    ("5.8c-1b-x", True),         # its own entry, still unticked
+    ("5.8c-1b-x-retro", False),  # a retro has no entry of its own
+    ("5.8c-1b-2", False),        # ends like the entry "2" but is another id: whole ids only
+    ("main", False), ("HEAD", False), ("", False),   # main, a detached checkout, a push in CI
+])
+def test_a_branch_ticks_its_own_handoff_entry_before_it_merges(branch, stops):
+    """Retro 1b-3b-2-3b: the Part merged with its handoff entry unticked, and a branch holding only
+    the tick can't pass (every merged branch needs its Part): the tick rides on the Part's branch."""
+    from scripts.push_checks import unticked
+    want = [f"handoff not ticked: {branch} is docs/handoff/p.md's **1b-x**: tick it in this branch"]
+    assert unticked(branch, {"docs/handoff/p.md": HANDOFF}) == (want if stops else [])
+    assert unticked(branch, {"docs/handoff/p.md": HANDOFF.replace("[ ] **1b-x**", "[x] **1b-x**")}) == []
+
+
+def test_the_evidence_step_reads_the_handoff_for_the_prs_branch(monkeypatch, capsys):
+    """The wiring: `push_checks.py evidence` (the hook's first step and CI's) says the unticked
+    entry of the PR's branch, read from the repo's docs/handoff (here an entry not yet done)."""
+    import scripts.evidence
+    from scripts.push_checks import main
+    entry = re.search(r"- \[ \] \*\*([\w-]+)\*\*", (ROOT / "docs/handoff/phase5_8c.md").read_text())
+    assert entry, "no vacuous pass: the handoff has an unticked entry"
+    monkeypatch.setattr(scripts.evidence, "check", lambda *a: [])
+    monkeypatch.setenv("GITHUB_HEAD_REF", f"5.8c-{entry[1]}")
+    assert main(["evidence", "HEAD"]) == 1
+    assert f"**{entry[1]}**: tick it in this branch" in capsys.readouterr().out
 
 
 def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
