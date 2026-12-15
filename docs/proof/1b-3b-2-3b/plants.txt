@@ -1,0 +1,10 @@
+# 1b-3b-2-3b plants: `uv run python scripts/mutation.py --plant FILE OLD NEW --tests T` (a worktree of
+# HEAD; caught only when T passes without the plant), each failure line read by hand.
+
+## The start-up sweep (HEAD 2789685; TEST_PG_URL set, so the store test runs both stores)
+p2   memory store ends idle rows too      caught  E assert 3 == 2   (test_the_api_start_ends_every_refresh_a_dead_process_left[memory])
+p2pg Postgres ends idle rows too          caught  E assert 3 == 2   ([postgres]; the memory case passed: each store's own query)
+p3   every table marked interrupted       caught  E assert {'as_of': '20...0', 'rows': 7} == {'as_of': '20...2', 'rows': 7}  (table 1, finished since the start, rewritten)
+p3b  the sweep resets the hour's tries    caught  E assert ('failed', None, None, 0) == ('failed', None, None, 1)
+p4   the lifespan never ends them         caught  E AssertionError: {... 'interrupted': False, ...} (the card reads "refreshing")
+     (test_boot.py::test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts)

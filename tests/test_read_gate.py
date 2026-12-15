@@ -177,7 +177,7 @@ def _bytes(size) -> int:
     return int(float(text.rstrip("kmg")) * unit)
 
 
-HOST = 6 * 2**30   # README: "plan 6 GB of RAM for the host"
+HOST = 7 * 2**30   # README: "plan 7 GB of RAM for the host" (6 fits no refresh: 1b-3b-2-3b)
 # limits still to come, each a strict xfail until its Part lands
 _LATER = dict.fromkeys(("worker", "qdrant", "ollama", "frontend"),
                        "measured on the full stack (1b-3b-2-4)")
@@ -216,8 +216,8 @@ def test_postgres_limit_holds_what_its_own_settings_let_it_use():
 
 
 def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
-    """Until every service has its limit, the host itself can run out (the API holds +3.2 GB a
-    refresh): the kernel then kills the process with the highest score. Postgres's score is set
+    """Until every service has its limit, the host itself can run out (the worker, Qdrant, Ollama
+    and the frontend have none yet): the kernel then kills the process with the highest score. Postgres's score is set
     below every other service's, so the API (or the worker) goes first and the store stays up.
     Not -1000: that would make Postgres unkillable even inside its own limit."""
     services = _compose()["services"]

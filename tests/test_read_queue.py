@@ -61,8 +61,10 @@ def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
     proxy time covers a request's wait plus its read."""
     from pathlib import Path
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
-    assert "peaked at\n  **3.3 GB**" in readme and "plan **6 GB of RAM**" in readme
-    assert 3.3 + 1.5 <= 6   # Postgres, Qdrant, Ollama, the frontend: ~1.5 GB beside them
+    assert "peaked at\n  **3.3 GB**" in readme and "plan **7 GB of RAM**" in readme
+    # the host is sized in api/routes/imports.py and checked by tests/test_read_gate.py; the API's
+    # limit is the one the README states (1b-3b-2-3b: 6 GB fit no refresh beside the uploads)
+    assert "capped at **4.5 GB**" in readme
     assert f"Past {cc._QUEUE_READS} files waiting, {cc._QUEUE_BYTES // 2**30} GB of them, " \
            f"{cc._QUEUE_PER_USER}\n  of one user's, or {cc._QUEUE_WAIT // 60} minutes' wait" in readme
     assert (cc._QUEUE_WAIT + cc._READ_WALL) / 60 <= 4 and "requests of\n  4 minutes" in readme

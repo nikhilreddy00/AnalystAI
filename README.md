@@ -161,8 +161,9 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   distinct values needs up to ~1.9 GB). The host reads one file at a time, whichever process asks
   (the API, the worker, every `--workers`): a lock in `session_data/` they share, with users taking
   turns. Measured: 8 users uploading a 95 MB file at once while the worker read 4 more peaked at
-  **3.3 GB** for the API, the worker and the reader together, so plan **6 GB of RAM** for the host
-  (Postgres, Qdrant, Ollama and the frontend beside them). Past 16 files waiting, 1 GB of them, 5
+  **3.3 GB** for the API, the worker and the reader together; the API alone holds 2.7 GB for the
+  same 8 uploads. With imports (below), plan **7 GB of RAM** for the host (Postgres, Qdrant, Ollama
+  and the frontend beside them). Past 16 files waiting, 1 GB of them, 5
   of one user's, or 2 minutes' wait, an upload is refused with "try again in a minute". The limits
   hold on Linux, so in Docker (Docker Desktop on a Mac runs Linux); a bare `uvicorn` on macOS has
   none (it says so at start). One process run outside Docker beside the stack doesn't share its
@@ -178,9 +179,13 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   `*` while the API's port is open to others: a client could then name any address and take a
   fresh ceiling.
 - **Imports need memory too.** One Stripe refresh at the 100,000-row cap a table measured
-  **+3.2 GB** in the API (Linux, the production image): it holds each table's whole vendor objects
-  until the table is built. Plan for it beside the 6 GB above, or keep imports small, until a
-  coming release holds only the rows. Postgres is capped at 1.5 GB ("terminated by signal 9" in
+  **+0.3 GB** in the API (Linux, the production image); the API runs 2 at once and the rest wait
+  their turn, and a table whose rows would hold more than 288 MB fails "too large" in words, its
+  last good copy kept. The API is capped at **4.5 GB** (`mem_limit`, sized for `APP_ENV=production`:
+  development also runs the worker inside it). Run one API per Postgres: an API that starts ends
+  the refreshes its store says are running, as a restarted server's (the card says the refresh was
+  interrupted; a table filed in the last moment before a crash may read stale until the next
+  refresh). Postgres is capped at 1.5 GB ("terminated by signal 9" in
   its log means it reached it) and is the last container the host's out-of-memory killer picks
   (`oom_score_adj: -900`; rootless Docker or Podman may refuse a negative score), so a host that
   runs out loses the API's work in progress, never the store.
