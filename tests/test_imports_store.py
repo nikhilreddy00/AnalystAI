@@ -238,6 +238,36 @@ async def test_the_api_start_ends_every_refresh_a_dead_process_left(store):
     assert await store.end_interrupted_refreshes(now) == 0   # once ended, nothing to end
 
 
+async def test_the_start_keeps_a_tables_own_failure_and_ends_every_row_past_a_bad_stamp(store):
+    """1b-3b-2-3b review (pr-test-analyzer 2, silent-failure hunt 1): a table that failed in words
+    during the dead run (`failed_at` since its start) keeps its own reason; one failed before the
+    start doesn't count as finished. A stamp that can't be read counts as not finished, and never
+    stops the other rows from ending (one transaction: a raise would roll back every row)."""
+    from connectors.imports import ImportFailure
+    interrupted = ImportFailure("interrupted").public()
+    too_large = ImportFailure("too_large_table").public()
+    a = await _stripe(store)
+    await store.claim_refresh(a.id, "u1", "ta", T0)
+    own = {"error": too_large, "failed_at": (T0 + timedelta(minutes=1)).isoformat()}
+    before = {"error": too_large, "failed_at": (T0 - timedelta(minutes=1)).isoformat()}
+    await store.save_refresh(a.id, "ta", status={"subscriptions": own, "invoice_lines": before})
+    b = await _stripe(store)
+    await store.claim_refresh(b.id, "u1", "tb", T0)
+    await store.save_refresh(b.id, "tb", status={"subscriptions": {"as_of": "not a time"},
+                                                 "invoice_lines": {"as_of": "2026-11-22T12:00:00"}})
+    now = T0 + timedelta(minutes=5)
+
+    assert await store.end_interrupted_refreshes(now) == 2
+
+    got = await store.get_import(a.id, "u1")
+    assert got.status["subscriptions"] == own
+    assert got.status["invoice_lines"]["error"] == interrupted
+    got = await store.get_import(b.id, "u1")
+    assert got.state == "failed"
+    assert {t: s["error"] for t, s in got.status.items()} == {
+        "subscriptions": interrupted, "invoice_lines": interrupted}
+
+
 async def test_a_stamp_moves_the_deadline_and_an_end_still_clears_the_progress(store):
     """1b-3b-2-1 (P58-105): a refresh waiting for its turn re-stamps its claim, so it never reads
     interrupted while it waits, and its 15 minutes start at its turn."""

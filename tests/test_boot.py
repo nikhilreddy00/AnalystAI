@@ -50,6 +50,26 @@ async def test_a_card_a_killed_api_left_refreshing_says_failed_once_it_starts(pr
                for t in card["tables"]), card
 
 
+async def test_a_store_that_fails_to_end_them_never_stops_the_api_starting(prod, monkeypatch,
+                                                                            caplog):
+    """1b-3b-2-3b review (pr-test-analyzer 1): ending a dead process's refreshes is best effort; a
+    store failing there leaves them to the 17-minute rule, said in the log, and the API starts."""
+    from api.main import app, lifespan
+    from orchestrator.runner import in_memory_deps
+    deps = in_memory_deps()
+
+    async def broken(now):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(deps.session_store, "end_interrupted_refreshes", broken)
+
+    async def opened(*a, **k):
+        return deps
+    monkeypatch.setattr("orchestrator.runner.open_deps", opened)
+    async with lifespan(app):
+        assert app.state.session_store is deps.session_store
+    assert "interrupted import refreshes not ended at start" in caplog.text
+
+
 async def test_the_worker_refuses_to_start_without_postgres_in_any_env(prod, monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     from worker.__main__ import main
