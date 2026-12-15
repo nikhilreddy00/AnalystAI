@@ -308,7 +308,7 @@ def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
             {"host": "aws", "files": 115, "s": 12240.0}]
     assert stats_estimate(runs, "aws", 115) == "~3.4 h (115 test files took 3.4 h on this host last time)"
     assert stats_estimate(runs, "aws", 230) == "~6.8 h (115 test files took 3.4 h on this host last time)"
-    assert stats_estimate(runs, "mac", 2) == "~0.0 h (2 test files took 0.0 h on this host last time)"
+    assert stats_estimate(runs, "mac", 2) == "~1 min (2 test files took 1 min on this host last time)"
     assert stats_estimate(runs, "new", 5) == "no stats phase measured on this host yet"
 
 

@@ -575,8 +575,10 @@ def stats_estimate(runs: list[dict], host: str, files: int) -> str:
     last = next((r for r in reversed(runs) if r["host"] == host), None)
     if last is None:
         return "no stats phase measured on this host yet"
-    return (f"~{last['s'] / last['files'] * files / 3600:.1f} h ({last['files']} test files took "
-            f"{last['s'] / 3600:.1f} h on this host last time)")
+    def span(s: float) -> str:
+        return f"{s / 3600:.1f} h" if s >= 3600 else f"{round(s / 60)} min"
+    return (f"~{span(last['s'] / last['files'] * files)} ({last['files']} test files took "
+            f"{span(last['s'])} on this host last time)")
 
 
 MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
