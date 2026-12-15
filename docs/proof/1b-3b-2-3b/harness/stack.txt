@@ -1,0 +1,58 @@
+# The 1b-3b-2-3b stack in colima (all under ~/aai-1b-3b-2-3b/: colima mounts $HOME). The 1b-3b-2-2 harness
+# (docs/proof/1b-3b-2-2/harness/) reused: measure_api.py and pages.json unchanged; drive.py extended (here);
+# kill.py and ratios.py new (here). Throwaway measure.env as 1b-3b-2-2's (APP_ENV=production).
+
+# the image, from a clean archive of the commit (2789685 for the measurements, ebc3e70 for the live proofs)
+git archive HEAD | tar -x -C ~/aai-1b-3b-2-3b/ctx && (cd ~/aai-1b-3b-2-3b/ctx && docker build -t aai-api:1b-3b-2-3b .)
+
+# the upload files (tests/test_big_uploads.py::_HIGH_CARDINALITY)
+uv run python -c "from tests.test_big_uploads import _HIGH_CARDINALITY as H; ..."  # "csv 16 short code columns" -> corpus.csv (95 MiB), "jsonl 8 distinct values" -> distinct.jsonl (92 MiB)
+
+# dc.sh: docker compose for the stack (project aai3b: the archived commit's own compose + measure.yml)
+cd ~/aai-1b-3b-2-3b && exec docker compose -p aai3b --env-file measure.env -f ctx/docker-compose.yml -f measure.yml "$@"
+
+# measure.yml: the api runs the harness in place of its CMD, under API_LIMIT when set (0: none)
+services:
+  api:
+    image: aai-api:1b-3b-2-3b
+    command: ["uv", "run", "python", "/h/measure_api.py"]
+    environment:
+      - ROWS=${ROWS:-110000}
+      - PAD=${PAD:-0}
+      - PYTHONPATH=/app
+    volumes:
+      - ~/aai-1b-3b-2-3b/h:/h:ro       # (the absolute path under $HOME)
+      - sd:/app/session_data
+      - up:/app/uploads
+    restart: "no"                       # Docker clears OOMKilled when it restarts a container
+    mem_limit: ${API_LIMIT:-0}
+    memswap_limit: ${API_LIMIT:-0}
+volumes:
+  sd: {}
+  up: {}
+
+# fresh.sh: a fresh api container per scenario (memory.peak can't be reset on kernel 6.8), its health, 20 s settle
+cd ~/aai-1b-3b-2-3b && ./dc.sh up -d --no-deps --no-build --force-recreate api >/dev/null 2>&1
+for i in $(seq 90); do curl -sf localhost:8000/health >/dev/null && break; sleep 1; done; sleep 20
+
+# the measurements (rss.txt), each after ./fresh.sh (PAD=0|1 in its env):
+drive.py --sample --each 0                                                  # idle
+drive.py --sample --each 0 --upload corpus.csv --uploads 8                  # u1
+drive.py --sample --each 0 --first distinct.jsonl --upload corpus.csv --uploads 7   # u2
+drive.py --sample --users 1 --each 1                                        # one refresh
+drive.py --sample --users 2 --each 2 --hold-lock                            # four at once
+(each with --container aai3b-api-1 --volume aai3b_sd)
+
+# seq.sh (limits.txt): one container under compose's limit, the phases back to back
+export API_LIMIT=4608m PAD=1
+./fresh.sh
+DR="uv run python h/drive.py --sample --container aai3b-api-1 --volume aai3b_sd --deadline 1800"
+$DR --users 2 --each 2 --prefix a                                           # A
+$DR --users 2 --each 1 --hold-lock --upload ~/aai-1b-3b-2-3b/corpus.csv --uploads 8 --prefix b3   # B
+$DR --users 2 --each 2 --prefix c2                                          # C
+$DR --users 2 --each 1 --hold-lock --first ~/aai-1b-3b-2-3b/atcaps.csv --upload ~/aai-1b-3b-2-3b/corpus.csv --uploads 7 --prefix q   # the child at the caps
+docker exec aai3b-api-1 cat /sys/fs/cgroup/memory.events
+
+# kill.txt
+API_LIMIT=4608m ./fresh.sh && (cd h && uv run python kill.py --how kill)
+API_LIMIT=600m  ./fresh.sh && (cd h && uv run python kill.py --how oom)

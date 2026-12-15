@@ -177,13 +177,10 @@ def _bytes(size) -> int:
     return int(float(text.rstrip("kmg")) * unit)
 
 
-HOST = 6 * 2**30   # README: "plan 6 GB of RAM for the host"
-# limits still to come, each a strict xfail until its Part lands. api: one Stripe refresh at
-# ROW_CAP measured +3.2 GB (docs/proof/1b-3b-2-2/rss.txt), so no MAX_REFRESHES fits the host
-# until the refresh holds rows, not whole vendor objects (user, 2026-12-14: that fix first)
-_REFRESH_MEMORY = "the refresh-memory Part sizes it (1b-3b-2-3)"
-_LATER = {"api": _REFRESH_MEMORY, **dict.fromkeys(
-    ("worker", "qdrant", "ollama", "frontend"), "measured on the full stack (1b-3b-2-4)")}
+HOST = 7 * 2**30   # README: "plan 7 GiB of RAM for the host" (6 fits no refresh: 1b-3b-2-3b)
+# limits still to come, each a strict xfail until its Part lands
+_LATER = dict.fromkeys(("worker", "qdrant", "ollama", "frontend"),
+                       "measured on the full stack (1b-3b-2-4)")
 
 
 @pytest.mark.parametrize("service", [
@@ -219,8 +216,8 @@ def test_postgres_limit_holds_what_its_own_settings_let_it_use():
 
 
 def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
-    """Until every service has its limit, the host itself can run out (the API holds +3.2 GB a
-    refresh): the kernel then kills the process with the highest score. Postgres's score is set
+    """Until every service has its limit, the host itself can run out (the worker, Qdrant, Ollama
+    and the frontend have none yet): the kernel then kills the process with the highest score. Postgres's score is set
     below every other service's, so the API (or the worker) goes first and the store stays up.
     Not -1000: that would make Postgres unkillable even inside its own limit."""
     services = _compose()["services"]
@@ -229,20 +226,34 @@ def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
                             if s != "postgres"), pg
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_REFRESH_MEMORY)
 def test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks():
-    """The API's limit holds what the code lets it hold at once: the idle process, the reader
-    child at its own RLIMIT_DATA, the files waiting for it (the queue's bytes) and MAX_REFRESHES
-    refreshes holding their tables at ROW_CAP (measured in colima: docs/proof/1b-3b-2-2/rss.txt).
-    Raising MAX_REFRESHES without the limit fails here; so does a limit the host can't hold."""
+    """The API's limit holds what it is measured to hold at once, with 20 % to spare: the idle
+    process (its reader forkserver included), the busiest ordinary upload case (the one reader
+    child and the files waiting for it) and MAX_REFRESHES refreshes, each at its share (measured
+    in colima, docs/proof/1b-3b-2-3b/rss.txt; never the bounds _READ_DATA + _QUEUE_BYTES, which
+    alone fill the host). Raising MAX_REFRESHES without the limit fails here; so does a limit the
+    host can't hold beside Postgres and 1 GiB for the rest of the stack."""
     services = _compose()["services"]
     assert "mem_limit" in services["api"], "api has no mem_limit"
-    assert "mem_limit" in services["postgres"], "postgres has no mem_limit"
-    from api.routes.imports import API_IDLE, MAX_REFRESHES, READER_BASE, REFRESH_PEAK
+    from api.routes.imports import API_IDLE, MAX_REFRESHES, REFRESH_SHARE, UPLOAD_PEAK
     api, pg = _bytes(services["api"]["mem_limit"]), _bytes(services["postgres"]["mem_limit"])
-    need = API_IDLE + READER_BASE + cc._READ_DATA + cc._QUEUE_BYTES + MAX_REFRESHES * REFRESH_PEAK
-    assert api >= need, (api, need)
+    need = API_IDLE + UPLOAD_PEAK + MAX_REFRESHES * REFRESH_SHARE
+    assert api >= 1.2 * need, (api, need)
     assert api + pg <= HOST - 2**30, "api and postgres leave the rest of the stack under 1 GiB"
+
+
+def test_a_tables_budget_fits_its_refresh_share_and_never_refuses_an_ordinary_table():
+    """TABLE_BYTES is a refresh's share over what a table's rows cost once built: the rows, the
+    frame built from them, the parquet buffer and its copy waiting for the reader
+    (docs/proof/1b-3b-2-3b/ratios.txt), plus what a refresh holds beside its table (its pages in
+    flight). And it never refuses an ordinary table: every vendor's largest measured row at
+    ROW_CAP with 25 % to spare, and every table measured whole."""
+    from api.routes.imports import (FRAME_RATIO, PARQUET_RATIO, REFRESH_OVERHEAD, REFRESH_SHARE,
+                                    ROW_BYTES_MAX, TABLE_HELD_MAX)
+    from connectors.imports import ROW_CAP, TABLE_BYTES
+    assert TABLE_BYTES * (1 + FRAME_RATIO + PARQUET_RATIO) + REFRESH_OVERHEAD <= REFRESH_SHARE
+    assert TABLE_BYTES >= 1.25 * ROW_CAP * ROW_BYTES_MAX
+    assert TABLE_BYTES >= TABLE_HELD_MAX
 
 
 def test_a_filesystem_whose_locks_dont_hold_is_said_at_start(monkeypatch, caplog):

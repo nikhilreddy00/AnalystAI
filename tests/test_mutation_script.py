@@ -303,6 +303,8 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
 def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test(capsys):
     """Retro 1b-3b-2-3 (P58-108's paste): --plant printed pytest's last 3 lines, never the `E` line
     a plant's proof pastes; `--tests=-rf`, tried to get it, ran the whole suite as a 'plant'."""
+    if not _IN_GIT:   # a real plant is a `git worktree add`: the Linux image's copy has no .git
+        pytest.skip("a plant runs in a worktree of HEAD; this copy isn't a checkout")
     import subprocess
     import sys
     from scripts.mutation import failure_line

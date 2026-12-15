@@ -322,6 +322,32 @@ def _claimed(rec: ImportRecord, token: str, now: datetime) -> dict:
             "attempts_since": rec.attempts_since if recent else now}
 
 
+def _interrupted_end(tables, status: dict, started_at: datetime | None, now: datetime) -> dict:
+    """The fields that end a refresh its process died in (both stores, at the API's start): failed,
+    its holder gone, and each table it hadn't finished (no `as_of` or `failed_at` since its start)
+    said interrupted, its last good copy kept: what a graceful shutdown's `fail()` writes
+    (connectors/imports.py; that module imports this one, so the error is written out here).
+    `status`: the stored one, never a record's presented copy (`_key_said`). The hour's tries are
+    kept: they brake a refresh that kills the API each time it runs."""
+    since = _utc(started_at) if started_at else None
+
+    def done(s: dict) -> bool:
+        """Finished since the start; a stamp that can't be read (malformed, naive) isn't: the table
+        is said interrupted and the other rows still end (one transaction: a raise rolls back all)."""
+        try:
+            return since is not None and any(
+                s.get(k) and datetime.fromisoformat(s[k]) >= since for k in ("as_of", "failed_at"))
+        except (TypeError, ValueError):
+            return False
+    out = dict(status) if isinstance(status, dict) else {}
+    for t in tables:
+        s = out.get(t) if isinstance(out.get(t), dict) else {}
+        if not done(s):
+            out[t] = {**{k: v for k, v in s.items() if k != "filed"},
+                      "error": {"code": "interrupted", "what": ""}, "failed_at": now.isoformat()}
+    return {"state": "failed", "owner": None, "progress": None, "status": out}
+
+
 _KEY_FAILURES = {"bad_key", "permission", "protected_data", "key_unreadable"}   # a new key mends
 
 
@@ -921,6 +947,19 @@ class InMemorySessionStore:
                 fields["last_success_at"] = now
         self._import_set(import_id, **fields)
         return True
+
+    async def end_interrupted_refreshes(self, now: datetime) -> int:
+        """At the API's start: every refresh still "refreshing" belonged to a process that died
+        (one API process runs refreshes), so each ends as interrupted now (`_interrupted_end`).
+        Here only for the stores' one contract: a memory store dies with its process."""
+        ended = 0
+        for i, stored in self._imports.items():
+            rec = stored["rec"]
+            if rec.state == "refreshing" and not stored["deleted_at"]:
+                self._import_set(i, **_interrupted_end(rec.tables, json.loads(json.dumps(
+                    rec.status)), rec.started_at, now))
+                ended += 1
+        return ended
 
     async def replace_import_key(self, import_id: str, user_id: str, *, secrets: dict,
                                  account: str, test_mode: bool) -> bool:
@@ -1528,6 +1567,23 @@ class SessionStore:
                     row.last_success_at = now
             await db.commit()
             return True
+
+    async def end_interrupted_refreshes(self, now: datetime) -> int:
+        """At the API's start: every refresh still "refreshing" belonged to a process that died
+        (one API process runs refreshes: Dockerfile, tests/test_rate_limits.py), so each ends as
+        interrupted now (`_interrupted_end`), the rows locked for the one transaction."""
+        async with self._session_factory() as db:
+            rows = (await db.execute(select(ImportRow).where(
+                ImportRow.state == "refreshing", ImportRow.deleted_at.is_(None))
+                .with_for_update())).scalars().all()
+            for row in rows:
+                fields = _interrupted_end(json.loads(row.tables), json.loads(row.status),
+                                          row.started_at, now)
+                fields["status"] = json.dumps(fields["status"])
+                for k, v in fields.items():
+                    setattr(row, k, v)
+            await db.commit()
+        return len(rows)
 
     async def replace_import_key(self, import_id: str, user_id: str, *, secrets: dict,
                                  account: str, test_mode: bool) -> bool:

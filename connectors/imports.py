@@ -39,11 +39,12 @@ log = logging.getLogger(__name__)
 ROW_CAP = 100_000             # per table, newest kept; sized from measured seconds a page (WP3)
 # the bytes one table's rows may hold (`_held`), read when a table is fetched: ROW_CAP bounds rows,
 # never their text (Shopify's tags, a line's name), so a table past it fails in words, its last
-# good copy kept (GLOSSARY: Refresh). Measured (docs/proof/1b-3b-2-3/mac.txt): a row holds 1,601 B
-# (Stripe subscriptions), 1,997 B (invoices), 2,030 B (Shopify orders, recorded); ROW_CAP x 2,030 B
-# x 4 = 774 MiB, up to 1 GiB: a table whose rows average 4x the recorded row's is refused.
-# ponytail: provisional; 1b-3b-2-3b sets the headroom with api's mem_limit from the host's 6 GB
-TABLE_BYTES = 2**30
+# good copy kept (GLOSSARY: Refresh). Sized from the host (1b-3b-2-3b, api/routes/imports.py):
+# a refresh's share of api's limit (558 MiB) over what its rows cost once built (x1.47: the frame
+# and the parquet waiting for the reader), less what it holds beside them: (558 - 112) / 1.47,
+# down to 16 MiB. Above every ordinary table: ROW_CAP x 2,274 B (Shopify's largest recorded row)
+# x 1.25 = 271 MiB; Stripe invoices at ROW_CAP hold 191 MiB (docs/proof/1b-3b-2-3b/ratios.txt)
+TABLE_BYTES = 288 * 2**20
 PAGE_BYTES = 20 * 2**20       # one answer
 RETRY_WAIT_S = 20             # a 429's wait when it names none (neither vendor sends Retry-After)
 SERVER_WAIT_S = 1             # before a 5xx's one retry ("most are transient": Shopify; 6b S7)

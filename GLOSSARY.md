@@ -164,7 +164,8 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   meanwhile, and its 15 minutes start at its turn. A refresh keeps each record as its table's row
   values, never the vendor's object, and one table at a time. A table's rows have a bytes budget
   (`TABLE_BYTES`): past it the table fails "too large" in words and keeps its last good copy, never
-  a silent cut; the row limit is checked first, so a table at both is Cut.
+  a silent cut; the row limit is checked first, so a table at both is Cut. A refresh the server was
+  stopped in the middle of ends as interrupted when the API starts again.
 - **Last good copy** — a table's newest version from a whole fetch; questions read it.
 - **Stale** — a table whose last refresh failed, timed out or was interrupted: shown with its last good
   time and the reason, never as fresh.

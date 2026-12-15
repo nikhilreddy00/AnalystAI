@@ -1,0 +1,77 @@
+"""1b-3b-2-3b S5.3 (the Mac side): a refresh killed mid-run, then the API started again.
+    uv run python h/kill.py --how kill|oom
+kill: `docker kill -s KILL` once the card says table 1 of 2 with rows; oom: the api runs under a
+limit below one refresh (API_LIMIT set by the caller) and the kernel kills it. Then the same
+container is started again and, at once: the card, the key replaced, a new refresh accepted."""
+import argparse
+import subprocess
+import time
+
+import httpx
+
+from drive import API, sh, token
+
+
+def card(c, i, user):
+    return c.get(f"/api/imports/{i}", headers={"Authorization": f"Bearer {token(user)}"}).json()
+
+
+def main(a):
+    user = f"k{int(time.time())}"
+    auth = {"Authorization": f"Bearer {token(user)}"}
+    with httpx.Client(base_url=API, timeout=120) as c:
+        r = c.post("/api/imports", json={"vendor": "stripe", "key": "rk_test_measure"}, headers=auth)
+        assert r.status_code == 201, r.text
+        i = r.json()["id"]
+        print(time.strftime("%H:%M:%S"), "created", i[:8])
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            try:
+                x = card(c, i, user)
+            except httpx.TransportError:
+                print(time.strftime("%H:%M:%S"), "the api is gone (as the OOM run expects)")
+                break
+            p = x.get("progress") or {}
+            if a.how == "kill" and x["state"] == "refreshing" and p.get("table") == 1 and p.get("rows", 0) > 0 \
+                    or a.how == "kill" and x["state"] == "refreshing" and p.get("table") == 2:
+                print(time.strftime("%H:%M:%S"), "before the kill:", x["state"], p)
+                sh("docker", "kill", "-s", "KILL", a.container)
+                break
+            time.sleep(0.5)
+        else:
+            raise SystemExit("no kill point by the deadline")
+    time.sleep(2)
+    print(time.strftime("%H:%M:%S"), "container:", sh("docker", "inspect", "-f",
+          "{{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}", a.container))
+    if a.how == "oom":
+        print(sh("colima", "ssh", "--", "sh", "-c", "sudo dmesg | grep -E 'oom-kill|Killed process' | tail -2"))
+    t0 = time.time()
+    subprocess.run(["docker", "start", a.container], check=True, capture_output=True)
+    with httpx.Client(base_url=API, timeout=120) as c:
+        while time.time() - t0 < 120:
+            try:
+                if c.get("/health").status_code == 200:
+                    break
+            except httpx.TransportError:
+                pass
+            time.sleep(0.2)
+        up = time.time() - t0
+        x = card(c, i, user)
+        print(time.strftime("%H:%M:%S"), f"the api answers {up:.1f} s after its start; the card at once:")
+        print("  state", x["state"], "interrupted", x["interrupted"], "progress", x["progress"])
+        for t in x["tables"]:
+            print("  ", t["name"], "rows", t.get("rows"), "said:", t["said"])
+        r = c.put(f"/api/imports/{i}/key", json={"vendor": "stripe", "key": "rk_test_measure2"}, headers=auth)
+        print("  PUT key ->", r.status_code, r.text[:100] if r.status_code != 200 else "")
+        r = c.post(f"/api/imports/{i}/refresh", headers=auth)
+        print("  POST refresh ->", r.status_code, r.text[:100] if r.status_code != 202 else "")
+    logs = subprocess.run(["docker", "logs", "--since", "3m", a.container], capture_output=True, text=True)
+    print([l for l in (logs.stdout + logs.stderr).splitlines() if "stopped API left running" in l],
+          "(the start's log line)")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--how", choices=("kill", "oom"), default="kill")
+    p.add_argument("--container", default="aai3b-api-1")
+    main(p.parse_args())

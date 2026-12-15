@@ -27,14 +27,31 @@ log = logging.getLogger(__name__)
 KEY_TEST_S = 60   # a key's test answers within it, or is said too slow
 
 MAX_IMPORTS = 5   # each refresh holds up to its row cap in memory (security review 1)
-# the refreshes one API process runs at once (P58-55): each holds up to ROW_CAP rows a table
-# while it waits for the reader; others wait their turn (P58-105). Measured (1b-3b-2-2, colima,
-# the production image, docs/proof/1b-3b-2-2/rss.txt): one Stripe refresh at ROW_CAP peaks at
-# +3.2 GB over the idle API (0.5 GB), its whole vendor objects held until the frame is built;
-# objects at Stripe's metadata maximum, ~3.3x that. With the reader's 2.5 GiB and the queue's 1 GiB
-# no number of refreshes fits the 6 GB host. ponytail: 4 stays until the refresh holds rows, not
-# objects (1b-3b-2-3, user 2026-12-14), then it and api's mem_limit are sized from a new measurement
-MAX_REFRESHES = 4
+# The API's memory, sized from the host down (1b-3b-2-3b; tests/test_read_gate.py checks the sum).
+# Measured in colima (the production image, a real Postgres, the api's cgroup: anon + shmem +
+# kernel + sock sampled every 0.25 s; page cache is reclaimed first, so not counted;
+# docs/proof/1b-3b-2-3b/rss.txt) and on the Mac (ratios.txt: getsizeof-based, any 64-bit CPython):
+MiB = 2**20
+API_IDLE = 397 * MiB          # the idle API, its reader forkserver included
+UPLOAD_PEAK = 2326 * MiB      # over idle: 8 users' 95 MB CSVs at once (the busiest ordinary case;
+                              # the distinct-values JSON first + 7 CSVs: +2,192 MiB)
+FRAME_RATIO = 0.19            # a table's frame over its rows' held bytes (Stripe at ROW_CAP)
+PARQUET_RATIO = 0.28          # the parquet waiting for the reader, held twice (buffer + copy), at
+                              # no compression: the incompressible case (compressed: x0.024)
+REFRESH_OVERHEAD = 112 * MiB  # a refresh beside its table (pages in flight, its state): Stripe's
+                              # padded refresh +332 MiB - (invoices' rows 190 + frame 31 + 2 x 2)
+ROW_BYTES_MAX = 2274          # the largest held row measured: Shopify's recorded orders
+TABLE_HELD_MAX = 191 * MiB    # the largest table measured whole: Stripe invoices at ROW_CAP
+# Host 7 GiB (user, 2026-12-15: 6 fits no refresh): api's mem_limit = 7 GiB - 1 GiB for the rest
+# of the stack - Postgres's 1,536 MiB = 4,608 MiB, held with 20 % to spare. Each refresh's share:
+# (4,608 / 1.2 - API_IDLE - UPLOAD_PEAK) / MAX_REFRESHES; TABLE_BYTES (connectors/imports.py) is
+# that share over (1 + FRAME_RATIO + PARQUET_RATIO). MAX_REFRESHES = 2 is the most that keeps
+# TABLE_BYTES above every ordinary table (3 at 8 GB, 4 at 9). Measured peaks, each under its share:
+# one refresh at ROW_CAP +291 MiB (Stripe's metadata maximum +332), four at once +1,094 (274 each).
+# Others wait their turn (P58-105). The limit assumes APP_ENV=production (development runs the
+# worker in the API's process).
+MAX_REFRESHES = 2
+REFRESH_SHARE = 558 * MiB
 # a waiting refresh re-stamps its claim this often: a claim reads interrupted only once its stamp is
 # older than the deadline and margin (17 min), so a slow store or a busy loop has 16 min to spare
 _BEAT_S = 60
