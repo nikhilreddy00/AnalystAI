@@ -144,6 +144,39 @@ def test_a_run_without_minutes_keeps_the_hosts_timer(tmp_path):
     assert not calls.exists()
 
 
+def test_a_run_finds_uv_over_a_bare_ssh_and_a_missing_command_keeps_the_timer(tmp_path):
+    """Retro 1b-3b-2-3: `ssh host '~/run.sh log 240 taskset -c 0-3 uv run ...'` found no uv (a
+    non-login shell's PATH lacks ~/.local/bin), and the failed job's exit re-armed the host to
+    stop in 15 min while a 3-hour record was due. run.sh puts ~/.local/bin on PATH, and refuses
+    a command it can't find before it touches the timer."""
+    import os
+    import subprocess
+    import time
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    calls = tmp_path / "shutdown.calls"
+    env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
+    env["PATH"] = f"{tmp_path / 'bin'}:/usr/bin:/bin"   # no ~/.local/bin, as over a bare ssh
+    env["HOME"] = str(tmp_path)
+    (local := tmp_path / ".local" / "bin").mkdir(parents=True)
+    (local / "uvx_probe").write_text("#!/bin/bash\necho found\n")
+    (local / "uvx_probe").chmod(0o755)
+    log = tmp_path / "job.log"
+    subprocess.run(["bash", str(run), str(log), "60", "uvx_probe"], env=env, check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+    rc = log.with_name(log.name + ".rc")
+    for _ in range(100):
+        if rc.exists() and rc.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert rc.read_text().strip() == "0" and "found" in log.read_text()
+    os.remove(calls)
+    p = subprocess.run(["bash", str(run), str(tmp_path / "x.log"), "60", "no_such_cmd", "x"],
+                       env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert p.returncode == 2 and "no_such_cmd" in p.stderr
+    assert not calls.exists()
+
+
 def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import json
     import subprocess
