@@ -1652,6 +1652,7 @@ pr-test-analyzer 5 gaps (6, 6, 5, 4, 3); security-review 0 high/medium, 2 low.
 
 Retro:
 - plant R5a passed: the fix's test called only the helper, never `plant()` → P58-108 (recurrence: the wiring untested; now a real plant)
+- CI's first run was red twice: the plant test's child pytest kept `CI_SHARD` and deselected its one test (exit 5); the narrow-run test's `--record` case met `record_split`'s check of a ref CI's checkout resolves otherwise (the test now stubs `check`) → P58-85 (recurrence: the shard rule lived in tests' conftest, mutation.py's children dropped it only in `main()`; now `child_env`)
 - the fix's own new test ran `ROOT/.venv` inside the detached worktree and turned this branch's new hook step red, found by the code review's run of it → P58-81 (recurrence: a test assuming the main checkout's files; the detached check now runs before every push)
 
 **Spend:** $0; no AWS.

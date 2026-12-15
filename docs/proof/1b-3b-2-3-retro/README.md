@@ -100,6 +100,10 @@ the stats timing is a tested helper, its history skips a cut line, each run has 
   `~$0.70 at $0.35/h` check, replaced by the per-type prices; the 2.00 h over 2 boots stays checked.
 - `tests/test_aws_host.py::test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_it`:
   its `aws` stub answers `IpPermissions` as JSON (the script now reads whole rules), same cases.
+- `tests/test_mutation_script.py::test_a_narrow_run_refuses_the_oracle_and_the_properties` (body
+  changed): it stubs `check` to refuse nothing; its `--record` case met `record_split`'s
+  `check("main")`, which CI's checkout of the PR reads as every function refused. The narrow
+  refusal it pins is unchanged.
 - `tests/test_mutation_script.py::test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test`:
   its CLI call went from `f --tests=-rf tests/test_x.py` to `f --tests=-rf` (argparse refused the
   trailing path before the check ran; the real case is `-rf` alone as the tests).
