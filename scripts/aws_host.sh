@@ -45,6 +45,9 @@ cat > /home/ubuntu/run.sh <<'EOF'
 # in the log: a crash prints none). The host stops itself: +<limit> while it runs, +15 when it ends
 # (the user's "stop it if nothing is due in ~15 min"; the next run cancels and re-arms it).
 # One run at a time: a second's timer would stop the host under the first.
+# a bare `ssh host '~/run.sh ...'` is no login shell: uv's ~/.local/bin isn't on its PATH (retro
+# 1b-3b-2-3: the job died at "uv: not found" and its exit armed the 15-min stop under a 3 h record)
+export PATH="$HOME/.local/bin:$PATH"
 if [ "$1" = --inner ]; then
   log=$2; shift 3
   # a stop or kill is a failure: without this, the EXIT trap saw $? = 0 for a SIGTERMed suite
@@ -60,6 +63,8 @@ log=$1; limit=$2
 if pgrep -f -- "$0 --inner" > /dev/null; then
   echo "run.sh: a run is going: wait for its .rc" >&2; exit 2
 fi
+# before the timer: a command that can't start would leave the host stopping in 15 min
+command -v "$3" > /dev/null || { echo "run.sh: no command $3 on PATH" >&2; exit 2; }
 rm -f "$log.rc"
 sudo shutdown -c 2>/dev/null; sudo shutdown -h +"$limit"
 nohup $(command -v setsid) bash "$0" --inner "$@" > "$log" 2>&1 < /dev/null &
