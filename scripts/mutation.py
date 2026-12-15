@@ -101,7 +101,10 @@ SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
                  # stats run, 2 h in). Its own CI runs still check the reader's bounds
                  "tests/test_parser_bounds.py",
                  # 1b-v-2: compare docs with the sources (git ls-files; the handoff and CLAUDE.md)
-                 "tests/test_channels.py", "tests/test_prose_audit.py"}
+                 "tests/test_channels.py", "tests/test_prose_audit.py",
+                 # 1b-3b-2-3: list the repo's files through git (`git ls-files`); every such test
+                 # is here, by its text (test_mutation_script's guard)
+                 "tests/test_imports_resolve.py", "tests/test_mutation_script.py"}
 # Prose audit M6 (1b-3a): a narrow --tests run refuses them: the oracle is ~6 of the 8.5 min the
 # narrow files take, and a 4 h narrow run with it never finished (cut, its results were lost).
 # A --record (the callers' own tests) and a --plant keep them.

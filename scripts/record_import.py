@@ -166,8 +166,8 @@ async def record(vendor_name: str) -> Path:
         headers = await vendor.auth(client, secrets)
         counts = {}
         for table in vendor.tables:
-            records, cut = await table.fetch(client, headers, None)
-            counts[table.name] = (len(records), cut)
+            rows, cut = await table.rows(client, headers, None)
+            counts[table.name] = (len(rows), cut)
     if not test_mode:
         sys.exit("refused: a live-mode account. Record a test account only.")
     if wrong := mismatched({k: n for k, (n, _) in counts.items()},

@@ -19,6 +19,7 @@ import decimal
 import json
 import logging
 import re
+import sys
 import uuid
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Literal, NamedTuple
@@ -36,6 +37,13 @@ from memory.session_store import REFRESH_DEADLINE_S, ImportRecord, _utc
 log = logging.getLogger(__name__)
 
 ROW_CAP = 100_000             # per table, newest kept; sized from measured seconds a page (WP3)
+# the bytes one table's rows may hold (`_held`), read when a table is fetched: ROW_CAP bounds rows,
+# never their text (Shopify's tags, a line's name), so a table past it fails in words, its last
+# good copy kept (GLOSSARY: Refresh). Measured (docs/proof/1b-3b-2-3/mac.txt): a row holds 1,601 B
+# (Stripe subscriptions), 1,997 B (invoices), 2,030 B (Shopify orders, recorded); ROW_CAP x 2,030 B
+# x 4 = 774 MiB, up to 1 GiB: a table whose rows average 4x the recorded row's is refused.
+# ponytail: provisional; 1b-3b-2-3b sets the headroom with api's mem_limit from the host's 6 GB
+TABLE_BYTES = 2**30
 PAGE_BYTES = 20 * 2**20       # one answer
 RETRY_WAIT_S = 20             # a 429's wait when it names none (neither vendor sends Retry-After)
 SERVER_WAIT_S = 1             # before a 5xx's one retry ("most are transient": Shopify; 6b S7)
@@ -60,6 +68,9 @@ REASONS = {
     "repeated_page": "{vendor} sent the same page twice, so this table wasn't updated. Try "
                      "again later.",
     "too_large": "One of {vendor}'s answers was larger than this server reads.",
+    # a table's rows past TABLE_BYTES: refused whole, never cut silently (1b-3b-2-3)
+    "too_large_table": "{vendor}'s {what} hold more than this server imports at once, so this "
+                       "table wasn't updated; the last good copy is kept.",
     "host": "{vendor} pointed us at another server, which isn't allowed.",
     "unexpected": "Something went wrong reading {vendor}.",
     # the vendor answered; this server couldn't file the copy (6b S6): ours, never the vendor's
@@ -91,16 +102,23 @@ class ImportFailure(Exception):
 _DEFAULT = object()
 
 
-def said(vendor: str, error: dict, window=_DEFAULT) -> str:
+def said(vendor: str, error: dict, window=_DEFAULT, *, on_12_months: bool = False) -> str:
     """A stored failure in words, with the last good copy's fate (Q1: kept, said). `window`:
-    the import's own (import_window); unknown, the vendor's default."""
+    the import's own (import_window); unknown, the vendor's default. An import's own failure is
+    said through `said_for`, which knows whether it is already on the last 12 months."""
     label = VENDORS[vendor].label if vendor in VENDORS else vendor
     words = REASONS.get(error.get("code"), REASONS["unexpected"])
     if window is _DEFAULT:
         window = VENDORS[vendor].window_days if vendor in VENDORS else None
-    if error.get("code") == "deadline" and not window:   # (6b S9/C3: no choice with a window)
+    # (6b S9/C3: no choice with a window of the vendor's own, nor once it is chosen: 1b-3b-2-3)
+    if error.get("code") in ("deadline", "too_large_table") and not window and not on_12_months:
         words += " Or import the last 12 months only."
     return words.format(vendor=label, what=error.get("what") or "")
+
+
+def said_for(rec, error: dict) -> str:
+    """THE words of one of an import's own failures (the card and every run's table state)."""
+    return said(rec.vendor, error, import_window(rec), on_12_months=bool(rec.window_from))
 
 
 def table_state(rec, name: str, now: dt.datetime) -> dict:
@@ -122,7 +140,7 @@ def table_state(rec, name: str, now: dt.datetime) -> dict:
     empty, cut = s.get("filed") == "empty" and not stale, s.get("cut_from")
     notes = []
     if stale:
-        why = f"{said(rec.vendor, error, import_window(rec))} " if error else ""
+        why = f"{said_for(rec, error)} " if error else ""
         notes.append(f"Stale: this {label} table's last refresh didn't bring a new copy. {why}This "
                      "is the last good copy, not today's data.")
     if empty:
@@ -264,24 +282,71 @@ def _by_limit(day: str | None) -> Cut | None:
     return Cut(day, "row_limit") if day else None
 
 
+class Row(NamedTuple):
+    """One record as a table keeps it (1b-3b-2-3): its sort key, its columns' values and what its
+    note reads; the vendor's object is dropped as its page is read (Shopify: as its order's lines
+    and refunds are)."""
+    key: tuple
+    values: tuple
+    fact: object = None
+
+
+def _held(row: Row) -> int:
+    """A row's bytes as held: its tuples and each value's own (a shared None or small int is
+    counted each time: over, never under)."""
+    size = sys.getsizeof
+    fact = row.fact if isinstance(row.fact, tuple) else ()
+    return (size(row) + size(row.key) + sum(map(size, row.key)) + size(row.values)
+            + sum(map(size, row.values)) + size(row.fact) + sum(map(size, fact)))
+
+
 @dataclass
 class Table:
     name: str                          # stable key (imports.tables)
     label: str                         # the dataset's name: "Stripe · Subscriptions"
     what: str                          # the permission it needs, in the vendor's words
     columns: list[Column]
-    fetch: Callable[..., Awaitable[tuple[list[dict], Cut | None]]]   # (records, its cut)
+    # (client, headers, window, project, charge) → (each kept record through `project`, its cut);
+    # `charge(bytes)`: what else the fetch holds for the table (Stripe's product names)
+    fetch: Callable[..., Awaitable[tuple[list, Cut | None]]]
     key: Callable[[dict], tuple] = lambda r: ()   # a full sort key: equal data, equal bytes
-    # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state
-    note: Callable[[list[dict]], str | None] | None = None
+    # what the table can't say in its rows (6a M2: items it couldn't value), said by table_state:
+    # `note` reads each row's `fact`, taken from its record as it arrives
+    fact: Callable[[dict], object] | None = None
+    note: Callable[[list], str | None] | None = None
 
-    def frame(self, records: list[dict]) -> pd.DataFrame:
+    def row(self, record: dict) -> Row:
+        """THE projection: a record becomes its row here and nowhere else."""
+        return Row(self.key(record),
+                   tuple(None if c.first and not record["first"] else c.get(record)
+                         for c in self.columns),
+                   self.fact(record) if self.fact else None)
+
+    async def rows(self, client, headers: dict, window: str | None) -> tuple[list[Row], Cut | None]:
+        """The table's rows, each projected as its page arrives, under TABLE_BYTES (read now):
+        past it the table fails "too_large_table", never a cut."""
+        budget, held = TABLE_BYTES, 0
+
+        def charge(nbytes: int) -> None:
+            nonlocal held
+            held += nbytes
+            if held > budget:
+                raise ImportFailure("too_large_table", self.what)
+
+        def project(record: dict) -> Row:
+            row = self.row(record)
+            charge(_held(row))
+            return row
+        return await self.fetch(client, headers, window, project, charge)
+
+    def frame(self, rows: list[Row]) -> pd.DataFrame:
         """The table as its export reads: typed by the catalog, through QueryResult.frame."""
-        records = sorted(records, key=self.key)
-        rows = [tuple(None if c.first and not r["first"] else c.get(r) for c in self.columns)
-                for r in records]
-        return QueryResult(columns=[c.name for c in self.columns], rows=rows,
+        return QueryResult(columns=[c.name for c in self.columns],
+                           rows=[r.values for r in sorted(rows, key=lambda r: r.key)],
                            truncated=False).frame()
+
+    def notes(self, rows: list[Row]) -> str | None:
+        return self.note([r.fact for r in rows]) if self.note else None
 
 
 @dataclass
@@ -384,15 +449,19 @@ async def refresh(store, rec: ImportRecord, token: str, file_table: FileTable) -
                 headers = await vendor.auth(client, rec.secrets)
                 days = vendor.window(headers)   # this key's own window, recorded (6b C3)
                 for i, table in enumerate(vendor.tables, 1):
+                    # the last table's rows and frame, freed before this one is fetched (1b-3b-2-3:
+                    # two tables were held at once), whether it filed or failed
+                    rows = frame = None
                     progress = {"table": i, "of": len(vendor.tables), "name": table.label,
                                 "rows": 0, "started_at": started.isoformat()}
                     await save(progress=progress)
                     try:
-                        records, cut = await table.fetch(client, headers, window)
-                        frame = table.frame(records)
+                        rows, cut = await table.rows(client, headers, window)
+                        frame = table.frame(rows)
                         # read before filing: a note that fails never leaves a filed copy
                         # called failed and stale (6b R7)
-                        note = table.note(records) if table.note else None
+                        note = table.notes(rows)
+                        rows = None   # the frame holds the values now
                         await save(progress={**progress, "rows": len(frame)})   # still ours?
                         filed = await _filed(file_table, rec, table, frame)
                         status[table.name] = {"as_of": _now().isoformat(), "rows": len(frame),
@@ -499,12 +568,16 @@ async def _stripe_auth(client, secrets: dict) -> dict:
 
 
 async def _stripe_list(client, headers: dict, path: str, *, what: str, params: dict,
+                       take: Callable[[dict], Awaitable[int]],
                        keep: Callable[[dict], bool] = lambda o: True,
-                       cap: int | None = None) -> tuple[list[dict], bool]:
-    """A Stripe list, newest first, page by page on `starting_after` (only the cursor is read):
-    (objects, cut). Stops at `cap` objects kept (ROW_CAP, read when called)."""
+                       cap: int | None = None) -> tuple[dict | None, bool]:
+    """A Stripe list, newest first, page by page on `starting_after` (only the cursor is read).
+    Each kept object goes to `take` as its page arrives, which keeps what its table needs and
+    says how many rows that made (1b-3b-2-3: the objects themselves are never held). Stops at
+    `cap` objects kept or rows taken (ROW_CAP, read when called): (the last object kept, cut)."""
     cap = ROW_CAP if cap is None else cap
-    out, after, seen = [], None, set()
+    kept = taken = 0
+    last, after, seen = None, None, set()
     while True:
         page = await get_json(client, f"{STRIPE_API}{path}", what=what, headers=headers,
                               params={**params, "limit": 100,
@@ -518,11 +591,14 @@ async def _stripe_list(client, headers: dict, path: str, *, what: str, params: d
                 raise ImportFailure("schema", "id")
             if problem == "repeated":
                 raise ImportFailure("repeated_page", "starting_after")
-        out.extend(o for o in data if keep(o))
-        if len(out) >= cap:
-            return out[:cap], True
+        for o in data:
+            if keep(o):
+                last, kept = o, kept + 1
+                taken += await take(o)
+                if kept >= cap or taken >= cap:
+                    return last, True
         if not need(page, "has_more"):
-            return out, False
+            return last, False
         if not data:   # "more follow" with nothing to page from: never the list's end (m5)
             raise ImportFailure("vendor_down", "an empty page")
         after = data[-1]["id"]   # new: checked on arrival
@@ -533,9 +609,9 @@ def _since(window_from: str | None) -> int | None:
         tzinfo=dt.timezone.utc).timestamp()) if window_from else None
 
 
-def _cut_date(objects: list[dict], cut: bool, field_name: str = "created") -> str | None:
-    """The first day a cut table still holds (newest first: the last one kept)."""
-    return instant(objects[-1][field_name]).date().isoformat() if cut and objects else None
+def _cut_date(last: dict | None, cut: bool) -> str | None:
+    """The first day a cut table still holds (newest first: the last object kept)."""
+    return instant(last["created"]).date().isoformat() if cut and last else None
 
 
 # Each list request a table makes, read by its fetch and by the key test alike: the test sends the
@@ -549,41 +625,37 @@ _STRIPE_FIRST = {
 }
 
 
-async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict], Cut | None]:
+async def _stripe_subscriptions(client, headers, window_from, project,
+                                charge) -> tuple[list, Cut | None]:
     """One row per subscription item, as Stripe's own export (a subscription with two prices is
     two rows), every status (the API's default leaves canceled ones out: churn would read 0), the
-    product by its name (the export's Product: its id is too deep to expand, so one product list).
-    A window keeps subscriptions in force at some time inside it, whenever they started
-    (red-team 1)."""
+    product by its name (the export's Product: its id is too deep to expand, so one product list,
+    read first so each item becomes its row as it arrives). A window keeps subscriptions in force
+    at some time inside it, whenever they started (red-team 1). The cap is on rows, and on
+    subscriptions too (review)."""
     since = _since(window_from)
-    path, what, params = _STRIPE_FIRST["subscriptions"]
-    subs, cut = await _stripe_list(
-        client, headers, path, what=what, params=params,
-        keep=lambda s: since is None or s.get("ended_at") is None or s["ended_at"] >= since)
+    names: dict = {}
+
+    async def name(p: dict) -> int:   # a product: its name only, never the object, budgeted
+        names[p["id"]] = p.get("name")
+        charge(sys.getsizeof(p["id"]) + sys.getsizeof(names[p["id"]]))
+        return 0
     path, what, params = _STRIPE_FIRST["products"]
-    products, _ = await _stripe_list(client, headers, path, what=what, params=params)
-    names = {p["id"]: p.get("name") for p in products}
-    rows = []
-    for s in subs:
-        items = need(s, "items", "data")
-        if need(s, "items", "has_more"):   # more than the embedded items: page them
-            items, _ = await _stripe_list(client, headers, "/subscription_items",
-                                          what="Subscriptions", params={"subscription": s["id"]},
-                                          cap=ROW_CAP - len(rows))
-        rows += [{"sub": s, "item": it, "names": names} for it in items]
-        if len(rows) >= ROW_CAP:   # the cap is on rows, never on subscriptions (review)
-            rows, cut_from = rows[:ROW_CAP], _by_limit(_cut_date([s], True))
-            break
-    else:
-        cut_from = _by_limit(_cut_date(subs, cut))
+    # every product's name, bounded by the budget, never by ROW_CAP: a product past it left its
+    # items' Product blank, said nowhere (1b-3b-2-3 review)
+    await _stripe_list(client, headers, path, what=what, params=params, take=name,
+                       cap=sys.maxsize)
+    rows: list = []
     # a price billed in another currency than its own: that currency's amount, from the price's
     # currency_options (not returned by default; too deep to expand from the list: research)
     # ponytail: one request per such price, in sequence; a bounded gather if accounts with many
     # multi-currency prices show it near the deadline
     options: dict[str, dict | None] = {}
-    for r in rows:
+
+    async def item(s: dict, it: dict) -> int:
+        r = {"sub": s, "item": it, "names": names}
         price = _ITEM(r, "price")
-        if r["sub"].get("currency") not in (None, price.get("currency")):
+        if s.get("currency") not in (None, price.get("currency")):
             if price["id"] not in options:
                 try:
                     got = await get_json(client, f"{STRIPE_API}/prices/{price['id']}",
@@ -595,7 +667,24 @@ async def _stripe_subscriptions(client, headers, window_from) -> tuple[list[dict
                         raise
                     options[price["id"]] = None
             r["options"] = options[price["id"]]
-    return rows, cut_from
+        rows.append(project(r))
+        return 1
+
+    async def sub(s: dict) -> int:
+        left, before = ROW_CAP - len(rows), len(rows)
+        if need(s, "items", "has_more"):   # more than the embedded items: page them
+            await _stripe_list(client, headers, "/subscription_items", what="Subscriptions",
+                               params={"subscription": s["id"]}, take=lambda it: item(s, it),
+                               cap=left)
+        else:   # only the items under the cap are valued (no price asked for a dropped one)
+            for it in need(s, "items", "data")[:left]:
+                await item(s, it)
+        return len(rows) - before
+    path, what, params = _STRIPE_FIRST["subscriptions"]
+    last, cut = await _stripe_list(
+        client, headers, path, what=what, params=params, take=sub,
+        keep=lambda s: since is None or s.get("ended_at") is None or s["ended_at"] >= since)
+    return rows, _by_limit(_cut_date(last, cut))
 
 
 def item_money(r: dict) -> tuple[str | None, decimal.Decimal | None]:
@@ -613,13 +702,18 @@ def item_money(r: dict) -> tuple[str | None, decimal.Decimal | None]:
     return cur, stripe_money(amount if amount is not None else src.get("unit_amount_decimal"), cur)
 
 
-def _unvalued(rows: list[dict]) -> str | None:
-    n = sum(1 for r in rows if item_money(r)[1] is None)
+def _item_fact(r: dict) -> tuple[bool, bool]:
+    """What `_unvalued` reads of one item: (no amount, its price's options unreadable)."""
+    return item_money(r)[1] is None, "options" in r and r["options"] is None
+
+
+def _unvalued(facts: list[tuple[bool, bool]]) -> str | None:
+    n = sum(1 for unvalued, _ in facts if unvalued)
     if not n:
         return None
     why = ("the key can't read Prices (give it Read access to Prices), so a price in another "
            "currency than the subscription's has no amount" if any(
-               "options" in r and r["options"] is None for r in rows)
+               unreadable for _, unreadable in facts)
            else "tiered, or with no amount in the subscription's currency")
     return (f"{n:,} subscription item{'s' * (n != 1)} {'have' if n != 1 else 'has'} a price this "
             f"import can't value ({why}): Amount is blank there, so MRR leaves them out.")
@@ -652,7 +746,7 @@ STRIPE_SUBSCRIPTIONS = Table(
     name="subscriptions", label="Stripe · Subscriptions", what="Subscriptions",
     fetch=_stripe_subscriptions,
     key=lambda r: (r["sub"]["id"], r["item"]["id"]),
-    note=_unvalued,
+    fact=_item_fact, note=_unvalued,
     columns=[
         Column("id", lambda r: _SUB(r, "id")),
         Column("Customer ID", lambda r: _customer(r["sub"], "id")),
@@ -687,15 +781,21 @@ STRIPE_SUBSCRIPTIONS = Table(
     ])
 
 
-async def _stripe_invoices(client, headers, window_from) -> tuple[list[dict], Cut | None]:
+async def _stripe_invoices(client, headers, window_from, project,
+                           _charge) -> tuple[list, Cut | None]:
     """One row per invoice, as Stripe's Invoices export: its totals are the invoice's own, so no
     line is fetched (an invoice's lines past the embedded handful never leave a total short)."""
     since = _since(window_from)
     path, what, params = _STRIPE_FIRST["invoices"]
-    invoices, cut = await _stripe_list(
-        client, headers, path, what=what,
+    rows: list = []
+
+    async def invoice(i: dict) -> int:
+        rows.append(project(i))
+        return 1
+    last, cut = await _stripe_list(
+        client, headers, path, what=what, take=invoice,
         params={**params, **({"created[gte]": since} if since else {})})
-    return invoices, _by_limit(_cut_date(invoices, cut))
+    return rows, _by_limit(_cut_date(last, cut))
 
 
 def _inv_money(i: dict, field_name: str):
@@ -948,11 +1048,13 @@ def _cursor(end: object, seen: set) -> str:
     return end   # text: the rule said so
 
 
-async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut | None]:
+async def _shopify_orders(client, headers, window_from, project,
+                          _charge) -> tuple[list, Cut | None]:
     """Every order's lines, newest order first, as the Orders export lays them out (one row a
     line; the order's own fields on its first line only: red-team 2, a total on every line
     multiplied it). Paged on Shopify's cursors (only the cursor is read from an answer); an
-    order's lines past the first page paged on their own (never the first page only)."""
+    order's lines past the first page paged on their own (never the first page only). Each line
+    goes through `project` once its order's lines and refunds are read (1b-3b-2-3)."""
     shop = need(await _gql(client, headers, "{ shop { ianaTimezone createdAt } }", "Orders"),
                 "shop")
     tz = need(shop, "ianaTimezone")
@@ -977,20 +1079,21 @@ async def _shopify_orders(client, headers, window_from) -> tuple[list[dict], Cut
             lines, moved = need(o, "lineItems"), set()
             more = _arrive(lines, moved)
             own = [need(e, "node") for e in need(lines, "edges")]
-            while more is not None:
+            # never past the rows the table has left: an order's lines are held until projected
+            while more is not None and len(own) < ROW_CAP - len(rows):
                 lines = need(await _gql(client, headers, _MORE_LINES, "Orders", id=o["id"],
                                         after=more), "order", "lineItems")
                 more = _arrive(lines, moved)
                 own += [need(e, "node") for e in need(lines, "edges")]
             refunded = await _refunded(client, headers, o)
-            rows += [{"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
-                      "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))}
-                     for i, ln in enumerate(own)]
             # ponytail: the cap can slice its last order mid-lines (needs 100k lines); cut at the
             # order boundary and say the next day if a shop that size appears (Phase 6 note)
+            rows += [project({"order": o, "line": ln, "first": i == 0, "i": i, "tz": tz,
+                              "refunded": refunded.get(need(ln, "id"), decimal.Decimal(0))})
+                     for i, ln in enumerate(own[:ROW_CAP - len(rows)])]
             if len(rows) >= ROW_CAP:   # newest kept; the first day kept said, as the rows say it
-                return rows[:ROW_CAP], Cut(_local(rows[ROW_CAP - 1], o["createdAt"]).date()
-                                           .isoformat(), "row_limit")   # (in the shop's zone: S8)
+                return rows, Cut(_local({"tz": tz}, o["createdAt"]).date()
+                                 .isoformat(), "row_limit")   # (in the shop's zone: S8)
         if nxt is None:
             return rows, window
         after = nxt
@@ -1013,13 +1116,18 @@ _O = lambda r, *p: need(r["order"], *p)   # noqa: E731
 _L = lambda r, *p: need(r["line"], *p)    # noqa: E731
 
 
-def _converted(records: list[dict]) -> str | None:
+def _paid_in(r: dict) -> tuple | None:
+    """What `_converted` reads of one line: (paid in, the shop's currency) on an order's first
+    line, only for orders the figures read (6b C7)."""
+    if r["first"] and not need(r["order"], "test") and not need(r["order"], "cancelledAt"):
+        return need(r["order"], "presentmentCurrencyCode"), need(r["order"], "currencyCode")
+    return None
+
+
+def _converted(facts: list[tuple | None]) -> str | None:
     """6b D1: money is the shop's currency, as every Shopify report (shopMoney, converted when
     Shopify charged the order); how many orders a customer paid in another currency, said."""
-    pairs = [(need(r["order"], "presentmentCurrencyCode"), need(r["order"], "currencyCode"))
-             for r in records if r["first"]   # only orders the figures read (6b C7)
-             and not need(r["order"], "test") and not need(r["order"], "cancelledAt")]
-    paid = [(p, s) for p, s in pairs if p and p != s]
+    paid = [(p, s) for p, s in filter(None, facts) if p and p != s]
     if not paid:
         return None
     n = len(paid)
@@ -1044,7 +1152,7 @@ def _fulfillment(r: dict) -> str | None:
 # answer reads it.
 SHOPIFY_ORDERS = Table(
     name="orders", label="Shopify · Orders", what="Orders",
-    fetch=_shopify_orders, note=_converted,
+    fetch=_shopify_orders, fact=_paid_in, note=_converted,
     # newest first, as exported: an order made in the same second as another after it by its
     # id, which only grows (the first oracle run: #1005 before #1006)
     key=lambda r: (-dt.datetime.fromisoformat(r["order"]["createdAt"]).timestamp(),

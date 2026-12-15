@@ -527,7 +527,7 @@ def _shopify_frame(monkeypatch):
     async def fetch():
         async with imp.VENDORS["shopify"].client(SHOP) as client:
             headers = await imp._shopify_auth(client, SHOP)
-            return (await imp._shopify_orders(client, headers, None))[0]
+            return (await imp.SHOPIFY_ORDERS.rows(client, headers, None))[0]
     import io
     buf = io.BytesIO()
     imp.SHOPIFY_ORDERS.frame(asyncio.run(fetch())).to_parquet(buf, index=False)

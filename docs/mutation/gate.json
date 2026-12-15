@@ -773,7 +773,19 @@
     "reason": "QueryResult.frame never reads `truncated` (an import's cut is said by its status' cut_from)"
    }
   ],
-  "hash": "203638fe82fe32b6"
+  "hash": "1ef8e1d8aa4be327"
+ },
+ "connectors/imports.py::Table.notes": {
+  "equivalents": [],
+  "hash": "486fd0d31df460ed"
+ },
+ "connectors/imports.py::Table.row": {
+  "equivalents": [],
+  "hash": "e25c9bd4972c19f7"
+ },
+ "connectors/imports.py::Table.rows": {
+  "equivalents": [],
+  "hash": "0fb6e62727a87e1d"
  },
  "connectors/imports.py::Vendor.client": {
   "equivalents": [],
@@ -793,7 +805,7 @@
  },
  "connectors/imports.py::_converted": {
   "equivalents": [],
-  "hash": "bfe1e1c8be90ee18"
+  "hash": "00dd32f3950a3523"
  },
  "connectors/imports.py::_coupon": {
   "equivalents": [],
@@ -809,7 +821,7 @@
  },
  "connectors/imports.py::_cut_date": {
   "equivalents": [],
-  "hash": "4454c6f8f69411e1"
+  "hash": "4040e15fc3f2cecc"
  },
  "connectors/imports.py::_end": {
   "equivalents": [],
@@ -858,9 +870,17 @@
   ],
   "hash": "3d48a4a86b4ccb28"
  },
+ "connectors/imports.py::_held": {
+  "equivalents": [],
+  "hash": "6f428535d3abbc37"
+ },
  "connectors/imports.py::_inv_money": {
   "equivalents": [],
   "hash": "e89d7c26819d14a0"
+ },
+ "connectors/imports.py::_item_fact": {
+  "equivalents": [],
+  "hash": "9a034cbdc2b4a1b8"
  },
  "connectors/imports.py::_local": {
   "equivalents": [],
@@ -869,6 +889,10 @@
  "connectors/imports.py::_now": {
   "equivalents": [],
   "hash": "3b12ee0a5aa762f9"
+ },
+ "connectors/imports.py::_paid_in": {
+  "equivalents": [],
+  "hash": "dd6eba5fca78a047"
  },
  "connectors/imports.py::_percent_off": {
   "equivalents": [],
@@ -902,7 +926,7 @@
     "reason": "the row only lends its zone, and every row of one shop carries the shop's one zone; the moment is the order's own createdAt"
    }
   ],
-  "hash": "57a2ab25413a8334"
+  "hash": "5682832258369341"
  },
  "connectors/imports.py::_shopify_test": {
   "equivalents": [],
@@ -958,11 +982,11 @@
  },
  "connectors/imports.py::_stripe_invoices": {
   "equivalents": [],
-  "hash": "667e057fa1ed028a"
+  "hash": "cf45a2795b3fbae1"
  },
  "connectors/imports.py::_stripe_list": {
   "equivalents": [],
-  "hash": "1e7f2d400a74ad43"
+  "hash": "8af62143b6bdad1c"
  },
  "connectors/imports.py::_stripe_subscriptions": {
   "equivalents": [
@@ -991,7 +1015,7 @@
     "reason": "as `what=None`: the 403 that reads it is caught here, never said"
    }
   ],
-  "hash": "b811aca326a8fc42"
+  "hash": "fab8a41b96135c13"
  },
  "connectors/imports.py::_stripe_test": {
   "equivalents": [
@@ -1034,7 +1058,7 @@
  },
  "connectors/imports.py::_unvalued": {
   "equivalents": [],
-  "hash": "585cf277ac882572"
+  "hash": "a27f05c8b237f786"
  },
  "connectors/imports.py::dataset_state": {
   "equivalents": [],
@@ -1111,11 +1135,15 @@
     "reason": "`lost` is read only as `not lost`: None and False alike"
    }
   ],
-  "hash": "d72782df5fa55e05"
+  "hash": "5ce6796e8e324a26"
  },
  "connectors/imports.py::said": {
   "equivalents": [],
-  "hash": "e673033951cb8a15"
+  "hash": "4692959300ab576f"
+ },
+ "connectors/imports.py::said_for": {
+  "equivalents": [],
+  "hash": "a0fa91c77da08e27"
  },
  "connectors/imports.py::secret_values": {
   "equivalents": [],
@@ -1138,7 +1166,7 @@
  },
  "connectors/imports.py::table_state": {
   "equivalents": [],
-  "hash": "7d5849c9272c9394"
+  "hash": "70b5831d6e30ab81"
  },
  "connectors/imports.py::vendor_client": {
   "equivalents": [],
@@ -2141,9 +2169,21 @@
     "new": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%p\\x1f%ci\\x1f%s\").splitlines():",
     "old": "for line in _git(root, \"log\", \"--first-parent\", \"--merges\", \"--format=%P\\x1f%cI\\x1f%s\").splitlines():",
     "reason": "abbreviated parents are unique revisions git resolves to the same commits, and Python 3.11's fromisoformat reads %ci's '2026-12-12 01:00:00 -0500' as the same instant as %cI"
+   },
+   {
+    "n": 1,
+    "new": "root, \"branch\", \"--points-at\", \"HEAD\", ).split():",
+    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "reason": "git's default listing ('* (HEAD detached at <sha>)', then '  <name>' per branch) still holds each branch at HEAD as one word after split(); it differs only for a branch named '*', '(HEAD', 'detached', 'at' or a short sha"
+   },
+   {
+    "n": 1,
+    "new": "root, \"branch\", \"--points-at\", \"head\", \"--format=%(refname:short)\").split():",
+    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "reason": "on the Mac's case-insensitive filesystem git resolves 'head' as HEAD (the record ran there); on Linux the mutant raises in git, a failure, never a wrong answer"
    }
   ],
-  "hash": "9c1778dd45be5864"
+  "hash": "8c900d262589e151"
  },
  "scripts/ledger.py::session_start": {
   "equivalents": [],

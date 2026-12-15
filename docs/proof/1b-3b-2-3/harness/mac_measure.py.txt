@@ -1,0 +1,53 @@
+"""1b-3b-2-3 S4: one Stripe refresh (imports.refresh, both tables) on the Mac, a fresh process
+per scenario, the 1b-3b-2-2 harness's fake Stripe (harness/measure_api.py.txt: the recorded real
+objects cloned, PAD=1 Stripe's metadata maximum) under the production client. Prints the process's
+peak RSS over its idle RSS and, at HEAD, the held bytes a row (Table.rows' `_held`).
+    ROWS=2000 PAD=0 python mac_measure.py <repo or tree>
+harness_api.py beside it = docs/proof/1b-3b-2-2/harness/measure_api.py.txt with its PAGES path set
+to "tests/fixtures/imports/stripe/pages.json" and its last line `_install()` removed."""
+import asyncio, datetime as dt, os, resource, sys, time
+root = sys.argv[1]
+os.chdir(root); sys.path.insert(0, root); sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("ENCRYPTION_KEY", "x")
+import harness_api                      # the fake Stripe (its handler and _install)
+harness_api._install()
+from connectors import imports as imp
+from memory.session_store import ImportRecord
+
+def rss_mb():   # macOS: ru_maxrss in bytes
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20
+
+class Held:
+    end = None
+    async def save_refresh(self, _i, _t, **f):
+        if "state" in f: self.end = f
+        return True
+    async def set_import_window(self, *_a): return True
+
+counted = {}
+if hasattr(imp, "_held"):
+    real = imp._held
+    def _held(row):
+        n = real(row); t = counted.setdefault(len(row.values), [0, 0]); t[0] += n; t[1] += 1
+        return n
+    imp._held = _held
+
+async def main():
+    t0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    rec = ImportRecord(id="i", user_id="u", vendor="stripe", account="a", test_mode=True,
+                       secrets={"key": "rk_test_x"}, tables={"subscriptions": "d1", "invoices": "d2"},
+                       window_from=None, state="refreshing", owner="t", started_at=t0,
+                       last_success_at=None, attempts=0, attempts_since=None, status={},
+                       progress=None, created_at=t0)
+    filed = []
+    async def file_table(_u, ds, frame):
+        filed.append((ds, len(frame), round(rss_mb())))
+        return "v"
+    idle = rss_mb(); s = Held(); start = time.time()
+    await imp.refresh(s, rec, "t", file_table)
+    print(f"ROWS={harness_api.ROWS} PAD={int(harness_api.PAD)} idle {idle:.0f} MiB  peak {rss_mb():.0f} MiB"
+          f"  over idle +{rss_mb() - idle:.0f} MiB  {time.time() - start:.0f} s  state={s.end['state']}"
+          f"  filed (dataset, rows, rss MiB at filing)={filed}")
+    for cols, (b, n) in sorted(counted.items()):
+        print(f"  table of {cols} columns: {n} rows, {b / n:.0f} B a row held (_held), {b / 2**20:.1f} MiB")
+asyncio.run(main())

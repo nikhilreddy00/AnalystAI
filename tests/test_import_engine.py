@@ -462,3 +462,272 @@ async def test_the_refreshs_last_write_failing_is_logged(client, monkeypatch, ca
     with caplog.at_level(logging.ERROR, logger="connectors.imports"):
         await _connect(client)
     assert [r.getMessage() for r in caplog.records] == ["import refresh's end not saved: stripe"]
+
+
+# ── 1b-3b-2-3: what a refresh holds (rows, never the vendor's objects) and its bytes budget ──────
+# Measured before (docs/proof/1b-3b-2-2/rss.txt): a Stripe refresh at ROW_CAP held +3.2 GB, its
+# whole objects kept until the frame, and objects at Stripe's metadata maximum ~3.3x that.
+
+_PAD = "x" * 500   # Stripe: metadata values up to 500 characters (10 keys here: the test's time)
+
+
+def _padded_sub(i: int) -> dict:
+    s = _sub(i)
+    meta = {f"k{k}": _PAD for k in range(10)}
+    s["metadata"], s["customer"]["metadata"] = meta, meta
+    for it in s["items"]["data"]:
+        it["metadata"] = meta
+    return s
+
+
+def _padded_inv(i: int) -> dict:
+    return {**_inv(i), "metadata": {f"k{k}": _PAD for k in range(10)}}
+
+
+def _shop_order(o: int, padded: bool) -> dict:
+    from tests.test_import_shopify import _order
+    order = _order(o, lines=2)
+    if padded:   # a field the query didn't ask for: no column reads it
+        order["note"] = _PAD * 10
+        for ln in order["_lines"]:
+            ln["customAttributes"] = _PAD * 10
+    return order
+
+
+def _import_rec(vendor: str):
+    import datetime as dt
+
+    from memory.session_store import ImportRecord
+    from tests.test_import_shopify import SECRETS
+    t0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    secrets, tables = ({"key": _ti.KEY}, {"subscriptions": "d1", "invoices": "d2"}) \
+        if vendor == "stripe" else (SECRETS, {"orders": "d3"})
+    return ImportRecord(id="i", user_id="u", vendor=vendor, account="a", test_mode=True,
+                        secrets=secrets, tables=tables, window_from=None, state="refreshing",
+                        owner="t", started_at=t0, last_success_at=None, attempts=0,
+                        attempts_since=None, status={}, progress=None, created_at=t0)
+
+
+class _Held:
+    """A store the refresh owns throughout; its last write kept."""
+
+    def __init__(self):
+        self.end = None
+
+    async def save_refresh(self, _id, _token, **fields):
+        if "state" in fields:
+            self.end = fields
+        return True
+
+    async def set_import_window(self, *_a):
+        return True
+
+
+def _vendor_at(vendor: str, n: int, padded: bool):
+    if vendor == "stripe":
+        sub, inv = (_padded_sub, _padded_inv) if padded else (_sub, _inv)
+        return Stripe([sub(i) for i in range(1, n + 1)], [inv(i) for i in range(1, n + 1)])
+    from tests.test_import_shopify import Shop
+    return Shop([_shop_order(1000 + o, padded) for o in range(n // 2)])   # two lines an order
+
+
+async def _held_most(monkeypatch, vendor: str, n: int, padded: bool) -> int:
+    """The most bytes a refresh holds (tracemalloc's current, the baseline taken before it
+    starts) as each request is sent and as each table is filed: what it keeps between pages,
+    with at most the last page read (one page, the same at any size)."""
+    import gc
+    import tracemalloc
+    answer = _vendor_at(vendor, n, padded)
+    held = []
+
+    def measured(request):
+        held.append(tracemalloc.get_traced_memory()[0] - base)
+        return answer(request)
+    serve(monkeypatch, measured)
+
+    async def file_table(_uid, _ds, frame):
+        held.append(tracemalloc.get_traced_memory()[0] - base)
+        return "new_version"
+    gc.collect()
+    ours = not tracemalloc.is_tracing()   # (never stop a run's own -X tracemalloc)
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        store = _Held()
+        await imp.refresh(store, _import_rec(vendor), "t", file_table)
+    finally:
+        if ours:
+            tracemalloc.stop()
+    assert store.end["state"] == "idle", store.end
+    return max(held)
+
+
+@pytest.mark.parametrize("vendor", ["stripe", "shopify"])
+async def test_a_refreshs_memory_grows_with_rows_never_with_the_vendors_objects(monkeypatch, vendor):
+    """1b-3b-2-3 item 1: each record is cut down to its table's values as its page arrives, so
+    fields no column reads (metadata at its maximum, a field the vendor adds) cost nothing kept.
+    Slopes between two sizes: what both runs share (the app, the client) cancels; a first
+    refresh warms what a process does once (lazy imports, caches: ~0.8 MB, measured)."""
+    await _held_most(monkeypatch, vendor, 100, False)
+
+    async def slope(padded):
+        return (await _held_most(monkeypatch, vendor, 2000, padded)
+                - await _held_most(monkeypatch, vendor, 1000, padded))
+    real, padded = await slope(False), await slope(True)
+    assert real > 0
+    # measured: Stripe ~0.76 (its padded pages are fewer objects held between requests), Shopify
+    # ~1.0; main: 5.6 and 2.6. The floor catches a measure that stopped seeing the rows at all.
+    assert 0.5 * real < padded <= 1.25 * real, (real, padded)
+
+
+async def test_a_tables_frame_is_freed_before_the_next_table_is_fetched(monkeypatch):
+    """1b-3b-2-3 item 1: the previous table's rows and frame were still referenced (the loop's
+    locals) while the next table was fetched: two tables held at once."""
+    import gc
+    import weakref
+    stripe = Stripe([_sub(i) for i in range(1, 6)], [_inv(i) for i in range(1, 6)])
+    first, seen = [], []
+
+    def handler(request):
+        if request.url.path == "/v1/invoices" and not seen:
+            gc.collect()
+            seen.append(first[0]() is None)
+        return stripe(request)
+    serve(monkeypatch, handler)
+
+    async def file_table(_uid, _ds, frame):
+        if not first:
+            first.append(weakref.ref(frame))
+        return "new_version"
+    store = _Held()
+    await imp.refresh(store, _import_rec("stripe"), "t", file_table)
+    assert store.end["state"] == "idle", store.end
+    assert seen == [True], "the subscriptions frame was alive when invoices were fetched"
+
+
+def _long_inv(i: int) -> dict:
+    return {**_inv(i), "customer_email": f"c{i}@" + "e" * 20_000 + ".com"}   # a column it reads
+
+
+async def test_a_table_past_its_bytes_budget_fails_too_large_in_words_and_keeps_its_last_copy(
+        monkeypatch):
+    """1b-3b-2-3 item 2: ROW_CAP bounds rows, not bytes. Past the table's budget the table fails
+    in words (never a cut, never filed), stops asking at the page that crossed, and the other
+    table still refreshes."""
+    monkeypatch.setattr(imp, "TABLE_BYTES", 60_000, raising=False)
+    stripe = Stripe([_sub(i) for i in range(1, 4)], [_long_inv(i) for i in range(1, 251)])
+    serve(monkeypatch, stripe)
+    filed = []
+
+    async def file_table(_uid, ds, frame):
+        filed.append(ds)
+        return "new_version"
+    store = _Held()
+    await imp.refresh(store, _import_rec("stripe"), "t", file_table)
+    status = store.end["status"]
+    assert status["invoices"]["error"] == {"code": "too_large_table", "what": "Invoices"}, status
+    assert status["subscriptions"]["error"] is None and filed == ["d1"]
+    assert store.end["state"] == "failed"
+    assert [p for p, _ in stripe.seen].count("/v1/invoices") == 1   # no page past the crossing one
+    assert imp.said("stripe", status["invoices"]["error"]) == (
+        "Stripe's Invoices hold more than this server imports at once, so this table wasn't "
+        "updated; the last good copy is kept. Or import the last 12 months only.")
+    assert imp.said("shopify", {"code": "too_large_table", "what": "Orders"}) == (
+        "Shopify's Orders hold more than this server imports at once, so this table wasn't "
+        "updated; the last good copy is kept.")   # (a window of its own: no 12-month choice)
+
+
+async def test_shopify_orders_past_the_budget_fail_too_large(monkeypatch):
+    from tests.test_import_shopify import Shop, _order
+    monkeypatch.setattr(imp, "TABLE_BYTES", 60_000, raising=False)
+    orders = [_order(1000 + o, lines=2) for o in range(60)]
+    for o in orders:
+        o["tags"] = ["t" * 255] * 40   # Shopify: up to 250 tags of 255 characters
+    shop = Shop(orders)
+    serve(monkeypatch, shop)
+    store = _Held()
+
+    async def never(*_a):
+        raise AssertionError("a table past its budget was filed")
+    await imp.refresh(store, _import_rec("shopify"), "t", never)
+    assert store.end["status"]["orders"]["error"] == {"code": "too_large_table", "what": "Orders"}
+    assert [k for k, _ in shop.asked].count("orders") == 1   # no page past the crossing one
+
+
+async def test_rows_summing_exactly_to_the_budget_file_and_one_byte_more_refuses(monkeypatch):
+    """The budget's boundary: held bytes equal to TABLE_BYTES file; one over refuses."""
+    serve(monkeypatch, Stripe([], [_inv(i) for i in range(1, 6)]))
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        headers = await imp._stripe_auth(c, {"key": _ti.KEY})
+        rows, _ = await imp.STRIPE_INVOICES.rows(c, headers, None)
+        total = sum(imp._held(r) for r in rows)
+        monkeypatch.setattr(imp, "TABLE_BYTES", total)
+        assert len((await imp.STRIPE_INVOICES.rows(c, headers, None))[0]) == 5
+        monkeypatch.setattr(imp, "TABLE_BYTES", total - 1)
+        with pytest.raises(ImportFailure) as e:
+            await imp.STRIPE_INVOICES.rows(c, headers, None)
+    assert e.value.public() == {"code": "too_large_table", "what": "Invoices"}
+
+
+def test_the_12_month_hint_is_never_given_to_an_import_already_on_the_last_12_months():
+    """1b-3b-2-3 review (silent-failure hunt 1): an import already on "the last 12 months" was
+    told to import the last 12 months, for a deadline as for a table too large."""
+    import datetime as dt
+    now = dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc)
+    for code in ("too_large_table", "deadline"):
+        rec = _import_rec("stripe")
+        rec.state, rec.status = "failed", {"invoices": {
+            "as_of": "2026-11-01T00:00:00+00:00", "error": {"code": code, "what": "Invoices"}}}
+        assert "12 months" in " ".join(imp.table_state(rec, "invoices", now)["notes"])
+        rec.window_from = "2025-12-02"
+        assert "12 months" not in " ".join(imp.table_state(rec, "invoices", now)["notes"]), code
+
+
+async def test_product_names_count_toward_the_budget_and_every_product_is_named(monkeypatch):
+    """1b-3b-2-3 review (security review, silent-failure hunt 3): every product's name was held
+    outside the budget (100k names before any subscription), and the product list stopped at
+    ROW_CAP products, leaving a later product's items with a blank Product, said nowhere."""
+    from tests.test_import_stripe import _rows
+    named = [{"id": f"prod_{k}", "name": f"P{k}" + "n" * 20_000} for k in range(3)]
+    monkeypatch.setattr(_ti, "PRODUCTS", named)
+    monkeypatch.setattr(imp, "TABLE_BYTES", 40_000)
+    with pytest.raises(ImportFailure) as e:
+        await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([_sub(1)]))
+    assert e.value.public() == {"code": "too_large_table", "what": "Subscriptions"}
+    monkeypatch.setattr(_ti, "PRODUCTS", [{"id": f"prod_{k}", "name": f"P{k}"} for k in range(3)])
+    monkeypatch.setattr(imp, "TABLE_BYTES", 2**30)
+    monkeypatch.setattr(imp, "ROW_CAP", 2)
+    sub = _sub(1)
+    sub["items"]["data"][0]["price"]["product"] = "prod_2"   # the third product: past ROW_CAP
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
+    assert imp.STRIPE_SUBSCRIPTIONS.frame(rows)["Product"].tolist() == ["P2"]
+
+
+def test_a_rows_fact_is_counted_with_what_it_holds():
+    """1b-3b-2-3 review: `_held` counted a fact's tuple, not the strings inside it."""
+    import sys
+    bare = imp.Row((), (), None)
+    fact = ("EUR" * 100, "USD")
+    assert imp._held(bare._replace(fact=fact)) - imp._held(bare) == \
+        sys.getsizeof(fact) + sum(map(sys.getsizeof, fact)) - sys.getsizeof(None)
+
+
+async def test_each_table_has_its_own_budget(monkeypatch):
+    """The budget bounds what one table holds (the last one is freed before the next): two
+    tables each under it both file, though together they are over it."""
+    stripe = Stripe([_sub(i) for i in range(1, 6)], [_inv(i) for i in range(1, 6)])
+    serve(monkeypatch, stripe)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        headers = await imp._stripe_auth(c, {"key": _ti.KEY})
+        each = [sum(imp._held(r) for r in (await t.rows(c, headers, None))[0])
+                for t in imp.VENDORS["stripe"].tables]
+    monkeypatch.setattr(imp, "TABLE_BYTES", max(each))
+    assert sum(each) > max(each)
+    filed = []
+
+    async def file_table(_uid, ds, _frame):
+        filed.append(ds)
+        return "new_version"
+    store = _Held()
+    await imp.refresh(store, _import_rec("stripe"), "t", file_table)
+    assert filed == ["d1", "d2"] and store.end["state"] == "idle", store.end

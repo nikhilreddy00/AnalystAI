@@ -200,6 +200,27 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     assert part_commits("5.8c-c", root=root) is None   # neither merged nor checked out
 
 
+def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_path):
+    """1b-3b-2-3: mutation.py's and suite.py's worktree is `--detach` HEAD; the record's preflight
+    read 'no commits of' the branch it ran on (P58-81's class: git differs in mutmut's tree)."""
+    root, git = _repo(tmp_path)
+    tip = tmp_path / "tip"
+    git("worktree", "add", "-q", "--detach", str(tip), "5.8c-c")
+    c = part_commits("5.8c-c", root=tip)
+    assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
+        _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
+    # detached at another unmerged branch's tip (work past main, so a plant can't pass by an empty
+    # span): not 5.8c-c's
+    git("switch", "-qc", "5.8c-d", "main")
+    (root / "d1").write_text("d1")
+    git("add", "d1")
+    git("commit", "-qm", "d1")
+    other = tmp_path / "other"
+    git("worktree", "add", "-q", "--detach", str(other), "5.8c-d")
+    assert part_commits("5.8c-c", root=other) is None
+    assert part_commits("5.8c-d", root=other)["files"] == ["d1"]
+
+
 def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, monkeypatch):
     """actions/checkout on a PR: HEAD detached on `Merge <tip> into <main>`, no branch ref."""
     root, git = _repo(tmp_path)

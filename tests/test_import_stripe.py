@@ -40,10 +40,25 @@ class StripeItems(Stripe):
         return httpx.Response(200, json={"data": page, "has_more": start + len(page) < len(objs)})
 
 
+def _record(r):   # the records as the fetcher builds them, before the table's projection
+    return r
+
+
+def _free(_nbytes):   # and no budget (Table.rows keeps it)
+    return None
+
+
 async def _fetch(monkeypatch, table, handler, window=None):
     serve(monkeypatch, handler)
     async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
-        return await table.fetch(c, HEADERS, window)
+        return await table.fetch(c, HEADERS, window, _record, _free)
+
+
+async def _rows(monkeypatch, table, handler, window=None):
+    """The table's rows as a refresh takes them (Table.rows: projected, under the budget)."""
+    serve(monkeypatch, handler)
+    async with imp.vendor_client(frozenset({"api.stripe.com"})) as c:
+        return await table.rows(c, HEADERS, window)
 
 
 # ── the key's form and its test ───────────────────────────────────────────────────────────────
@@ -291,13 +306,26 @@ async def test_a_subscription_billed_in_another_currency_reads_that_currencys_am
              "currency_options": {"usd": {"unit_amount": 2900, "unit_amount_decimal": "2900"},
                                   "eur": {"unit_amount": 2700, "unit_amount_decimal": "2700"}}}
     stripe = StripePrices([sub], prices={"price_0": price})
-    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, stripe)
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, stripe)
     f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
     assert (f["Currency"].iloc[0], f["Amount"].iloc[0]) == ("eur", 27.0)
     asked = [q for p, q in stripe.seen if p == "/v1/prices/price_0"]
     assert asked and asked[0]["expand[]"] == ["currency_options"]
-    same = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, StripePrices([_sub(2)]))
+    same = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, StripePrices([_sub(2)]))
     assert imp.STRIPE_SUBSCRIPTIONS.frame(same[0])["Amount"].iloc[0] == 29.0   # no lookup
+
+
+async def test_only_the_items_under_the_cap_have_their_prices_asked(monkeypatch):
+    """1b-3b-2-3: each item becomes its row as it arrives, so its price's options are asked then;
+    an item past the cap is never valued (a request fewer, and no failure from a row not kept)."""
+    monkeypatch.setattr(imp, "ROW_CAP", 1)
+    sub = _sub(1, items=2)
+    sub["currency"] = "eur"
+    options = {"currency_options": {"eur": {"unit_amount": 2700}}}
+    stripe = StripePrices([sub], prices={"price_0": options, "price_1": options})
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, stripe)
+    assert len(rows) == 1
+    assert [p for p, _ in stripe.seen if p.startswith("/v1/prices/")] == ["/v1/prices/price_0"]
 
 
 async def test_a_key_that_cant_read_prices_leaves_only_those_amounts_blank_and_says_why(monkeypatch):
@@ -306,17 +334,17 @@ async def test_a_key_that_cant_read_prices_leaves_only_those_amounts_blank_and_s
     unknown: blank, and the note names the missing permission."""
     sub = _sub(1)
     sub["currency"] = "eur"
-    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
-                           StripePrices([sub, _sub(2)], fail={"/v1/prices/": 403}))
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS,
+                          StripePrices([sub, _sub(2)], fail={"/v1/prices/": 403}))
     f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
     assert f["Amount"].isna().tolist() == [True, False]
-    assert "can't read Prices" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
+    assert "can't read Prices" in imp.STRIPE_SUBSCRIPTIONS.notes(rows)
 
 
 async def test_a_price_below_a_cent_is_read_exactly_from_its_decimal(monkeypatch):
     sub = _one_item(_sub(1), unit_amount=None, unit_amount_decimal="1234.5",
                     billing_scheme="per_unit")
-    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub]))
     assert imp.STRIPE_SUBSCRIPTIONS.frame(rows)["Amount"].iloc[0] == 12.345
 
 
@@ -325,11 +353,11 @@ async def test_a_tiered_price_has_no_amount_and_says_so(monkeypatch):
     says how many items it couldn't value: never a silent 0 in MRR."""
     sub = _one_item(_sub(1, items=1), unit_amount=None, unit_amount_decimal=None,
                     billing_scheme="tiered", tiers_mode="graduated")
-    rows, _ = await _fetch(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub, _sub(2)]))
+    rows, _ = await _rows(monkeypatch, imp.STRIPE_SUBSCRIPTIONS, Stripe([sub, _sub(2)]))
     f = imp.STRIPE_SUBSCRIPTIONS.frame(rows)
     assert f["Amount"].isna().tolist() == [True, False]
-    assert "1 subscription item" in imp.STRIPE_SUBSCRIPTIONS.note(rows)
-    assert imp.STRIPE_SUBSCRIPTIONS.note(rows[1:]) is None
+    assert "1 subscription item" in imp.STRIPE_SUBSCRIPTIONS.notes(rows)
+    assert imp.STRIPE_SUBSCRIPTIONS.notes(rows[1:]) is None
 
 
 def test_an_unvalued_items_note_says_how_many_and_why_in_its_own_words():
@@ -347,12 +375,15 @@ def test_an_unvalued_items_note_says_how_many_and_why_in_its_own_words():
     assert imp.item_money(yen) == ("jpy", decimal.Decimal(500))   # zero-decimal: 500 yen, not 5.00
     tail = ": Amount is blank there, so MRR leaves them out."
     tiered = "(tiered, or with no amount in the subscription's currency)"
-    assert imp._unvalued([row(), row()]) is None
-    assert imp._unvalued([row("tiered"), row()]) == (
+
+    def unvalued(*rows):   # each item's fact, as its row keeps it (1b-3b-2-3)
+        return imp._unvalued([imp._item_fact(r) for r in rows])
+    assert unvalued(row(), row()) is None
+    assert unvalued(row("tiered"), row()) == (
         f"1 subscription item has a price this import can't value {tiered}{tail}")
-    assert imp._unvalued([row("tiered"), row("tiered")]) == (
+    assert unvalued(row("tiered"), row("tiered")) == (
         f"2 subscription items have a price this import can't value {tiered}{tail}")
-    assert imp._unvalued([row(cur="eur", options=None), row()]) == (
+    assert unvalued(row(cur="eur", options=None), row()) == (
         "1 subscription item has a price this import can't value (the key can't read Prices (give "
         "it Read access to Prices), so a price in another currency than the subscription's has no "
         f"amount){tail}")

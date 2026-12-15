@@ -306,17 +306,24 @@ Order:
             serving). Measured: one Stripe refresh at `ROW_CAP` = **+3.2 GB** in the api (the
             metadata maximum ~3.3× that), so no `MAX_REFRESHES` fits the 6 GB host: the user chose
             (2026-12-14) to fix the refresh's memory first (below), `MAX_REFRESHES` stays 4.
-          - [ ] **1b-3b-2-3** (plan mode first; GATED `connectors/imports.py` → one AWS mutation
-            record): the refresh holds rows, not whole vendor objects (each page projected to its
-            table's values as it arrives; the previous table's records and frame freed before the
-            next is fetched); a bytes budget so objects at a vendor's metadata maximum can't
-            multiply it (the padded shape: ×3.3); then remeasure in colima with
+          - [x] **1b-3b-2-3a** (2026-12-14, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-3a): a refresh keeps each record as its table's row values, one table
+            at a time (the previous one's rows and frame freed first), under a bytes budget per
+            table (`TABLE_BYTES` 1 GiB, provisional; past it "too large" in words, the last good
+            copy kept). Mac, one Stripe refresh at `ROW_CAP`: +3,245 MiB → +321 MiB; at Stripe's
+            metadata maximum +508 MiB (`docs/proof/1b-3b-2-3/mac.txt`).
+          - [ ] **1b-3b-2-3b** (~4.5 h, colima, $0; plan mode first): items 3–4 of the
+            1b-3b-2-3 brief, as below. Remeasure in colima with
             `docs/proof/1b-3b-2-2/harness/` (1 and 4 at once, under a limit) and size
             `MAX_REFRESHES` + api's `mem_limit` together (`tests/test_read_gate.py`'s strict xfails
             turn green; its sum uses measured upload peaks, not `_READ_DATA` + `_QUEUE_BYTES`, which
-            alone pass the host). Also: a refresh killed by an OOM reads "refreshing" for up to
-            17 minutes with its key locked (`docs/proof/1b-3b-2-2/oom.txt`): end such claims at
-            start. Until it lands the API can exhaust the host (postgres is protected by its score).
+            alone pass the host), at ROW_CAP, the recorded and the padded shape; set
+            `TABLE_BYTES`'s headroom with them (host ÷ refreshes ÷ the frame's ratio to its rows).
+            Also: a refresh killed by an OOM reads "refreshing" for up to 17 minutes with its key
+            locked (`docs/proof/1b-3b-2-2/oom.txt`): end such claims at API start (one API process
+            is pinned); prove it live (kill the api mid-refresh, restart, the card says failed at
+            once). Until it lands the API can still exhaust the host (postgres is protected by its
+            score).
           - [ ] **1b-3b-2-4** (~4 h, colima, the full stack): `mem_limit` on worker, qdrant, ollama
             (its model loaded), frontend (its in-container `npm run build`), each from a
             measurement; then the README's host size from the sum of the limits.

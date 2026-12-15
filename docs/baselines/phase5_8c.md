@@ -1492,3 +1492,98 @@ Surprises (no row): `scripts/test_dbs.sh down` stopped colima itself; a cleanup 
 base image removed the api too (the harness now removes its holder by id).
 
 **Spend:** $0 in model calls; no AWS.
+
+## Part 6c-fixes-1b-3b-2-3a (2026-12-14, `5.8c-1b-3b-2-3`): the refresh holds rows, not vendor objects; a bytes budget
+
+Wall clock: 12.1 h (session start 2026-12-14 11:53 → last commit 2026-12-14 23:56)
+
+Estimate ~7 h (the brief's ~11 h split by fixed cost: items 1–2 + the AWS mutation record here,
+items 3–4 in colima as 1b-3b-2-3b), stop line 10.5 h (150%). The Mac, $0, except the one AWS
+mutation record (asked first).
+Over the stop line (12.1 h): the hands-on work ended near 6 h; the rest was the AWS record's two
+mutmut stats phases (~3.4 h each, serial, unattended) and the second strike's fix. At 10.5 h the
+user chose to run the full record to the end over carrying it to 3b. Next record: stats for the
+callers' tests (~115 files) dominate; mutants ran at ~5/s.
+
+Plan: `~/.claude/plans/pasted-content-id-fcb6-5-8c-p-gleaming-hennessy-of-2c0c93c2-d27d-4e55-991e-8556785dca2f.md`.
+Its steps: brainstorming (the handoff as the spec; three approaches, the projection through the
+columns chosen: a field list would be a second copy of what the columns read), domain-modeling
+(GLOSSARY "Refresh": the bytes budget), codebase-design (no new module: `Row`, `Table.row` the one
+projection, `Table.rows` with the budget), research (`sys.getsizeof` as the budget's unit;
+tracemalloc counts the in-process fake server, so tests compare slopes held at filing), grilling
+by the debate, red-team (two rounds: 2 blockers, 5 major, 4 minor; then 1 blocker, 4 major, 2
+minor; all folded in), sizing (above), stop rule (above).
+
+Nightly: the last runs are on old commits (12-11/12 `security` red = orjson, fixed on main); rate
+13 features, 6 fixes, 0 reverts. Nothing new.
+
+Repeat risks (`ledger.py --files`):
+- D1-38: `Table.fetch/frame/note`'s readers grepped in full (evals/run.py, scripts/record_import.py,
+  the Stripe and Shopify tests, test_import_answers, test_one_definition's paging guard); the
+  class: `Table.row` is the only projection, `frame`/`notes` take only `Row`s
+- P58-44: `ROW_CAP` and `TABLE_BYTES` read when a table is fetched
+- P58-43/70/72/40: every export-oracle and refund test unchanged and green
+- P58-75: the cursor rule still runs before any object is taken (`_unchecked_paging` unchanged)
+- P58-108: each plant's failure line read by hand
+- P58-55: updated with this Part's numbers; closes in 1b-3b-2-3b
+
+Built (branch `5.8c-1b-3b-2-3`):
+- `Row(key, values, fact)` and `Table.row`: the one projection; every fetcher takes a required
+  `project` and turns each record into its row as its page arrives, so the vendor's object is
+  dropped with its page (Shopify: once the order's lines and refunds are read). `frame(rows)` and
+  `notes(rows)` read only rows (a note reads each row's kept `fact`).
+- `refresh()` frees the previous table's rows and frame before the next table is fetched.
+- `TABLE_BYTES` (2**30, provisional: ROW_CAP × 2,030 B a row × 4): `Table.rows` counts what each
+  row holds (`_held`, `sys.getsizeof`) and what else the fetch holds (`charge`: Stripe's product
+  names); past it `too_large_table`: "{vendor}'s {what} hold more than this server imports at
+  once, so this table wasn't updated; the last good copy is kept." GLOSSARY "Refresh" says it.
+- `_stripe_list` counts objects kept and rows taken, stops at either cap: an item past the cap
+  is never valued (no `/prices` call for it). Request order differs from main (said, deliberate):
+  products are listed before subscriptions, every product (bounded by the budget, never
+  ROW_CAP), and subscription paging stops at the cap (a failing page past the cap no longer
+  fails the table).
+- Review round: `said_for(rec, error)` (no 12-month hint for an import already on it; the
+  deadline's words had the same gap); Shopify pages an order's lines only to the rows left;
+  `_held` counts a fact's members.
+- Readers moved in the same commits: `evals/run.py`, `scripts/record_import.py`, the import tests
+  (rewiring listed in `docs/proof/1b-3b-2-3/README.md`).
+- Measured (Mac, `docs/proof/1b-3b-2-3/mac.txt`): one Stripe refresh at ROW_CAP +3,245 MiB →
+  **+321 MiB**; at Stripe's metadata maximum **+508 MiB** (main: ×3.3 at 2k rows, +1,869 MiB at
+  10k against +232 MiB here).
+
+Gates:
+- live browser at 1440 px: not done (no UI change; the card's words shown in `budget.txt`)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- touched tests red on main and at each test commit, green at HEAD
+  (`docs/proof/1b-3b-2-3/red.txt`); 13 plants, 13 caught (`plants.txt`); the import tests 366
+  passed; `evals/run.py`'s import path run offline on the recordings (shapes unchanged).
+- mutation: AWS record (m6a.xlarge, 11.3 h: ~$2 at its list price, at most $3.96 at `hours.sh`'s $0.35/h; terminated) of the 18 changed functions of
+  `connectors/imports.py` at 544774b, `--lines main --record`: narrow 137 mutants, full 287, all
+  killed, 0 survivors; each stats phase ~3.4 h of the run. `scripts/ledger.py::part_commits` (the
+  strike's fix) on the Mac: 23 killed, 2 named equivalents (git's default listing; `head` on a
+  case-insensitive filesystem). `--check main` exit 0 after it. Evidence gate: exit 0. Full suite:
+  CI (the merge gate).
+
+Audit: code-review 0 important, 3 minor; silent-failure-hunter 0 high, 1 medium, 3 low;
+pr-test-analyzer 3 gaps (none critical); security-review 1 medium, 2 low.
+- Fixed red-first (6477365 → 534694a): the 12-month hint given to an import already on it
+  (silent-failure); product names held outside the budget (security, code review) and the
+  products list cut at ROW_CAP, a later product's Product blank, said nowhere (silent-failure);
+  an order's lines paged past the rows left (security, pr-test-analyzer); a fact's strings
+  uncounted (code review, security); the slope test never stops a run's own tracemalloc, and says
+  why its floor is 0.5 (pr-test-analyzer). Plants P9–P13 for them.
+- Not taken: the frame built while its rows are held (peak ≈ rows + frame: the ratio is
+  1b-3b-2-3b's sizing input); a cut by subscription count labelled `row_limit` (still said cut);
+  the freed-on-failure probe (P2's freeing line is at the loop's top, the one path for both).
+
+Retro:
+- the 12-month hint, widened to a new error, read the vendor's window at both callers, never the import's own → D1-38 (recurrence: a widened rule missed its readers' condition; now one `said_for`)
+- the budget first counted only what passed `project`: product names and a ROW_CAP-cut products list sat outside it → P58-55 (recurrence: a bound over one path, not over what the refresh holds)
+- plant P1 passed the memory test's first draft (sampled at filing only) → P58-108 (recurrence: read by hand; now sampled at each request)
+- the record's preflight was red on `test_imports_resolve` (`git ls-files` in mutmut's untracked copy), never added to `SOURCE_GUARDS` → P58-81 (recurrence: a list kept by hand; now read from the tests' text)
+- the rerun's preflight was red on `test_wall_clock`: mutation.py's worktree is `--detach`, so `part_commits` found no commits of the unmerged branch it ran on (second strike: plan mode) → P58-81 (recurrence: the guard read one git command's name, the class is git state that differs in mutmut's tree; fixed in the shared `part_commits`, which suite.py's detached worktree also reads)
+
+Surprises (no row): the AWS security group still allowed only an old home IP (swapped before
+launch); `mutation.py` without `--record` needs `--tests`.

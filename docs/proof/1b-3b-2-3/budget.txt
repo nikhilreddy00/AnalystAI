@@ -1,0 +1,17 @@
+# A Stripe refresh over the harness's fake Stripe, TABLE_BYTES at 1 MiB (2,000 rows a table, real
+# shape: ~3.5 MiB each), at 534694a. What the card says: imports.said_for (the route's `said` and
+# every run's table state read it). Driver: harness/budget_card.py.txt.
+#   ROWS=2000 PAD=0 .venv/bin/python budget_card.py <repo>
+# Nothing filed (each table's last good copy kept), the refresh failed in words, never a silent cut;
+# the 12-month hint only for an import not already on the last 12 months.
+
+window_from=None: filed=[] state=failed
+  subscriptions: error={'code': 'too_large_table', 'what': 'Subscriptions'}
+    card: Stripe's Subscriptions hold more than this server imports at once, so this table wasn't updated; the last good copy is kept. Or import the last 12 months only.
+  invoices: error={'code': 'too_large_table', 'what': 'Invoices'}
+    card: Stripe's Invoices hold more than this server imports at once, so this table wasn't updated; the last good copy is kept. Or import the last 12 months only.
+window_from=2025-12-14: filed=[] state=failed
+  subscriptions: error={'code': 'too_large_table', 'what': 'Subscriptions'}
+    card: Stripe's Subscriptions hold more than this server imports at once, so this table wasn't updated; the last good copy is kept.
+  invoices: error={'code': 'too_large_table', 'what': 'Invoices'}
+    card: Stripe's Invoices hold more than this server imports at once, so this table wasn't updated; the last good copy is kept.
