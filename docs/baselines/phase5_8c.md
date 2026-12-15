@@ -1763,3 +1763,74 @@ push was refused by the hook's reader guard: the sweep's `json.loads` of its own
 `_BOUNDS` entry (the guard worked as built; the entry was added).
 
 **Spend:** $0; no AWS.
+
+## Part 6c-fixes-1b-3b-2-3b retro (2026-12-15, `5.8c-1b-3b-2-3b-retro`): the Linux image a checkout, the handoff tick checked
+
+Wall clock: 1.8 h (session start 2026-12-15 16:49 → last commit 2026-12-15 18:38)
+
+No estimate set (a retro follow-up, the user's "fix all of those, in the right priority order";
+a fix that fails twice → plan mode). $0, no AWS.
+
+The 1b-3b-2-3b retro's findings, by severity:
+1. The pre-push Linux run failed on a git-reading test: the image had the files, no `.git` (P58-81).
+2. The Part merged with its handoff entry unticked; a tick-only branch can't pass (new).
+3. The evidence gate's lines met by trial (three hook runs).
+4. Wall clock refreshed five times.
+5. CI's shard time stated as ~8 min; a 29-min shard read as a hang.
+
+Repeat risks (`ledger.py --files`):
+- P58-81: the item itself; its class, a copy that isn't the checkout CI tests in
+- P58-84: the Linux run, its 5 GiB cap (peak 3,998 MB with the history)
+- P58-108: each plant's `E` line read; two plants by hand (the plant tool leaves the file out)
+- P58-32: tests as their own step (the hook refused one piped run)
+
+Built (branch `5.8c-1b-3b-2-3b-retro`):
+- `scripts/linux_tests.sh` sends a bundle of HEAD and `refs/remotes/origin/*` (CI's refs, never a
+  local branch, stash or note) after the files (a second archive, `tar -xi`; the files' archive
+  failing ends the run red); `scripts/linux_checkout.sh` makes `/src/.git` from it, HEAD detached,
+  the index at HEAD. The Linux run: 537 passed, 117 skipped (was 1 failed, 120 skipped: the three
+  git skips run now).
+- `push_checks.py evidence` adds `unticked(branch, handoffs)`: a branch `<phase>-<id>` read against
+  its own phase's handoff; an open `- [ ] **<id>` (whole ids, words may follow) stops CI and is a
+  warning in the hook. In `push_checks.py`, not the GATED `scripts/evidence.py` (its first red
+  test moved for that), so no mutation record.
+- 1b-3b-2-3b's handoff tick, held back as a local commit when PR #60 merged, rides here.
+- CLAUDE.md and the hook: CI's shards take 13–30 min each.
+- Not built: a check for the evidence gate's lines (already the hook's first step, < 1 s, it
+  prints the lines); a wall-clock change (GATED `ledger.py`; the test accepts any commit, so
+  it's brief wording: refresh once before the push); exit 90 as a stop (CI's Linux jobs now
+  match the image).
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: scripts/, tests/, docs/, the hook)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 part)
+- playwright specs: done (pre-push hook)
+- New tests red at their test commits, then green (`docs/proof/1b-3b-2-3b-retro/red.txt`);
+  11 plants, 11 caught, one first plant replaced because it proved nothing (`plants.txt`); the
+  Linux run live in colima, before and after the review round (`linux.txt`).
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
+
+Audit: code-review 2 important, 3 minor; silent-failure-hunter 0 high, 2 medium, 4 low;
+pr-test-analyzer 5 gaps (9, 8, 7, 6, 4) and 1 quality note (3); security-review 0 high/medium,
+2 low.
+- Fixed red-first (69416fc → 8422d6b): the hook blocked every push of an unfinished Part (code
+  review: now CI stops, the hook warns); ids followed by words in the bold never matched (code
+  review, silent-failure); another phase's branch read 5.8c's handoff (pr-test-analyzer); the
+  files' archive failure lost to the group's status (code review, silent-failure); the image's
+  `origin/main` was the host's local main and every local ref was sent (code review,
+  silent-failure, security, pr-test-analyzer 8: CI has no local main); the container's order
+  (unpack, checkout, pytest by `&&`) and an uncommitted change reading as one, untested
+  (pr-test-analyzer 9, 6); the hook's own-branch path untested (pr-test-analyzer 7); the wiring
+  test read the real handoff (it now reads a temp one).
+- Not taken: a warning when the hook's HEAD is detached (CI always names the branch); "no
+  entry at all" as a problem (a retro branch has none); `.git` already present in the image
+  (`git init` makes it moot); a phase name with a hyphen (it fails open; none exists); the
+  bundle left by a SIGKILL (0700 in the user's temp dir); marking the 37 MB bundle test slow
+  (~3 s).
+
+Retro:
+- the Part merged with its handoff entry unticked and a tick-only branch can't pass → P58-115 (new)
+- the Linux image ran git-reading tests without `.git`, so a test green in CI failed only there → P58-81 (recurrence: the old fix made one test skip; the class is a copy unlike CI's checkout, now a checkout with its history)
+
+**Spend:** $0; no AWS.

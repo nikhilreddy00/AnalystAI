@@ -1,0 +1,18 @@
+# The Linux-only tests in colima (scripts/linux_tests.sh, every Linux-only test file), before and after
+
+Before (main at 67176b0, PR #60's push hook): the image got the files without .git
+FAILED tests/test_mutation_script.py::test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test
+  E  subprocess.CalledProcessError: Command '['git', '-C', '/src', 'worktree', 'add', '--detach', '/tmp/analystai-mutation-.../mut', 'HEAD']' returned non-zero exit status 128.
+1 failed, 533 passed, 120 skipped, 8 warnings in 240.76s
+linux_tests: container peak 3813 MB
+(PR #60 then made that test skip without a checkout; after this fix it runs)
+
+After (12ebaca: a checkout from a bundle of every ref and HEAD)
+537 passed, 117 skipped, 8 warnings in 256.22s (0:04:16)
+linux_tests: container peak 3998 MB
+(the three git skips run now; the remaining skips are the databases the image doesn't run, as CI's
+services do)
+
+After the review round (8422d6b: HEAD and origin/* only, never local refs; the files' archive failure kept)
+537 passed, 117 skipped, 8 warnings in 251.87s (0:04:11)
+linux_tests: container peak 3977 MB

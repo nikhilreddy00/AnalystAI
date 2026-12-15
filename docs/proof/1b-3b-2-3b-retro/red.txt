@@ -1,0 +1,25 @@
+# 1b-3b-2-3b retro: the new tests, red at their test commits, each for its own reason
+
+R1 (7f73dd6) tests/test_push_checks.py::test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies
+  E  AssertionError: sh: .../src/scripts/linux_checkout.sh: No such file or directory   (assert 127 == 0)
+
+R2 (3babf00) tests/test_push_checks.py::test_a_branch_ticks_its_own_handoff_entry_before_it_merges (every case)
+            tests/test_push_checks.py::test_the_evidence_step_reads_the_handoff_for_the_prs_branch
+  E  ImportError: cannot import name 'unticked' from 'scripts.push_checks'
+  (a first draft in tests/test_evidence.py, 5bd4a06, was red on its stopping case only; it moved
+  here because scripts/evidence.py is GATED: a mutation record for one rule)
+
+# green at the fixes (12ebaca, then the handoff fix)
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_evidence.py
+210 passed
+
+# the review round, red at 69416fc (its tests on the first fixes' code): 7 failed
+checkout test:           E assert 'c4f92e0...\trefs/heads/5.8c-1b-3b-2-3b-retro' == ''   (a local branch reached the image)
+the files' archive fails: E assert 0 != 0   (the run read green)
+ids with words [5.8c-1b-y], [5.8c-1b-z]: E assert [] == ['handoff not... this branch']
+another phase [5.8d-1b-x]:              E assert ['handoff not... this branch'] == []
+CI stops, the hook warns [True], [False]: E AttributeError: ... has no attribute 'HANDOFF_DIR'
+
+# green at 8422d6b
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_evidence.py
+216 passed
