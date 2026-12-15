@@ -284,9 +284,24 @@ def rerun(problems: list[str], ref: str) -> str | None:
     """The run that clears check's refusals: only the refused functions, never --changed-since
     (it mutates every changed function, gated or not), over their callers' tests; None when only
     orphans are left."""
-    names = [p.split("::", 1)[1].split(":", 1)[0] for p in problems if "no clean mutation" in p]
+    names = _refused(problems)
     return (f"run: uv run python scripts/mutation.py {' '.join(names)} --lines {ref} --record"
             if names else None)   # --record runs every caller's tests itself (record_tests)
+
+
+def _refused(problems: list[str]) -> list[str]:
+    return [p.split("::", 1)[1].split(":", 1)[0] for p in problems if "no clean mutation" in p]
+
+
+def record_split(problems: list[str], names: list[str], ref: str = "REF") -> str | None:
+    """The refusal of a --record naming only some of the functions the gate refuses; None when it
+    names them all. Retro 1b-3b-2-3: each part selects its own callers' tests, so each pays
+    mutmut's serial stats phase (~3.4 h on AWS for imports.py; its mutants took 2 min)."""
+    if left := [n for n in _refused(problems) if n not in names]:
+        return (f"--record leaves out {' '.join(left)}, which the gate also refuses: a second "
+                f"record pays the stats phase again; name them all, as the gate prints it:\n"
+                f"{rerun(problems, ref)}")
+    return None
 
 
 def unnamed(entry: dict, mutants: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -728,6 +743,8 @@ def main() -> int:
             args.tests = record_tests(names, args.tests)
         except ValueError as e:
             ap.error(str(e))
+        if split := record_split(check(args.lines), names, args.lines):
+            ap.error(split)
     if not args.tests:
         ap.error("--tests is required (a --record finds its own: the callers' tests)")
     if not (args.record or args.plant) and (slow := [t for t in args.tests if _holds_slow(t)]):
