@@ -351,6 +351,7 @@ HANDOFF = "## Parts\n- [x] **1a** done\n- [ ] **2** later\n  - [ ] **1b-x** (~4 
     ("5.8c-1b-x", True),         # its own entry, still unticked
     ("5.8c-1b-x-retro", False),  # a retro has no entry of its own
     ("5.8c-1b-2", False),        # ends like the entry "2" but is another id: whole ids only
+    ("5.8c-1b", False),          # a prefix of the entry's id is another id
     ("main", False), ("HEAD", False), ("", False),   # main, a detached checkout, a push in CI
 ])
 def test_a_branch_ticks_its_own_handoff_entry_before_it_merges(branch, stops):
