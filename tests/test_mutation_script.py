@@ -310,8 +310,8 @@ def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test():
            "E        +  where 1 = f()\n1 failed in 0.1s\n")
     assert failure_line(out) == "E       assert 1 == 2"
     assert failure_line("1 passed in 0.1s\n") is None
-    p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf",
-                        "tests/test_x.py"], capture_output=True, text=True, timeout=60)
+    p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf"],
+                       capture_output=True, text=True, timeout=60)   # the tests: ["-rf"]
     assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
 
 

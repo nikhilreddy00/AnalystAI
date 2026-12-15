@@ -682,6 +682,11 @@ def plant_verdict(clean: int, bugged: int) -> tuple[str, int]:
         bugged, (f"ERROR: pytest exit {bugged}", 2))
 
 
+def failure_line(stdout: str) -> str | None:
+    """pytest's first `E` line: what a plant's proof pastes (P58-108), absent from its tail."""
+    return next((ln for ln in stdout.splitlines() if ln.startswith("E ")), None)
+
+
 def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) -> int:
     """0 when the selected tests pass on HEAD and one fails on the planted bug, 1 when every
     test passes with it, 2 otherwise (an error is not a catch)."""
@@ -700,7 +705,7 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
         src.write_text(planted(src.read_text(), old, new))
         run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
                              text=True) if not clean.returncode else clean
-    print("\n".join(run.stdout.strip().splitlines()[-3:]))
+    print("\n".join(filter(None, [failure_line(run.stdout), *run.stdout.strip().splitlines()[-3:]])))
     word, code = plant_verdict(clean.returncode, run.returncode)
     print(f"plant in {file}: {word}")
     return code
@@ -747,6 +752,10 @@ def main() -> int:
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
                     "GATED function whose left mutants are all named equivalents")
     args = ap.parse_args()
+    # retro 1b-3b-2-3: `--tests=-rf` passed a pytest flag as a test, and a plant ran the whole suite
+    if flags := [t for t in args.tests or [] if t.startswith("-")]:
+        ap.error(f"--tests {' '.join(flags)}: not a test (a test file or node id); "
+                 "-k is this script's own")
     for name in whole_selection():   # before any pytest starts: preflight, plant, mutmut
         print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
