@@ -53,7 +53,7 @@ def _written(name: str) -> str:
 def _stubs(tmp_path, **scripts: str) -> dict:
     import os
     bin_ = tmp_path / "bin"
-    bin_.mkdir()
+    bin_.mkdir(parents=True)
     for name, body in {"sudo": '"$@"', **scripts}.items():
         (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
         (bin_ / name).chmod(0o755)
@@ -182,8 +182,13 @@ def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     import subprocess
     boots = [{"first_entry": 0, "last_entry": 3_600_000_000},   # µs: an hour, then a stop, an hour
              {"first_entry": 10**10, "last_entry": 10**10 + 3_600_000_000}]
-    env = _stubs(tmp_path, journalctl=f"echo '{json.dumps(boots)}'")
     hours = tmp_path / "hours.sh"
     hours.write_text(_written("hours.sh"))
-    out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env, check=True).stdout
-    assert out.startswith("2.00 h over 2 boots, ~$0.70 at $0.35/h"), out
+    for kind, said in [("m6a.xlarge", "2.00 h over 2 boots, ~$0.35 at m6a.xlarge's $0.1728/h"),
+                       # retro 1b-3b-2-3: a flat $0.35/h told the user ~$3.96 for an m6a.xlarge's ~$2
+                       ("m6a.2xlarge", "2.00 h over 2 boots, ~$0.69 at m6a.2xlarge's $0.3456/h"),
+                       ("x9.huge", "2.00 h over 2 boots; no price kept for x9.huge")]:
+        env = _stubs(tmp_path / kind, journalctl=f"echo '{json.dumps(boots)}'", curl=f"echo {kind}")
+        out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env,
+                             check=True).stdout
+        assert out.startswith(said), out
