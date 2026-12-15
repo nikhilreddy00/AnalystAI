@@ -1495,11 +1495,15 @@ base image removed the api too (the harness now removes its holder by id).
 
 ## Part 6c-fixes-1b-3b-2-3a (2026-12-14, `5.8c-1b-3b-2-3`): the refresh holds rows, not vendor objects; a bytes budget
 
-Wall clock: 2.0 h (session start 2026-12-14 11:53 → last commit 2026-12-14 13:51)
+Wall clock: 12.1 h (session start 2026-12-14 11:53 → last commit 2026-12-14 23:56)
 
 Estimate ~7 h (the brief's ~11 h split by fixed cost: items 1–2 + the AWS mutation record here,
 items 3–4 in colima as 1b-3b-2-3b), stop line 10.5 h (150%). The Mac, $0, except the one AWS
 mutation record (asked first).
+Over the stop line (12.1 h): the hands-on work ended near 6 h; the rest was the AWS record's two
+mutmut stats phases (~3.4 h each, serial, unattended) and the second strike's fix. At 10.5 h the
+user chose to run the full record to the end over carrying it to 3b. Next record: stats for the
+callers' tests (~115 files) dominate; mutants ran at ~5/s.
 
 Plan: `~/.claude/plans/pasted-content-id-fcb6-5-8c-p-gleaming-hennessy-of-2c0c93c2-d27d-4e55-991e-8556785dca2f.md`.
 Its steps: brainstorming (the handoff as the spec; three approaches, the projection through the
