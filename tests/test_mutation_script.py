@@ -788,6 +788,11 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     # own environment had it
     monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
     assert mutation.child_env()["PYTEST_TIMEOUT"] == "0"
+    # 1b-3b-2-3 retro, CI: a plant called from a sharded test inherited CI_SHARD, and its child
+    # pytest deselected the one test it ran (exit 5); main() pops them, a caller of plant() didn't
+    for name in mutation.SELECTION_ENV:
+        monkeypatch.setenv(name, "2")
+    assert not set(mutation.SELECTION_ENV) & set(mutation.child_env())
 
 
 @pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),
@@ -835,6 +840,8 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
         raise _PastTheRefusal
     monkeypatch.setattr(mutation, "_refuse_uncommitted", past)
     monkeypatch.setattr(mutation, "record_tests", lambda names, tests: ["tests/test_oracle.py"])
+    # nothing refused: a record's split check reads git refs CI's checkout lacks (1b-3b-2-3 retro)
+    monkeypatch.setattr(mutation, "check", lambda ref, root=None: [])
     monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
     if refused:
         with pytest.raises(SystemExit) as e:
