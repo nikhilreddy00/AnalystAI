@@ -300,6 +300,18 @@ def test_the_gates_rerun_command_names_only_the_functions_it_refused():
     assert rerun(problems[2:], "abc") is None     # an orphan is fixed in gate.json, not by a run
 
 
+def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
+    """Retro 1b-3b-2-3: the stats phase printed nothing for 3.4 h and a guess (1-2 h) was told to
+    the user, who asked twice what it would cost. Its time is measured per host and said first."""
+    from scripts.mutation import stats_estimate
+    runs = [{"host": "aws", "files": 100, "s": 7200.0}, {"host": "mac", "files": 2, "s": 60.0},
+            {"host": "aws", "files": 115, "s": 12240.0}]
+    assert stats_estimate(runs, "aws", 115) == "~3.4 h (115 test files took 3.4 h on this host last time)"
+    assert stats_estimate(runs, "aws", 230) == "~6.8 h (115 test files took 3.4 h on this host last time)"
+    assert stats_estimate(runs, "mac", 2) == "~0.0 h (2 test files took 0.0 h on this host last time)"
+    assert stats_estimate(runs, "new", 5) == "no stats phase measured on this host yet"
+
+
 def test_a_record_names_every_function_the_gate_refuses_never_a_part():
     """Retro 1b-3b-2-3: a 'narrow' record of 9 refused functions, then a 'full' one of the other 9,
     each selected other callers' tests, so the second paid mutmut's serial stats phase again
