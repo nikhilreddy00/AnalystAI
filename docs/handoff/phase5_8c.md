@@ -312,18 +312,15 @@ Order:
             table (`TABLE_BYTES` 1 GiB, provisional; past it "too large" in words, the last good
             copy kept). Mac, one Stripe refresh at `ROW_CAP`: +3,245 MiB → +321 MiB; at Stripe's
             metadata maximum +508 MiB (`docs/proof/1b-3b-2-3/mac.txt`).
-          - [ ] **1b-3b-2-3b** (~4.5 h, colima, $0; plan mode first): items 3–4 of the
-            1b-3b-2-3 brief, as below. Remeasure in colima with
-            `docs/proof/1b-3b-2-2/harness/` (1 and 4 at once, under a limit) and size
-            `MAX_REFRESHES` + api's `mem_limit` together (`tests/test_read_gate.py`'s strict xfails
-            turn green; its sum uses measured upload peaks, not `_READ_DATA` + `_QUEUE_BYTES`, which
-            alone pass the host), at ROW_CAP, the recorded and the padded shape; set
-            `TABLE_BYTES`'s headroom with them (host ÷ refreshes ÷ the frame's ratio to its rows).
-            Also: a refresh killed by an OOM reads "refreshing" for up to 17 minutes with its key
-            locked (`docs/proof/1b-3b-2-2/oom.txt`): end such claims at API start (one API process
-            is pinned); prove it live (kill the api mid-refresh, restart, the card says failed at
-            once). Until it lands the API can still exhaust the host (postgres is protected by its
-            score).
+          - [x] **1b-3b-2-3b** (2026-12-15, PR #60, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-3b): measured in colima; api `mem_limit: 4608m`, `MAX_REFRESHES = 2`,
+            `TABLE_BYTES` 288 MiB, sized from a **7 GiB** host (the user's call; 6 fits no refresh);
+            one container under the limit ran refreshes, uploads and the reader child at both caps
+            with `oom_kill 0`. The API's start ends a dead process's refreshes: after a SIGKILL and
+            a real OOM kill the card says failed at once and the key is unlocked
+            (`docs/proof/1b-3b-2-3b/`). Carried to 1b-3c: the reader child's `oom_score_adj`
+            (GATED `csv_connector.py`; a child at exactly its RLIMIT_DATA beside the measured peaks
+            leaves ~74 MiB).
           - [ ] **1b-3b-2-4** (~4 h, colima, the full stack): `mem_limit` on worker, qdrant, ollama
             (its model loaded), frontend (its in-container `npm run build`), each from a
             measurement; then the README's host size from the sum of the limits.
