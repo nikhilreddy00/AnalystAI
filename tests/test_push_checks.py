@@ -14,6 +14,18 @@ from scripts.push_checks import CI_STEPS, ci_step, failed, needs_e2e
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_the_tests_that_read_git_run_in_a_detached_worktree_before_a_push():
+    """Retro 1b-3b-2-3 (P58-81's class, twice): tests reading git passed in the checkout and failed
+    in mutation.py's `--detach` worktree (an unmerged branch read as 'HEAD'), found only by AWS
+    records' preflights, ~50 min each. The hook runs them in that tree shape first (~1 min)."""
+    from scripts.push_checks import git_readers
+    got = git_readers(ROOT)
+    assert {"tests/test_wall_clock.py", "tests/test_plan_steps.py",   # the two strikes' files
+            "tests/test_imports_resolve.py"} <= set(got)
+    assert "tests/test_spell.py" not in got and got == sorted(got)
+    assert "scripts/push_checks.py detached" in (ROOT / ".githooks/pre-push").read_text()
+
+
 def _ci_steps() -> list[str]:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     return [(s.get("uses") or "").split("@")[0] or s["run"].strip()
