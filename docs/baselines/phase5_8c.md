@@ -1757,6 +1757,8 @@ measurement, each a check.
 Surprises (no row): the harness took an upload's name by splitting its path on "/", and a bare
 name had none (phase B's first run sent no upload; fixed with `os.path.basename`, rerun). The
 test DBs' SQL Server and MariaDB containers came up in the 7 GiB VM and hold ~2 GB beyond the
-1 GiB the sizing leaves the rest of the stack, so they were stopped for the live runs.
+1 GiB the sizing leaves the rest of the stack, so they were stopped for the live runs. The first
+push was refused by the hook's reader guard: the sweep's `json.loads` of its own row had no
+`_BOUNDS` entry (the guard worked as built; the entry was added).
 
 **Spend:** $0; no AWS.

@@ -83,6 +83,7 @@ refresh(es) a stopped API left running".
 - `tests/test_read_gate.py::test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks` (decorator changed): the strict xfail is removed, which is the Part's goal (the brief: "its strict xfails must turn green").
 - `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (body changed): the README's new host (7 GiB), the API's cap (4.5 GiB), the refresh measurement, and now `MAX_REFRESHES` and `TABLE_BYTES` read from the constants, so the README can't drift from them (review). It also checks the one-API-process line.
 - `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (check changed): "6 GB" → "7 GiB": the host changed and is now in binary units (a 7.0 GB host is 6.5 GiB and fits no refresh: review).
+- `tests/test_reader_guards.py::<module>` (module changed): one `_BOUNDS` entry added: the start-up sweep's `json.loads` of the import row's own tables and status (`OUR_JSON`, as `_import_rec` and `delete_import`). Nothing removed. The pre-push hook's guard found the call.
 
 Also changed, not flagged by the gate: the docstring of
 `tests/test_imports_store.py::test_a_refresh_whose_process_died_is_interrupted_never_running_forever`
