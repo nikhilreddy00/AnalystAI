@@ -5,7 +5,9 @@
 #   bash scripts/aws_ip.sh
 set -euo pipefail
 r=us-east-2
-ip=$(curl -s https://checkip.amazonaws.com)
+ip=$(curl -fsS https://checkip.amazonaws.com || true)
+# a proxy's or captive portal's reply never reaches a command the user is asked to run
+[[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "checkip gave no IPv4: '$ip'" >&2; exit 2; }
 sg=$(aws ec2 describe-security-groups --region $r --filters Name=group-name,Values=analystai-ssh \
   --query 'SecurityGroups[0].GroupId' --output text)
 allowed=$(aws ec2 describe-security-groups --region $r --group-ids "$sg" \
