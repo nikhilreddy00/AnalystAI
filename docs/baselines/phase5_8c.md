@@ -1750,6 +1750,7 @@ pr-test-analyzer 5 gaps (7, 6, 4, 3, 2); security-review 0 high, 2 medium, 3 low
 Retro:
 - the sweep's first draft parsed stamps inside its one transaction, so one bad stamp undid every row: found by two reviewers → P58-113 (new)
 - the README's sizes were in decimal GB against a sizing in GiB, and its counts typed by hand → P58-114 (new)
+- the pre-push Linux run was red on the retro's plant test, a `git worktree add` in the image's copy without `.git` → P58-81 (recurrence: the detached check proves a worktree, not a copy with no git; the Linux image runs that file only when `connectors/` changes, so PR #59 never ran it there; it now skips without a checkout)
 
 P58-55 closes here: the count cap, the API's limit and the table budget are sized from one
 measurement, each a check.
