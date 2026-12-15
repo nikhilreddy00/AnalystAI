@@ -175,6 +175,47 @@ def test_a_run_finds_uv_over_a_bare_ssh_and_a_missing_command_keeps_the_timer(tm
                        env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert p.returncode == 2 and "no_such_cmd" in p.stderr
     assert not calls.exists()
+    # the branch's test review: the retro's own command was `taskset -c 0-3 uv run ...`; the
+    # check reads the command a wrapper runs, not the wrapper
+    (tmp_path / "bin" / "taskset").write_text('#!/bin/bash\nshift 2; exec "$@"\n')
+    (tmp_path / "bin" / "taskset").chmod(0o755)
+    for wrapped in (["taskset", "-c", "0-3", "no_such_cmd"], ["env", "no_such_cmd"],
+                    ["nice", "taskset", "-c", "0-3", "no_such_cmd"]):
+        p = subprocess.run(["bash", str(run), str(tmp_path / "w.log"), "60", *wrapped], env=env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        assert p.returncode == 2 and "no_such_cmd" in p.stderr, wrapped
+    assert not calls.exists()
+
+
+def _aws_stub(tmp_path, sg: str, perms: list[dict]) -> str:
+    """A stubbed `aws`: the group's id, its IpPermissions as JSON, and any other call logged."""
+    import json
+    return (f'case "$*" in *GroupId*) echo {sg} ;; *IpPermissions*) echo \'{json.dumps(perms)}\' ;; '
+            '*) echo "aws $*" >> ' + str(tmp_path / "aws.calls") + ' ;; esac')
+
+
+def test_the_ssh_check_reads_any_rule_that_lets_this_ip_in_and_a_missing_group(tmp_path):
+    """The branch's silent-failure hunt: an exact '$ip/32' match read a wider rule (a /16, every
+    port, every protocol) as 'not allowed' and printed a revoke for the rule that works; with no
+    group named analystai-ssh, the next call failed on the group id 'None'."""
+    import subprocess
+    script = ROOT / "scripts" / "aws_ip.sh"
+    for n, rule in enumerate([
+            {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "73.1.0.0/16"}]},
+            {"IpProtocol": "tcp", "FromPort": 0, "ToPort": 65535, "IpRanges": [{"CidrIp": "73.1.1.1/32"}]},
+            {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]):
+        env = _stubs(tmp_path / str(n), curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "sg-1", [rule]))
+        p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        assert p.returncode == 0 and "allowed from 73.1.1.1" in p.stdout, (rule, p.stdout, p.stderr)
+    # a rule for another port is not ssh: neither allowed nor revoked
+    other = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "9.9.9.9/32"}]}
+    env = _stubs(tmp_path / "other", curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "sg-1", [other]))
+    p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+    assert p.returncode == 1 and "revoke" not in p.stdout and "--cidr 73.1.1.1/32" in p.stdout
+    env = _stubs(tmp_path / "none", curl="echo 73.1.1.1", aws=_aws_stub(tmp_path, "None", []))
+    p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+    assert p.returncode == 2 and "no security group analystai-ssh" in p.stderr
+    assert not (tmp_path / "aws.calls").exists()
 
 
 def test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_it(tmp_path):
@@ -183,8 +224,8 @@ def test_the_ssh_check_says_whether_this_machines_ip_is_allowed_and_how_to_swap_
     change is the user's to confirm)."""
     import subprocess
     script = ROOT / "scripts" / "aws_ip.sh"
-    aws = ('case "$*" in *GroupId*) echo sg-1 ;; *IpRanges*) echo "73.1.1.1/32" ;; '
-           '*) echo "aws $*" >> ' + str(tmp_path / "aws.calls") + ' ;; esac')
+    aws = _aws_stub(tmp_path, "sg-1", [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+                                         "IpRanges": [{"CidrIp": "73.1.1.1/32"}]}])
     for ip, rc in [("73.1.1.1", 0), ("108.2.2.2", 1)]:
         env = _stubs(tmp_path / ip, curl=f"echo {ip}", aws=aws)
         p = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
@@ -215,8 +256,12 @@ def test_the_host_reports_its_hours_from_its_boots(tmp_path):
     for kind, said in [("m6a.xlarge", "2.00 h over 2 boots, ~$0.35 at m6a.xlarge's $0.1728/h"),
                        # retro 1b-3b-2-3: a flat $0.35/h told the user ~$3.96 for an m6a.xlarge's ~$2
                        ("m6a.2xlarge", "2.00 h over 2 boots, ~$0.69 at m6a.2xlarge's $0.3456/h"),
-                       ("x9.huge", "2.00 h over 2 boots; no price kept for x9.huge")]:
-        env = _stubs(tmp_path / kind, journalctl=f"echo '{json.dumps(boots)}'", curl=f"echo {kind}")
+                       ("x9.huge", "2.00 h over 2 boots; no price kept for x9.huge"),
+                       # the branch's silent-failure hunt: a failed metadata read (curl -f's exit
+                       # 22) is said as such, never as an unknown type named by a 401 body
+                       ("", "2.00 h over 2 boots; the instance type was unreadable")]:
+        curl = f"echo {kind}" if kind else "exit 22"
+        env = _stubs(tmp_path / (kind or "none"), journalctl=f"echo '{json.dumps(boots)}'", curl=curl)
         out = subprocess.run(["bash", str(hours)], capture_output=True, text=True, env=env,
                              check=True).stdout
         assert out.startswith(said), out
