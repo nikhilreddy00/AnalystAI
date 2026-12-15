@@ -1555,8 +1555,12 @@ Gates:
 - touched tests red on main and at each test commit, green at HEAD
   (`docs/proof/1b-3b-2-3/red.txt`); 13 plants, 13 caught (`plants.txt`); the import tests 366
   passed; `evals/run.py`'s import path run offline on the recordings (shapes unchanged).
-- mutation: AWS record on the changed functions of `connectors/imports.py` (see below);
-  `--check main` exit 0 after it. Evidence gate: exit 0. Full suite: CI (the merge gate).
+- mutation: AWS record (m6a.xlarge, 11.3 h: ~$2 at its list price, at most $3.96 at `hours.sh`'s $0.35/h; terminated) of the 18 changed functions of
+  `connectors/imports.py` at 544774b, `--lines main --record`: narrow 137 mutants, full 287, all
+  killed, 0 survivors; each stats phase ~3.4 h of the run. `scripts/ledger.py::part_commits` (the
+  strike's fix) on the Mac: 23 killed, 2 named equivalents (git's default listing; `head` on a
+  case-insensitive filesystem). `--check main` exit 0 after it. Evidence gate: exit 0. Full suite:
+  CI (the merge gate).
 
 Audit: code-review 0 important, 3 minor; silent-failure-hunter 0 high, 1 medium, 3 low;
 pr-test-analyzer 3 gaps (none critical); security-review 1 medium, 2 low.
