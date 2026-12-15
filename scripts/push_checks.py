@@ -207,8 +207,27 @@ def failed(directory: Path) -> list[str]:
     return out
 
 
+# a test that runs git or reads the branch through scripts/ledger.py (retro 1b-3b-2-3)
+GIT_READ = re.compile(r'\["git"|"git", "-C"|_git\(|part_commits|merged_branches|transcript_points'
+                      r'|abbrev-ref')
+
+
+def git_readers(root: Path) -> list[str]:
+    """The test files that read git: they run again in a `--detach` worktree of HEAD before a push,
+    the tree mutation.py and suite.py run them in (P58-81: twice red only there, on AWS)."""
+    return sorted(f"tests/{p.name}" for p in (root / "tests").glob("test_*.py")
+                  if GIT_READ.search(p.read_text()))
+
+
 def main(argv: list[str]) -> int:
     cmd, arg = (*argv, "")[:2]
+    if cmd == "detached":   # push_checks.py detached: the git readers in a detached worktree
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root))   # run as a script
+        from scripts.mutation import worktree
+        with worktree() as wt:   # this checkout's .venv: a worktree has none
+            return subprocess.run([str(root / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8",
+                                   "-p", "no:cacheprovider", *git_readers(root)], cwd=wt).returncode
     if cmd == "evidence":   # push_checks.py evidence <head>: weakened tests, proof, follows row
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run as a script
         from scripts.evidence import Unreadable, check
