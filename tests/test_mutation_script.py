@@ -368,6 +368,20 @@ def test_plants_refuses_an_uncommitted_file_before_any_worktree(tmp_path, monkey
     assert e.value.code == 2
 
 
+def test_plants_with_nothing_to_test_never_pass(tmp_path, monkeypatch, capsys):
+    """Audit: an empty list printed "0 of 0 caught" and exited 0, and a row with `tests: []` ran
+    the whole suite, so CAUGHT meant any test anywhere failed."""
+    import scripts.mutation as m
+    monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    f = tmp_path / "plants.py"
+    f.write_text("PLANTS = []\n")
+    assert m.plants(str(f)) == 2
+    f.write_text('PLANTS = [{"name": "p", "file": "scripts/ledger.py", "old": "x", "new": "y",'
+                 ' "tests": []}]\n')
+    assert m.plants(str(f)) == 2
+    assert "p  ERROR  " in capsys.readouterr().out
+
+
 def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
     """Retro 1b-3b-2-3: the stats phase printed nothing for 3.4 h and a guess (1-2 h) was told to
     the user, who asked twice what it would cost. Its time is measured per host and said first."""
