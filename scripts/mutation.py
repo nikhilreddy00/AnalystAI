@@ -766,14 +766,21 @@ def plants(path: str) -> int:
     guards' tests run too (a plant is a worktree, never mutmut's copy). A bad row is an ERROR row
     and the run goes on. Exit: 0 when every row is caught, else the worst row's (1 missed, 2 error)."""
     rows = load_plants(path)
-    good = [r for r in rows if isinstance(r, dict) and set(r) == PLANT_KEYS]
-    _refuse_uncommitted(sorted({p for r in good for p in [r["file"], *r["tests"]]}))
+    if not rows:   # "0 of 0 caught" is no proof (1b-3b-2-4 retro audit)
+        print(f"--plants: {path} plants nothing")
+        return 2
+    good = [r for r in rows if isinstance(r, dict) and set(r) == PLANT_KEYS
+            and isinstance(r["tests"], list) and r["tests"]]   # no tests = the whole suite runs
+    if good:
+        _refuse_uncommitted(sorted({p for r in good for p in [r["file"], *r["tests"]]}))
     codes = []
     for r in rows:
         name = r.get("name", "?") if isinstance(r, dict) else "?"
         if r not in good:
             keys = sorted(r) if isinstance(r, dict) else type(r).__name__
-            code, word, why = 2, "ERROR", f"its keys are {keys}, not {sorted(PLANT_KEYS)}"
+            code, word = 2, "ERROR"
+            why = (f"its keys are {keys}, not {sorted(PLANT_KEYS)}" if keys != sorted(PLANT_KEYS)
+                   else "it names no tests (none would run the whole suite)")
         else:
             code, verdict, out = _plant_run(r["file"], r["old"], r["new"], r["tests"], None)
             word = {0: "CAUGHT", 1: "MISSED"}.get(code, "ERROR")
