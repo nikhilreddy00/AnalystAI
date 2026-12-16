@@ -480,8 +480,9 @@ def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch)
 
     def run(timeout_flag=None):
         items = [Item(deep), Item(few), Item(plain)]
-        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag,
-                                              getini=lambda k: "900"), items)
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag, getini=lambda k: "900",
+                                              pluginmanager=SimpleNamespace(hasplugin=lambda n: True)),
+                              items)
         return [[m.args for m in i.marks] for i in items]
 
     monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
@@ -489,9 +490,73 @@ def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch)
     assert run(timeout_flag=0.0) == [[], [], []]   # `--timeout=0` while debugging
     monkeypatch.setenv("PYTEST_TIMEOUT", "40")     # mutation.py's bound
     assert run() == [[], [], []]
-    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["backend"]
-    assert PROPERTY_CAP_S / 60 + NIGHTLY_SHARD_MIN < job["timeout-minutes"], \
+    # the job's limit: a nightly's fits its longest shard and one hung property test; a PR's
+    # shard (13–30 min) gets an hour, so a hung PR run holds no runner 4 h (security review)
+    limit = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["backend"]["timeout-minutes"]
+    nightly_min, pr_min = map(int, re.fullmatch(r"\$\{\{ \(github\.event_name == 'schedule' \|\| "
+                                                r"inputs\.nightly\) && (\d+) \|\| (\d+) \}\}", limit).groups())
+    assert PROPERTY_CAP_S / 60 + NIGHTLY_SHARD_MIN < nightly_min, \
         "a hung property test must fail with its stack before GitHub kills the job"
+    assert pr_min == 60
+
+
+def test_the_nightlys_own_path_bare_given_under_deep_is_bounded():
+    """Review (pr-test-analyzer 8): the 19 timeouts were bare `@given` tests taking `deep`'s 500
+    from the loaded profile, not an explicit `@settings`. Loaded here and restored."""
+    from types import SimpleNamespace
+
+    from hypothesis import given, settings, strategies as st
+
+    from tests.conftest import PROPERTY_CAP_S, _bound_property_tests
+    was = settings._current_profile
+    try:
+        settings.load_profile("deep")
+
+        @given(st.integers())
+        def bare(x):
+            pass
+    finally:
+        settings.load_profile(was)
+
+    class Item:
+        function, marks = bare, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    item = Item()
+    _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "900",
+                                          pluginmanager=SimpleNamespace(hasplugin=lambda n: True)), [item])
+    assert [m.args for m in item.marks] == [(PROPERTY_CAP_S,)]
+
+
+def test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin():
+    """Review (silent-failure, code review): Hypothesis' settings attribute is private; renamed, every
+    property test would fall back to 900 s silently. And `-p no:timeout` has no `timeout` value."""
+    from types import SimpleNamespace
+
+    from tests.conftest import _bound_property_tests
+
+    def renamed():
+        pass
+    renamed.is_hypothesis_test = True
+
+    class Item:
+        function, marks = renamed, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    def config(plugin):
+        def nope(k):
+            raise ValueError(f"no option named {k!r}")
+        return SimpleNamespace(getvalue=nope, getini=nope,
+                               pluginmanager=SimpleNamespace(hasplugin=lambda n: plugin))
+    _bound_property_tests(config(False), [Item()])   # without pytest-timeout: nothing, no error
+    with pytest.raises(pytest.UsageError, match="_hypothesis_internal_use_settings"):
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "900",
+                                              pluginmanager=SimpleNamespace(hasplugin=lambda n: True)),
+                              [Item()])
 
 
 def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
