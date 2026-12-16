@@ -37,8 +37,9 @@ services:
     image: qdrant/qdrant:latest@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
     profiles: ["memory"]
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      # loopback only, as Postgres: no password guards it (a local API outside compose reaches it)
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
@@ -58,7 +59,7 @@ services:
     image: ollama/ollama:latest@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
     profiles: ["memory"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"   # loopback only: no password guards it
     environment:
       # the settings the limit was measured at: 4 embeddings at once (more wait), one model,
       # kept loaded
@@ -68,7 +69,9 @@ services:
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
-      test: ["CMD", "ollama", "list"]   # the image has no curl (the old check never passed)
+      # healthy once the embedding model is pulled (the image has no curl: the old check never
+      # passed); before it, memory would look on while every embedding fails
+      test: ["CMD", "ollama", "show", "nomic-embed-text"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -146,6 +149,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      qdrant:   # only under --profile memory: the worker reads memory once, at its start
+        condition: service_healthy
+        required: false
+      ollama:
+        condition: service_healthy
+        required: false
     volumes:
       - ./uploads:/app/uploads
       - ./session_data:/app/session_data   # the cleaned-frame cache a resumed run reloads

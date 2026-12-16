@@ -47,7 +47,8 @@ TABLE_HELD_MAX = 191 * MiB    # the largest table measured whole: Stripe invoice
 # tests/test_read_gate.py), held with 20 % to spare. Each refresh's share:
 # (4,608 / 1.2 - API_IDLE - UPLOAD_PEAK) / MAX_REFRESHES; TABLE_BYTES (connectors/imports.py) is
 # that share over (1 + FRAME_RATIO + PARQUET_RATIO). MAX_REFRESHES = 2 is the most that keeps
-# TABLE_BYTES above every ordinary table (3 needs a 5,632 MiB limit, 4 needs 6,656). Measured peaks, each under its share:
+# TABLE_BYTES above every ordinary table (3 needs a 5,632 MiB limit, 4 needs 6,656). Measured
+# peaks, each under its share:
 # one refresh at ROW_CAP +291 MiB (Stripe's metadata maximum +332), four at once +1,094 (274 each).
 # Others wait their turn (P58-105). The limit assumes APP_ENV=production (development runs the
 # worker in the API's process).

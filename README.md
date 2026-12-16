@@ -101,15 +101,16 @@ cd AnalystAI
 cp .env.example .env
 # Edit .env and fill in ANTHROPIC_API_KEY, E2B_API_KEY
 
-# 3. Start everything (the first run builds the API and the web app)
+# 3. Start everything (the first run builds the API and the web app; after a pull or a change
+#    to .env, `docker compose up --build`: the web app's settings are built into it)
 docker compose up
 
 # Optional: institutional memory (earlier reports inform new ones; +2 GiB of RAM)
 docker compose --profile memory up -d ollama
 docker compose exec ollama ollama pull nomic-embed-text
-docker compose --profile memory up
+docker compose --profile memory up -d --force-recreate api worker   # they read it at start
 
-# 5. Open the app
+# 4. Open the app
 open http://localhost:3000
 ```
 
@@ -199,6 +200,8 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   searches slow down before it is stopped), Ollama 1,216 MiB. A service past its limit is stopped
   and restarted alone; a run the worker loses goes back to the queue. Raising
   `WORKER_CONCURRENCY` needs about 1 GiB more for the worker per extra run (each measured 344 MiB).
+  The host's size assumes `APP_ENV=production` (set it in `.env`): in development the API also
+  runs the worker, inside its own limit.
 
 ---
 

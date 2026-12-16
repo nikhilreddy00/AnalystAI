@@ -7,6 +7,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# public by design (the browser gets them); never a secret here: build args stay in the history
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -18,7 +19,7 @@ ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/next.config.ts ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/public ./public
-COPY --from=build /app/.next ./.next
+COPY --chown=node:node --from=build /app/.next ./.next
 USER node
 EXPOSE 3000
 CMD ["npm", "start"]
