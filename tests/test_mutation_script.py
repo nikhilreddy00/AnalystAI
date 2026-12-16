@@ -363,7 +363,7 @@ def test_plants_runs_every_row_says_each_and_a_bad_row_never_stops_the_run(tmp_p
     assert "ERROR" in row["p3 a misspelt key"] and "test" in row["p3 a misspelt key"]
     # a source-guard test runs here; without jq (the Linux image) it skips: an ERROR, never MISSED
     assert ("CAUGHT" if shutil.which("jq") else "ERROR") in row["p4 the hook allows"]
-    assert lines[-1] == "2 of 4 caught"
+    assert lines[-1] == f"{2 if shutil.which('jq') else 1} of 4 caught"
 
 
 def test_plants_refuses_an_uncommitted_file_before_any_worktree(tmp_path, monkeypatch):
