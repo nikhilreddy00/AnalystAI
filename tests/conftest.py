@@ -244,7 +244,7 @@ def pytest_runtest_logreport(report):
 # Nightly fix (P58-107, 2nd): the ini's 900 s is 3× the slowest call at the `ci` profile's 25
 # examples; a Hypothesis test drawing more gets that per example, capped so a hang still fails
 # with its stack inside the backend job's timeout-minutes (ci.yml). The cap: 3× the slowest deep
-# call measured on CI (docs/proof/nightly/nightly.txt)
+# call measured on CI, by the nightly fix's dispatch run (docs/proof/nightly/nightly.txt)
 PROPERTY_CAP_S = 3600
 
 
@@ -256,13 +256,19 @@ def _bound_property_tests(config, items) -> None:
     """Each Hypothesis test drawing more than `ci` does gets its scaled bound. Its own count, not
     the profile's: `@settings(max_examples=3)` draws 3 under `deep` too. A bound given by hand
     (`--timeout`, PYTEST_TIMEOUT: mutation.py's) wins, as a marker would outrank it."""
-    if config.getvalue("timeout") is not None or os.environ.get("PYTEST_TIMEOUT"):
+    if (not config.pluginmanager.hasplugin("timeout") or config.getvalue("timeout") is not None
+            or os.environ.get("PYTEST_TIMEOUT")):
         return
     from hypothesis import settings
     ci_n = settings.get_profile("ci").max_examples
     ini_s = float(config.getini("timeout"))
     for item in items:
-        own = getattr(getattr(item, "function", None), "_hypothesis_internal_use_settings", None)
+        fn = getattr(item, "function", None)
+        own = getattr(fn, "_hypothesis_internal_use_settings", None)
+        if getattr(fn, "is_hypothesis_test", False) and own is None:
+            # Hypothesis' own attribute (pinned version): renamed, every bound would fall back
+            # to 900 s silently and the nightly time out again
+            raise pytest.UsageError(f"{item}: a Hypothesis test without _hypothesis_internal_use_settings")
         if own and (bound := _property_bound(ini_s, own.max_examples, ci_n, PROPERTY_CAP_S)):
             item.add_marker(pytest.mark.timeout(bound))
 

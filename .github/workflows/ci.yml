@@ -28,8 +28,10 @@ on:
         default: "3"
 
 # a newer push to the same branch makes an older run's result moot: cancel it (12 pushes in one
-# domain queued 12 runs of ~25 min). A nightly has its own group and is never cancelled: a
-# merge's push run cancelled the running nightly twice (12-12, 12-13)
+# domain queued 12 runs of ~25 min). A nightly has its own group and a running one is never
+# cancelled: a merge's push run cancelled the running nightly twice (12-12, 12-13). GitHub keeps
+# one pending run per group, so a third nightly on a ref replaces the queued one. An eval
+# dispatched with nightly=true runs uncancellable too: dispatch evals without it
 concurrency:
   group: ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' || 'change' }}
   cancel-in-progress: ${{ !(github.event_name == 'schedule' || inputs.nightly) }}
@@ -41,9 +43,10 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    # past the longest nightly shard + a hung property test's cap (tests/conftest.py
-    # PROPERTY_CAP_S), so a hang fails with its stack before GitHub kills the job (nightly fix)
-    timeout-minutes: 240
+    # a nightly: past its longest shard + a hung property test's cap (tests/conftest.py
+    # PROPERTY_CAP_S), so a hang fails with its stack before GitHub kills the job; a PR's shard
+    # (13–30 min) an hour, so a hung run holds no runner for hours (nightly fix)
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly) && 240 || 60 }}
     # 4 jobs at once, each a quarter of the tests (tests/conftest.py CI_SHARD): a runner has 4
     # slow cores, so one job took 19 min even with -n auto
     strategy:

@@ -111,7 +111,9 @@ def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):
     import time
     run = tmp_path / "run.sh"
     run.write_text(_written("run.sh"))
-    env = _stubs(tmp_path, shutdown=":", bash='[ "$2" = --inner ] && sleep 2; exec /bin/bash "$@"')
+    used = tmp_path / "shim.used"   # run.sh relaunching by an absolute path would skip the shim
+    env = _stubs(tmp_path, shutdown=":",
+                 bash=f'[ "$2" = --inner ] && {{ touch {used}; sleep 2; }}; exec /bin/bash "$@"')
     log = tmp_path / "job.log"
     subprocess.run(["bash", str(run), str(log), "60", "sleep", "30"], env=env, check=True,
                    stdin=subprocess.DEVNULL, capture_output=True)
@@ -119,11 +121,13 @@ def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):
                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
     assert second.returncode == 2 and "a run is going" in second.stderr
     found = subprocess.run(["pgrep", "-f", f"{run} --inner"], capture_output=True, text=True).stdout.split()
-    assert found, "no job running after run.sh started one"
+    assert len(found) == 1, f"one job running after run.sh started one, found {found}"
+    assert used.exists(), "the job started without the slow-start shim"
     pid = int(found[0])
     # the job's own command runs only after run.sh's traps: signal then, never at first sight
+    # (anchored: the job's own bash has `sleep 30` in its arguments)
     for _ in range(300):
-        if subprocess.run(["pgrep", "-P", str(pid), "-f", "sleep 30"], capture_output=True).returncode == 0:
+        if subprocess.run(["pgrep", "-P", str(pid), "-f", "^sleep 30$"], capture_output=True).returncode == 0:
             break
         time.sleep(0.1)
     else:
