@@ -2,6 +2,7 @@
 Part 6a: a golden re-pin pushed without Playwright (CI found stale tiles and a tile's wrong
 currency note); a red $0 eval named no case."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -305,6 +306,130 @@ def test_the_linux_tests_collect_where_git_is_missing():
     got = subprocess.run([sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider",
                           *linux_tests()], cwd=ROOT, env=env, capture_output=True, text=True)
     assert got.returncode == 0, got.stdout[-600:]
+
+
+# scripts/linux_tests.sh runs on the Mac, against colima, with its bsdtar (`--no-mac-metadata`):
+# where tar is GNU (CI's runner) it can't run, and a test expecting it to fail would pass for that
+# reason (CI, PR #61's first run). The hook runs these on the Mac.
+_BSDTAR = "bsdtar" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout
+needs_bsdtar = pytest.mark.skipif(not _BSDTAR, reason="linux_tests.sh runs on the Mac's bsdtar")
+
+
+@needs_bsdtar
+def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_path):
+    """Retro 1b-3b-2-3b (P58-81, 4th): the image got the repo's files with no `.git`, so a test that
+    reads git (a plant's `git worktree add`) failed only there, green in CI's full-history checkout.
+    The script, docker and colima stubbed: what it sends, unpacked as the container does, is a
+    checkout of HEAD with every ref CI fetches (origin/main among them)."""
+    import os
+    import tarfile
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True).returncode:
+        pytest.skip("not a git checkout")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    sent = tmp_path / "sent.tar"
+    argv = tmp_path / "argv"
+    (bin_ / "docker").write_text(f'#!/bin/sh\n[ "$1" = run ] && {{ printf "%s\\n" "$@" > "{argv}"; '
+                                 f'cat > "{sent}"; }}\nexit 0\n')
+    (bin_ / "colima").write_text('#!/bin/sh\necho \'{"status": "Running", "memory": 8589934592}\'\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    got = subprocess.run(["bash", "scripts/linux_tests.sh", "tests/test_push_checks.py"], cwd=ROOT,
+                         env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"},
+                         capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout + got.stderr
+    # the container unpacks, makes the checkout, and only then runs pytest, each on the last's
+    # success (review, pr-test-analyzer 9: a checkout dropped or `;` for `&&` ran pytest on copies)
+    assert re.search(r"tar -xi -C /src && sh /src/scripts/linux_checkout\.sh /src &&\s+"
+                     r"/venv/bin/python -m pytest", argv.read_text()), argv.read_text()
+    src = tmp_path / "src"
+    with tarfile.open(sent, ignore_zeros=True) as tar:   # the container's `tar -xi`
+        tar.extractall(src, filter="tar")
+    (src / "README.md").write_text("an edit the branch hasn't committed\n")
+    done = subprocess.run(["sh", str(src / "scripts" / "linux_checkout.sh"), str(src)],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    def git(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                              text=True).stdout.rstrip("\n")   # status's first column is a space
+    assert git(src, "rev-parse", "HEAD") == git(ROOT, "rev-parse", "HEAD")
+    # origin/main as the host last fetched it from GitHub, as CI's checkout has it, never the
+    # host's local main (review: a stale main gave another base); CI's own checkout has no local main
+    assert git(src, "rev-parse", "origin/main") == git(ROOT, "rev-parse", "origin/main")
+    # nothing local beyond what CI fetches: no branches, stash or notes (security review, low 1)
+    assert git(src, "for-each-ref", "refs/heads", "refs/stash", "refs/notes") == ""
+    # the copied files are the working tree: an uncommitted change reads as one (pr-test-analyzer 6)
+    assert " M README.md" in git(src, "status", "--porcelain").splitlines()
+    assert git(src, "ls-files", "--error-unmatch", "scripts/mutation.py") == "scripts/mutation.py"
+
+
+@needs_bsdtar
+def test_a_file_the_image_never_gets_fails_the_linux_run(tmp_path):
+    """Review (code-review 3, silent-failure hunt): the files' archive is the first of two, and its
+    failure was lost to the group's last status: a partial tree could run green."""
+    import os
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "docker").write_text('#!/bin/sh\n[ "$1" = run ] && cat > /dev/null\nexit 0\n')
+    (bin_ / "colima").write_text('#!/bin/sh\necho \'{"status": "Running", "memory": 8589934592}\'\n')
+    tar = subprocess.run(["which", "tar"], capture_output=True, text=True).stdout.strip()
+    # the files' archive (it reads its list from stdin) fails; the bundle's still succeeds
+    (bin_ / "tar").write_text(f'#!/bin/sh\ncase "$*" in *"-T -"*) cat > /dev/null; exit 1;; esac\n'
+                              f'exec {tar} "$@"\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    got = subprocess.run(["bash", "scripts/linux_tests.sh", "tests/test_push_checks.py"], cwd=ROOT,
+                         env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"},
+                         capture_output=True, text=True)
+    assert got.returncode != 0, got.stdout + got.stderr
+
+
+HANDOFF = ("## Parts\n- [x] **1a** done\n- [ ] **2** later\n  - [ ] **1b-x** (~4 h): the work\n"
+           "  - [ ] **1b-y: the words after the id** (~2 h)\n  - [ ] **1b-z later** words\n")
+P = "docs/handoff/phase5_8c.md"
+
+
+@pytest.mark.parametrize("branch,entry", [
+    ("5.8c-1b-x", "1b-x"),       # its own entry, still unticked
+    ("5.8c-1b-y", "1b-y"),       # the entry's id, then words in its bold (review)
+    ("5.8c-1b-z", "1b-z"),       # the id, a space, words
+    ("5.8c-1b-x-retro", None),   # a retro has no entry of its own
+    ("5.8c-1b-2", None),         # ends like the entry "2" but is another id: whole ids only
+    ("5.8c-1b", None),           # a prefix of the entry's id is another id
+    ("5.8d-1b-x", None),         # another phase's branch: its own handoff only (pr-test-analyzer 4)
+    ("main", None), ("HEAD", None), ("", None),   # main, a detached checkout, a push in CI
+])
+def test_a_branch_ticks_its_own_handoff_entry_before_it_merges(branch, entry):
+    """Retro 1b-3b-2-3b: the Part merged with its handoff entry unticked, and a branch holding only
+    the tick can't pass (every merged branch needs its Part): the tick rides on the Part's branch."""
+    from scripts.push_checks import unticked
+    want = [f"handoff not ticked: {branch} is {P}'s **{entry}**: tick it in this branch"] if entry else []
+    assert unticked(branch, {P: HANDOFF}) == want
+    assert unticked(branch, {P: HANDOFF.replace("[ ] **", "[x] **")}) == []
+
+
+@pytest.mark.parametrize("ci", [True, False])
+def test_the_tick_stops_ci_and_the_hook_only_warns(tmp_path, monkeypatch, capsys, ci):
+    """The wiring, through `push_checks.py evidence`: CI (the merge gate, GITHUB_HEAD_REF set) stops
+    an unticked Part; the hook, on any push of unfinished work, says it and lets it through (code
+    review 1: a block there pushes a false tick or --no-verify). The hook reads its own branch."""
+    import scripts.evidence
+    import scripts.push_checks as pc
+    (tmp_path / "phase5_8c.md").write_text(HANDOFF)
+    monkeypatch.setattr(pc, "HANDOFF_DIR", tmp_path)
+    monkeypatch.setattr(scripts.evidence, "check", lambda *a: [])
+    if ci:
+        monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-1b-x")
+    else:
+        monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
+        real = subprocess.run
+        monkeypatch.setattr(pc.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, "5.8c-1b-x\n", "") if cmd[:3] == ["git", "rev-parse", "--abbrev-ref"] else real(cmd, **kw))
+    assert pc.main(["evidence", "HEAD"]) == (1 if ci else 0)
+    out = capsys.readouterr().out
+    assert "phase5_8c.md's **1b-x**: tick it in this branch" in out
+    assert ("warning: handoff not ticked" in out) is not ci   # the hook's line is a warning
 
 
 def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):

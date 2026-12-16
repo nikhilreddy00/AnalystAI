@@ -1,0 +1,21 @@
+# 1b-3b-2-3b retro: plants, by hand in a detached worktree of each fix (mutation.py --plant leaves
+# out tests/test_push_checks.py, which reads the sources), each run against its test, the E line read
+
+## The Linux image's checkout (12ebaca)
+q1 the bundle never sent                 caught  E AssertionError: fatal: repository '.../src/.linux-history.bundle' does not exist
+q2 cloned, no .git moved in              caught  E AssertionError: fatal: not a git repository
+q3 HEAD only, no other refs              caught  E AssertionError: assert 'origin/main' == '67176b0cd793...'
+
+## The handoff tick
+q4 the entry's closing ** dropped        caught  E assert ['handoff not... this branch'] == []   (case 5.8c-1b, a prefix id)
+   (a first q4 broke the match outright, so it proved nothing about whole ids: replaced, and the
+   prefix case added to the test)
+q5 unticked never wired into evidence    caught  E AssertionError: assert 0 == 1
+q6 a ticked entry stops too              caught  E assert ['handoff not... this branch'] == []
+
+## The review round (8422d6b)
+r1 every local ref sent (--all, refs/*)  caught  E AssertionError: assert '786344188647...d7-19-classes' == ''   (a local branch in the image)
+r2 the files' archive failure lost        caught  E AssertionError: (assert got.returncode != 0: the run read green)
+r3 any phase's handoff                    caught  E assert ['handoff not... this branch'] == []   (5.8d-1b-x)
+r4 the hook stops too                     caught  E AssertionError: assert 1 == 0
+r5 the id must close its bold             caught  E assert [] == ['handoff not... this branch']   (1b-y, 1b-z)

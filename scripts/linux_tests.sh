@@ -55,13 +55,23 @@ fi
 [ ${#files[@]} -gt 0 ] || { echo "linux_tests: no Linux-only test files found"; exit 1; }
 # The repo's files (tracked and new, not ignored) are copied in, never mounted: the upload routes
 # write under uploads/ (a read-only mount failed 9 tests), and nothing the run writes reaches the
-# checkout. No host environment reaches docker: no TEST_* database (those tests skip), CI_SHARD or seed
+# checkout. No host environment reaches docker: no TEST_* database (those tests skip), CI_SHARD or seed.
+# Then the history as a bundle (a second archive: `tar -xi` reads both), made a checkout there by
+# scripts/linux_checkout.sh: CI checks out full history, so a test reading git runs here as in CI
+# (retro 1b-3b-2-3b, P58-81 4th: the files alone, a plant's `git worktree add` failed only here)
 code=0
-git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do
-  if [ -e "$f" ]; then printf '%s\0' "$f"; fi; done |   # a deleted, uncommitted file isn't sent
-  COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs --null -T - |   # no ._* files: one read as an eval case
+hist=$(mktemp -d)
+trap 'rm -rf "$hist"' EXIT
+# HEAD and GitHub's branches as last fetched (CI's checkout), never a local branch, stash or note
+git bundle create -q "$hist/.linux-history.bundle" HEAD --remotes=origin
+{ git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do
+    if [ -e "$f" ]; then printf '%s\0' "$f"; fi; done |   # a deleted, uncommitted file isn't sent
+    COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs --null -T - ||   # no ._* files: one read as an eval case
+    exit 1   # the first archive's failure, never lost to the group's last status (review)
+  COPYFILE_DISABLE=1 tar -c --no-mac-metadata --no-xattrs -C "$hist" .linux-history.bundle; } |
   docker run -i --rm --memory 5g --memory-swap 5g --oom-score-adj 1000 \
-  "$tag" sh -c 'tar -x -C /src && /venv/bin/python -m pytest -q -p no:cacheprovider -rfs "$@"; c=$?
+  "$tag" sh -c 'tar -xi -C /src && sh /src/scripts/linux_checkout.sh /src &&
+    /venv/bin/python -m pytest -q -p no:cacheprovider -rfs "$@"; c=$?
     peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
     echo "linux_tests: container peak $((peak / 1048576)) MB"; exit $c' \
   sh "${files[@]}" || code=$?
