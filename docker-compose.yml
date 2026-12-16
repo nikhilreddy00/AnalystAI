@@ -119,6 +119,12 @@ services:
     volumes:
       - ./uploads:/app/uploads
       - ./session_data:/app/session_data
+    healthcheck:   # answers, not only started (the image has python, no curl)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
     develop:
       watch:
@@ -181,6 +187,12 @@ services:
       - "3000:3000"
     depends_on:
       - api
+    healthcheck:   # busybox wget; 127.0.0.1, as `localhost` can resolve to ::1
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
     restart: unless-stopped
     # 1b-3b-2-4: `next start` under 200 page loads held 89 MiB, 3x
     mem_limit: 320m
