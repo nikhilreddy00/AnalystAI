@@ -35,6 +35,18 @@ CASES = [
     ("allow", "cp tests/test_x.py /tmp/scratch/copy.py"),
     ("allow", "cp docs/proof/1b-v-1/README.md /tmp/s/r.md && wc -l /tmp/s/r.md"),
     ("allow", "git mv tests/test_a.py tests/test_b.py"),
+    # 1b-3b-2-4: the hook knew its folders and three root files, and a python path only inside
+    # `open("…")`: this edit of docker-compose.yml went through
+    ("deny", "python3 - <<'EOF'\np='docker-compose.yml'; s=open(p).read()\n"
+             "s=s.replace('a','b',1)\nopen(p,'w').write(s)\nEOF"),
+    # every tracked file, at the root or in any tracked folder, by a relative or absolute path
+    ("deny", "sed -i '' 's/a/b/' README.md"),
+    ("deny", "echo x >> Dockerfile"),
+    ("deny", "cp /tmp/s/Dockerfile frontend/Dockerfile"),
+    ("deny", "printf x > .github/workflows/ci.yml"),
+    ("deny", f"echo x >> {HOOK.parents[2]}/tests/test_a.py"),
+    ("allow", "cat README.md > /tmp/scratch/readme.md"),
+    ("allow", "cd ~/aai && ./lc.sh build > live_build.log 2>&1"),
 ]
 
 
