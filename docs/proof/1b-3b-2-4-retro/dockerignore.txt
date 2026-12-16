@@ -23,3 +23,11 @@ After (this branch's .dockerignore), the same working copy as a build context
   domain_pack domain_packs guardrails.py llm memory orchestrator prompts pyproject.toml sandbox
   scripts semantic_layer.py semantic_layers skills.md tests uv.lock worker
   (no .live, .pgdata, .claude, .claude-flow, mutants, .hypothesis)
+
+Audit round (06ba891 red -> this commit): docker matches a bare pattern only at the context's
+root, git at any depth, so the test maps each such .gitignore line to `**/<pat>`. The red listed
+25 ('**/*.csv', '**/__pycache__/', '**/.live/', ...). The same context after:
+  6.8M	/c
+  find /c -name "*.csv" -o -name __pycache__ -o -name .DS_Store   -> nothing
+  /c/domain_packs, /c/prompts, /c/semantic_layers present (no tracked runtime file matches a
+  **/ pattern: `git ls-files` outside evals/ tests/ docs/ frontend/ has none)

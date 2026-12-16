@@ -1,42 +1,41 @@
-.venv/
-__pycache__/
-*.pyc
-*.pyo
-.pytest_cache/
-.ruff_cache/
-.env
-.env.local
+# The image's own exclusions: source it doesn't run
 .git/
-__pycache__/
-*.pyc
 .gitignore
 frontend/
-uploads/
-*.parquet
-*.csv
-*.xlsx
 README.md
 docs/
 evals/
-traces/
-session_data/
-# Everything .gitignore names, as it spells it (tests/test_read_gate.py): local state, never
-# source. .live/ (the test databases' data and passwords) went into a local build: 7.8 GB.
-.venv
-dist/
-*.egg-info/
-.DS_Store
+# Everything .gitignore names, by meaning (tests/test_read_gate.py): local state, never source.
+# A pattern git matches at any depth is **/ here (docker matches a bare one at the root only).
+# .live/ (the test databases' data and password files) went into a local build: 7.8 GB.
+**/.env
+**/.env.local
+**/.venv
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.pytest_cache/
+**/.ruff_cache/
+**/dist/
+**/*.egg-info/
+**/.DS_Store
 frontend/node_modules/
 frontend/.next/
 frontend/.env.local
-.claude-flow/
-.claude/
+**/uploads/
+**/*.parquet
+**/*.csv
+**/*.xlsx
+**/session_data/
+**/.claude-flow/
+**/.claude/
+**/traces/
 scripts/ui_check/fixtures/dash_*
 scripts/ui_check/fixtures/*/
 scripts/ui_check/fixtures/scenario
-.playwright-mcp/
-.pgdata/
-.live/
-.hypothesis/
-.import_linter_cache/
-mutants/
+**/.playwright-mcp/
+**/.pgdata/
+**/.live/
+**/.hypothesis/
+**/.import_linter_cache/
+**/mutants/
