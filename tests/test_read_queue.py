@@ -69,7 +69,18 @@ def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
     # and in the quick start (1b-3b-2-4)
     plan = f"plan **{HOST // 2**30} GiB of RAM** ({HOST_WITH_MEMORY // 2**30} GiB with institutional memory)"
     assert readme.count(plan) == 2, plan
-    assert "docker compose --profile memory up" in readme   # how memory is turned on
+    # how memory is turned on: the model first, and a running stack's api and worker recreated
+    # (each reads memory once, at its start: code-review 1)
+    assert "docker compose exec ollama ollama pull nomic-embed-text" in readme
+    assert "docker compose --profile memory up -d --force-recreate api worker" in readme
+    assert "Docker Compose (2.20 or later)" in readme   # `required: false` (test-analyzer 7)
+    assert "docker compose up --build" in readme        # NEXT_PUBLIC_* are baked at build
+    assert "sized for `APP_ENV=production`" in readme   # development runs the worker in the API
+    # each limit it states is compose's (test-analyzer 5)
+    from tests.test_read_gate import PEAKS, _bytes, _compose
+    services = _compose()["services"]
+    for s in PEAKS:
+        assert f"{_bytes(services[s]['mem_limit']) // 2**20:,} MiB" in readme, s
     # the host is sized in api/routes/imports.py and checked by tests/test_read_gate.py; the API's
     # limit is the one the README states (1b-3b-2-3b: 6 GB fit no refresh beside the uploads)
     assert "capped at **4.5 GiB**" in readme

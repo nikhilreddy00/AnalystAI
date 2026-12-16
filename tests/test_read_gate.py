@@ -280,11 +280,35 @@ def test_institutional_memory_is_opt_in_and_nothing_waits_for_it():
     services = _compose()["services"]
     assert {s for s, v in services.items() if v.get("profiles")} == set(MEMORY)
     assert all(services[s]["profiles"] == ["memory"] for s in MEMORY)
-    for s, v in services.items():
-        deps = v.get("depends_on", {})
+    users = [s for s, v in services.items() if "QDRANT_HOST=qdrant" in v.get("environment", [])]
+    assert sorted(users) == ["api", "worker"], users
+    for s in users:
+        # each process reads memory once, at its start (open_deps): one that starts before
+        # Qdrant and Ollama are ready runs without it for its life (review: silent-failure 1,
+        # code-review 2)
         for d in MEMORY:
-            if d in deps:
-                assert deps[d].get("required") is False, f"{s} needs {d}"
+            assert services[s]["depends_on"][d] == {"condition": "service_healthy",
+                                                    "required": False}, (s, d)
+
+
+def test_memory_is_ready_only_once_the_model_answers_and_never_on_the_network():
+    """A healthcheck the image can run (neither image has curl: the old checks never passed),
+    and Ollama's only passes with the embedding model pulled, or memory would look on while
+    every embedding fails (review: silent-failure 4). Their ports are the host's loopback only,
+    as Postgres's: neither has a password (review: security 1)."""
+    from api.config import Settings
+    services = _compose()["services"]
+    for s in MEMORY:
+        assert "curl" not in str(services[s]["healthcheck"]["test"]), s
+        assert all(str(p).startswith("127.0.0.1:") for p in services[s]["ports"]), s
+    model = Settings.model_fields["embedding_model"].default
+    assert services["ollama"]["healthcheck"]["test"] == ["CMD", "ollama", "show", model]
+
+
+def test_a_service_past_its_limit_restarts_alone():
+    """README: a service past its limit is stopped and restarted alone (test-analyzer 4)."""
+    assert {s: v.get("restart") for s, v in _compose()["services"].items()} == \
+        dict.fromkeys(_compose()["services"], "unless-stopped")
 
 
 def test_the_measured_settings_are_the_defaults():
@@ -312,12 +336,21 @@ def test_every_image_is_pinned_and_the_frontend_is_built_once():
     fe = services["frontend"]
     assert fe["build"]["context"] == "./frontend" and "command" not in fe and "volumes" not in fe
     dockerfile = (ROOT / "frontend" / "Dockerfile").read_text()
-    froms = re.findall(r"^FROM (\S+)", dockerfile, re.M)
-    assert froms and all(re.search(r"@sha256:[0-9a-f]{64}$", f) for f in froms), froms
-    assert "npm ci" in dockerfile and "npm run build" in dockerfile
-    # NEXT_PUBLIC_* are inlined into the browser bundle when it is built: build args, not env
-    assert set(fe["build"]["args"]) == {"NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL",
-                                        "NEXT_PUBLIC_SUPABASE_ANON_KEY"}
+    # every FROM pinned, the API's and the worker's image too (test-analyzer 2)
+    for path in (ROOT / "Dockerfile", ROOT / "frontend" / "Dockerfile"):
+        froms = re.findall(r"^FROM (\S+)", path.read_text(), re.M)
+        assert froms and all(re.search(r"@sha256:[0-9a-f]{64}$", f) for f in froms), froms
+    assert re.search(r"^RUN npm ci$", dockerfile, re.M)
+    assert re.search(r"^RUN npm run build && npm prune --omit=dev$", dockerfile, re.M)
+    # the app runs as node, and can write its own cache (code-review 3)
+    assert re.search(r"^USER node$", dockerfile, re.M)
+    assert re.search(r"^COPY --chown=node:node --from=build /app/\.next \./\.next$", dockerfile,
+                     re.M)
+    # NEXT_PUBLIC_* are inlined into the browser bundle when it is built: build args, not env,
+    # each declared in the Dockerfile (an undeclared one is dropped without a word)
+    args = {"NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"}
+    assert set(fe["build"]["args"]) == args
+    assert set(re.findall(r"^ARG (\w+)$", dockerfile, re.M)) == args
     ignored = (ROOT / "frontend" / ".dockerignore").read_text().split()
     assert {"node_modules", ".next", ".env*"} <= set(ignored)   # no local build or secret copied
 
