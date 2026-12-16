@@ -85,7 +85,7 @@ def test_the_restore_it_names_gives_back_what_was_there(repo):
     code, out, _ = sh(repo, "printf gone > b.txt")
     assert code == 0 and out["decision"] == "block"
     restore = next(ln for ln in out["reason"].splitlines() if "b.txt" in ln).split("restore: `")[1]
-    subprocess.run(["bash", "-c", restore.split("`")[0]], cwd=repo, check=True)
+    assert silent(sh(repo, restore.split("`")[0]))   # following its own advice is no new write
     assert (repo / "b.txt").read_text() == "two\nmine\n"
 
 
