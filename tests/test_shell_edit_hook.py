@@ -58,6 +58,20 @@ def test_the_hook_refuses_a_write_into_a_repo_file_and_nothing_else(want, cmd):
     assert ("deny" if '"deny"' in out else "allow") == want, cmd
 
 
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
+def test_with_no_git_the_hook_still_guards_the_source_folders(tmp_path):
+    """git's list read nothing (a copy with no checkout): the hook keeps its fixed folders and root
+    files rather than allowing every write (security hook review, 1b-3b-2-4)."""
+    copy = tmp_path / "no_shell_edits.sh"
+    shutil.copy(HOOK, copy)
+    for want, cmd in [("deny", "sed -i '' 's/a/b/' tests/test_x.py"),
+                      ("deny", "echo x >> docker-compose.yml"),
+                      ("allow", "echo x > /tmp/scratch/a.txt")]:
+        out = subprocess.run(["bash", str(copy)], input=json.dumps({"tool_input": {"command": cmd}}),
+                             capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+        assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
 PIPED = HOOK.with_name("no_piped_test_commit.sh")
 
 
