@@ -1,0 +1,24 @@
+scripts/compose_check.sh: the whole stack built and started the way a user starts it
+(2026-12-16). Mac runs filled the disk (colima, see dockerignore.txt), so the green runs are on
+AWS: m6a.2xlarge, us-east-2, Ubuntu 24.04, 40 GB gp3, launched 21:28 UTC, terminated 22:07 UTC
+(volume gone, no address or snapshot left).
+
+Fail first: main before this branch (59798ff), the Mac and AWS
+  dependency failed to start: container aai-check-qdrant-1 is unhealthy
+  compose_check: the stack didn't come up healthy
+  AWS: exit 1 after 190 s (qdrant and ollama had healthchecks with binaries their images lack)
+
+The branch, AWS
+  run 1: exit 1 after 251 s at the memory leg: the warning counted 2 (Python prints the
+         UserWarning and the source line that raised it, both holding the words); db74024 counts
+         the UserWarning line
+  run 2 (db74024): exit 0 after 75 s
+    compose_check: postgres, api, worker, frontend up; /health {"status":"ok","env":"production","persistent":true}; web app 200
+    compose_check: memory: 'UserWarning: Qdrant/Ollama unavailable' 1 time(s) without qdrant, 0 with it (qdrant reached; ollama not run here)
+    compose_check: ok
+
+The audit round (cd55dc0) after these runs: a listed container and readable logs are required,
+and a failed cleanup warns. Its behaviour is held by a fake docker on PATH
+(tests/test_read_gate.py::test_the_compose_check_fails_when_docker_says_nothing: with no container
+listed the old script printed "ok" and exited 0). The real stack runs it in CI's compose job on
+this PR (duration in the Part note).
