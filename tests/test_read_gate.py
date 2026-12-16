@@ -346,12 +346,15 @@ def test_ci_starts_the_whole_compose_stack_on_every_run():
 def test_a_memory_sampler_lives_once_in_scripts_live_check():
     """1b-3b-2-4 retro: three Parts each copied their own cgroup sampler into docs/proof. Memory is
     sampled by scripts/live_check/memory_sample.py; a proof keeps its output, not a fifth copy."""
-    copies = {"docs/proof/1b-3b-2-2/rss.txt", "docs/proof/1b-3b-2-2/harness/drive.py.txt",
+    copies = {"docs/proof/1b-3b-2-2/harness/drive.py.txt",
               "docs/proof/1b-3b-2-3b/harness/drive.py.txt", "docs/proof/1b-3b-2-3b/harness/stack.txt",
               "docs/proof/1b-3b-2-4/harness/sample.py.txt"}   # before the one sampler existed
+
+    def code(p):   # a proof's harness, never its prose, its output or a plant list's planted text
+        return p.name != "plants.py" and ("harness" in p.parts or p.suffix in (".py", ".sh")
+                                          or p.name.endswith((".py.txt", ".sh.txt")))
     readers = {p.relative_to(ROOT).as_posix() for p in (ROOT / "docs" / "proof").rglob("*")
-               if p.is_file() and p.name != "plants.py"   # a plant list holds planted text
-               and "/sys/fs/cgroup" in p.read_text(errors="ignore")}
+               if p.is_file() and code(p) and "/sys/fs/cgroup" in p.read_text(errors="ignore")}
     assert copies <= readers, "no vacuous pass: the old copies are found"
     assert readers - copies == set(), "sample with scripts/live_check/memory_sample.py"
     assert "memory_sample.py" in (ROOT / "scripts" / "live_check" / "README.md").read_text()
