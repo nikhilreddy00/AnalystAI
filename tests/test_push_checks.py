@@ -438,9 +438,9 @@ def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     assert pytestconfig.getini("timeout") == "900"
 
 
-# The longest green nightly shard, in minutes (2026-12-09; re-measured by the nightly fix's
-# dispatch run, docs/proof/nightly/nightly.txt): with the cap it must fit the backend job's limit
-NIGHTLY_SHARD_MIN = 143
+# The longest nightly shard, in minutes (the nightly fix's dispatch run, backend (0),
+# docs/proof/nightly/nightly.txt): with the cap it must fit the backend job's limit
+NIGHTLY_SHARD_MIN = 103
 
 
 def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch):

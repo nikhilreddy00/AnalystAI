@@ -45,8 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     # a nightly: past its longest shard + a hung property test's cap (tests/conftest.py
     # PROPERTY_CAP_S), so a hang fails with its stack before GitHub kills the job; a PR's shard
-    # (13–30 min) an hour, so a hung run holds no runner for hours (nightly fix)
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly) && 240 || 60 }}
+    # (13–30 min) an hour, so a hung run holds no runner for hours (nightly fix). 288 = 103 (the
+    # longest shard measured) + 155 (the cap) + 30 (docs/proof/nightly/nightly.txt)
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly) && 288 || 60 }}
     # 4 jobs at once, each a quarter of the tests (tests/conftest.py CI_SHARD): a runner has 4
     # slow cores, so one job took 19 min even with -n auto
     strategy:

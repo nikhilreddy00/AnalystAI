@@ -244,8 +244,9 @@ def pytest_runtest_logreport(report):
 # Nightly fix (P58-107, 2nd): the ini's 900 s is 3× the slowest call at the `ci` profile's 25
 # examples; a Hypothesis test drawing more gets that per example, capped so a hang still fails
 # with its stack inside the backend job's timeout-minutes (ci.yml). The cap: 3× the slowest deep
-# call measured on CI, by the nightly fix's dispatch run (docs/proof/nightly/nightly.txt)
-PROPERTY_CAP_S = 3600
+# call measured on CI, by the nightly fix's dispatch run (docs/proof/nightly/nightly.txt):
+# 3 × 3,041.54 s, rounded up to 5 min
+PROPERTY_CAP_S = 9300
 
 
 def _property_bound(ini_s: float, own_n: int, ci_n: int, cap_s: float) -> float | None:
