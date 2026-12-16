@@ -343,6 +343,33 @@ def test_ci_starts_the_whole_compose_stack_on_every_run():
         assert step in script, step
 
 
+FAKE_DOCKER = r"""#!/bin/bash
+case "$*" in
+  *" ps -aq"*) [ -n "$FAKE_NO_PS" ] || echo c1 ;;
+  inspect*) echo "/c1 running 0" ;;
+  *"exec -T api"*) echo '{"status":"ok","persistent":true}' ;;
+  *" logs api"*) n=$(cat "$FAKE_DIR/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/n"
+    if [ "$n" = 0 ]; then echo "UserWarning: Qdrant/Ollama unavailable"
+    elif [ -n "$FAKE_LOGS_FAIL" ]; then exit 1; fi ;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.parametrize("fault, said", [("FAKE_NO_PS", "no container"),
+                                         ("FAKE_LOGS_FAIL", "logs")])
+def test_the_compose_check_fails_when_docker_says_nothing(tmp_path, fault, said):
+    """Audit: a check that reads nothing passed: no container listed made the restart loop run
+    zero times, and the api's logs failing on the second read made a count of 0, "memory on"."""
+    (tmp_path / "docker").write_text(FAKE_DOCKER)
+    (tmp_path / "docker").chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "FAKE_DIR": str(tmp_path),
+           "COMPOSE_CHECK_SETTLE": "0", fault: "1"}
+    r = subprocess.run(["bash", str(ROOT / "scripts" / "compose_check.sh")], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and said in r.stderr, (r.returncode, r.stderr[-400:])
+
+
 def test_a_memory_sampler_lives_once_in_scripts_live_check():
     """1b-3b-2-4 retro: three Parts each copied their own cgroup sampler into docs/proof. Memory is
     sampled by scripts/live_check/memory_sample.py; a proof keeps its output, not a fifth copy."""
