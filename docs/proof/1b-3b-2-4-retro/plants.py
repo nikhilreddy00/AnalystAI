@@ -55,8 +55,9 @@ PLANTS = [
     {"name": "a4 Stop blocks forever", "file": "scripts/hooks/shell_writes.py",
      "old": "if event == \"Stop\" and data.get(\"stop_hook_active\"):", "new": "if False:",
      "tests": ["tests/test_shell_writes.py::test_stop_reports_and_never_loops"]},
-    {"name": "a5 a restore remembered forever", "file": "scripts/hooks/shell_writes.py",
-     "old": "undo = reported.pop(p, None)", "new": "undo = reported.get(p)",
+    # a5: `pop` -> `get` was planted first and MISSED: equivalent (plants.txt says why)
+    {"name": "a5 any change to a reported file passes as its undo", "file": "scripts/hooks/shell_writes.py",
+     "old": "if undo == [before, after] and", "new": "if undo is not None and",
      "tests": ["tests/test_shell_writes.py::test_only_the_blocked_change_undone_passes_and_only_once"]},
     {"name": "a6 no container listed passes", "file": "scripts/compose_check.sh",
      "old": "[ -n \"$ids\" ] || fail \"no container is listed\"", "new": "true",
