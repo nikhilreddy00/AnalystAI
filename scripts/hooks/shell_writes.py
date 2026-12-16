@@ -207,7 +207,7 @@ def main() -> int:
         else:
             print(json.dumps({"decision": "block", "reason": reason}))
     elif told:
-        text = "Git put these back as HEAD has them:\n" + "\n".join(f"- {t}" for t in told)
+        text = "Back as HEAD has them (git did it, or a new file was deleted), work they held kept:\n" + "\n".join(f"- {t}" for t in told)
         if event == "Stop":
             print(json.dumps({"systemMessage": text}))
         else:
