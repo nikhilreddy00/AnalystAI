@@ -323,6 +323,51 @@ def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test(capsys):
     assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
 
 
+def test_plants_runs_every_row_says_each_and_a_bad_row_never_stops_the_run(tmp_path, capsys):
+    """1b-3b-2-4 env R3: each Part rewrote a scratch runner for its plants (12 proofs), and this
+    Part's printed an empty line for 8 plants that never ran. `--plants FILE` reads a committed
+    list (a literal: nothing runs), says CAUGHT, MISSED or ERROR with its reason on every row, keeps
+    the source-guard tests (the hook's own), and a bad row is an ERROR row, never the end."""
+    if not _IN_GIT:
+        pytest.skip("a plant runs in a worktree of HEAD; this copy isn't a checkout")
+    from scripts.mutation import plants
+    old = 'head == branch or head == "HEAD" and branch in _git('
+    wall = ["tests/test_wall_clock.py::test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip"]
+    hook = ["tests/test_shell_edit_hook.py::test_the_hook_refuses_a_write_into_a_repo_file_and_nothing_else"]
+    f = tmp_path / "plants.py"
+    f.write_text("# a Part's plants\nPLANTS = " + repr([
+        {"name": "p1 the ledger's branch check", "file": "scripts/ledger.py", "old": old,
+         "new": old.replace('head == "HEAD"', "False"), "tests": wall},
+        {"name": "p2 an old text twice", "file": "scripts/ledger.py", "old": "def ",
+         "new": "def  ", "tests": wall},
+        {"name": "p3 a misspelt key", "file": "scripts/ledger.py", "old": old, "new": old,
+         "test": wall},
+        {"name": "p4 the hook allows", "file": "scripts/hooks/no_shell_edits.sh",
+         "old": 'permissionDecision: "deny"', "new": 'permissionDecision: "allow"', "tests": hook},
+    ]) + "\n")
+    assert plants(str(f)) == 2
+    lines = capsys.readouterr().out.splitlines()
+    row = {ln.split("  ")[0]: ln for ln in lines if ln.startswith("p")}
+    assert "CAUGHT" in row["p1 the ledger's branch check"]
+    assert "E       assert (None)" in row["p1 the ledger's branch check"]
+    assert "ERROR" in row["p2 an old text twice"] and "occurs" in row["p2 an old text twice"]
+    assert "ERROR" in row["p3 a misspelt key"] and "test" in row["p3 a misspelt key"]
+    assert "CAUGHT" in row["p4 the hook allows"]   # a source-guard test runs here
+    assert lines[-1] == "2 of 4 caught"
+
+
+def test_plants_refuses_an_uncommitted_file_before_any_worktree(tmp_path, monkeypatch):
+    import scripts.mutation as m
+    monkeypatch.setattr(m, "uncommitted", lambda paths, root=m.ROOT: ["scripts/ledger.py"])
+    monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    f = tmp_path / "plants.py"
+    f.write_text('PLANTS = [{"name": "a", "file": "scripts/ledger.py", "old": "x", "new": "y",'
+                 ' "tests": ["tests/test_wall_clock.py"]}]\n')
+    with pytest.raises(SystemExit) as e:
+        m.plants(str(f))
+    assert e.value.code == 2
+
+
 def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():
     """Retro 1b-3b-2-3: the stats phase printed nothing for 3.4 h and a guess (1-2 h) was told to
     the user, who asked twice what it would cost. Its time is measured per host and said first."""
