@@ -438,6 +438,76 @@ def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     assert pytestconfig.getini("timeout") == "900"
 
 
+# The longest green nightly shard, in minutes (2026-12-09; re-measured by the nightly fix's
+# dispatch run, docs/proof/nightly/nightly.txt): with the cap it must fit the backend job's limit
+NIGHTLY_SHARD_MIN = 143
+
+
+def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch):
+    """Nightly fix (P58-107, 2nd): the 900 s bound was 3× the slowest call at the `ci` profile's 25
+    examples; the nightly's `deep` draws 500, and 19 property tests timed out. A Hypothesis test's
+    bound scales with the examples it draws itself, capped so a hang still fails with its stack
+    inside the backend job's limit. A bound given by hand (`--timeout`, PYTEST_TIMEOUT) wins."""
+    from types import SimpleNamespace
+
+    from hypothesis import given, settings, strategies as st
+
+    from tests.conftest import PROPERTY_CAP_S, _bound_property_tests, _property_bound
+    assert _property_bound(900, 25, 25, 3600) is None
+    assert _property_bound(900, 3, 25, 3600) is None
+    assert _property_bound(900, 50, 25, 3600) == 1800
+    assert _property_bound(900, 100, 25, 3600) == 3600
+
+    @settings(max_examples=500)
+    @given(st.integers())
+    def deep(x):
+        pass
+
+    @settings(max_examples=3)
+    @given(st.integers())
+    def few(x):
+        pass
+
+    def plain():
+        pass
+
+    class Item:
+        def __init__(self, f):
+            self.function, self.marks = f, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    def run(timeout_flag=None):
+        items = [Item(deep), Item(few), Item(plain)]
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag), items)
+        return [[m.args for m in i.marks] for i in items]
+
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
+    assert run() == [[(PROPERTY_CAP_S,)], [], []]
+    assert run(timeout_flag=0.0) == [[], [], []]   # `--timeout=0` while debugging
+    monkeypatch.setenv("PYTEST_TIMEOUT", "40")     # mutation.py's bound
+    assert run() == [[], [], []]
+    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["backend"]
+    assert PROPERTY_CAP_S / 60 + NIGHTLY_SHARD_MIN < job["timeout-minutes"], \
+        "a hung property test must fail with its stack before GitHub kills the job"
+
+
+def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
+    """Nightly fix: a merge's push run cancelled the running nightly (12-12, 12-13: one
+    concurrency group per ref), and a break only the deep nightly sees merged unseen (P58-21): a
+    dispatch runs the nightly on any branch, in its own group, never cancelled by another."""
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    assert ci[True]["workflow_dispatch"]["inputs"]["nightly"]["type"] == "boolean"
+    nightly = "github.event_name == 'schedule' || inputs.nightly"
+    env = ci["jobs"]["backend"]["env"]
+    assert nightly in env["TEST_ORDER_SEED"] and nightly in env["HYPOTHESIS_PROFILE"]
+    group, cancel = ci["concurrency"]["group"], str(ci["concurrency"]["cancel-in-progress"])
+    assert f"({nightly}) && 'nightly' || 'change'" in group
+    assert cancel.replace(" ", "") == "${{!(" + nightly.replace(" ", "") + ")}}"
+    assert "timeout-minutes" in ci["jobs"]["backend"]
+
+
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
 # but the branch never touched that file, so the hook skipped it and CI went red first.
 _TESTS = {
