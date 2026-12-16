@@ -698,12 +698,15 @@ def status() -> int:
     return 0
 
 
-def plant_verdict(clean: int, bugged: int) -> tuple[str, int]:
+def plant_verdict(clean: int, bugged: int, clean_out: str = "") -> tuple[str, int]:
     """(word, exit) from pytest's exit on HEAD and with the plant. Caught only when the tests
     pass without the plant: a test already red (a cold cache, an ordering bug) proves nothing
-    (retro 5.7b-2c: a plant said 'caught' on a test that failed on its own)."""
+    (retro 5.7b-2c: a plant said 'caught' on a test that failed on its own). Nor do tests that
+    all skipped there (1b-3b-2-4 retro: no jq in the Linux image read as MISSED)."""
     if clean:
         return f"ERROR: the tests fail without the plant (pytest exit {clean})", 2
+    if clean_out and not re.search(r"\b\d+ passed\b", clean_out):
+        return "ERROR: no selected test ran without the plant (all skipped)", 2
     return {1: ("caught", 0), 0: ("MISSED: every selected test passed", 1)}.get(
         bugged, (f"ERROR: pytest exit {bugged}", 2))
 
@@ -729,7 +732,7 @@ def _plant_run(file: str, old: str, new: str, tests: list[str],
             return 2, f"ERROR: {e}", ""
         run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
                              text=True) if not clean.returncode else clean
-    word, code = plant_verdict(clean.returncode, run.returncode)
+    word, code = plant_verdict(clean.returncode, run.returncode, clean.stdout)
     return code, word, run.stdout
 
 
