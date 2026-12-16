@@ -118,6 +118,19 @@ def test_work_thrown_away_is_told_with_its_pre_image(repo):
     assert "new.txt" in out["hookSpecificOutput"]["additionalContext"] and "decision" not in out
 
 
+def test_only_the_blocked_change_undone_passes_and_only_once(repo):
+    """Security review: a remembered restore is used once and only to undo what was blocked."""
+    edit(repo, "c.txt", "X")
+    assert blocked(sh(repo, "printf Y > c.txt"), "c.txt")   # X -> Y blocked: its undo is Y -> X
+    assert blocked(sh(repo, "printf Z > c.txt"), "c.txt")   # not the undo: blocked, the old one gone
+    assert silent(sh(repo, "printf Y > c.txt"))             # Z -> Y undoes the last block
+    assert blocked(sh(repo, "printf Z > c.txt"), "c.txt")   # used once: Y -> Z is a write again
+    assert blocked(sh(repo, "printf X > c.txt"), "c.txt")   # the first block's undo is long gone
+    assert blocked(sh(repo, "printf V > c.txt"), "c.txt")   # X -> V blocked: its undo is V -> X
+    edit(repo, "c.txt", "W")                                # fixed through the tool instead
+    assert blocked(sh(repo, "printf X > c.txt"), "c.txt")   # so W -> X is a new write
+
+
 def test_each_change_is_reported_once(repo):
     assert blocked(sh(repo, "printf x > b.txt"), "b.txt")
     assert silent(sh(repo, "true"))
