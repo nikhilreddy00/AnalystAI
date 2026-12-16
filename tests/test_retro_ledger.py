@@ -142,8 +142,10 @@ def test_every_retro_commit_changes_the_ledger():
         if os.environ.get("CI"):
             pytest.fail("CI checked out without history: set fetch-depth 0 (.github/workflows/ci.yml)")
         pytest.skip("a shallow clone: no retro history to read")
-    log = git("log", "--no-merges", "--format=%h %s", f"{LEDGER_BORN}..HEAD").stdout.splitlines()
-    missing = [h for h, subject in (ln.split(" ", 1) for ln in log) if h not in UNLEDGERED
+    # full hashes, matched by prefix: git's short hash grows with the repo (7 → 8 at 1b-3b-2-4 retro)
+    log = git("log", "--no-merges", "--format=%H %s", f"{LEDGER_BORN}..HEAD").stdout.splitlines()
+    missing = [h[:8] for h, subject in (ln.split(" ", 1) for ln in log)
+               if not any(h.startswith(k) for k in UNLEDGERED)
                and ledger.unledgered_retro(subject, git("show", "--name-only", "--format=", h).stdout.split())]
     assert missing == [], f"retro commits with no ledger row: {missing}"
 
