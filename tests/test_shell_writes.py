@@ -129,6 +129,12 @@ def test_only_the_blocked_change_undone_passes_and_only_once(repo):
     assert blocked(sh(repo, "printf V > c.txt"), "c.txt")   # X -> V blocked: its undo is V -> X
     edit(repo, "c.txt", "W")                                # fixed through the tool instead
     assert blocked(sh(repo, "printf X > c.txt"), "c.txt")   # so W -> X is a new write
+    assert silent(edit(repo, "c.txt", "W"))
+    assert blocked(sh(repo, "printf P > c.txt"), "c.txt")   # W -> P blocked: its undo is P -> W
+    assert silent(sh(repo, "printf W > c.txt"))             # undone: used
+    # P comes back committed (as HEAD has it: absorbed, unjudged), then W again: a new write
+    sh(repo, "printf P > c.txt && git add c.txt && git commit -qm p")
+    assert blocked(sh(repo, "printf W > c.txt"), "c.txt")
 
 
 def test_each_change_is_reported_once(repo):
