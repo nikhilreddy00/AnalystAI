@@ -2021,7 +2021,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3b-2-4 retro (2026-12-16, `5.8c-1b-3b-2-4-retro`): the whole stack in CI; shell writes caught by outcome
 
-Wall clock: 2.0 h (session start 2026-12-16 15:10 → last commit 2026-12-16 17:12)
+Wall clock: 2.1 h (session start 2026-12-16 15:10 → last commit 2026-12-16 17:14)
 
 No estimate set (a retro follow-up, the user's "fix all of those, in the right priority order";
 unsure or repeating → plan mode). Plan: `~/.claude/plans/pasted-content-id-177f-start-clever-nebula-of-94f39a5a-4be6-4f09-9e2e-00442688dfc3.md`,
