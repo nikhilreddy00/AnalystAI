@@ -10,6 +10,10 @@
 # - a scratch script a command runs (`python f.py`, `uv run python f.py`) is read as code; the
 #   repo's own scripts are reviewed code and aren't read
 # Known limits: modules a script imports, a script that runs another, two heredocs on one line.
+# FROZEN (1b-3b-2-4 retro): this refuses the common spellings before they run, nothing more. Text
+# can't say what bash will write (the audit found ten more escapes), so the guarantee is
+# scripts/hooks/shell_writes.py, which compares the working tree after each call. A write this
+# misses is that hook's job: patch this only for a false refusal, never for a miss.
 # Wired in .claude/settings.local.json; tracked here so tests/test_shell_edit_hook.py holds it.
 input=$(cat)
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")

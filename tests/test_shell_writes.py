@@ -96,6 +96,8 @@ def test_tool_edits_and_what_git_puts_back_are_silent(repo):
     assert silent(sh(repo, "git checkout -q HEAD~1 -- a.txt && git checkout -q HEAD -- a.txt"))
     assert silent(sh(repo, "git switch -q -c other && git switch -q main"))
     assert silent(sh(repo, "mkdir -p ignored && printf x > ignored/f"))
+    assert silent(edit(repo, "a.txt", "one\nthree\nfour\n"))
+    assert silent(sh(repo, "git -c user.name=t -c user.email=t@t commit -qam c3"))   # nothing lost
     assert silent(sh(repo, "true"))
 
 

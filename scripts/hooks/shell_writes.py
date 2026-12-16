@@ -125,24 +125,31 @@ def staged_deletions(root: Path, paths: list[str]) -> set[str]:
     return set(filter(None, out.split("\0")))
 
 
-def judge(root: Path, store: Path, old: dict[str, str], now: dict[str, str]):
-    """(blocked lines, told lines) for every path whose content changed since `old`."""
+def judge(root: Path, store: Path, old: dict[str, str], now: dict[str, str], reported: dict):
+    """(blocked lines, told lines) for every path whose content changed since `old`. `reported`
+    holds what each blocked path held before: putting that back is the restore, not a write."""
     changed = sorted(p for p in old.keys() | now.keys() if old.get(p) != now.get(p))
     head = head_blobs(root, changed)
     gone_by_git = staged_deletions(root, changed) if changed else set()
     blocked, told = [], []
     for p in changed:
         before, after = old.get(p), now.get(p)
+        if p in reported and reported[p] == after:
+            del reported[p]   # restored as the report said
+            continue
         pre = store / "pre" / before if before and before != "deleted" else None
         kept = pre if pre and pre.exists() else None
         if after is None or after == head.get(p) or (after == "deleted" and (p not in head or p in gone_by_git)):
-            if kept and not p.startswith(".claude/"):
+            lost = before not in (None, head.get(p))   # a commit of the same content loses nothing
+            if kept and lost and not p.startswith(".claude/"):
                 told.append(f"{p}: now {'gone' if after == 'deleted' else 'as HEAD has it'}; "
                             f"what it held, pre-image: {kept}")
             elif p.startswith(".claude/"):
+                reported[p] = before
                 blocked.append(f"{p}: changed by a shell command" + (f" (restore: `cp {kept} {p}`)" if kept else ""))
             continue
         restore = f"cp {kept} {p}" if kept else (f"git checkout -- {p}" if p in head else f"rm {p}")
+        reported[p] = before
         blocked.append(f"{p} (restore: `{restore}`)")
     return blocked, told
 
@@ -158,14 +165,16 @@ def main() -> int:
         store.mkdir(parents=True, exist_ok=True)
         state_file = store / "state.json"
         with Lock(store):
-            old = json.loads(state_file.read_text()) if state_file.exists() else None
+            saved = json.loads(state_file.read_text()) if state_file.exists() else None
+            old = saved.get("files", saved) if saved else None   # the first version kept files only
+            reported = saved.get("reported", {}) if saved else {}
             now = snapshot(root, store)
             if event == "SessionStart":
-                keep = set(now.values()) | set((old or {}).values())
+                keep = set(now.values()) | set((old or {}).values()) | set(map(str, reported.values()))
                 for f in (store / "pre").iterdir():
                     if f.name not in keep:
                         f.unlink(missing_ok=True)
-                new = now
+                new, reported = now, {}
             elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
                 new = dict(old or now)
                 target = data.get("tool_input", {})
@@ -177,12 +186,12 @@ def main() -> int:
                         new[rel] = now[rel]
             else:   # Bash, Stop: everything that changed since the last tool call
                 if old is not None:
-                    b, t = judge(root, store, old, now)
+                    b, t = judge(root, store, old, now, reported)
                     blocked += [f"{root.name}/{x}" if len(roots) > 1 else x for x in b]
                     told += t
                 new = now
             tmp = state_file.with_suffix(f".{os.getpid()}")
-            tmp.write_text(json.dumps(new))
+            tmp.write_text(json.dumps({"files": new, "reported": reported}))
             os.replace(tmp, state_file)
     if blocked:
         reason = ("Changed in the repo since the last tool call, not by Edit/Write:\n"
