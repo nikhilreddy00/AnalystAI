@@ -134,9 +134,9 @@ def judge(root: Path, store: Path, old: dict[str, str], now: dict[str, str], rep
     blocked, told = [], []
     for p in changed:
         before, after = old.get(p), now.get(p)
-        if p in reported and reported[p] == after:
-            del reported[p]   # restored as the report said
-            continue
+        undo = reported.pop(p, None)   # [what was blocked, what it held]: one use only
+        if undo == [before, after] and not p.startswith(".claude/"):
+            continue   # the blocked change, undone as the report said
         pre = store / "pre" / before if before and before != "deleted" else None
         kept = pre if pre and pre.exists() else None
         if after is None or after == head.get(p) or (after == "deleted" and (p not in head or p in gone_by_git)):
@@ -145,11 +145,10 @@ def judge(root: Path, store: Path, old: dict[str, str], now: dict[str, str], rep
                 told.append(f"{p}: now {'gone' if after == 'deleted' else 'as HEAD has it'}; "
                             f"what it held, pre-image: {kept}")
             elif p.startswith(".claude/"):
-                reported[p] = before
                 blocked.append(f"{p}: changed by a shell command"
                                + (f" (restore: Read, then Write it back from {kept} )" if kept else ""))
             continue
-        reported[p] = before
+        reported[p] = [after, before]
         if kept:   # through the tools, as the rule says (the text hook refuses a cp into the repo)
             blocked.append(f"{p} (restore: Read, then Write it back from {kept} )")
         else:
@@ -173,7 +172,7 @@ def main() -> int:
             reported = saved.get("reported", {}) if saved else {}
             now = snapshot(root, store)
             if event == "SessionStart":
-                keep = set(now.values()) | set((old or {}).values()) | set(map(str, reported.values()))
+                keep = set(now.values()) | set((old or {}).values()) | {h for pair in reported.values() for h in pair if h}
                 for f in (store / "pre").iterdir():
                     if f.name not in keep:
                         f.unlink(missing_ok=True)
@@ -185,6 +184,7 @@ def main() -> int:
                 rel = os.path.relpath(Path(target).resolve(), root.resolve()) if target else ""
                 if rel and not rel.startswith(".."):
                     new.pop(rel, None)
+                    reported.pop(rel, None)   # restored (or changed) through the tool
                     if rel in now:
                         new[rel] = now[rel]
             else:   # Bash, Stop: everything that changed since the last tool call
