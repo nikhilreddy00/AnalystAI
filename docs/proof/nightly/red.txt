@@ -1,0 +1,21 @@
+# red at the test commit (4699915; the fixes not written)
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py -k "scales_with or merge_cant"
+E       ImportError: cannot import name 'PROPERTY_CAP_S' from 'tests.conftest'
+E       KeyError: 'nightly'            (ci.yml has no dispatch input `nightly`)
+2 failed
+
+# the aws_host test with the `bash` shim (the job's slow start made certain), 3 runs of 3
+ENCRYPTION_KEY=x uv run pytest -q -p no:randomly tests/test_aws_host.py -k stopped_run
+E       FileNotFoundError: [Errno 2] No such file or directory: '…/test_a_stopped_run_records_a_f0/job.log.rc'
+1 failed   (×3; the nightly's own error, run 49457230274)
+(a first shim delayed every bash start, the second run.sh call too, so the job's traps were up
+before the signal: 3 passed. It now delays only the job's own start, `--inner`.)
+
+# green at the fix commit (efa70a2)
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.py tests/test_mutation_script.py
+145 passed, 1 skipped
+
+# the hook on the real suite: timeout markers collected (tests/test_properties.py + tests/test_big_uploads.py, 286 items)
+HYPOTHESIS_PROFILE=deep                     {3600: 97, None: 189}   the deep property tests, capped
+HYPOTHESIS_PROFILE=ci                       {None: 285, 3600: 1}    only test_big_uploads' explicit 300
+HYPOTHESIS_PROFILE=deep PYTEST_TIMEOUT=40   {None: 286}             a bound given by hand wins
