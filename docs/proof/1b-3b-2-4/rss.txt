@@ -61,3 +61,33 @@ qdrant  3 x 244  =   732 at 10k points (3 x 1344 = 4,032 at 50k)      ollama: un
 host overhead ~455
 => without ollama: 1536 + 4608 + 455 + 9267 + 3312 + 732 = 19,910 MiB (19.4 GiB) against the 7 GiB host.
 Stop (S2): numbers and options to the user, no limit squeezed.
+
+== S2, the user's pick (2026-12-16): the frontend built once into its image, WORKER_CONCURRENCY 2,
+   Qdrant + Ollama behind an opt-in `memory` profile. Then measured:
+
+worker, WORKER_CONCURRENCY 2 (4 runs queued; all completed, 36 calls)
+4 x csv, 2 at once                held 2401  memory.peak ~2.5 GiB   <- the worker's worst at 2
+4 x json, 2 at once               held 1997  held+file_mapped 2013
+(the estimate given at S2, ~1,750, was low: the host moved from the 13 GiB said there to 14)
+
+the frontend image (frontend/Dockerfile: npm ci + next build in a build stage; `next start` only)
+start + 120 then 200 page loads   held   89  memory.peak   97  oom_kill 0   (image 232 MB)
+
+ollama (ollama/ollama index sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06,
+0.40.22; nomic-embed-text 274 MB; OLLAMA_NUM_PARALLEL=4, MAX_LOADED_MODELS=1, KEEP_ALIVE=-1)
+idle, no model                     held   12
+1, 5, 8 at once x 20 rounds of an 11,000-char prompt (at the model's 2,048-token context)
+                                   held  397  held+file_mapped 401  memory.peak 434  oom_kill 0
+                                   (the weights load into anon, not mmapped: file_mapped 4)
+                                   slowest round: 1 at once 8.8 s, 5: 28.7 s, 8: 40.0 s (4 CPUs, shared)
+A 12,000-char prompt (2,082 tokens) is refused: HTTP 500, "input (2082 tokens) is too large to
+process. increase the physical batch size (current batch size: 2048)". store_insight embeds the
+question, the summary and every finding unbounded: a long report is logged "insight not stored in
+vector memory" and never remembered (docs/follows.md).
+
+== the limits (3 x the held peak, + file_mapped for qdrant/ollama, rounded up to 64 MiB)
+worker   3 x 2401 = 7203 -> 7232m          frontend 3 x 89 = 267 -> 320m
+qdrant   3 x  244 =  732 ->  768m          ollama   3 x 401 = 1203 -> 1216m
+default host: postgres 1536 + api 4608 + worker 7232 + frontend 320 + host 455 = 14,151 MiB
+              (13.8 GiB) -> 14 GiB
+with memory:  + qdrant 768 + ollama 1216 = 16,135 MiB (15.8 GiB) -> 16 GiB

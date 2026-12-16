@@ -1,0 +1,39 @@
+"""Sample a container's cgroup v2 memory every 0.25 s until --until's file exists or --deadline.
+held = anon+shmem+kernel+sock (not reclaimable); file_mapped (mmapped files: a model, segments);
+prints maxima, memory.peak, pgmajfault delta and memory.events at the end. (1b-3b-2-4 S1)"""
+import argparse, json, os, subprocess, time
+
+def read(c, f):
+    return subprocess.run(["docker", "exec", c, "cat", f"/sys/fs/cgroup/{f}"],
+                          capture_output=True, text=True, timeout=10).stdout
+
+def stat(c):
+    return {k: int(v) for k, v in (l.split() for l in read(c, "memory.stat").splitlines())}
+
+p = argparse.ArgumentParser()
+p.add_argument("container"); p.add_argument("--until"); p.add_argument("--deadline", type=float, default=1800)
+a = p.parse_args()
+MiB = 2**20
+s0 = stat(a.container); t0 = time.time()
+best = {"held": 0, "held_fm": 0, "file_mapped": 0}; at = {}
+n = 0
+while time.time() - t0 < a.deadline and not (a.until and os.path.exists(a.until)):
+    try:
+        s = stat(a.container)
+    except Exception:
+        break
+    held = sum(s.get(k, 0) for k in ("anon", "shmem", "kernel", "sock"))
+    fm = s.get("file_mapped", 0)
+    for k, v in (("held", held), ("held_fm", held + fm), ("file_mapped", fm)):
+        if v > best[k]:
+            best[k] = v; at[k] = {x: round(s.get(x, 0) / MiB) for x in ("anon", "shmem", "kernel", "sock", "file_mapped", "file")}
+    n += 1; time.sleep(0.25)
+s1 = stat(a.container)
+ev = dict(l.split() for l in read(a.container, "memory.events").splitlines())
+print(json.dumps({"container": a.container, "samples": n, "seconds": round(time.time() - t0),
+    "held_max_MiB": round(best["held"] / MiB), "held_plus_file_mapped_max_MiB": round(best["held_fm"] / MiB),
+    "file_mapped_max_MiB": round(best["file_mapped"] / MiB), "at_held_max": at.get("held"),
+    "at_held_fm_max": at.get("held_fm"),
+    "memory_peak_MiB": round(int(read(a.container, "memory.peak").strip() or 0) / MiB),
+    "pgmajfault_delta": s1.get("pgmajfault", 0) - s0.get("pgmajfault", 0),
+    "events": {k: int(v) for k, v in ev.items()}}))

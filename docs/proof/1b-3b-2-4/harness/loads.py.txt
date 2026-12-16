@@ -1,0 +1,47 @@
+# qdrant_load.py: Qdrant under the app's own collection (memory/vector_store.py: 768-dim cosine,
+# the payload store_insight writes, ~4 KB of report text), N points upserted in batches of 256,
+# then 200 filtered searches as retrieve_similar makes them. (1b-3b-2-4 S1)
+import asyncio, random, sys, time, uuid
+from qdrant_client import AsyncQdrantClient
+from qdrant_client.models import (Distance, FieldCondition, Filter, MatchValue, PointStruct,
+                                  VectorParams)
+N = int(sys.argv[1]); TEXT = "x" * 2000
+async def main():
+    c = AsyncQdrantClient(host="localhost", port=6333, timeout=120)
+    if not await c.collection_exists("analyst_memory"):
+        await c.create_collection("analyst_memory", vectors_config=VectorParams(size=768, distance=Distance.COSINE))
+    t = time.time()
+    for b in range(0, N, 256):
+        await c.upsert("analyst_memory", points=[PointStruct(id=str(uuid.uuid4()),
+            vector=[random.random() for _ in range(768)],
+            payload={"session_id": str(uuid.uuid4()), "user_id": f"u{i % 50}", "dataset_key": f"d{i % 500}",
+                     "executive_summary": TEXT, "technical_findings": [TEXT], "task_summary": "q" * 200,
+                     "generated_at": "2026-12-16T00:00:00"}) for i in range(b, min(N, b + 256))])
+    print(f"upserted {N} in {time.time()-t:.0f}s", flush=True)
+    t = time.time()
+    for i in range(200):
+        await c.query_points("analyst_memory", query=[random.random() for _ in range(768)], limit=3,
+            query_filter=Filter(must=[FieldCondition(key="user_id", match=MatchValue(value=f"u{i%50}")),
+                                      FieldCondition(key="dataset_key", match=MatchValue(value=f"d{i%500}"))]),
+            with_payload=True)
+    print(f"200 searches in {time.time()-t:.1f}s; count {(await c.count('analyst_memory')).count}", flush=True)
+asyncio.run(main())
+
+# ollama_load.py: Ollama with nomic-embed-text: the app's own call (memory/vector_store.py _embed:
+# POST /api/embeddings, one prompt) n at once, 20 rounds, a prompt at the model's context
+# (11,000 chars; 12,000 is 2,082 tokens and Ollama answers 500: "input is too large to process").
+import asyncio, sys, time
+import httpx
+TEXT = ("Revenue by segment rose in the North region while discount depth fell; " * 160)[:11000]
+async def one(c):
+    t = time.time()
+    r = await c.post("http://localhost:11434/api/embeddings", json={"model": "nomic-embed-text", "prompt": TEXT})
+    r.raise_for_status(); assert len(r.json()["embedding"]) == 768
+    return time.time() - t
+async def main(n=int(sys.argv[1]) if len(sys.argv) > 1 else 5):
+    async with httpx.AsyncClient(timeout=120) as c:
+        worst = []
+        for _ in range(20):
+            worst.append(max(await asyncio.gather(*(one(c) for _ in range(n)))))
+        print(f"{n} at once x 20 rounds: slowest {max(worst):.2f}s, median round {sorted(worst)[10]:.2f}s")
+asyncio.run(main())

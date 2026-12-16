@@ -1,0 +1,121 @@
+"""The worker's memory under its worst job, $0 (1b-3b-2-4 S1). Runs inside the worker image as the
+container's command, so the worker's own cgroup is measured: the real `work()` loop at
+settings.worker_concurrency, the real reader child, ingestion, cleaning, the parquet→CSV rebuild in
+executor.run_code; only the model (e2e-01's recorded replies, by call key) and e2b's AsyncSandbox
+(the recorded stdout; the CSV bytes it is handed are counted) are faked.
+  --label: one run, replies in recorded order; prints each call's key (writes /h/keys.json)
+  else:    --files a,b,..  one run per file, all queued at once; approvals answered as the user
+Ends when every run is over; prints each run's status, calls and bytes sent to the sandbox."""
+import argparse, asyncio, hashlib, json, sys, time
+from collections import defaultdict
+from pathlib import Path
+
+FIX = json.loads(Path("/h/e2e-01.json").read_text())   # tests/fixtures/runs/e2e-01.json
+from llm.client import LLMResult, RecordedClient, set_client, run_meter
+import sandbox.executor as ex
+
+ANSWER = "Continue with imputation"
+calls = defaultdict(int)          # run meter id -> calls
+sent = defaultdict(int)
+
+
+def key(kw):
+    return f"{kw['agent']}|{kw['prompt_version']}|{hashlib.sha256((kw.get('system') or '').encode()).hexdigest()[:8]}|{bool(kw.get('tools'))}"
+
+
+class Keyed(RecordedClient):
+    def __init__(self, label):
+        super().__init__([LLMResult(**r) for r in FIX["replies"]])
+        self.label, self.seen = label, []
+        self.by_key = json.loads(Path("/h/keys.json").read_text()) if not label else None
+        self.n = defaultdict(int)
+
+    async def complete(self, **kw):
+        k = key(kw)
+        if self.label:
+            self.seen.append(k)
+            return await super().complete(**kw)
+        from orchestrator.graph import run_env   # one RunEnv per execution: a run's own order
+        rk = (id(run_env.get()), k)
+        idx = self.by_key[k]
+        i = idx[self.n[rk] % len(idx)]; self.n[rk] += 1
+        self.responses = [LLMResult(**FIX["replies"][i])]
+        return await super().complete(**kw)
+
+
+class Box:
+    def __init__(self):
+        self.files = self
+    @classmethod
+    async def create(cls, **kw):
+        return cls()
+    async def write(self, path, data):
+        sent["bytes"] += len(data); sent["max"] = max(sent["max"], len(data))
+    async def run_code(self, code, timeout=60, **cb):
+        o = FIX["sandbox"][0]
+        class L: stdout = [o["stdout"]]; stderr = [o["stderr"] or ""]
+        class E: results = []; logs = L; error = None
+        return E
+    async def kill(self):
+        pass
+
+
+async def main(a):
+    ex.AsyncSandbox = Box
+    client = Keyed(a.label); set_client(client)
+    from api.config import settings
+    from connectors.csv_connector import start_reader
+    from orchestrator.runner import open_deps, work
+    from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
+    start_reader()
+    deps = await open_deps("production", settings.database_url)
+    files = ["/app/uploads/" + f for f in a.files.split(",")]
+    runs = []
+    for i, f in enumerate(files):
+        sid = f"m-{int(time.time())}-{i}"
+        await deps.session_store.create(AnalysisSession(session_id=sid, user_id=f"u{i}",
+            connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=f)))
+        run, _ = await deps.run_store.create(session_id=sid, user_id=f"u{i}",
+                                            input={"message": "Give me an overview of this dataset."})
+        runs.append(run.id)
+    stop = asyncio.Event()
+    t0 = time.time()
+    worker = asyncio.create_task(work(deps, stop, concurrency=1 if a.label else settings.worker_concurrency))
+    print(f"queued {len(runs)} at {time.strftime('%H:%M:%S')} concurrency {settings.worker_concurrency}", flush=True)
+    while time.time() - t0 < a.deadline:
+        st = {r: (await deps.run_store.get(r)).status for r in runs}
+        for r, s in st.items():
+            if s == "waiting_approval":
+                await deps.run_store.resume(r, {"answer": ANSWER},
+                                            events=[{"type": "approval_answered", "answer": ANSWER}])
+        if all(s in ("completed", "failed", "cancelled") for s in st.values()):
+            break
+        await asyncio.sleep(1)
+    stop.set(); await worker
+    for r in runs:
+        run = await deps.run_store.get(r)
+        rows = None
+        try:
+            snap = await deps.graph.aget_state({"configurable": {"thread_id": r}})
+            s = snap.values.get("session")
+            rows = getattr(getattr(s, "data_contract", None), "row_count", None)
+        except Exception as e:
+            rows = f"? {type(e).__name__}"
+        print(json.dumps({"run": r, "status": run.status, "error": getattr(run, "error", None), "rows": rows}), flush=True)
+    print(json.dumps({"seconds": round(time.time() - t0), "llm_calls": len(client.calls),
+                      "sandbox_bytes": sent["bytes"], "sandbox_max_write": sent["max"]}), flush=True)
+    if a.label:
+        by = defaultdict(list)
+        for i, k in enumerate(client.seen):
+            by[k].append(i)
+        Path("/h/keys.json").write_text(json.dumps(by, indent=1))
+        print("keys:", json.dumps(client.seen, indent=1))
+    for close in deps.closers:
+        await close()
+    Path("/h/worker.done").touch(); await asyncio.sleep(8)   # the sampler's last reads
+
+if __name__ == "__main__":   # the reader's forkserver imports __main__
+  p = argparse.ArgumentParser()
+  p.add_argument("--label", action="store_true"); p.add_argument("--files", required=True)
+  p.add_argument("--deadline", type=float, default=1500)
+  asyncio.run(main(p.parse_args()))

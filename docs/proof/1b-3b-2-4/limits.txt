@@ -1,0 +1,35 @@
+# The limits, live (1b-3b-2-4 S5, 2026-12-16): the branch's own compose (e1ae959's tree), its limits
+# as they are, each service doing its S1 worst job under its limit
+
+Where: colima, aarch64, 4 CPUs, kernel 6.8, no swap, the VM at 8 GiB. Not at the 14 GiB host: the
+Mac has 16 GiB, and a cgroup's limit is enforced the same in any VM size (the host is the sum,
+checked by tests/test_read_gate.py::test_the_host_is_the_sum_of_every_limit). One service's worst
+job at a time. Images built from the branch (aai-api:live, aai-fe:live = frontend/Dockerfile);
+the throwaway env as rss.txt's (APP_ENV=production). Harness: harness/stack.txt.
+
+== the default stack (no profile): `up -d postgres api frontend`
+postgres Memory=1610612736 Swap=1610612736 Image=postgres:16-alpine@sha256:38fc304a...
+api      Memory=4831838208 Swap=4831838208
+frontend Memory=335544320  Swap=335544320  Image=aai-fe:live (built once by compose's build:)
+api health {"status":"ok","env":"production","persistent":true}; frontend / -> 200
+api log: "Qdrant/Ollama unavailable ([Errno -2] Name or service not known). Institutional memory disabled."
+
+== the memory profile: `--profile memory up -d postgres qdrant ollama api frontend`
+qdrant health=healthy Memory=805306368  Swap=805306368  Image=qdrant/qdrant:latest@sha256:82ffd84c...
+ollama health=healthy Memory=1275068416 Swap=1275068416 Image=ollama/ollama:latest@sha256:d7edb565...
+  (both checks failed on main: neither image has curl; S1's ollama read `unhealthy`)
+ollama env OLLAMA_NUM_PARALLEL=4 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=-1
+api restarted under the profile: 0 "memory disabled" lines since the restart
+
+== each service's worst job under its limit (held = anon+shmem+kernel+sock; +fm = + file_mapped)
+worker   (7232m, WORKER_CONCURRENCY=2, 4 x the 102.6 MB CSV queued)
+         4 x completed, 1,279,575 rows each, 36 model calls; held 2,330 MiB, memory.peak 2,508,
+         oom_kill 0
+frontend (320m, 200 page loads: / /auth /chat /dashboard /datasets x 8 at once x 5)
+         200 x 200; held 60 MiB, memory.peak 70, oom_kill 0
+qdrant   (768m, 10,000 reports + 200 filtered searches, a fresh collection)
+         held 190, held+fm 263 MiB, memory.peak 330, oom_kill 0; searches 5.2 s (unlimited, S1: 4.9 s);
+         pgmajfault 9,094 = S1's unlimited 9,094 at 10k (its own segment loads, none from the limit)
+ollama   (1216m, nomic-embed-text loaded, 1 then 5 at once x 20 rounds, 11,000-char prompts)
+         held 399 MiB, memory.peak 407, oom_kill 0, pgmajfault 3; 5 at once median round 27.4 s
+         (unlimited, S1: 24.5 s, +12 %; 1 at once 4.6 s)
