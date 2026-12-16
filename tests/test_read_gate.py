@@ -343,6 +343,16 @@ def test_ci_starts_the_whole_compose_stack_on_every_run():
         assert step in script, step
 
 
+def test_the_compose_check_asks_for_disk_first_and_leaves_no_images():
+    """1b-3b-2-4 retro: two local runs filled the Mac (colima's disk grows on it and gives back
+    only when trimmed), and docker's store failed with I/O errors. The check refuses up front
+    when the disk is short, and takes its 1.3 GB images with it when it ends."""
+    script = (ROOT / "scripts" / "compose_check.sh").read_text()
+    assert "df -Pk" in script and "MIN_FREE_GB" in script, "no free-disk preflight"
+    assert "--rmi local" in script, "the check's built images stay behind"
+    assert script.index("MIN_FREE_GB") < script.index(" build"), "the preflight runs after the build"
+
+
 def test_a_service_past_its_limit_restarts_alone():
     """README: a service past its limit is stopped and restarted alone (test-analyzer 4)."""
     assert {s: v.get("restart") for s, v in _compose()["services"].items()} == \
