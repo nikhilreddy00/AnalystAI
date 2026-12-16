@@ -343,6 +343,19 @@ def test_ci_starts_the_whole_compose_stack_on_every_run():
         assert step in script, step
 
 
+def test_a_memory_sampler_lives_once_in_scripts_live_check():
+    """1b-3b-2-4 retro: three Parts each copied their own cgroup sampler into docs/proof. Memory is
+    sampled by scripts/live_check/memory_sample.py; a proof keeps its output, not a fifth copy."""
+    copies = {"docs/proof/1b-3b-2-2/rss.txt", "docs/proof/1b-3b-2-2/harness/drive.py.txt",
+              "docs/proof/1b-3b-2-3b/harness/drive.py.txt", "docs/proof/1b-3b-2-3b/harness/stack.txt",
+              "docs/proof/1b-3b-2-4/harness/sample.py.txt"}   # before the one sampler existed
+    readers = {p.relative_to(ROOT).as_posix() for p in (ROOT / "docs" / "proof").rglob("*")
+               if p.is_file() and "/sys/fs/cgroup" in p.read_text(errors="ignore")}
+    assert copies <= readers, "no vacuous pass: the old copies are found"
+    assert readers - copies == set(), "sample with scripts/live_check/memory_sample.py"
+    assert "memory_sample.py" in (ROOT / "scripts" / "live_check" / "README.md").read_text()
+
+
 def test_nothing_git_ignores_enters_the_api_image():
     """1b-3b-2-4 retro: `.dockerignore` was a hand-kept copy of `.gitignore` and drifted. A local
     build's `COPY . .` took .live/ (the test databases' data and password files) and .pgdata/
