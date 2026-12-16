@@ -49,3 +49,17 @@ backend (2) | 811.23s call     tests/test_properties.py::test_p2_mrr_by_segment_
 backend (3) | 527.58s call     tests/test_properties.py::test_p5_asking_for_the_default_window_changes_nothing[mrr_export]
 backend (3) | 510.78s call     tests/test_properties.py::test_p1_the_bridge_adds_up_per_segment_when_no_customer_changes_segment
 (47 more lines under 360 s: gh run view 49710150893 --log | grep "s call")
+
+The confirming dispatch: run 49731383122, on 6b21547 (the local-main step, cap 9300 s, timeout-minutes 288), deep + shuffled, conclusion success.
+frontend success 5m
+zero-suites success 4m
+security success 1m
+backend (0) success 73m   1481 passed, 2 skipped, 3 xfailed in 4273.77s (1:11:13)
+backend (1) success 90m   1482 passed, 4 xfailed in 5342.87s (1:29:02)
+backend (2) success 70m   1484 passed, 1 skipped, 1 xfailed in 4172.11s (1:09:32)
+backend (3) success 98m   1479 passed, 2 skipped, 5 xfailed in 5820.58s (1:37:00)
+Slowest deep calls:
+backend (0) | 3077.70s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[mrr_export-.json]
+backend (2) | 2913.01s call     tests/test_properties.py::test_p3_row_order_never_changes_a_kpi[mrr_export]
+backend (2) | 2716.28s call     tests/test_properties.py::test_d_the_product_equals_the_reference[subscription_list]
+The sizes hold: 3 x 3077.70 = 9233 s, still 9300 rounded up to 5 min; longest shard 98 min, under the 103 the limit was sized from. No constant moves.
