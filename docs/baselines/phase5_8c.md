@@ -1865,8 +1865,13 @@ Built (branch `5.8c-nightly`):
   Collected markers: `deep` 97 tests capped, `ci` 1 (`test_big_uploads`' explicit 300 examples,
   its PR bound 900 s → the cap), `PYTEST_TIMEOUT` set 0.
 - `ci.yml`: a `nightly` dispatch input (deep, shuffled) on any branch; a nightly in its own
-  concurrency group, a running one never cancelled; backend timeout-minutes 240 for a nightly,
-  60 for a PR; `--durations=25`. `push_checks.py`: CI_STEPS mirrors the pytest step.
+  concurrency group, a running one never cancelled; backend timeout-minutes 288 for a nightly
+  (103 min longest shard + the 155 min cap + 30), 60 for a PR; `--durations=25`; a step making
+  a local `main` when the checkout has none (a dispatch on a branch). `push_checks.py`: CI_STEPS
+  mirrors both steps.
+- The sizing, from the dispatch run (`nightly.txt`): the slowest CI deep call took 3,041 s (Mac
+  562 s; the first guess, 3,600 s, would have been 84% used), so `PROPERTY_CAP_S` = 9,300 s
+  (3×, rounded up to 5 min); the longest shard 103 min (`NIGHTLY_SHARD_MIN`, 143 on 12-09).
 - `tests/test_aws_host.py`: signals once the job's own command runs; a `bash` shim makes the
   slow start certain.
 - Not built: `run.sh` trapping a signal before bash starts (a host stop in a launch's first
@@ -1880,7 +1885,10 @@ Gates:
 - all-domain answer probe: not done (no product code; a $0 part)
 - playwright specs: done (pre-push hook)
 - New tests red at their test commits, then green (`docs/proof/nightly/red.txt`); 8 plants,
-  8 caught (`plants.txt`); the nightly on this branch on CI's runners (`nightly.txt`).
+  8 caught (`plants.txt`); the nightly on this branch on CI's runners (`nightly.txt`): run
+  49710150893, deep and shuffled, every deep test green (the 19 that timed out on 12-15
+  included); shard 3 red on 2 git-reading tests (no local `main` on a branch dispatch, red
+  07c79f7, fixed 36116c9); a second dispatch confirms the fix and the new sizes.
 - mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
 
 Audit: code-review 2 important, 3 minor; silent-failure-hunter 0 high, 2 medium, 4 low;
@@ -1906,5 +1914,6 @@ Retro:
 - a change that broke only the nightly merged unseen → P58-21 (recurrence: the warning reads the nightly after the merge and no PR runs `deep`; the nightly now runs on a branch by dispatch)
 - the aws_host stop test signalled before the job's traps existed, red only on a loaded runner → P58-116 (new)
 - a merge cancelled the running nightly twice → P58-117 (new)
+- the dispatch run on the branch had no local `main`, and two git-reading tests failed → P58-81 (recurrence: the hook and the Linux image copy CI's PR and main checkouts, not a dispatch's; the backend job now makes a local main in any checkout)
 
 **Spend:** $0; no AWS.
