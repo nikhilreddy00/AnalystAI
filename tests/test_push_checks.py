@@ -580,6 +580,29 @@ def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
     assert "timeout-minutes" in ci["jobs"]["backend"]
 
 
+def test_the_backend_job_has_a_local_main_on_a_branch_dispatch_and_on_main(tmp_path):
+    """Nightly fix, its dispatch run: a dispatch on a branch checks out only that branch (no local
+    main), and the tests that read `merge-base main HEAD` (test_wall_clock, test_plan_steps) failed.
+    The job's step runs in a clone of each shape, and main then resolves in both."""
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    step = next((s for s in ci["jobs"]["backend"]["steps"] if s.get("name") == "a local main"), None)
+    assert step, "the backend job has no 'a local main' step"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
+    origin = tmp_path / "origin"
+    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    for msg, branch in (("c0", None), ("c1", "feat")):
+        if branch:
+            subprocess.run([*git, "-C", str(origin), "checkout", "-qb", branch], check=True)
+        subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", msg], check=True)
+    for branch in ("feat", "main"):
+        clone = tmp_path / branch
+        subprocess.run(["git", "clone", "-q", "--branch", branch, str(origin), str(clone)], check=True)
+        run = subprocess.run(["bash", "-ec", step["run"]], cwd=clone, capture_output=True, text=True)
+        assert run.returncode == 0, (branch, run.stderr)
+        assert subprocess.run(["git", "-C", str(clone), "merge-base", "main", "HEAD"],
+                              capture_output=True).returncode == 0, branch
+
+
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
 # but the branch never touched that file, so the hook skipped it and CI went red first.
 _TESTS = {
