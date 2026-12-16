@@ -14,7 +14,7 @@ ROADMAP say "built, finishing in parts" until Part 5.
 
 ## Standing rules (unchanged; also in CLAUDE.md and the user's brief)
 - Never commit keys, tokens or connection strings; keys stay in the gitignored `.env`, never pasted in chat.
-- Repo files change only through Edit/Write (hook `scripts/hooks/no_shell_edits.sh`).
+- Repo files change only through Edit/Write (hook `scripts/hooks/shell_writes.py` blocks any file a shell changed).
 - No `pkill -f`. Stop stacks with `scripts/live_check`, databases with `scripts/test_dbs.sh down`.
 - Run tests as their own step, then commit (a piped pytest followed by a commit is refused, P58-32).
 - Never push with `--no-verify`. CI green (`gh run list`) before any merge. The user approves every merge.

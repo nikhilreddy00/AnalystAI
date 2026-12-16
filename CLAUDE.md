@@ -119,7 +119,7 @@ connector or UI component lives, and update it in the commit that adds or moves 
 
 ## Code Conventions
 
-- **Repo edits**: through Edit/Write (`scripts/hooks/no_shell_edits.sh` refuses `sed -i`, redirects and write scripts into the repo; the scratchpad is free)
+- **Repo edits**: through Edit/Write (`scripts/hooks/shell_writes.py` blocks any repo file a shell command changed and names its restore; `no_shell_edits.sh` refuses the common spellings first; the scratchpad is free)
 - **Python**: 3.11+, `ruff` linter, `async/await` everywhere
 - **Pydantic v2**: all schemas use `BaseModel`, `model_dump_json()`, `model_validate_json()`
 - **LLM responses**: always strip markdown fences (```` ```json ... ``` ````) before JSON parsing

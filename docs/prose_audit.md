@@ -19,7 +19,7 @@ Sources: `docs/handoff/phase5_8c.md` → "Standing rules" and "Mutation gate: le
 | id | source | opening words | verdict | check / note |
 |---|---|---|---|---|
 | S1 | handoff: Standing rules | Never commit keys, tokens or connection strings; keys | check | `tests/test_push_checks.py::test_the_hooks_secret_scan_never_scans_nothing_and_runs_cis_version`; `.gitleaks.toml` — gitleaks at the push (CI's pin) and in CI; "never pasted in chat" stays conduct |
-| S2 | handoff: Standing rules | Repo files change only through Edit/Write (hook scripts/hooks/no_shell_edits.sh). | check | `tests/test_shell_edit_hook.py::test_the_hook_refuses_a_write_into_a_repo_file_and_nothing_else` |
+| S2 | handoff: Standing rules | Repo files change only through Edit/Write (hook scripts/hooks/shell_writes.py | check | `tests/test_shell_writes.py::test_a_shell_write_is_blocked_however_it_was_spelled` |
 | S3 | handoff: Standing rules | No pkill -f. Stop stacks with scripts/live_check, databases | check | `tests/test_shell_edit_hook.py::test_a_pkill_by_full_command_line_is_refused` — 1b-3a: `scripts/hooks/no_pkill_f.sh`; `bash -c "pkill -f x"` is not seen |
 | S4 | handoff: Standing rules | Run tests as their own step, then commit | check | `tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits` |
 | S5 | handoff: Standing rules | Never push with --no-verify. CI green (gh run | check | `tests/test_evidence_history.py::test_the_ci_command_refuses_each_plant_by_its_kind`; `tests/test_mutation_script.py::test_the_gate_that_guards_tests_is_itself_gated` — CI reruns what `--no-verify` skips; "the user approves every merge" stays conduct |
