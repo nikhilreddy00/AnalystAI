@@ -100,21 +100,38 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
 
 def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):
     """The host's own stop (or a kill) SIGTERMs the job: its .rc must never read 0. While it runs,
-    a second run.sh is refused (its timer would stop the host under the first)."""
+    a second run.sh is refused (its timer would stop the host under the first).
+    Nightly fix: the signal went as soon as pgrep saw the process, on a loaded runner before
+    run.sh's traps existed, so bash died on the default action and wrote no .rc. A `bash` shim
+    makes that slow start certain; the test signals once the job's own command runs (after the
+    traps). A host stop in a launch's first milliseconds isn't a real case: run.sh is unchanged."""
     import os
     import signal
     import subprocess
     import time
     run = tmp_path / "run.sh"
     run.write_text(_written("run.sh"))
-    env = _stubs(tmp_path, shutdown=":")
+    used = tmp_path / "shim.used"   # run.sh relaunching by an absolute path would skip the shim
+    env = _stubs(tmp_path, shutdown=":",
+                 bash=f'[ "$2" = --inner ] && {{ touch {used}; sleep 2; }}; exec /bin/bash "$@"')
     log = tmp_path / "job.log"
     subprocess.run(["bash", str(run), str(log), "60", "sleep", "30"], env=env, check=True,
                    stdin=subprocess.DEVNULL, capture_output=True)
     second = subprocess.run(["bash", str(run), str(tmp_path / "b.log"), "60", "true"], env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
     assert second.returncode == 2 and "a run is going" in second.stderr
-    pid = int(subprocess.run(["pgrep", "-f", f"{run} --inner"], capture_output=True, text=True).stdout.split()[0])
+    found = subprocess.run(["pgrep", "-f", f"{run} --inner"], capture_output=True, text=True).stdout.split()
+    assert len(found) == 1, f"one job running after run.sh started one, found {found}"
+    assert used.exists(), "the job started without the slow-start shim"
+    pid = int(found[0])
+    # the job's own command runs only after run.sh's traps: signal then, never at first sight
+    # (anchored: the job's own bash has `sleep 30` in its arguments)
+    for _ in range(300):
+        if subprocess.run(["pgrep", "-P", str(pid), "-f", "^sleep 30$"], capture_output=True).returncode == 0:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the job's command never started in 30 s")
     # the job and its child, as a shutdown does (not killpg: without setsid, as on macOS, the group is pytest's)
     os.kill(pid, signal.SIGTERM)
     subprocess.run(["pkill", "-TERM", "-P", str(pid)])

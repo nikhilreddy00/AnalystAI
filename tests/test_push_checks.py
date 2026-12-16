@@ -438,6 +438,171 @@ def test_a_hung_test_fails_instead_of_hanging_the_run(pytestconfig):
     assert pytestconfig.getini("timeout") == "900"
 
 
+# The longest nightly shard, in minutes (the nightly fix's dispatch run, backend (0),
+# docs/proof/nightly/nightly.txt): with the cap it must fit the backend job's limit
+NIGHTLY_SHARD_MIN = 103
+
+
+def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch):
+    """Nightly fix (P58-107, 2nd): the 900 s bound was 3× the slowest call at the `ci` profile's 25
+    examples; the nightly's `deep` draws 500, and 19 property tests timed out. A Hypothesis test's
+    bound scales with the examples it draws itself, capped so a hang still fails with its stack
+    inside the backend job's limit. A bound given by hand (`--timeout`, PYTEST_TIMEOUT) wins."""
+    from types import SimpleNamespace
+
+    from hypothesis import given, settings, strategies as st
+
+    from tests.conftest import PROPERTY_CAP_S, _bound_property_tests, _property_bound
+    assert _property_bound(900, 25, 25, 3600) is None
+    assert _property_bound(900, 3, 25, 3600) is None
+    assert _property_bound(900, 50, 25, 3600) == 1800
+    assert _property_bound(900, 100, 25, 3600) == 3600
+
+    @settings(max_examples=500)
+    @given(st.integers())
+    def deep(x):
+        pass
+
+    @settings(max_examples=3)
+    @given(st.integers())
+    def few(x):
+        pass
+
+    def plain():
+        pass
+
+    class Item:
+        def __init__(self, f):
+            self.function, self.marks = f, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    def run(timeout_flag=None):
+        items = [Item(deep), Item(few), Item(plain)]
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag, getini=lambda k: "900",
+                                              pluginmanager=SimpleNamespace(hasplugin=lambda n: True)),
+                              items)
+        return [[m.args for m in i.marks] for i in items]
+
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
+    assert run() == [[(PROPERTY_CAP_S,)], [], []]
+    assert run(timeout_flag=0.0) == [[], [], []]   # `--timeout=0` while debugging
+    monkeypatch.setenv("PYTEST_TIMEOUT", "40")     # mutation.py's bound
+    assert run() == [[], [], []]
+    # the job's limit: a nightly's fits its longest shard and one hung property test; a PR's
+    # shard (13–30 min) gets an hour, so a hung PR run holds no runner 4 h (security review)
+    limit = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["backend"]["timeout-minutes"]
+    nightly_min, pr_min = map(int, re.fullmatch(r"\$\{\{ \(github\.event_name == 'schedule' \|\| "
+                                                r"inputs\.nightly\) && (\d+) \|\| (\d+) \}\}", limit).groups())
+    assert PROPERTY_CAP_S / 60 + NIGHTLY_SHARD_MIN < nightly_min, \
+        "a hung property test must fail with its stack before GitHub kills the job"
+    assert pr_min == 60
+
+
+def test_the_nightlys_own_path_bare_given_under_deep_is_bounded():
+    """Review (pr-test-analyzer 8): the 19 timeouts were bare `@given` tests taking `deep`'s 500
+    from the loaded profile, not an explicit `@settings`. Loaded here and restored."""
+    from types import SimpleNamespace
+
+    from hypothesis import given, settings, strategies as st
+
+    from tests.conftest import PROPERTY_CAP_S, _bound_property_tests
+    was = settings._current_profile
+    try:
+        settings.load_profile("deep")
+
+        @given(st.integers())
+        def bare(x):
+            pass
+    finally:
+        settings.load_profile(was)
+
+    class Item:
+        function, marks = bare, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    item = Item()
+    _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "900",
+                                          pluginmanager=SimpleNamespace(hasplugin=lambda n: True)), [item])
+    assert [m.args for m in item.marks] == [(PROPERTY_CAP_S,)]
+
+
+def test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin():
+    """Review (silent-failure, code review): Hypothesis' settings attribute is private; renamed, every
+    property test would fall back to 900 s silently. And `-p no:timeout` has no `timeout` value."""
+    from types import SimpleNamespace
+
+    from tests.conftest import _bound_property_tests
+
+    def renamed():
+        pass
+    renamed.is_hypothesis_test = True
+
+    class Item:
+        function, marks = renamed, []
+
+        def add_marker(self, m):
+            self.marks.append(m)
+
+    def config(plugin):
+        def nope(k):
+            raise ValueError(f"no option named {k!r}")
+        return SimpleNamespace(getvalue=nope, getini=nope,
+                               pluginmanager=SimpleNamespace(hasplugin=lambda n: plugin))
+    _bound_property_tests(config(False), [Item()])   # without pytest-timeout: nothing, no error
+    # a nested pytest loading this conftest outside the repo (mutation's mutant runs): no ini
+    # timeout, nothing to scale from (the hook's Linux run, INTERNALERROR: float(''))
+    item = Item()
+    _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "",
+                                          pluginmanager=SimpleNamespace(hasplugin=lambda n: True)), [item])
+    assert item.marks == []
+    with pytest.raises(pytest.UsageError, match="_hypothesis_internal_use_settings"):
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "900",
+                                              pluginmanager=SimpleNamespace(hasplugin=lambda n: True)),
+                              [Item()])
+
+
+def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
+    """Nightly fix: a merge's push run cancelled the running nightly (12-12, 12-13: one
+    concurrency group per ref), and a break only the deep nightly sees merged unseen (P58-21): a
+    dispatch runs the nightly on any branch, in its own group, never cancelled by another."""
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    assert ci[True]["workflow_dispatch"]["inputs"]["nightly"]["type"] == "boolean"
+    nightly = "github.event_name == 'schedule' || inputs.nightly"
+    env = ci["jobs"]["backend"]["env"]
+    assert nightly in env["TEST_ORDER_SEED"] and nightly in env["HYPOTHESIS_PROFILE"]
+    group, cancel = ci["concurrency"]["group"], str(ci["concurrency"]["cancel-in-progress"])
+    assert f"({nightly}) && 'nightly' || 'change'" in group
+    assert cancel.replace(" ", "") == "${{!(" + nightly.replace(" ", "") + ")}}"
+    assert "timeout-minutes" in ci["jobs"]["backend"]
+
+
+def test_the_backend_job_has_a_local_main_on_a_branch_dispatch_and_on_main(tmp_path):
+    """Nightly fix, its dispatch run: a dispatch on a branch checks out only that branch (no local
+    main), and the tests that read `merge-base main HEAD` (test_wall_clock, test_plan_steps) failed.
+    The job's step runs in a clone of each shape, and main then resolves in both."""
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    step = next((s for s in ci["jobs"]["backend"]["steps"] if s.get("name") == "a local main"), None)
+    assert step, "the backend job has no 'a local main' step"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
+    origin = tmp_path / "origin"
+    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    for msg, branch in (("c0", None), ("c1", "feat")):
+        if branch:
+            subprocess.run([*git, "-C", str(origin), "checkout", "-qb", branch], check=True)
+        subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", msg], check=True)
+    for branch in ("feat", "main"):
+        clone = tmp_path / branch
+        subprocess.run(["git", "clone", "-q", "--branch", branch, str(origin), str(clone)], check=True)
+        run = subprocess.run(["bash", "-ec", step["run"]], cwd=clone, capture_output=True, text=True)
+        assert run.returncode == 0, (branch, run.stderr)
+        assert subprocess.run(["git", "-C", str(clone), "merge-base", "main", "HEAD"],
+                              capture_output=True).returncode == 0, branch
+
+
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
 # but the branch never touched that file, so the hook skipped it and CI went red first.
 _TESTS = {

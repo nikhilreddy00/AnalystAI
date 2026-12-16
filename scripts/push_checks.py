@@ -40,6 +40,8 @@ CI_STEPS = {
     'config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/ms.deb && sudo dpkg -i'
     ' /tmp/ms.deb && sudo apt-get update -q && sudo ACCEPT_EULA=Y apt-get install -yq msodbcsql18'
     ' unixodbc)': SETUP,
+    # a local checkout always has its main
+    "git rev-parse -q --verify refs/heads/main >/dev/null || git branch main origin/main": SETUP,
     "uv sync --frozen --extra dev": SETUP, "uv sync --frozen": SETUP, "npm ci": SETUP,
     "npx playwright install --with-deps chromium": SETUP,
     "actions/upload-artifact": "CI only: the manual eval's report",
@@ -50,7 +52,8 @@ CI_STEPS = {
         "uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
-    "uv run pytest -q -n auto": "uv run pytest -q -n 8",   # touched + gates; PREPUSH_FULL=1 all
+    # touched + gates; PREPUSH_FULL=1 all (CI's --durations only prints the slowest calls)
+    "uv run pytest -q -n auto --durations=25": "uv run pytest -q -n 8",
     "uv run pytest -q -n auto tests/test_deletion.py tests/test_workspace_store.py "
     "tests/test_run_store.py tests/test_durable_runs.py tests/test_workspace_perf.py":
         "CI only: the stores on asyncpg need CI's Postgres service",

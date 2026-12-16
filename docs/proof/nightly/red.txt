@@ -1,0 +1,39 @@
+# red at the test commit (4699915; the fixes not written)
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py -k "scales_with or merge_cant"
+E       ImportError: cannot import name 'PROPERTY_CAP_S' from 'tests.conftest'
+E       KeyError: 'nightly'            (ci.yml has no dispatch input `nightly`)
+2 failed
+
+# the aws_host test with the `bash` shim (the job's slow start made certain), 3 runs of 3
+ENCRYPTION_KEY=x uv run pytest -q -p no:randomly tests/test_aws_host.py -k stopped_run
+E       FileNotFoundError: [Errno 2] No such file or directory: '…/test_a_stopped_run_records_a_f0/job.log.rc'
+1 failed   (×3; the nightly's own error, run 49457230274)
+(a first shim delayed every bash start, the second run.sh call too, so the job's traps were up
+before the signal: 3 passed. It now delays only the job's own start, `--inner`.)
+
+# green at the fix commit (efa70a2)
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.py tests/test_mutation_script.py
+145 passed, 1 skipped
+
+# the hook on the real suite: timeout markers collected (tests/test_properties.py + tests/test_big_uploads.py, 286 items)
+HYPOTHESIS_PROFILE=deep                     {3600: 97, None: 189}   the deep property tests, capped
+HYPOTHESIS_PROFILE=ci                       {None: 285, 3600: 1}    only test_big_uploads' explicit 300
+HYPOTHESIS_PROFILE=deep PYTEST_TIMEOUT=40   {None: 286}             a bound given by hand wins
+
+# the review round, red at a873979
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py -k "scales_with or bare_given or cant_read"
+E       TypeError: expected string or bytes-like object, got 'int'   (timeout-minutes one number for every run)
+E       ValueError: no option named 'timeout'                         (`-p no:timeout` read anyway)
+2 failed, 1 passed   (the passing one pins the bare @given path under deep: right already, now held)
+
+# green at 42933da
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.py tests/test_mutation_script.py
+147 passed, 1 skipped
+HYPOTHESIS_PROFILE=deep (markers)           {3600: 97, None: 189}
+
+# the hook's Linux run (colima), after the review: a mutant's nested pytest loads tests.conftest
+# outside the repo, so it has no ini timeout
+FAILED tests/test_mutation_script.py::test_a_mutant_that_allocates_forever_fails_its_test_and_is_named
+INTERNALERROR> ValueError: could not convert string to float: ''   (conftest _bound_property_tests)
+red at 559fbf4: E ValueError: could not convert string to float: ''   (the cant_read test, getini "")
+green at 6959b62: Mac 147 passed, 1 skipped; colima (test_mutation_script, test_push_checks) 134 passed, 2 skipped

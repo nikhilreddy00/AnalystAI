@@ -1,0 +1,65 @@
+The deep nightly on the branch: dispatch run 49710150893 (gh workflow run CI --ref 5.8c-nightly -f nightly=true), on 7e32528, CI's runners, $0.
+Env on every backend shard: TEST_ORDER_SEED: 49710150893 (shuffled), HYPOTHESIS_PROFILE: deep.
+
+Jobs (conclusion, minutes):
+frontend success 4m
+zero-suites success 2m
+security success 1m
+backend (0) success 103m   1480 passed, 2 skipped, 4 xfailed in 6093.08s (1:41:33)
+backend (1) success 33m    1482 passed, 2 skipped, 2 xfailed in 1930.26s (0:32:10)
+backend (2) success 62m    1481 passed, 1 skipped, 4 xfailed in 3660.67s (1:01:00)
+backend (3) failure 76m    2 failed, 1480 passed, 3 xfailed in 4495.45s (1:14:55)
+
+Every one of the 19 deep property tests that hit `Timeout (>900.0s)` on 12-15 passed. No deep test failed.
+
+backend (3)'s 2 failures were not deep tests:
+FAILED tests/test_wall_clock.py::test_every_parts_wall_clock_is_the_tools_line_and_true - subprocess.CalledProcessError: Command '['git', '-C', '/home/runner/work/AnalystAI/AnalystAI', 'merge-base', 'main', 'HEAD']' returned non-zero exit status 128.
+FAILED tests/test_plan_steps.py::test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds - (the same)
+Cause: a dispatch on a branch checks out only that branch, with no local main (PRs and main's nightly never hit it).
+Fix: ci.yml's "a local main" step (red 07c79f7, fix 36116c9), tested by
+tests/test_push_checks.py::test_the_backend_job_has_a_local_main_on_a_branch_dispatch_and_on_main.
+
+Sizing (the plan's step 4), from this run:
+slowest CI deep call 3041.54 s (Mac: 562 s, so the 3,600 s first guess was 84% used)
+PROPERTY_CAP_S = 3 x 3041.54 = 9124.6, rounded up to 5 min = 9300 s (155 min)
+NIGHTLY_SHARD_MIN = 103 (backend (0); 143 on 12-09)
+nightly timeout-minutes = 103 + 155 + 30 = 288 (GitHub's limit is 360)
+
+--durations=25 of each shard, the property tests (test_properties.py), slowest first:
+backend (0) | 3041.54s call     tests/test_properties.py::test_p1_the_bridge_adds_up_per_segment_for_a_customer_who_changes_segment[subscription_list]
+backend (0) | 2990.53s call     tests/test_properties.py::test_p3_dates_written_as_text_change_nothing[mrr_export]
+backend (0) | 2627.26s call     tests/test_properties.py::test_p3_money_in_another_scale_scales_money_kpis_only[subscription_list]
+backend (0) | 2599.60s call     tests/test_properties.py::test_p3_money_in_another_scale_scales_money_kpis_only[mrr_export]
+backend (2) | 2475.94s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[mrr_export-.json]
+backend (2) | 2438.09s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[subscription_list-.xlsx]
+backend (3) | 2142.01s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[subscription_list-.csv]
+backend (3) | 1978.54s call     tests/test_properties.py::test_p3_dates_written_as_text_change_nothing[subscription_list]
+backend (0) | 1964.13s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[mrr_export-.csv]
+backend (3) | 1907.59s call     tests/test_properties.py::test_p3_row_order_never_changes_a_kpi[subscription_list]
+backend (3) | 1726.05s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[subscription_list-.json]
+backend (3) | 1704.94s call     tests/test_properties.py::test_p3_row_order_never_changes_a_kpi[mrr_export]
+backend (2) | 1663.35s call     tests/test_properties.py::test_p1_the_bridge_adds_up_per_segment_for_a_customer_who_changes_segment[mrr_export]
+backend (0) | 1568.66s call     tests/test_properties.py::test_p4_a_blank_column_a_kpi_doesnt_read_changes_nothing[subscription_list]
+backend (1) | 1498.14s call     tests/test_properties.py::test_d_the_product_equals_the_reference[subscription_list]
+backend (3) | 1388.68s call     tests/test_properties.py::test_d_the_product_equals_the_reference[mrr_export]
+backend (1) | 1369.68s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[mrr_export-.xlsx]
+backend (3) | 1120.86s call     tests/test_properties.py::test_p4_a_blank_column_a_kpi_doesnt_read_changes_nothing[mrr_export]
+backend (0) | 1019.42s call     tests/test_properties.py::test_p1_a_parts_bridge_adds_up_month_by_month
+backend (2) | 811.23s call     tests/test_properties.py::test_p2_mrr_by_segment_adds_up_to_the_total
+backend (3) | 527.58s call     tests/test_properties.py::test_p5_asking_for_the_default_window_changes_nothing[mrr_export]
+backend (3) | 510.78s call     tests/test_properties.py::test_p1_the_bridge_adds_up_per_segment_when_no_customer_changes_segment
+(47 more lines under 360 s: gh run view 49710150893 --log | grep "s call")
+
+The confirming dispatch: run 49731383122, on 6b21547 (the local-main step, cap 9300 s, timeout-minutes 288), deep + shuffled, conclusion success.
+frontend success 5m
+zero-suites success 4m
+security success 1m
+backend (0) success 73m   1481 passed, 2 skipped, 3 xfailed in 4273.77s (1:11:13)
+backend (1) success 90m   1482 passed, 4 xfailed in 5342.87s (1:29:02)
+backend (2) success 70m   1484 passed, 1 skipped, 1 xfailed in 4172.11s (1:09:32)
+backend (3) success 98m   1479 passed, 2 skipped, 5 xfailed in 5820.58s (1:37:00)
+Slowest deep calls:
+backend (0) | 3077.70s call     tests/test_properties.py::test_p3_the_file_format_never_changes_a_kpi[mrr_export-.json]
+backend (2) | 2913.01s call     tests/test_properties.py::test_p3_row_order_never_changes_a_kpi[mrr_export]
+backend (2) | 2716.28s call     tests/test_properties.py::test_d_the_product_equals_the_reference[subscription_list]
+The sizes hold: 3 x 3077.70 = 9233 s, still 9300 rounded up to 5 min; longest shard 98 min, under the 103 the limit was sized from. No constant moves.
