@@ -241,6 +241,32 @@ def pytest_runtest_logreport(report):
             f.write(mutant + "\n")
 
 
+# Nightly fix (P58-107, 2nd): the ini's 900 s is 3× the slowest call at the `ci` profile's 25
+# examples; a Hypothesis test drawing more gets that per example, capped so a hang still fails
+# with its stack inside the backend job's timeout-minutes (ci.yml). The cap: 3× the slowest deep
+# call measured on CI (docs/proof/nightly/nightly.txt)
+PROPERTY_CAP_S = 3600
+
+
+def _property_bound(ini_s: float, own_n: int, ci_n: int, cap_s: float) -> float | None:
+    return min(ini_s * own_n / ci_n, cap_s) if own_n > ci_n else None
+
+
+def _bound_property_tests(config, items) -> None:
+    """Each Hypothesis test drawing more than `ci` does gets its scaled bound. Its own count, not
+    the profile's: `@settings(max_examples=3)` draws 3 under `deep` too. A bound given by hand
+    (`--timeout`, PYTEST_TIMEOUT: mutation.py's) wins, as a marker would outrank it."""
+    if config.getvalue("timeout") is not None or os.environ.get("PYTEST_TIMEOUT"):
+        return
+    from hypothesis import settings
+    ci_n = settings.get_profile("ci").max_examples
+    ini_s = float(config.getini("timeout"))
+    for item in items:
+        own = getattr(getattr(item, "function", None), "_hypothesis_internal_use_settings", None)
+        if own and (bound := _property_bound(ini_s, own.max_examples, ci_n, PROPERTY_CAP_S)):
+            item.add_marker(pytest.mark.timeout(bound))
+
+
 def pytest_collection_modifyitems(config, items):
     """TEST_ORDER_SEED=<n>: the tests in a shuffled order (CI's nightly job): a test that passes
     only after another one created its state fails here first (retro 2026-11-06: the purge-table
@@ -249,6 +275,7 @@ def pytest_collection_modifyitems(config, items):
     not by file: the slow cross-domain tests are spread over many files.
     `perf` tests run only when `-m` names perf (a word, so `-m perfect` doesn't): a time bound
     under the suite's load measures the load (R14)."""
+    _bound_property_tests(config, items)
     if "perf" not in re.findall(r"\w+", config.option.markexpr or ""):
         perf = [t for t in items if t.get_closest_marker("perf")]
         if perf:

@@ -85,7 +85,8 @@ ignore = ["S101", "S603", "S607", "S110", "S112"]
 asyncio_mode = "auto"
 # a hung test fails with its stack, never hangs the run (retro 1b-3b-1, P58-107); 3× the slowest
 # call measured (294 s, AWS); 300 s stopped a dashboard-filter test on CI. mutation.py's
-# PYTEST_TIMEOUT overrides it
+# PYTEST_TIMEOUT overrides it. Per call at the `ci` profile's 25 examples: a property test drawing
+# more scales from it, capped (tests/conftest.py PROPERTY_CAP_S; the nightly's 500 timed out)
 timeout = 900
 
 [dependency-groups]

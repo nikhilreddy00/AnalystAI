@@ -17,15 +17,22 @@ on:
         type: choice
         options: [none, analysis, e2e, sql]
         default: none
+      nightly:
+        # the nightly on any branch, before it merges (P58-21: a break only `deep` sees merged
+        # unseen); $0, the repo is public
+        description: "Run as the nightly (shuffled order, deep property tests)"
+        type: boolean
+        default: false
       k:
         description: "Repeats per case"
         default: "3"
 
 # a newer push to the same branch makes an older run's result moot: cancel it (12 pushes in one
-# domain queued 12 runs of ~25 min)
+# domain queued 12 runs of ~25 min). A nightly has its own group and is never cancelled: a
+# merge's push run cancelled the running nightly twice (12-12, 12-13)
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' || 'change' }}
+  cancel-in-progress: ${{ !(github.event_name == 'schedule' || inputs.nightly) }}
 
 # every job's token reads only (zizmor excessive-permissions; a job that needs more says so)
 permissions:
@@ -34,6 +41,9 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    # past the longest nightly shard + a hung property test's cap (tests/conftest.py
+    # PROPERTY_CAP_S), so a hang fails with its stack before GitHub kills the job (nightly fix)
+    timeout-minutes: 240
     # 4 jobs at once, each a quarter of the tests (tests/conftest.py CI_SHARD): a runner has 4
     # slow cores, so one job took 19 min even with -n auto
     strategy:
@@ -85,9 +95,9 @@ jobs:
       TEST_MSSQL_READER_URL: mssql://aai_reader:Aai-${{ github.run_id }}-${{ github.run_attempt }}x@127.0.0.1:1433/analystai_eval?TrustServerCertificate=yes
       TEST_MSSQL_WRITER_URL: mssql://aai_writer:Aai-${{ github.run_id }}-${{ github.run_attempt }}x@127.0.0.1:1433/analystai_eval?TrustServerCertificate=yes
       CI_SHARD: ${{ matrix.shard }}/4
-      TEST_ORDER_SEED: ${{ github.event_name == 'schedule' && github.run_id || '' }}
+      TEST_ORDER_SEED: ${{ (github.event_name == 'schedule' || inputs.nightly) && github.run_id || '' }}
       # nightly: the property tests' 500-example profile (tests/conftest.py); else 25, derandomized
-      HYPOTHESIS_PROFILE: ${{ github.event_name == 'schedule' && 'deep' || '' }}
+      HYPOTHESIS_PROFILE: ${{ (github.event_name == 'schedule' || inputs.nightly) && 'deep' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
@@ -103,7 +113,8 @@ jobs:
       - run: uv run lint-imports   # domain_pack layers; the reference oracle never reads the product
       # no secrets: the autouse RecordedClient makes model calls impossible; parallel: each
       # worker gets its own scratch database (tests/conftest.py _worker_database)
-      - run: uv run pytest -q -n auto
+      # the slowest calls, every run: what a bound (pyproject's timeout, PROPERTY_CAP_S) is sized from
+      - run: uv run pytest -q -n auto --durations=25
       # The stores again on asyncpg, production's driver (docker-compose): it rejects an aware
       # datetime for a naive column, which psycopg accepts silently.
       - if: matrix.shard == 0

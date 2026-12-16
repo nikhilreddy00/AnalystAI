@@ -121,6 +121,13 @@ def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):
     found = subprocess.run(["pgrep", "-f", f"{run} --inner"], capture_output=True, text=True).stdout.split()
     assert found, "no job running after run.sh started one"
     pid = int(found[0])
+    # the job's own command runs only after run.sh's traps: signal then, never at first sight
+    for _ in range(300):
+        if subprocess.run(["pgrep", "-P", str(pid), "-f", "sleep 30"], capture_output=True).returncode == 0:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the job's command never started in 30 s")
     # the job and its child, as a shutdown does (not killpg: without setsid, as on macOS, the group is pytest's)
     os.kill(pid, signal.SIGTERM)
     subprocess.run(["pkill", "-TERM", "-P", str(pid)])

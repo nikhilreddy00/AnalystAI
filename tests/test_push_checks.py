@@ -480,7 +480,8 @@ def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch)
 
     def run(timeout_flag=None):
         items = [Item(deep), Item(few), Item(plain)]
-        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag), items)
+        _bound_property_tests(SimpleNamespace(getvalue=lambda k: timeout_flag,
+                                              getini=lambda k: "900"), items)
         return [[m.args for m in i.marks] for i in items]
 
     monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
