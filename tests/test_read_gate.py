@@ -417,7 +417,14 @@ def test_nothing_git_ignores_enters_the_api_image():
     def entries(path):
         return {ln.strip() for ln in path.read_text().splitlines()
                 if ln.strip() and not ln.lstrip().startswith(("#", "!"))}
-    missing = entries(ROOT / ".gitignore") - entries(ROOT / ".dockerignore")
+
+    def as_docker(pat):
+        # by meaning (audit): git matches a pattern with no inner slash at any depth, docker only
+        # at the context's root, so `*.csv` is `**/*.csv` there. `!` re-includes are skipped:
+        # docker excluding more is the safe side. Nested .gitignore files aren't read (frontend/
+        # is excluded whole).
+        return pat if "/" in pat.rstrip("/") else f"**/{pat}"
+    missing = {as_docker(p) for p in entries(ROOT / ".gitignore")} - entries(ROOT / ".dockerignore")
     assert missing == set(), f"git ignores these, the image doesn't: {sorted(missing)}"
 
 
