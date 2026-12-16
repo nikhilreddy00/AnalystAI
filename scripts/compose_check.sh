@@ -31,7 +31,11 @@ services:
 EOF
 dc() { docker compose -p "$P" --env-file "$env_file" -f docker-compose.yml -f "$tmp/no-ports.yml" "$@"; }
 fail() { echo "compose_check: $*" >&2; dc ps -a >&2 || true; dc logs --tail 50 >&2 || true; exit 1; }
-cleanup() { dc --profile memory down -v --rmi local --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+cleanup() {
+  dc --profile memory down -v --rmi local --remove-orphans >/dev/null 2>&1 \
+    || echo "compose_check: cleanup failed: remove project $P's containers and images by hand" >&2
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
 cat >"$env_file" <<EOF
@@ -43,10 +47,15 @@ EOF
 
 dc build || dc build   # one retry: the builds fetch from package mirrors
 dc up -d --wait --wait-timeout 180 || fail "the stack didn't come up healthy"
-sleep 15   # a worker that dies after start (no healthcheck: it serves nothing) shows as a restart
+sleep "${COMPOSE_CHECK_SETTLE:-15}"   # a worker that dies after start (no healthcheck) restarts
+ids=$(dc ps -aq) || fail "compose couldn't list the containers"
+[ -n "$ids" ] || fail "no container is listed"   # an empty list would check nothing and pass
+# shellcheck disable=SC2086
+states=$(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}}' $ids) \
+  || fail "docker inspect failed"
 while read -r name status restarts; do
   [ "$status" = running ] && [ "$restarts" = 0 ] || fail "$name: $status after $restarts restarts"
-done < <(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}}' $(dc ps -aq))
+done <<<"$states"
 
 health=$(dc exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read().decode())") \
   || fail "/health didn't answer"
@@ -58,11 +67,16 @@ echo "compose_check: postgres, api, worker, frontend up; /health $health; web ap
 # Qdrant the api says so once, so a count of 0 after is a real "memory on". The warning's own line:
 # Python prints the source line that raised it after it, and that line holds the words too.
 said="UserWarning: Qdrant/Ollama unavailable"
-off=$(dc logs api 2>&1 | grep -c "$said" || true)
+count() {   # a log that doesn't read is a failure, never a count of 0 ("memory on")
+  local logs
+  logs=$(dc logs api 2>&1) || fail "the api's logs didn't read"
+  grep -c "$said" <<<"$logs" || true
+}
+off=$(count) || exit 1
 [ "$off" = 1 ] || fail "without memory the api warned '$said' $off times, not 1"
 dc --profile memory up -d --wait --wait-timeout 120 qdrant || fail "qdrant didn't come up healthy"
 dc up -d --wait --wait-timeout 120 --force-recreate --no-deps api || fail "the api didn't restart"
-on=$(dc logs api 2>&1 | grep -c "$said" || true)
+on=$(count) || exit 1
 [ "$on" = 0 ] || fail "with qdrant up the api still warned '$said'"
 echo "compose_check: memory: '$said' $off time(s) without qdrant, $on with it (qdrant reached; ollama not run here)"
 echo "compose_check: ok"
