@@ -84,9 +84,14 @@ def test_the_restore_it_names_gives_back_what_was_there(repo):
     edit(repo, "b.txt", "two\nmine\n")   # an Edit-tool change, then a shell write over it
     code, out, _ = sh(repo, "printf gone > b.txt")
     assert code == 0 and out["decision"] == "block"
-    restore = next(ln for ln in out["reason"].splitlines() if "b.txt" in ln).split("restore: `")[1]
-    assert silent(sh(repo, restore.split("`")[0]))   # following its own advice is no new write
+    line = next(ln for ln in out["reason"].splitlines() if "b.txt" in ln)
+    pre = Path(line.split("Write it back from ")[1].split()[0])   # the rule's own way: Write
+    assert silent(edit(repo, "b.txt", pre.read_text()))
+    assert silent(sh(repo, "true"))
     assert (repo / "b.txt").read_text() == "two\nmine\n"
+    code, out, _ = sh(repo, "printf new > c.txt")   # a new file: its restore is a plain rm
+    assert "c.txt (restore: `rm c.txt`)" in out["reason"]
+    assert silent(sh(repo, "rm c.txt"))   # following the advice is no new write
 
 
 def test_tool_edits_and_what_git_puts_back_are_silent(repo):
