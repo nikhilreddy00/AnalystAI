@@ -553,6 +553,12 @@ def test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the
         return SimpleNamespace(getvalue=nope, getini=nope,
                                pluginmanager=SimpleNamespace(hasplugin=lambda n: plugin))
     _bound_property_tests(config(False), [Item()])   # without pytest-timeout: nothing, no error
+    # a nested pytest loading this conftest outside the repo (mutation's mutant runs): no ini
+    # timeout, nothing to scale from (the hook's Linux run, INTERNALERROR: float(''))
+    item = Item()
+    _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "",
+                                          pluginmanager=SimpleNamespace(hasplugin=lambda n: True)), [item])
+    assert item.marks == []
     with pytest.raises(pytest.UsageError, match="_hypothesis_internal_use_settings"):
         _bound_property_tests(SimpleNamespace(getvalue=lambda k: None, getini=lambda k: "900",
                                               pluginmanager=SimpleNamespace(hasplugin=lambda n: True)),
