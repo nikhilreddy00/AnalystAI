@@ -127,6 +127,15 @@ def test_a_plant_is_caught_only_by_tests_that_pass_without_it():
     assert plant_verdict(0, 5)[1] == 2   # pytest selected nothing
 
 
+def test_a_plant_whose_tests_all_skip_is_an_error_not_missed():
+    """1b-3b-2-4 retro: in the Linux image (no jq) the hook's tests skipped, pytest exited 0 with
+    and without the plant, and the plant read MISSED. Nothing ran, so it proves nothing."""
+    word, code = plant_verdict(0, 0, clean_out="3 skipped in 0.10s\n")
+    assert code == 2 and "skipped" in word
+    assert plant_verdict(0, 1, clean_out="2 passed, 1 skipped in 0.1s\n") == ("caught", 0)
+    assert plant_verdict(0, 0, clean_out="1 passed in 0.1s\n")[1] == 1
+
+
 def test_a_plant_refuses_tests_the_gate_never_runs(capsys):
     """Retro 5.7b-2c: a kill planted against test_one_definition.py said 'caught', and the gate,
     which leaves that file out, still found the survivor."""
@@ -352,7 +361,8 @@ def test_plants_runs_every_row_says_each_and_a_bad_row_never_stops_the_run(tmp_p
     assert "E       assert (None)" in row["p1 the ledger's branch check"]
     assert "ERROR" in row["p2 an old text twice"] and "occurs" in row["p2 an old text twice"]
     assert "ERROR" in row["p3 a misspelt key"] and "test" in row["p3 a misspelt key"]
-    assert "CAUGHT" in row["p4 the hook allows"]   # a source-guard test runs here
+    # a source-guard test runs here; without jq (the Linux image) it skips: an ERROR, never MISSED
+    assert ("CAUGHT" if shutil.which("jq") else "ERROR") in row["p4 the hook allows"]
     assert lines[-1] == "2 of 4 caught"
 
 
