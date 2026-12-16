@@ -146,11 +146,14 @@ def judge(root: Path, store: Path, old: dict[str, str], now: dict[str, str], rep
                             f"what it held, pre-image: {kept}")
             elif p.startswith(".claude/"):
                 reported[p] = before
-                blocked.append(f"{p}: changed by a shell command" + (f" (restore: `cp {kept} {p}`)" if kept else ""))
+                blocked.append(f"{p}: changed by a shell command"
+                               + (f" (restore: Read, then Write it back from {kept} )" if kept else ""))
             continue
-        restore = f"cp {kept} {p}" if kept else (f"git checkout -- {p}" if p in head else f"rm {p}")
         reported[p] = before
-        blocked.append(f"{p} (restore: `{restore}`)")
+        if kept:   # through the tools, as the rule says (the text hook refuses a cp into the repo)
+            blocked.append(f"{p} (restore: Read, then Write it back from {kept} )")
+        else:
+            blocked.append(f"{p} (restore: `{f'git checkout -- {p}' if p in head else f'rm {p}'}`)")
     return blocked, told
 
 
