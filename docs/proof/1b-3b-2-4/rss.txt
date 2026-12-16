@@ -1,0 +1,63 @@
+# What worker, qdrant, ollama and frontend hold under their worst load (1b-3b-2-4 S1, 2026-12-16)
+
+Where: colima, aarch64, 4 CPUs, kernel 6.8, no swap; the VM at 8 GiB (7,922 MiB seen) for the
+measurements (each number is one container's own cgroup, so the VM's size doesn't change it; the
+live proofs run at the chosen host). A fresh container per scenario (kernel 6.8 can't reset
+memory.peak). Sampled every 0.25 s from memory.stat (harness/sample.py.txt):
+  held        = anon + shmem + kernel + sock (what reclaim can't take back)
+  file_mapped = mmapped files in use (qdrant's segments, a model's weights): reclaimable, but a
+                limit below them makes the service fault them back in (thrash), not OOM
+  memory.peak = everything charged, page cache included (reported, not sized on)
+Images: the API image built from 59798ff's tree (aai-api:1b-3b-2-4, sha256:e21bb3c4c3c5);
+qdrant/qdrant:latest = index sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+(server 1.20.4: the app's qdrant-client 1.18.0 warns "incompatible" against it);
+node:20-alpine = index sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293.
+
+== host overhead (the VM's own: kernel, dockerd, containerd)
+free -m used 3,034 MiB with containers holding 2,603 (docker stats)   -> ~431 MiB
+free -m used 3,275 MiB with containers holding 2,820                  -> ~455 MiB
+=> ~455 MiB the limits must leave (the api's sizing's "1 GiB for the rest of the stack" never counted it)
+
+== qdrant (harness/qdrant_load.py.txt: the app's collection, 768-dim cosine, store_insight's payload
+   with ~4 KB of report text, batches of 256, then 200 filtered searches as retrieve_similar)
+idle                       held   30  held+file_mapped   30  memory.peak   33
+10,000 points + searches   held  172  held+file_mapped  244  memory.peak  308  oom_kill 0
+50,000 points + searches   held  291  held+file_mapped 1344  memory.peak 1690  oom_kill 0
+(one point per finished run, never capped: the limit holds a stated count)
+
+== frontend (compose's service: node:20-alpine, ./frontend mounted, empty node_modules/.next volumes)
+compose's own command FAILS: `npm install` under NODE_ENV=production skips devDependencies and
+`next build` needs @tailwindcss/postcss, tailwindcss, typescript (all devDependencies):
+  "Error: Cannot find module '@tailwindcss/postcss'" -> "Turbopack build failed with 3 errors", exit 1
+  (the command is unchanged since 52ab610, the README's first commit: compose's frontend never built)
+  held max to the failure: 837 MiB
+Measured with `npm install --include=dev && npm run build && npm start` (measure.yml), NODE_OPTIONS
+--max-old-space-size=2048:
+npm install (692 packages, 2 min) + next build   held 1104  held+file_mapped 1195  memory.peak 1871  oom_kill 0
+next start + 60 page loads (all 200)             held  178  held+file_mapped  220
+
+== worker ($0 replay, harness/worker_measure.py.txt: the real work() loop at WORKER_CONCURRENCY 4,
+   the real reader child (forked in the worker's cgroup), ingestion, cleaning, the parquet->CSV
+   rebuild in executor.run_code; only the model (e2e-01's 9 recorded replies, by call key, each run in
+   its own order) and e2b's AsyncSandbox (the recorded stdout) faked; approvals answered as the user)
+Data: e2e-01's seed-1 frame (3,025 rows x 11) tiled, each tile's order_id offset by 10 M (else
+cleaning's dedup folds it back): csv 102.6 MB (1,279,575 rows), json records 102.9 MB (453,750 rows),
+xlsx 175,450 rows (just under the 2 M xlsx cells cap). Every run below ended `completed` with 9 model
+calls (36 for four), its contract reading the whole file.
+4 x the 3,025-row file (smoke)    held  480  memory.peak  575
+1 x csv at the caps               held 1558  memory.peak 1741  66 s; 114.8 MB sent to the sandbox
+1 x json at the caps              held 1745  memory.peak 1925  29 s
+1 x xlsx at the cells cap         held  703  memory.peak  892  20 s
+4 x json at once                  held 2120  memory.peak 2282  83 s
+4 x csv at once                   held 3089  memory.peak 3162  204 s   <- the worker's worst
+oom_kill 0 in every case.
+
+== ollama: not measured (the image, ~1.5 GB, and nomic-embed-text, 274 MB, at the session's
+   140-430 KB/s; the pull was stopped). The user asked what it is for: S2.
+
+== at 3x (the brief's rule) beside postgres 1,536 and api 4,608 (sized 1.2x in 1b-3b-2-3b)
+worker  3 x 3089 = 9,267     frontend build in the container 3 x 1104 = 3,312 (next start only: 3 x 178 = 534)
+qdrant  3 x 244  =   732 at 10k points (3 x 1344 = 4,032 at 50k)      ollama: unmeasured
+host overhead ~455
+=> without ollama: 1536 + 4608 + 455 + 9267 + 3312 + 732 = 19,910 MiB (19.4 GiB) against the 7 GiB host.
+Stop (S2): numbers and options to the user, no limit squeezed.
