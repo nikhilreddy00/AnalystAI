@@ -343,6 +343,17 @@ def test_ci_starts_the_whole_compose_stack_on_every_run():
         assert step in script, step
 
 
+def test_nothing_git_ignores_enters_the_api_image():
+    """1b-3b-2-4 retro: `.dockerignore` was a hand-kept copy of `.gitignore` and drifted. A local
+    build's `COPY . .` took .live/ (the test databases' data and password files) and .pgdata/
+    into the image: 7.8 GB, which filled the Mac. What git ignores is local state, never source."""
+    def entries(path):
+        return {ln.strip() for ln in path.read_text().splitlines()
+                if ln.strip() and not ln.lstrip().startswith(("#", "!"))}
+    missing = entries(ROOT / ".gitignore") - entries(ROOT / ".dockerignore")
+    assert missing == set(), f"git ignores these, the image doesn't: {sorted(missing)}"
+
+
 def test_the_compose_check_asks_for_disk_first_and_leaves_no_images():
     """1b-3b-2-4 retro: two local runs filled the Mac (colima's disk grows on it and gives back
     only when trimmed), and docker's store failed with I/O errors. The check refuses up front
