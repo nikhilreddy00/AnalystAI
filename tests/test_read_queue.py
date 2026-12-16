@@ -63,7 +63,13 @@ def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
     # in binary units: the host is 7 GiB (7.5 GB); a "7 GB" host is 6.5 GiB and fits no refresh
     # (review: code-review 1)
-    assert "peaked at\n  **3.3 GB**" in readme and "plan **7 GiB of RAM**" in readme
+    from tests.test_read_gate import HOST, HOST_WITH_MEMORY
+    assert "peaked at\n  **3.3 GB**" in readme
+    # the host is the sum of compose's limits (tests/test_read_gate.py), said where it is sized
+    # and in the quick start (1b-3b-2-4)
+    plan = f"plan **{HOST // 2**30} GiB of RAM** ({HOST_WITH_MEMORY // 2**30} GiB with institutional memory)"
+    assert readme.count(plan) == 2, plan
+    assert "docker compose --profile memory up" in readme   # how memory is turned on
     # the host is sized in api/routes/imports.py and checked by tests/test_read_gate.py; the API's
     # limit is the one the README states (1b-3b-2-3b: 6 GB fit no refresh beside the uploads)
     assert "capped at **4.5 GiB**" in readme
