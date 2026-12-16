@@ -27,7 +27,10 @@ ROADMAP say "built, finishing in parts" until Part 5.
   causes), never by naming its test. Proof files go in `docs/proof/<part>/`.
 - **Evidence is checked (1b-v-1):** the pre-push hook and CI run `push_checks.py evidence`. A change to a
   test that was already there needs its reason line in `docs/proof/<part>/README.md` → `## Tests changed`
-  (the tool prints the lines to paste); product code needs a proof file the branch added in that folder;
+  (the tool prints the lines to paste: after the last test commit run
+  `uv run python scripts/push_checks.py evidence HEAD` and paste its `` - `key` (kind): <why> `` lines
+  as they are, then write each `<why>`; its kinds, never your own words, are what it matches);
+  product code needs a proof file the branch added in that folder;
   every branch adds its `docs/follows.md` row. The PR body's Evidence and "Tests changed" copy that README.
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)

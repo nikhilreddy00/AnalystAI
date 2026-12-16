@@ -79,6 +79,27 @@ def test_each_recurring_class_is_closed_by_a_check_and_names_its_known_limits():
         assert sorted(x for x in r[4].split(", ") if x != "none") == open_rows, c
 
 
+# 1b-3b-2-4 env R5: a recurrence appended its whole story to its row's fix cell, so rows grew
+# without bound (D1-38 to ~12,000 characters, read whole for every edit). The story goes in the
+# Part note's Retro line; the row takes the domain, the count and one clause. A row is at most
+# ROW_CAP characters (p90 1,489 on 2026-12-16); the rows already past it may not grow: raising
+# one's number is a diff a reviewer sees.
+ROW_CAP = 2500
+GRANDFATHERED = {"D1-38": 11935, "P58-05": 4300, "P58-06": 4217, "P58-55": 4089, "P58-75": 3722,
+                 "P58-81": 3211, "P58-21": 3029, "P58-33": 3019, "P58-39": 2967, "P58-60": 2801,
+                 "PR7-04": 2646, "P58-86": 2558, "D7-19": 2523, "P58-47": 2506}
+
+
+def test_a_row_stays_short_and_a_long_one_never_grows():
+    lengths = {m[1]: len(ln) for ln in LEDGER.read_text().splitlines()
+               if (m := re.match(r"\| ([A-Z0-9]+-\d+) \|", ln))}
+    assert len(lengths) > 400, "no vacuous pass: the ledger's rows are read"
+    over = {i: n for i, n in lengths.items() if n > GRANDFATHERED.get(i, ROW_CAP)}
+    assert over == {}, ("the story goes in the Part note's Retro line; the row takes the domain, "
+                        f"the count and one clause naming the check: {over}")
+    assert set(GRANDFATHERED) <= set(lengths), "a grandfathered row was renamed or deleted"
+
+
 def test_summary_counts_match_the_rows():
     rows = _table(COLUMNS)
     want = {}
