@@ -333,8 +333,13 @@ Order:
             (~10,000 in 768 MiB); a report over Ollama's 2,048-token context is never remembered
             (`/api/embed` with `truncate`, or `num_ctx`); a file that OOMs the worker is
             re-claimed up to the crash cap, taking its neighbour each time, and the reap's words
-            don't say memory; `/health` doesn't say whether memory is on; `pids_limit`; a
-            frontend healthcheck.
+            don't say memory; `/health` doesn't say whether memory is on; `pids_limit` (the
+            frontend healthcheck built in its retro).
+          - [x] **1b-3b-2-4 retro** (2026-12-16, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-4 retro): the whole stack started in CI (`scripts/compose_check.sh`);
+            `.dockerignore` holds `.gitignore` by meaning; `mutation.py --plants`; shell writes
+            blocked by outcome (`scripts/hooks/shell_writes.py`), the text hook frozen
+            (`docs/proof/1b-3b-2-4-retro/`).
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports
