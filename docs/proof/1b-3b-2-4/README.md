@@ -58,11 +58,13 @@ API stayed healthy, and both had `oom_kill 0`. After the lease, compose's own wo
 "running" for ever. The reader child was never the victim: the main process holds the frames and
 is the largest at each point.
 
-## Not built
+## Not built (carried in docs/handoff/phase5_8c.md)
 - Qdrant's point count is stated (~10,000 reports in 768 MiB), not enforced: past ~30,000 its
-  searches slow before it is killed (docs/follows.md).
+  searches slow before it is killed.
 - A report over ~2,000 tokens is refused by Ollama (HTTP 500) and never remembered, logged as a
-  warning (docs/follows.md).
+  warning (on main too: memory/vector_store.py `store_insight`).
+- A file that OOMs the worker is re-claimed up to its crash cap, each time taking the run beside
+  it, and the reap's words don't say "memory".
 - `@supabase/*` 2.112 asks for Node ≥ 22; the image is Node 20 (as main's was): a warning at build.
 
 ## Tests changed

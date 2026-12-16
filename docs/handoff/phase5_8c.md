@@ -321,9 +321,17 @@ Order:
             (`docs/proof/1b-3b-2-3b/`). Carried to 1b-3c: the reader child's `oom_score_adj`
             (GATED `csv_connector.py`; a child at exactly its RLIMIT_DATA beside the measured peaks
             leaves ~74 MiB).
-          - [ ] **1b-3b-2-4** (~4 h, colima, the full stack): `mem_limit` on worker, qdrant, ollama
-            (its model loaded), frontend (its in-container `npm run build`), each from a
-            measurement; then the README's host size from the sum of the limits.
+          - [x] **1b-3b-2-4** (2026-12-16, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-4): every compose service limited at 3× its measured peak (colima);
+            7 GiB couldn't hold them, so the user chose the frontend built once into its image
+            (compose's start-time build never worked), `WORKER_CONCURRENCY` 2, Qdrant + Ollama
+            behind an opt-in `memory` profile; the README's host is the sum: **14 GiB**, 16 with
+            memory (`docs/proof/1b-3b-2-4/`). Carried: Qdrant's point count stated, not enforced
+            (~10,000 in 768 MiB); a report over Ollama's 2,048-token context is never remembered
+            (`/api/embed` with `truncate`, or `num_ctx`); a file that OOMs the worker is
+            re-claimed up to the crash cap, taking its neighbour each time, and the reap's words
+            don't say memory; `/health` doesn't say whether memory is on; `pids_limit`; a
+            frontend healthcheck.
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports
