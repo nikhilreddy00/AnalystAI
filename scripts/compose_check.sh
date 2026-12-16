@@ -55,12 +55,14 @@ dc exec -T frontend wget -q -O /dev/null http://127.0.0.1:3000/ || fail "the web
 echo "compose_check: postgres, api, worker, frontend up; /health $health; web app 200"
 
 # institutional memory (opt-in): the api reads it once at its start. The control first: without
-# Qdrant the api says so once, so a count of 0 after is a real "memory on"
-off=$(dc logs api 2>&1 | grep -c "memory disabled" || true)
-[ "$off" = 1 ] || fail "without memory the api said 'memory disabled' $off times, not 1"
+# Qdrant the api says so once, so a count of 0 after is a real "memory on". The warning's own line:
+# Python prints the source line that raised it after it, and that line holds the words too.
+said="UserWarning: Qdrant/Ollama unavailable"
+off=$(dc logs api 2>&1 | grep -c "$said" || true)
+[ "$off" = 1 ] || fail "without memory the api warned '$said' $off times, not 1"
 dc --profile memory up -d --wait --wait-timeout 120 qdrant || fail "qdrant didn't come up healthy"
 dc up -d --wait --wait-timeout 120 --force-recreate --no-deps api || fail "the api didn't restart"
-on=$(dc logs api 2>&1 | grep -c "memory disabled" || true)
-[ "$on" = 0 ] || fail "with qdrant up the api still said 'memory disabled'"
-echo "compose_check: memory: 'memory disabled' $off time(s) without qdrant, $on with it (qdrant reached; ollama not run here)"
+on=$(dc logs api 2>&1 | grep -c "$said" || true)
+[ "$on" = 0 ] || fail "with qdrant up the api still warned '$said'"
+echo "compose_check: memory: '$said' $off time(s) without qdrant, $on with it (qdrant reached; ollama not run here)"
 echo "compose_check: ok"
