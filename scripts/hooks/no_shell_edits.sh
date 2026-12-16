@@ -6,15 +6,24 @@
 # scratchpad write whose text named tests/conftest.py, were refused). Scratchpad files are untouched.
 # Wired in .claude/settings.local.json; tracked here so tests/test_shell_edit_hook.py holds it.
 cmd=$(jq -r '.tool_input.command // empty')
-src='(agents|api|domain_pack|domain_packs|evals|llm|memory|orchestrator|scripts|tests|docs|frontend/src)/[A-Za-z0-9_./-]+\.(py|ya?ml|md|ts|tsx|toml|txt|json|sh)|(GLOSSARY|CLAUDE|CODING_STANDARDS)\.md|pyproject\.toml'
+# 1b-3b-2-4: the guarded paths were a list of folders and three root files, so a python edit of
+# docker-compose.yml went through; now every tracked root file and every tracked top folder, read
+# from git (the repo is the allow list), by a relative path or this checkout's absolute one
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
+esc() { sed 's/[][\.*^$+?(){}|]/\\&/g'; }
+tops=$(git -C "$root" ls-files 2>/dev/null | cut -d/ -f1 | sort -u | esc | paste -sd'|' -)
+[ -n "$tops" ] || exit 0
+src="($tops)(/[A-Za-z0-9_./-]+)?"
+here="(\./|$(esc <<<"$root")/)?"
 lead='(^|[[:space:];|&(`])'   # a command word starts here, never inside a quoted pattern
-sed_i="${lead}sed +(-[A-Za-z]* +)*-i[^|;&]*[[:space:]\"'](\./)?($src)"
-redirect=">>? *[\"']?(\./)?($src)"
+sed_i="${lead}sed +(-[A-Za-z]* +)*-i[^|;&]*[[:space:]\"']$here($src)"
+redirect=">>? *[\"']?$here($src)([[:space:];|&\"')]|\$)"
 # 1b-v-2: a copy into the repo (cp, mv, install: the target is the last word; tee: any file it names)
 cmd_start='(^|[;|&(`] *)'   # the command itself, never an argument (`git mv` is git's)
-copy="${cmd_start}(cp|mv|install)( [^|;&]*)? [\"']?(\./)?($src)[\"']? *(\$|[|;&])"
-tee="${lead}tee( +-[A-Za-z]+)* +[\"']?(\./)?($src)"
-py_target="(Path|open)\( *[\"'](\./)?($src)"
+copy="${cmd_start}(cp|mv|install)( [^|;&]*)? [\"']?$here($src)[\"']? *(\$|[|;&])"
+tee="${lead}tee( +-[A-Za-z]+)* +[\"']?$here($src)"
+# a repo path quoted whole anywhere in a command that writes (`p='x.yml'; open(p, 'w')` too)
+py_target="[\"']$here($src)[\"']"
 py_write="write_text\(|write_bytes\(|open\([^)]*['\"][wa]b?['\"]"
 if grep -qE "$sed_i|$redirect|$copy|$tee" <<<"$cmd" || { grep -qE "$py_target" <<<"$cmd" && grep -qE "$py_write" <<<"$cmd"; }; then
   jq -n '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
