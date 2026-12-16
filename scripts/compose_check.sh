@@ -3,22 +3,26 @@
 # (P58-118: every compose test read the YAML and none ran it; on main the frontend never built
 # and the api never started). CI's `compose` job runs this on every run; locally: colima up, then
 # `bash scripts/compose_check.sh` (not in pre-push: it can't assume colima).
-# A throwaway env (no .env is read), project `aai-check`, everything removed at the end.
+# A throwaway env (no .env is read), project `aai-check`, everything removed at the end. The
+# host ports are dropped (an override, compose >= 2.24): each service is asked from inside its
+# container, so the check runs beside a developer's own Postgres or dev stack.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 P=aai-check
-env_file=$(mktemp)
-dc() { docker compose -p "$P" --env-file "$env_file" "$@"; }
+tmp=$(mktemp -d)
+env_file=$tmp/env
+cat >"$tmp/no-ports.yml" <<'EOF'
+services:
+  postgres: {ports: !reset []}
+  api: {ports: !reset []}
+  frontend: {ports: !reset []}
+  qdrant: {ports: !reset []}
+  ollama: {ports: !reset []}
+EOF
+dc() { docker compose -p "$P" --env-file "$env_file" -f docker-compose.yml -f "$tmp/no-ports.yml" "$@"; }
 fail() { echo "compose_check: $*" >&2; dc ps -a >&2 || true; dc logs --tail 50 >&2 || true; exit 1; }
-cleanup() { dc --profile memory down -v --remove-orphans >/dev/null 2>&1 || true; rm -f "$env_file"; }
+cleanup() { dc --profile memory down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
-
-for port in 5432 8000 3000; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-    echo "compose_check: port $port is taken (a dev stack or scripts/test_dbs.sh?): free it first" >&2
-    exit 2
-  fi
-done
 
 cat >"$env_file" <<EOF
 ENCRYPTION_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')
@@ -34,10 +38,10 @@ while read -r name status restarts; do
   [ "$status" = running ] && [ "$restarts" = 0 ] || fail "$name: $status after $restarts restarts"
 done < <(docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}}' $(dc ps -aq))
 
-health=$(curl -sf http://127.0.0.1:8000/health) || fail "/health didn't answer"
+health=$(dc exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read().decode())") \
+  || fail "/health didn't answer"
 case "$health" in *'"status":"ok"'*'"persistent":true'*) ;; *) fail "/health said $health" ;; esac
-code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/)
-[ "$code" = 200 ] || fail "the web app answered $code"
+dc exec -T frontend wget -q -O /dev/null http://127.0.0.1:3000/ || fail "the web app didn't answer 200"
 echo "compose_check: postgres, api, worker, frontend up; /health $health; web app 200"
 
 # institutional memory (opt-in): the api reads it once at its start. The control first: without
