@@ -27,5 +27,7 @@ Proof:
 ## Tests changed
 - `tests/conftest.py::<module>` (module changed): adds `PROPERTY_CAP_S`, `_property_bound` and `_bound_property_tests`. A property test drawing more than 25 examples gets a scaled, capped bound, which fixes the nightly's 19 timeouts. No fixture or existing helper changes.
 - `tests/conftest.py::pytest_collection_modifyitems` (body changed): one line added, calling `_bound_property_tests` before the existing perf, shuffle and shard steps. Those steps are unchanged.
-- `tests/test_aws_host.py::test_a_stopped_run_records_a_failure_and_a_second_run_waits` (body changed): stronger, not weaker. A `bash` shim makes the job's slow start certain (red 3 of 3 with the nightly's error). The signal waits until the job's command runs, after the traps. Both pgrep steps assert with a message instead of raising `IndexError`. The assertions on `.rc` are unchanged.
-- `tests/test_push_checks.py::<module>` (module changed): additions only, the two new tests and `NIGHTLY_SHARD_MIN`. No existing test or helper changes.
+- `tests/test_aws_host.py::test_a_stopped_run_records_a_failure_and_a_second_run_waits` (body changed): stronger, not weaker. A `bash` shim makes the job's slow start certain (red 3 of 3 with the nightly's error), and the test asserts the shim ran. The signal waits until the job's own command runs (`^sleep 30$`, after the traps). The first pgrep asserts exactly one job, with a message instead of raising `IndexError`. The assertions on `.rc` are unchanged.
+- `tests/test_push_checks.py::<module>` (module changed): additions only, the four new tests and `NIGHTLY_SHARD_MIN`. No existing test or helper changes.
+
+One bound gets looser: `tests/test_big_uploads.py:131` draws 300 examples under every profile (its own `@settings`), so its PR CI bound goes from 900 s to the cap. That is the same rule as the deep tests: it does draw 12× `ci`'s count.

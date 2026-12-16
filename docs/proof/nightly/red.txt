@@ -19,3 +19,14 @@ ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.
 HYPOTHESIS_PROFILE=deep                     {3600: 97, None: 189}   the deep property tests, capped
 HYPOTHESIS_PROFILE=ci                       {None: 285, 3600: 1}    only test_big_uploads' explicit 300
 HYPOTHESIS_PROFILE=deep PYTEST_TIMEOUT=40   {None: 286}             a bound given by hand wins
+
+# the review round, red at a873979
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py -k "scales_with or bare_given or cant_read"
+E       TypeError: expected string or bytes-like object, got 'int'   (timeout-minutes one number for every run)
+E       ValueError: no option named 'timeout'                         (`-p no:timeout` read anyway)
+2 failed, 1 passed   (the passing one pins the bare @given path under deep: right already, now held)
+
+# green at 42933da
+ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.py tests/test_mutation_script.py
+147 passed, 1 skipped
+HYPOTHESIS_PROFILE=deep (markers)           {3600: 97, None: 189}
