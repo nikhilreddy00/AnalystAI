@@ -1,6 +1,6 @@
 # The 1b-3b-2-4 env retro's plants: `uv run python scripts/mutation.py --plants
 # docs/proof/1b-3b-2-4-retro/plants.py` (R3's first live use; its output is plants.txt).
-# R4 is a sentence in the handoff and R6 a moved harness: neither has a check to plant against.
+# R4 is a sentence in the handoff: its check is the evidence gate's own test.
 # R7 (the compose check's disk) and R8 (.dockerignore) came from this retro's own runs.
 # The value is read as a literal: no names, no calls.
 PLANTS = [
@@ -32,6 +32,10 @@ PLANTS = [
      "old": "    _refuse_uncommitted(sorted({p for r in good for p in [r[\"file\"], *r[\"tests\"]]}))",
      "new": "    pass",
      "tests": ["tests/test_mutation_script.py::test_plants_refuses_an_uncommitted_file_before_any_worktree"]},
+    {"name": "r6 a fifth sampler copy in a proof", "file": "docs/proof/1b-3b-2-4/harness/loads.py.txt",
+     "old": "# qdrant_load.py: Qdrant under the app's own collection",
+     "new": "# cat /sys/fs/cgroup/memory.stat\n# qdrant_load.py: Qdrant under the app's own collection",
+     "tests": ["tests/test_read_gate.py::test_a_memory_sampler_lives_once_in_scripts_live_check"]},
     {"name": "r7 the check's images stay behind", "file": "scripts/compose_check.sh",
      "old": "down -v --rmi local --remove-orphans", "new": "down -v --remove-orphans",
      "tests": ["tests/test_read_gate.py::test_the_compose_check_asks_for_disk_first_and_leaves_no_images"]},
