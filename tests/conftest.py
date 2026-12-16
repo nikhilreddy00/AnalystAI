@@ -259,9 +259,12 @@ def _bound_property_tests(config, items) -> None:
     if (not config.pluginmanager.hasplugin("timeout") or config.getvalue("timeout") is not None
             or os.environ.get("PYTEST_TIMEOUT")):
         return
+    # no ini bound (a nested pytest loading this conftest outside the repo: mutation's mutants)
+    if not (ini := config.getini("timeout")):
+        return
     from hypothesis import settings
     ci_n = settings.get_profile("ci").max_examples
-    ini_s = float(config.getini("timeout"))
+    ini_s = float(ini)
     for item in items:
         fn = getattr(item, "function", None)
         own = getattr(fn, "_hypothesis_internal_use_settings", None)
