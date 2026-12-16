@@ -1832,5 +1832,6 @@ pr-test-analyzer 5 gaps (9, 8, 7, 6, 4) and 1 quality note (3); security-review 
 Retro:
 - the Part merged with its handoff entry unticked and a tick-only branch can't pass → P58-115 (new)
 - the Linux image ran git-reading tests without `.git`, so a test green in CI failed only there → P58-81 (recurrence: the old fix made one test skip; the class is a copy unlike CI's checkout, now a checkout with its history)
+- CI's first run was red: the new tests run the Mac-side `linux_tests.sh`, whose bsdtar flag CI's GNU tar refuses, and the archive-failure test passed there for that reason → P58-84 (recurrence: the hook's Linux rule covered Linux tests run on the Mac, not Mac-only tests run on Linux; they now need bsdtar, proven skipping in the Linux image)
 
 **Spend:** $0; no AWS.

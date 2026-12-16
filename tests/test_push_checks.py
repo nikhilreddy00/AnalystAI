@@ -308,6 +308,14 @@ def test_the_linux_tests_collect_where_git_is_missing():
     assert got.returncode == 0, got.stdout[-600:]
 
 
+# scripts/linux_tests.sh runs on the Mac, against colima, with its bsdtar (`--no-mac-metadata`):
+# where tar is GNU (CI's runner) it can't run, and a test expecting it to fail would pass for that
+# reason (CI, PR #61's first run). The hook runs these on the Mac.
+_BSDTAR = "bsdtar" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout
+needs_bsdtar = pytest.mark.skipif(not _BSDTAR, reason="linux_tests.sh runs on the Mac's bsdtar")
+
+
+@needs_bsdtar
 def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_path):
     """Retro 1b-3b-2-3b (P58-81, 4th): the image got the repo's files with no `.git`, so a test that
     reads git (a plant's `git worktree add`) failed only there, green in CI's full-history checkout.
@@ -356,6 +364,7 @@ def test_the_linux_image_gets_a_checkout_with_cis_history_never_bare_copies(tmp_
     assert git(src, "ls-files", "--error-unmatch", "scripts/mutation.py") == "scripts/mutation.py"
 
 
+@needs_bsdtar
 def test_a_file_the_image_never_gets_fails_the_linux_run(tmp_path):
     """Review (code-review 3, silent-failure hunt): the files' archive is the first of two, and its
     failure was lost to the group's last status: a partial tree could run green."""

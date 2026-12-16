@@ -33,6 +33,12 @@ Not changed, and why:
 - **Exit 90 (colima not at 8 GiB) stays a warning:** CI's backend jobs are Linux with full history,
   and with the image now matching them, CI is a true first Linux run when colima is down.
 
+CI's first run (PR #61) was red on one shard: the checkout test runs the Mac-side
+`linux_tests.sh`, and CI's GNU tar refuses its bsdtar flag (`tar: unrecognized option
+'--no-mac-metadata'`). The archive-failure test passed there only because of that error. Both now
+need bsdtar: on the Mac, 70 passed; in the Linux image (GNU tar, as CI), 68 passed and the two
+skipped with "linux_tests.sh runs on the Mac's bsdtar".
+
 ## Tests changed
 
 - `tests/test_push_checks.py::<module>` (module changed): additions only. `import re` (the checkout test reads the container's command), and the `HANDOFF` and `P` constants for the new tests. No existing test or helper is changed.
