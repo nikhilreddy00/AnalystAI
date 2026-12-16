@@ -1890,6 +1890,9 @@ pr-test-analyzer 6 gaps (8, 7, 5, 5, 4, 3); security-review 0 high/medium, 2 low
   code review); `-p no:timeout` bounds nothing and doesn't fail (code review); the bare `@given`
   path under `deep`, the one that failed, pinned (pr-test-analyzer 8); the aws_host wait anchored
   (`^sleep 30$`), one job found, the shim's use asserted (silent-failure, pr-test-analyzer 4).
+- The hook's Linux run, after the audit: a nested pytest loading conftest outside the repo
+  (mutation's mutants) has no ini timeout, and `float('')` stopped collection. Red at 559fbf4,
+  fixed at 6959b62 (no ini bound, no marker); colima 134 passed, 2 skipped.
 - By the dispatch run: the cap and the shard length measured on CI (code review 1–2,
   silent-failure, pr-test-analyzer 7); the constants set from `nightly.txt` in one commit.
 - Said, not changed: a third queued nightly replaces the pending one, and evals dispatched with

@@ -30,3 +30,10 @@ E       ValueError: no option named 'timeout'                         (`-p no:ti
 ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_aws_host.py tests/test_mutation_script.py
 147 passed, 1 skipped
 HYPOTHESIS_PROFILE=deep (markers)           {3600: 97, None: 189}
+
+# the hook's Linux run (colima), after the review: a mutant's nested pytest loads tests.conftest
+# outside the repo, so it has no ini timeout
+FAILED tests/test_mutation_script.py::test_a_mutant_that_allocates_forever_fails_its_test_and_is_named
+INTERNALERROR> ValueError: could not convert string to float: ''   (conftest _bound_property_tests)
+red at 559fbf4: E ValueError: could not convert string to float: ''   (the cant_read test, getini "")
+green at 6959b62: Mac 147 passed, 1 skipped; colima (test_mutation_script, test_push_checks) 134 passed, 2 skipped
