@@ -73,4 +73,15 @@ is the largest at each point.
 - `tests/test_read_gate.py::test_every_compose_service_has_a_memory_limit` (decorator changed): the parametrize no longer wraps the four in strict xfails; every service must pass.
 - `tests/test_read_gate.py::test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measured_peaks` (check removed): `api + pg <= HOST - 2**30` ("1 GiB for the rest of the stack") is gone. It was the second copy of the host rule, and the measuring showed the 1 GiB held none of the four services. `test_the_host_is_the_sum_of_every_limit` replaces it and is stronger: it sums all six limits plus the host's own memory. The 1.2× check on api is unchanged.
 - `tests/test_read_gate.py::test_postgres_is_the_last_container_the_hosts_oom_killer_picks` (docstring only): it no longer says the four have no limit. The body is unchanged.
-- `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (check changed): `"plan **7 GiB of RAM**" in readme` became the host and the memory host read from `HOST` and `HOST_WITH_MEMORY`, said twice (prerequisites and the memory section). Plus the profile command.
+- `tests/test_read_queue.py::test_the_readme_says_the_measured_peak_the_host_and_the_bounds` (check changed): `"plan **7 GiB of RAM**" in readme` became the host and the memory host read from `HOST` and `HOST_WITH_MEMORY`, said twice (prerequisites and the memory section). After the review it also checks the memory steps, Compose 2.20, `up --build`, `APP_ENV=production` and each limit read from compose.
+- `tests/test_read_gate.py::test_every_image_is_pinned_and_the_frontend_is_built_once` (check changed, in review): `"npm ci" in dockerfile` and `"npm run build" in dockerfile` became anchored `^RUN` lines, which is stronger (a comment no longer passes). It now also checks the root Dockerfile's FROM, `USER node`, `.next` owned by node, and the ARGs.
+- `tests/test_read_gate.py::test_institutional_memory_is_opt_in_and_nothing_waits_for_it` (check changed, in review): "any wait is `required: false`" became "the api and the worker each wait for both, healthy, `required: false`", which is stronger.
+
+The hook's tests are added cases only (`tests/test_shell_edit_hook.py`: 8 cases, one test); nothing removed.
+
+## The shell-edit hook
+
+This Part edited `docker-compose.yml` once with a python heredoc, against the user's rule. The hook
+let it through because it knew eleven folders and three root files, and a python path only inside
+`open("…")`. The hook now reads git's own list of tracked names. It was red at 2f3ca7e on that
+exact command, then green ([red.txt](red.txt)).

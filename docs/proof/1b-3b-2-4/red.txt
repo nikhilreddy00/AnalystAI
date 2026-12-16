@@ -1,0 +1,41 @@
+Red at each test commit, then green (ENCRYPTION_KEY=x uv run pytest -n 8 -q <files>; the red
+runs re-checked in a --detach worktree of the test commit).
+
+== c122a89 (tests/test_read_gate.py, tests/test_read_queue.py): 13 failed, 38 passed
+FAILED test_every_compose_service_has_a_memory_limit[worker|frontend|qdrant|ollama]
+       AssertionError: worker has no mem_limit (and frontend, qdrant, ollama)
+FAILED test_each_limit_is_three_times_its_measured_peak[worker|frontend|qdrant|ollama]  KeyError: 'mem_limit'
+FAILED test_the_host_is_the_sum_of_every_limit  KeyError: 'mem_limit'
+FAILED test_institutional_memory_is_opt_in_and_nothing_waits_for_it
+       AssertionError: assert set() == {'ollama', 'qdrant'}
+FAILED test_the_measured_settings_are_the_defaults
+       AssertionError: assert 'WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-2}' in [...]
+FAILED test_every_image_is_pinned_and_the_frontend_is_built_once
+       AssertionError: postgres: postgres:16-alpine
+FAILED test_the_readme_says_the_measured_peak_the_host_and_the_bounds
+       AssertionError: plan **14 GiB of RAM** (16 GiB with institutional memory)  (assert 0 == 2)
+green at e1ae959: 258 passed, 117 skipped (+ test_rate_limits, test_connectors_sources)
+
+== eec7616 (the review's tests): 4 failed, 49 passed
+FAILED test_memory_is_ready_only_once_the_model_answers_and_never_on_the_network
+       AssertionError: qdrant  (its ports on every interface)
+FAILED test_institutional_memory_is_opt_in_and_nothing_waits_for_it   KeyError: 'qdrant' (the worker)
+FAILED test_every_image_is_pinned_and_the_frontend_is_built_once
+       AssertionError: ['python:3.11-slim']
+FAILED test_the_readme_says_the_measured_peak_the_host_and_the_bounds
+       AssertionError: assert 'docker compose --profile memory up -d --force-recreate api worker' in '# AnalystAI ...
+green at c50f132: 260 passed, 117 skipped
+
+== 2f3ca7e (tests/test_shell_edit_hook.py): 6 failed, 74 passed
+FAILED ...[deny-python3 - <<'EOF'\np='docker-compose.yml'; s=open(p).   (this Part's own edit)
+FAILED ...[deny-sed -i '' 's/a/b/' README.md]
+FAILED ...[deny-echo x >> Dockerfile]
+FAILED ...[deny-cp /tmp/s/Dockerfile frontend/Dockerfile]
+FAILED ...[deny-printf x > .github/workflows/ci.yml]
+FAILED ...[deny-echo x >> /Users/uvnikhil/Projects/AnalystAI/tests/test_a.py]
+green at 6a52dfb: 80 passed (and in a --detach worktree of 6a52dfb: 80 passed)
+
+== c028d59 (the hook's security review): 1 failed
+FAILED test_with_no_git_the_hook_still_guards_the_source_folders
+       AssertionError: sed -i '' 's/a/b/' tests/test_x.py
+green at 03adc15: 81 passed
