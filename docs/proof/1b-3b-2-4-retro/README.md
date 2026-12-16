@@ -28,8 +28,7 @@ commit and green after its fix: [red.txt](red.txt). Every fix has a plant its te
   short hash grew from 7 to 8 characters as the repo grew, so the grandfathered 7-character ids
   stopped matching and three old commits failed. It now reads full hashes and matches the
   grandfathered ids by prefix; the same commits are checked, none newly exempt.
-- `tests/test_public_http.py::test_every_outbound_http_goes_through_the_guarded_client` (body changed):
-  the guard is for product code and now skips `docs/` as it skips tests, scripts and
+- `tests/test_public_http.py::test_every_outbound_http_goes_through_the_guarded_client` (body changed): the guard is for product code and now skips `docs/` as it skips tests, scripts and
   evals. This Part's `plants.py`, a literal list `--plants` reads and never runs, quotes the api's
   healthcheck (`urlopen`) as a plant's text. No product file is newly exempt.
 - `tests/test_retro_ledger.py::<module>` (module changed): the row-length test added (R5); none
