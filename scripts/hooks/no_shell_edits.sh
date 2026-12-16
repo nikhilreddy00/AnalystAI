@@ -11,8 +11,9 @@ cmd=$(jq -r '.tool_input.command // empty')
 # from git (the repo is the allow list), by a relative path or this checkout's absolute one
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 esc() { sed 's/[][\.*^$+?(){}|]/\\&/g'; }
-tops=$(git -C "$root" ls-files 2>/dev/null | cut -d/ -f1 | sort -u | esc | paste -sd'|' -)
-[ -n "$tops" ] || exit 0
+tops=$([ -n "$root" ] && git -C "$root" ls-files 2>/dev/null | cut -d/ -f1 | sort -u | esc | paste -sd'|' -)
+# no checkout to read: the fixed list, never an open door (security review)
+[ -n "$tops" ] || tops='agents|api|connectors|docs|domain_packs?|evals|frontend|llm|memory|orchestrator|prompts|sandbox|scripts|tests|worker|[A-Za-z_-]+\.(md|toml|ya?ml|py)|Dockerfile|\.[a-z]+ignore'
 src="($tops)(/[A-Za-z0-9_./-]+)?"
 here="(\./|$(esc <<<"$root")/)?"
 lead='(^|[[:space:];|&(`])'   # a command word starts here, never inside a quoted pattern
