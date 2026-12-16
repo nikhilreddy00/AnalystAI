@@ -1838,7 +1838,7 @@ Retro:
 
 ## Part 6c-fixes nightly (2026-12-15, `5.8c-nightly`): the per-test bound scales with a property test's examples; the aws_host race; nightlies a merge can't cancel
 
-Wall clock: 1.5 h (session start 2026-12-15 20:31 → last commit 2026-12-15 22:02)
+Wall clock: 4.1 h (session start 2026-12-15 20:31 → last commit 2026-12-16 00:38)
 
 The user's "look into the failing nightly tests first", before 1b-3b-2-4. main's nightly of
 2026-12-15 (run 49457230274) failed in three shards; the two before it were cancelled. The same
