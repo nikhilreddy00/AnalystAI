@@ -370,6 +370,29 @@ def test_the_compose_check_fails_when_docker_says_nothing(tmp_path, fault, said)
     assert r.returncode == 1 and said in r.stderr, (r.returncode, r.stderr[-400:])
 
 
+def test_the_memory_sampler_says_when_its_container_went_away(monkeypatch, capsys):
+    """Audit: `docker exec` on a gone container returned empty text, read as 0 MiB until the
+    deadline, and the end's memory.events (its oom_kill count) came out {}."""
+    import json
+    from scripts.live_check import memory_sample as ms
+    stats = iter(["anon 104857600\nshmem 0\nkernel 0\nsock 0\nfile_mapped 0\npgmajfault 1\n",
+                  "anon 209715200\nshmem 0\nkernel 0\nsock 0\nfile_mapped 0\npgmajfault 3\n"])
+
+    def run(cmd, **kw):
+        assert kw.get("check") is True, "a failed docker exec must raise, never read as 0 MiB"
+        try:
+            return subprocess.CompletedProcess(cmd, 0, stdout=next(stats))
+        except StopIteration:
+            raise subprocess.CalledProcessError(1, cmd, stderr="No such container") from None
+    monkeypatch.setattr(ms.subprocess, "run", run)
+    monkeypatch.setattr(ms.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "argv", ["memory_sample.py", "c", "--deadline", "60"])
+    ms.main()
+    out = json.loads(capsys.readouterr().out)
+    assert out["held_max_MiB"] == 200 and out["samples"] == 1
+    assert "No such container" in out["stopped_early"] and out["events"] is None
+
+
 def test_a_memory_sampler_lives_once_in_scripts_live_check():
     """1b-3b-2-4 retro: three Parts each copied their own cgroup sampler into docs/proof. Memory is
     sampled by scripts/live_check/memory_sample.py; a proof keeps its output, not a fifth copy."""
