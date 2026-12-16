@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-analystai}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-analystai}
@@ -24,36 +24,58 @@ services:
     # in its log). No swap past the limit.
     mem_limit: 1536m
     memswap_limit: 1536m
-    # the host's OOM killer takes any other container first (the API has no limit until the
-    # refresh-memory Part); not -1000, which would make Postgres unkillable inside its own limit
+    # every service has its limit (1b-3b-2-4), yet a host smaller than the README's can still run
+    # out: its OOM killer then takes any other container first; not -1000, which would make
+    # Postgres unkillable inside its own limit
     oom_score_adj: -900
 
+  # Institutional memory (Qdrant + Ollama): opt-in, `docker compose --profile memory up`; without
+  # it runs answer the same, never seeing earlier reports (orchestrator/runner.py open_deps).
+  # Every image is pinned by its multi-arch digest: each limit is the image's it was measured on
+  # (1b-3b-2-4: `latest` had moved qdrant to a server our client calls incompatible).
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:latest@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+    profiles: ["memory"]
     ports:
       - "6333:6333"
       - "6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:6333/healthz || exit 1"]
+      # the image has no curl (the old check never passed): bash's /dev/tcp, Qdrant's /readyz
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
       interval: 5s
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    # 1b-3b-2-4 (docs/proof/1b-3b-2-4/rss.txt): 244 MiB held + mmapped at 10,000 stored reports
+    # (one a finished run; 50,000: 1,344 MiB), 3x. Past ~30,000 reports it faults its segments
+    # back in (slower searches) before it is killed.
+    mem_limit: 768m
+    memswap_limit: 768m
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:latest@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    profiles: ["memory"]
     ports:
       - "11434:11434"
+    environment:
+      # the settings the limit was measured at: 4 embeddings at once (more wait), one model,
+      # kept loaded
+      - OLLAMA_NUM_PARALLEL=4
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KEEP_ALIVE=-1
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:11434 || exit 1"]
+      test: ["CMD", "ollama", "list"]   # the image has no curl (the old check never passed)
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    # 1b-3b-2-4: nomic-embed-text loaded, 8 max-context embeddings at once held 401 MiB, 3x
+    mem_limit: 1216m
+    memswap_limit: 1216m
 
   api:
     build: .
@@ -77,7 +99,7 @@ services:
       # on X-Forwarded-For's client; uvicorn's own default (loopback) when unset. Never `*` or a
       # network: any client could then name its own address and take a fresh bucket.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
-    # the API's memory, sized from the host's 7 GiB in api/routes/imports.py (measured: the idle API,
+    # the API's memory, sized in api/routes/imports.py (measured: the idle API,
     # 8 users' uploads at once, MAX_REFRESHES refreshes at their share), swap equal so it never runs
     # past it; for APP_ENV=production (development also runs the worker inside the API)
     mem_limit: 4608m
@@ -85,10 +107,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      qdrant:
+      qdrant:   # only under --profile memory
         condition: service_healthy
+        required: false
       ollama:
         condition: service_healthy
+        required: false
     volumes:
       - ./uploads:/app/uploads
       - ./session_data:/app/session_data
@@ -117,7 +141,7 @@ services:
       - E2B_API_KEY=${E2B_API_KEY}
       - APP_ENV=${APP_ENV:-development}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
-      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-4}
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-2}   # its limit is measured at 2 (below)
       - RETENTION_DAYS=${RETENTION_DAYS:-0}
     depends_on:
       postgres:
@@ -127,25 +151,31 @@ services:
       - ./session_data:/app/session_data   # the cleaned-frame cache a resumed run reloads
     stop_grace_period: 30s               # SIGTERM hands running runs back to the queue
     restart: unless-stopped
+    # 1b-3b-2-4 (docs/proof/1b-3b-2-4/rss.txt): 4 runs of a 100 MB CSV queued, 2 at once (the reader
+    # child, the frame, the CSV for the sandbox) held 2,401 MiB, 3x; at 4 at once 3,089. A run
+    # it kills goes back to the queue (its lease); Postgres and the API keep serving.
+    mem_limit: 7232m
+    memswap_limit: 7232m
 
   frontend:
-    image: node:20-alpine
-    working_dir: /app
-    command: sh -c "npm install && npm run build && npm start"
+    # built once into its image (frontend/Dockerfile): `next build` needs the devDependencies and
+    # ~1.1 GiB; the old `npm install && npm run build` at start skipped them (NODE_ENV=production)
+    # and never built. NEXT_PUBLIC_* are inlined at build: `docker compose build frontend` after
+    # changing them.
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?set SUPABASE_ANON_KEY}
     ports:
       - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
-      - NEXT_PUBLIC_SUPABASE_URL=${SUPABASE_URL:?set SUPABASE_URL}
-      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:?set SUPABASE_ANON_KEY}
-      - NODE_ENV=production
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-      - /app/.next
     depends_on:
       - api
     restart: unless-stopped
+    # 1b-3b-2-4: `next start` under 200 page loads held 89 MiB, 3x
+    mem_limit: 320m
+    memswap_limit: 320m
 
 volumes:
   postgres_data:

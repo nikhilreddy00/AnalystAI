@@ -61,8 +61,8 @@ def test_the_readme_says_the_measured_peak_the_host_and_the_bounds():
     proxy time covers a request's wait plus its read."""
     from pathlib import Path
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
-    # in binary units: the host is 7 GiB (7.5 GB); a "7 GB" host is 6.5 GiB and fits no refresh
-    # (review: code-review 1)
+    # in binary units (review: code-review 1): a "14 GB" host is 13 GiB, 0.8 GiB short of the
+    # limits' sum
     from tests.test_read_gate import HOST, HOST_WITH_MEMORY
     assert "peaked at\n  **3.3 GB**" in readme
     # the host is the sum of compose's limits (tests/test_read_gate.py), said where it is sized

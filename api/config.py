@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     # Phase 5.6b: threads idle (and datasets unused) this many days are deleted, every store
     # included. 0 keeps everything forever.
     retention_days: int = 0
-    worker_concurrency: int = 4            # runs one worker executes at once
+    worker_concurrency: int = 2            # runs one worker executes at once (compose's worker limit
+                                           # is measured at 2: tests/test_read_gate.py)
     # 5.8b: CAs a database's TLS is checked against besides certifi's: the operator's file (the
     # Docker image fetches AWS RDS's, which signs RDS servers with its own CA), never a user's
     extra_ca_bundle: str | None = None
