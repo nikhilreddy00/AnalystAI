@@ -305,6 +305,44 @@ def test_memory_is_ready_only_once_the_model_answers_and_never_on_the_network():
     assert services["ollama"]["healthcheck"]["test"] == ["CMD", "ollama", "show", model]
 
 
+# each served service's healthcheck runs a binary its own image has (P58-118: qdrant's and ollama's
+# called curl, which neither has, and never passed); the worker serves nothing: the compose check
+# holds it to running with no restart
+HEALTH_BINARY = {"postgres": "pg_isready", "qdrant": "bash", "ollama": "ollama",
+                 "api": "python", "frontend": "wget"}
+
+
+def test_every_served_service_answers_its_healthcheck_with_a_binary_its_image_has():
+    services = _compose()["services"]
+    assert {s for s, v in services.items() if "healthcheck" in v} == set(HEALTH_BINARY)
+    for s, binary in HEALTH_BINARY.items():
+        test = services[s]["healthcheck"]["test"]
+        first = test[1].split()[0] if test[0] == "CMD-SHELL" else test[1]
+        assert first == binary, (s, test)
+    for s in ("api", "frontend"):   # busybox wget resolves localhost to ::1, the servers bind v4
+        assert "http://127.0.0.1:" in str(services[s]["healthcheck"]["test"]), s
+
+
+def test_ci_starts_the_whole_compose_stack_on_every_run():
+    """P58-118: every compose test read YAML and none ran it, so a stack that never started stayed
+    green. CI's `compose` job builds and starts it (scripts/compose_check.sh) on every run: no
+    `if:`, no path filter (the api's build context is the whole repo)."""
+    import yaml
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    job = ci["jobs"]["compose"]
+    assert "if" not in job and job["timeout-minutes"] <= 30
+    assert [s.get("run") for s in job["steps"] if "run" in s] == ["bash scripts/compose_check.sh"]
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@") and "@v" not in checkout["uses"]
+    assert checkout["with"]["persist-credentials"] is False
+    for event in ("push", "pull_request"):
+        assert not (ci[True].get(event) or {}).get("paths"), event   # yaml reads `on` as True
+    script = (ROOT / "scripts" / "compose_check.sh").read_text()
+    for step in ("--wait-timeout", "RestartCount", '"persistent":true', "--force-recreate",
+                 "down -v"):
+        assert step in script, step
+
+
 def test_a_service_past_its_limit_restarts_alone():
     """README: a service past its limit is stopped and restarted alone (test-analyzer 4)."""
     assert {s: v.get("restart") for s, v in _compose()["services"].items()} == \
