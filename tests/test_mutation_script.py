@@ -150,7 +150,7 @@ def test_a_logged_run_keeps_mutmuts_lines_but_not_its_spinner():
 def test_a_plant_must_match_exactly_once():
     assert planted("a = 1\nb = 2\n", "b = 2", "b = 3") == "a = 1\nb = 3\n"
     for text in ("a = 1\n", "b = 2\nb = 2\n"):
-        with pytest.raises(SystemExit, match="exactly 1"):
+        with pytest.raises(ValueError, match="exactly 1"):   # a value: --plants goes on
             planted(text, "b = 2", "b = 3")
 
 

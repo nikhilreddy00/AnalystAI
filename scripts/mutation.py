@@ -652,7 +652,7 @@ def planted(text: str, old: str, new: str) -> str:
     """text with its one occurrence of old replaced; a plant that matches 0 or 2+ times is an
     error, never a silent no-op."""
     if text.count(old) != 1:
-        raise SystemExit(f"--plant: OLD occurs {text.count(old)} times (needs exactly 1)")
+        raise ValueError(f"OLD occurs {text.count(old)} times (needs exactly 1)")
     return text.replace(old, new)
 
 
@@ -713,6 +713,26 @@ def failure_line(stdout: str) -> str | None:
     return next((ln for ln in stdout.splitlines() if ln.startswith("E ")), None)
 
 
+def _plant_run(file: str, old: str, new: str, tests: list[str],
+               keyword: str | None) -> tuple[int, str, str]:
+    """(exit, verdict word, pytest's output) for one plant in a worktree of HEAD."""
+    # this interpreter: in a worktree (push_checks.py detached, suite.py) ROOT has no .venv
+    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
+           *tests, *(["-k", keyword] if keyword else [])]
+    with worktree() as wt:
+        clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
+                               text=True)
+        src = wt / file
+        try:
+            src.write_text(planted(src.read_text(), old, new))
+        except (ValueError, OSError) as e:
+            return 2, f"ERROR: {e}", ""
+        run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
+                             text=True) if not clean.returncode else clean
+    word, code = plant_verdict(clean.returncode, run.returncode)
+    return code, word, run.stdout
+
+
 def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) -> int:
     """0 when the selected tests pass on HEAD and one fails on the planted bug, 1 when every
     test passes with it, 2 otherwise (an error is not a catch)."""
@@ -722,20 +742,46 @@ def plant(file: str, old: str, new: str, tests: list[str], keyword: str | None) 
     if not (tests := runnable(tests)):
         print(f"plant in {file}: ERROR: no --tests the gate runs; put the check in another file")
         return 2
-    # this interpreter: in a worktree (push_checks.py detached, suite.py) ROOT has no .venv
-    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
-           *tests, *(["-k", keyword] if keyword else [])]
-    with worktree() as wt:
-        clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
-                               text=True)
-        src = wt / file
-        src.write_text(planted(src.read_text(), old, new))
-        run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
-                             text=True) if not clean.returncode else clean
-    print("\n".join(filter(None, [failure_line(run.stdout), *run.stdout.strip().splitlines()[-3:]])))
-    word, code = plant_verdict(clean.returncode, run.returncode)
+    code, word, out = _plant_run(file, old, new, tests, keyword)
+    print("\n".join(filter(None, [failure_line(out), *out.strip().splitlines()[-3:]])))
     print(f"plant in {file}: {word}")
     return code
+
+
+PLANT_KEYS = {"name", "file", "old", "new", "tests"}
+
+
+def load_plants(path: str) -> list:
+    """A Part's committed plant list: `PLANTS = [{name, file, old, new, tests}, ...]`, its value
+    read as a literal (nothing in the file runs, and no escaping rules)."""
+    for node in ast.parse(Path(path).read_text()).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["PLANTS"]:
+            return ast.literal_eval(node.value)
+    raise SystemExit(f"--plants: {path} has no `PLANTS = [...]`")
+
+
+def plants(path: str) -> int:
+    """Every plant of a list, one line each: CAUGHT, MISSED or ERROR with its `E` line or reason
+    (1b-3b-2-4: a scratch runner printed an empty line for plants that never ran). The source
+    guards' tests run too (a plant is a worktree, never mutmut's copy). A bad row is an ERROR row
+    and the run goes on. Exit: 0 when every row is caught, else the worst row's (1 missed, 2 error)."""
+    rows = load_plants(path)
+    good = [r for r in rows if isinstance(r, dict) and set(r) == PLANT_KEYS]
+    _refuse_uncommitted(sorted({p for r in good for p in [r["file"], *r["tests"]]}))
+    codes = []
+    for r in rows:
+        name = r.get("name", "?") if isinstance(r, dict) else "?"
+        if r not in good:
+            keys = sorted(r) if isinstance(r, dict) else type(r).__name__
+            code, word, why = 2, "ERROR", f"its keys are {keys}, not {sorted(PLANT_KEYS)}"
+        else:
+            code, verdict, out = _plant_run(r["file"], r["old"], r["new"], r["tests"], None)
+            word = {0: "CAUGHT", 1: "MISSED"}.get(code, "ERROR")
+            why = (failure_line(out) if code == 0 else None) or verdict
+        codes.append(code)
+        print(f"{name}  {word}  {why}", flush=True)
+    print(f"{codes.count(0)} of {len(codes)} caught")
+    return max(codes, default=0)
 
 
 def record(changed: dict[str, set[int]], metas: list[dict], placed: dict, functions: list[str]):
@@ -774,6 +820,8 @@ def main() -> int:
                                                    "changed (the 5.7b-2 gate)")
     ap.add_argument("--status", action="store_true", help="scores so far of a running run")
     ap.add_argument("--plant", nargs=3, metavar=("FILE", "OLD", "NEW"), help="one planted bug")
+    ap.add_argument("--plants", metavar="FILE", help="a committed plant list (PLANTS = [{name, "
+                    "file, old, new, tests}]): every row run and said, tests per row")
     ap.add_argument("--check", metavar="REF", help="the pre-push gate: GATED functions changed "
                                                    "since REF have a recorded clean gate")
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
@@ -793,6 +841,8 @@ def main() -> int:
         if hint := rerun(problems, args.check):
             print(hint, file=sys.stderr)
         return 1 if problems else 0
+    if args.plants:
+        return plants(args.plants)
     if args.record and not args.lines:
         ap.error("--record needs --lines REF (it records a gate on changed lines)")
     if args.record:
