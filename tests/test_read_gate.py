@@ -177,16 +177,24 @@ def _bytes(size) -> int:
     return int(float(text.rstrip("kmg")) * unit)
 
 
-HOST = 7 * 2**30   # README: "plan 7 GiB of RAM for the host" (6 fits no refresh: 1b-3b-2-3b)
-# limits still to come, each a strict xfail until its Part lands
-_LATER = dict.fromkeys(("worker", "qdrant", "ollama", "frontend"),
-                       "measured on the full stack (1b-3b-2-4)")
+MiB = 2**20
+# The host is the sum of every limit plus what the host itself holds, rounded up to a whole GiB
+# (1b-3b-2-4; README: "plan 14 GiB", "16 GiB with institutional memory"). Measured in colima
+# (docs/proof/1b-3b-2-4/rss.txt), each service's own cgroup under its worst load, the held bytes
+# (anon + shmem + kernel + sock) plus mmapped files for qdrant and ollama:
+HOST_OWN = 455 * MiB           # the VM's kernel, dockerd and containerd beside the containers
+PEAKS = {
+    "worker": 2401 * MiB,      # 4 runs of a 100 MB CSV queued at WORKER_CONCURRENCY 2
+    "frontend": 89 * MiB,      # the prebuilt image's `next start` under 200 page loads
+    "qdrant": 244 * MiB,       # 10,000 stored reports + filtered searches (50,000: 1,344 MiB)
+    "ollama": 401 * MiB,       # nomic-embed-text loaded, 8 max-context embeddings at once
+}
+MEMORY = ("qdrant", "ollama")  # institutional memory: the opt-in `memory` profile
+HOST = 14 * 2**30
+HOST_WITH_MEMORY = 16 * 2**30
 
 
-@pytest.mark.parametrize("service", [
-    pytest.param(s, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                            reason=_LATER[s])) if s in _LATER else s
-    for s in _compose()["services"]])
+@pytest.mark.parametrize("service", list(_compose()["services"]))
 def test_every_compose_service_has_a_memory_limit(service):
     """1b-3b-2-2: a service past its limit is killed inside its own container, so the kernel's
     OOM killer never picks Postgres for the API's refreshes or reads."""
@@ -216,10 +224,11 @@ def test_postgres_limit_holds_what_its_own_settings_let_it_use():
 
 
 def test_postgres_is_the_last_container_the_hosts_oom_killer_picks():
-    """Until every service has its limit, the host itself can run out (the worker, Qdrant, Ollama
-    and the frontend have none yet): the kernel then kills the process with the highest score. Postgres's score is set
-    below every other service's, so the API (or the worker) goes first and the store stays up.
-    Not -1000: that would make Postgres unkillable even inside its own limit."""
+    """Every service has its limit (1b-3b-2-4), yet the host itself can still run out (its own
+    processes, a host smaller than the README's): the kernel then kills the process with the
+    highest score. Postgres's score is set below every other service's, so the API (or the
+    worker) goes first and the store stays up. Not -1000: that would make Postgres unkillable
+    even inside its own limit."""
     services = _compose()["services"]
     pg = services["postgres"].get("oom_score_adj", 0)
     assert -1000 < pg < min(v.get("oom_score_adj", 0) for s, v in services.items()
@@ -231,15 +240,119 @@ def test_the_apis_memory_limit_holds_its_reads_and_max_refreshes_at_their_measur
     process (its reader forkserver included), the busiest ordinary upload case (the one reader
     child and the files waiting for it) and MAX_REFRESHES refreshes, each at its share (measured
     in colima, docs/proof/1b-3b-2-3b/rss.txt; never the bounds _READ_DATA + _QUEUE_BYTES, which
-    alone fill the host). Raising MAX_REFRESHES without the limit fails here; so does a limit the
-    host can't hold beside Postgres and 1 GiB for the rest of the stack."""
+    alone fill the host). Raising MAX_REFRESHES without the limit fails here; the host holding
+    it beside every other limit is test_the_host_is_the_sum_of_every_limit."""
     services = _compose()["services"]
     assert "mem_limit" in services["api"], "api has no mem_limit"
     from api.routes.imports import API_IDLE, MAX_REFRESHES, REFRESH_SHARE, UPLOAD_PEAK
-    api, pg = _bytes(services["api"]["mem_limit"]), _bytes(services["postgres"]["mem_limit"])
+    api = _bytes(services["api"]["mem_limit"])
     need = API_IDLE + UPLOAD_PEAK + MAX_REFRESHES * REFRESH_SHARE
     assert api >= 1.2 * need, (api, need)
-    assert api + pg <= HOST - 2**30, "api and postgres leave the rest of the stack under 1 GiB"
+
+
+@pytest.mark.parametrize("service", list(PEAKS))
+def test_each_limit_is_three_times_its_measured_peak(service):
+    """1b-3b-2-4: worker, frontend, qdrant and ollama each hold 3x the most they were measured
+    to hold under their worst load (Postgres's limit is its settings' budget, the API's its
+    measured sum at 1.2x: the tests above)."""
+    assert _bytes(_compose()["services"][service]["mem_limit"]) >= 3 * PEAKS[service]
+
+
+def _limits(services, *, memory: bool) -> int:
+    return sum(_bytes(v["mem_limit"]) for s, v in services.items()
+               if memory or "memory" not in v.get("profiles", ()))
+
+
+def test_the_host_is_the_sum_of_every_limit():
+    """The README's host holds every limit plus the host's own (the old "1 GiB for the rest of
+    the stack" held none of the four services it stood for: 1b-3b-2-4), and is the smallest
+    whole GiB that does, with and without institutional memory."""
+    services = _compose()["services"]
+    for memory, host in ((False, HOST), (True, HOST_WITH_MEMORY)):
+        need = _limits(services, memory=memory) + HOST_OWN
+        assert host - 2**30 < need <= host, (memory, need / 2**30)
+
+
+def test_institutional_memory_is_opt_in_and_nothing_waits_for_it():
+    """Qdrant and Ollama run only under `--profile memory` (the app already runs without them:
+    orchestrator/runner.py open_deps); a service that waits for them must not need them, or a
+    plain `docker compose up` refuses to start."""
+    services = _compose()["services"]
+    assert {s for s, v in services.items() if v.get("profiles")} == set(MEMORY)
+    assert all(services[s]["profiles"] == ["memory"] for s in MEMORY)
+    users = [s for s, v in services.items() if "QDRANT_HOST=qdrant" in v.get("environment", [])]
+    assert sorted(users) == ["api", "worker"], users
+    for s in users:
+        # each process reads memory once, at its start (open_deps): one that starts before
+        # Qdrant and Ollama are ready runs without it for its life (review: silent-failure 1,
+        # code-review 2)
+        for d in MEMORY:
+            assert services[s]["depends_on"][d] == {"condition": "service_healthy",
+                                                    "required": False}, (s, d)
+
+
+def test_memory_is_ready_only_once_the_model_answers_and_never_on_the_network():
+    """A healthcheck the image can run (neither image has curl: the old checks never passed),
+    and Ollama's only passes with the embedding model pulled, or memory would look on while
+    every embedding fails (review: silent-failure 4). Their ports are the host's loopback only,
+    as Postgres's: neither has a password (review: security 1)."""
+    from api.config import Settings
+    services = _compose()["services"]
+    for s in MEMORY:
+        assert "curl" not in str(services[s]["healthcheck"]["test"]), s
+        assert all(str(p).startswith("127.0.0.1:") for p in services[s]["ports"]), s
+    model = Settings.model_fields["embedding_model"].default
+    assert services["ollama"]["healthcheck"]["test"] == ["CMD", "ollama", "show", model]
+
+
+def test_a_service_past_its_limit_restarts_alone():
+    """README: a service past its limit is stopped and restarted alone (test-analyzer 4)."""
+    assert {s: v.get("restart") for s, v in _compose()["services"].items()} == \
+        dict.fromkeys(_compose()["services"], "unless-stopped")
+
+
+def test_the_measured_settings_are_the_defaults():
+    """Each peak holds for the setting it was measured at: the worker's runs at once (compose's
+    default and the code's), Ollama's parallel slots, loaded models and keep-alive."""
+    from api.config import Settings
+    services = _compose()["services"]
+    assert "WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-2}" in services["worker"]["environment"]
+    assert Settings.model_fields["worker_concurrency"].default == 2
+    assert {"OLLAMA_NUM_PARALLEL=4", "OLLAMA_MAX_LOADED_MODELS=1",
+            "OLLAMA_KEEP_ALIVE=-1"} <= set(services["ollama"]["environment"])
+
+
+def test_every_image_is_pinned_and_the_frontend_is_built_once():
+    """A peak is the image's it was measured on: each image by its multi-arch index digest (a
+    `latest` tag moved qdrant to a server our client calls incompatible). The frontend is built
+    into its image (`next build` needs its devDependencies and ~1.1 GiB; compose's old
+    `npm install && npm run build` at start skipped them under NODE_ENV=production and never
+    built), so its limit holds `next start` only."""
+    import re
+    services = _compose()["services"]
+    for s, v in services.items():
+        if "image" in v:
+            assert re.search(r"@sha256:[0-9a-f]{64}$", v["image"]), f"{s}: {v['image']}"
+    fe = services["frontend"]
+    assert fe["build"]["context"] == "./frontend" and "command" not in fe and "volumes" not in fe
+    dockerfile = (ROOT / "frontend" / "Dockerfile").read_text()
+    # every FROM pinned, the API's and the worker's image too (test-analyzer 2)
+    for path in (ROOT / "Dockerfile", ROOT / "frontend" / "Dockerfile"):
+        froms = re.findall(r"^FROM (\S+)", path.read_text(), re.M)
+        assert froms and all(re.search(r"@sha256:[0-9a-f]{64}$", f) for f in froms), froms
+    assert re.search(r"^RUN npm ci$", dockerfile, re.M)
+    assert re.search(r"^RUN npm run build && npm prune --omit=dev$", dockerfile, re.M)
+    # the app runs as node, and can write its own cache (code-review 3)
+    assert re.search(r"^USER node$", dockerfile, re.M)
+    assert re.search(r"^COPY --chown=node:node --from=build /app/\.next \./\.next$", dockerfile,
+                     re.M)
+    # NEXT_PUBLIC_* are inlined into the browser bundle when it is built: build args, not env,
+    # each declared in the Dockerfile (an undeclared one is dropped without a word)
+    args = {"NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"}
+    assert set(fe["build"]["args"]) == args
+    assert set(re.findall(r"^ARG (\w+)$", dockerfile, re.M)) == args
+    ignored = (ROOT / "frontend" / ".dockerignore").read_text().split()
+    assert {"node_modules", ".next", ".env*"} <= set(ignored)   # no local build or secret copied
 
 
 def test_a_tables_budget_fits_its_refresh_share_and_never_refuses_an_ordinary_table():

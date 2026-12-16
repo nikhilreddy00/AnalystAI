@@ -35,6 +35,18 @@ CASES = [
     ("allow", "cp tests/test_x.py /tmp/scratch/copy.py"),
     ("allow", "cp docs/proof/1b-v-1/README.md /tmp/s/r.md && wc -l /tmp/s/r.md"),
     ("allow", "git mv tests/test_a.py tests/test_b.py"),
+    # 1b-3b-2-4: the hook knew its folders and three root files, and a python path only inside
+    # `open("…")`: this edit of docker-compose.yml went through
+    ("deny", "python3 - <<'EOF'\np='docker-compose.yml'; s=open(p).read()\n"
+             "s=s.replace('a','b',1)\nopen(p,'w').write(s)\nEOF"),
+    # every tracked file, at the root or in any tracked folder, by a relative or absolute path
+    ("deny", "sed -i '' 's/a/b/' README.md"),
+    ("deny", "echo x >> Dockerfile"),
+    ("deny", "cp /tmp/s/Dockerfile frontend/Dockerfile"),
+    ("deny", "printf x > .github/workflows/ci.yml"),
+    ("deny", f"echo x >> {HOOK.parents[2]}/tests/test_a.py"),
+    ("allow", "cat README.md > /tmp/scratch/readme.md"),
+    ("allow", "cd ~/aai && ./lc.sh build > live_build.log 2>&1"),
 ]
 
 
@@ -44,6 +56,20 @@ def test_the_hook_refuses_a_write_into_a_repo_file_and_nothing_else(want, cmd):
     out = subprocess.run(["bash", str(HOOK)], input=json.dumps({"tool_input": {"command": cmd}}),
                          capture_output=True, text=True, check=True).stdout
     assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
+def test_with_no_git_the_hook_still_guards_the_source_folders(tmp_path):
+    """git's list read nothing (a copy with no checkout): the hook keeps its fixed folders and root
+    files rather than allowing every write (security hook review, 1b-3b-2-4)."""
+    copy = tmp_path / "no_shell_edits.sh"
+    shutil.copy(HOOK, copy)
+    for want, cmd in [("deny", "sed -i '' 's/a/b/' tests/test_x.py"),
+                      ("deny", "echo x >> docker-compose.yml"),
+                      ("allow", "echo x > /tmp/scratch/a.txt")]:
+        out = subprocess.run(["bash", str(copy)], input=json.dumps({"tool_input": {"command": cmd}}),
+                             capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+        assert ("deny" if '"deny"' in out else "allow") == want, cmd
 
 
 PIPED = HOOK.with_name("no_piped_test_commit.sh")

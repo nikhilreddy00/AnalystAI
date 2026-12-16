@@ -1,0 +1,35 @@
+Plants: `uv run python scripts/mutation.py --plant <file> <old> <new> --tests tests/test_read_gate.py
+tests/test_read_queue.py`, one at a time on the branch's HEAD of the moment. "exit 0" = the plant was
+caught (the tests went red). Each E line was read: each is the rule's own assertion, not a crash.
+21 plants, 21 caught.
+
+== the limits and the host (after e1ae959)
+p1  worker's limit dropped               E AssertionError: worker has no mem_limit
+p2  qdrant may swap past its limit       E AssertionError: qdrant may swap past its limit
+p3  ollama's peak raised (500 MiB)       E AssertionError: assert 1275068416 >= (3 * 524288000)
+p4  README host 15 GiB                   E AssertionError: plan **14 GiB of RAM** (16 GiB with institutional memory)
+p5  qdrant always on (profile gone)      E AssertionError: (False, 14.5693359375)   (the default host can't hold it)
+p6  an ollama pin removed                E AssertionError: assert {'OLLAMA_KEEP...M_PARALLEL=4'} <= {'OLLAMA_KEEP...DED_MODELS=1'}
+p7  ollama back to :latest               E AssertionError: ollama: ollama/ollama:latest
+p8  HOST below the sum (13 GiB)          E AssertionError: (False, 13.8193359375)   (need > host)
+p9  HOST padded (15 GiB)                 E AssertionError: (False, 13.8193359375)   (host - 1 GiB >= need)
+p10 api needs qdrant again               E AssertionError: ('api', 'qdrant')
+p11 the code's concurrency back to 4     E assert 4 == 2
+p12 the build stage unpinned             E AssertionError: ['node:20-alpine', 'node:20-alpine@sha256:fb4c…']
+p13 a NEXT_PUBLIC build arg dropped      E AssertionError: assert {'NEXT_PUBLIC...SUPABASE_URL'} == {…}
+p14 .env copied into the build           E AssertionError: assert {'.env*', '.n...node_modules'} <= {…}
+
+(p7-p14's first run stopped with exit 2, "commit first": the review's tests were uncommitted. Rerun
+on a clean HEAD, above.)
+
+== the review's fixes (after c50f132)
+r1  the worker no longer waits for qdrant E KeyError: 'qdrant'
+r2  ollama's check back to `list`         E AssertionError: assert ['CMD', 'ollama', 'list'] == ['CMD', 'olla...c-embed-text']
+r3  ollama on every interface             E AssertionError: ollama
+r4  the api's base unpinned               E AssertionError: ['python:3.11-slim']
+r5  a Dockerfile ARG dropped              E AssertionError: assert {'NEXT_PUBLIC...ASE_ANON_KEY'} == {…SUPABASE_URL'}
+r6  .next owned by root                   E assert None   (the `COPY --chown=node:node … .next` line)
+r7  README's limit for qdrant             E AssertionError: qdrant
+
+The hook's own plants are its red runs: 2f3ca7e (6 cases, among them this Part's own edit) and
+c028d59 (no git), in red.txt.

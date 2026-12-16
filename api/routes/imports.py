@@ -42,11 +42,13 @@ REFRESH_OVERHEAD = 112 * MiB  # a refresh beside its table (pages in flight, its
                               # padded refresh +332 MiB - (invoices' rows 190 + frame 31 + 2 x 2)
 ROW_BYTES_MAX = 2274          # the largest held row measured: Shopify's recorded orders
 TABLE_HELD_MAX = 191 * MiB    # the largest table measured whole: Stripe invoices at ROW_CAP
-# Host 7 GiB (user, 2026-12-15: 6 fits no refresh): api's mem_limit = 7 GiB - 1 GiB for the rest
-# of the stack - Postgres's 1,536 MiB = 4,608 MiB, held with 20 % to spare. Each refresh's share:
+# api's mem_limit 4,608 MiB (chosen 2026-12-15 against a 7 GiB host whose "1 GiB for the rest of
+# the stack" 1b-3b-2-4 measured as too small: the host is now the sum of every service's limit,
+# tests/test_read_gate.py), held with 20 % to spare. Each refresh's share:
 # (4,608 / 1.2 - API_IDLE - UPLOAD_PEAK) / MAX_REFRESHES; TABLE_BYTES (connectors/imports.py) is
 # that share over (1 + FRAME_RATIO + PARQUET_RATIO). MAX_REFRESHES = 2 is the most that keeps
-# TABLE_BYTES above every ordinary table (3 at 8 GB, 4 at 9). Measured peaks, each under its share:
+# TABLE_BYTES above every ordinary table (3 needs a 5,632 MiB limit, 4 needs 6,656). Measured
+# peaks, each under its share:
 # one refresh at ROW_CAP +291 MiB (Stripe's metadata maximum +332), four at once +1,094 (274 each).
 # Others wait their turn (P58-105). The limit assumes APP_ENV=production (development runs the
 # worker in the API's process).

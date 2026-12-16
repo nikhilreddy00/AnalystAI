@@ -1,0 +1,31 @@
+# An OOM inside the worker leaves Postgres and the API serving; its run ends visibly (1b-3b-2-4 S5)
+
+The live stack of limits.txt. The worker's limit lowered in a throwaway override (harness/stack.txt
+oom.yml), one run of the 102.6 MB CSV; then compose's own worker (`python -m worker`, its real
+7232m limit) started after the lease.
+
+== (a) OOM_LIMIT=600m: killed while reading
+worker Memory=629145600
+worker Status=exited ExitCode=1 OOMKilled=true
+dmesg: oom-kill:constraint=CONSTRAINT_MEMCG ... task=python3,pid=263442
+       Memory cgroup out of memory: Killed process 263442 (python3) total-vm:1438208kB, anon-rss:471560kB
+       (the worker's own process: its log ends at "queued 1", no run line, no traceback)
+runs row: running|attempt 1|crashes 0|leased
+postgres StartedAt before=2026-12-16T18:42:02.858313379Z after=2026-12-16T18:42:02.858313379Z
+new connection ok; api health {"status":"ok","env":"production","persistent":true}
+then, the lease expired (19:11:13), compose's worker under 7232m:
+  "reaped run 5a2f3801-... -> queued" (19:11:23), claimed, and the run ended
+  failed|attempt 2|crashes 1|"The question-reading step stopped unexpectedly. Try again; ..."
+  (the throwaway key is no Claude key: the point is the end is visible, never "running" for ever)
+
+== (b) OOM_LIMIT=1100m: killed past the read (the frame built)
+worker Status=exited ExitCode=1 OOMKilled=true
+dmesg: Memory cgroup out of memory: Killed process 266233 (python3) total-vm:2807900kB, anon-rss:1013472kB
+runs row: running|attempt 1|crashes 0|leased (reaped as (a) once its lease ends)
+postgres StartedAt unchanged (18:42:02.858313379Z); new connection ok; api health ok
+
+Both kills took the worker's main process, never the reader child: the main holds the frames, so it
+is the largest in the cgroup at each point measured. Under compose's `restart: unless-stopped` the
+worker restarts alone; nothing outside its cgroup was touched. After both kills:
+postgres low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0
+api      low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0

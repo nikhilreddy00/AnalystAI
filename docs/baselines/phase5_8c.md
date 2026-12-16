@@ -1917,3 +1917,104 @@ Retro:
 - the dispatch run on the branch had no local `main`, and two git-reading tests failed → P58-81 (recurrence: the hook and the Linux image copy CI's PR and main checkouts, not a dispatch's; the backend job now makes a local main in any checkout)
 
 **Spend:** $0; no AWS.
+
+## Part 6c-fixes-1b-3b-2-4 (2026-12-16, `5.8c-1b-3b-2-4`): every compose service limited at 3× its measured peak; the host is their sum
+
+Wall clock: 4.7 h (session start 2026-12-16 09:41 → last commit 2026-12-16 14:25)
+
+Estimate ~4 h, stop line 6 h. Past 50% before the live proof: the network (140–430 KB/s) stalled
+the Ollama pull and `uv sync`; said to the user, the order changed (Ollama last), the box kept.
+colima + the Mac, $0, no AWS (no GATED file touched).
+
+Plan: `~/.claude/plans/pasted-content-id-177f-start-clever-nebula-of-94f39a5a-4be6-4f09-9e2e-00442688dfc3.md`.
+Its steps: S1 measure (systematic-debugging's measure first; cgroup v2 memory.stat, held = anon +
+shmem + kernel + sock, + file_mapped for the mmapped services; a fresh container per scenario,
+kernel 6.8 can't reset `memory.peak`), S2 the stop with numbers and options, S3 red tests, S4 the
+fix (ponytail), S5 live proof (verification-before-completion), S6 close. Plan debate two rounds
+(red 3 blockers / 5 major / 3 minor, then 2 major / 3 minor; all taken but a test parsing the
+proof's prose).
+
+Nightly: the latest red run is aac018b (17 behind), the deep-timeout class fixed by PR #62.
+Nothing new.
+
+Repeat risks (`ledger.py --files` and the brief):
+- D1-38: readers of compose's services, `HOST`, `_LATER` and the README host line grepped before
+  the fix (test_read_gate, test_read_queue, test_connectors_sources, imports.py's comment); it
+  recurred anyway in review (the worker's wait, below)
+- P58-111: each limit holds what the service's settings let it use: `WORKER_CONCURRENCY`, Ollama's
+  `NUM_PARALLEL`/`MAX_LOADED_MODELS`/`KEEP_ALIVE` pinned in compose, read by a test
+- P58-112: `_LATER`'s xfails removed outright, the Part's goal. P58-114: GiB/MiB, the README's
+  host and limits read from the test's constants and compose
+- P58-55/P58-107: every harness wait has a deadline; a fresh container per scenario
+- P58-108: each plant's `E` line read. P58-32: tests their own step. P58-115: ticked in-branch
+- P58-38: the shell-edit hook (recurred: below)
+
+Built (branch `5.8c-1b-3b-2-4`):
+- Measured in colima (8 GiB, 4 CPUs, aarch64): the host's own ~455 MiB; the worker at 2 at once
+  2,401 MiB (4 at once 3,089; one CSV run 1,558), the $0 replay with only the sandbox faked;
+  the frontend's `next start` 89 MiB (its in-container build held 1,104); Qdrant 244 MiB at 10,000
+  reports (1,344 at 50,000); Ollama with nomic-embed-text loaded 401 MiB at 8 at once.
+- S2 stop: 3× the four beside Postgres and the API needed ~14 GiB, not 7. The user chose the
+  frontend built once into its image (`frontend/Dockerfile`; compose's start-time build never
+  worked), `WORKER_CONCURRENCY` 2 (compose and `api/config.py`), Qdrant + Ollama behind an opt-in
+  `memory` profile (`required: false` on the api's and the worker's waits).
+- Limits (3×, to 64 MiB): worker 7,232, frontend 320, Qdrant 768, Ollama 1,216 MiB, each with
+  `memswap_limit` equal. README: **14 GiB**, 16 with memory, the sum both ways; how to turn
+  memory on (the model pulled, api and worker recreated); `up --build` after `.env` changes; the
+  size assumes `APP_ENV=production`; Compose 2.20.
+- Healthchecks the images can run (neither has curl: the old ones never passed, so the api never
+  started under `docker compose up`); Ollama's healthy only with its model. Every image pinned by
+  its multi-arch digest (`qdrant:latest` had moved to an incompatible server), the API's base too.
+  Qdrant's and Ollama's ports on loopback (on every interface on main, no password).
+- Live (`docs/proof/1b-3b-2-4/limits.txt`, `oom.txt`): both profiles come up healthy; each service
+  under its limit did its worst job with `oom_kill 0` (worker 4 CSV runs at 2: held 2,330; Qdrant
+  searches 5.2 s against 4.9 unlimited, faults as unlimited; Ollama +12 % per round). Two forced
+  worker OOMs (600m in the read, 1100m past it): Postgres kept its start time and answered, the
+  API stayed healthy, both `oom_kill 0`; the run was reaped, claimed again and ended `failed` in
+  words.
+- The shell-edit hook guards every tracked file (git's list), absolute repo paths and a python path
+  held in a variable; with no checkout, a fixed list.
+
+Not built (carried in the handoff): Qdrant's point count stated, not enforced (~10,000 in 768
+MiB); a report over Ollama's 2,048-token context never remembered (on main too); a file that OOMs
+the worker re-claimed up to the crash cap, taking its neighbour each time, the reap's words not
+saying memory; `/health` not saying whether memory is on; `pids_limit`; a frontend healthcheck;
+the 14 GiB host itself not run (the Mac has 16; a cgroup limit holds in any VM size); the reader
+child never the OOM victim (the main process held the frames); `@supabase/*` wants Node 22 (a
+build warning on Node 20, as on main).
+
+Gates:
+- live browser at 1440 px: not done (no UI code; the frontend image served 200 under its limit)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- touched tests red at each test commit, then green (`docs/proof/1b-3b-2-4/red.txt`); 21 plants,
+  21 caught (`plants.txt`)
+- nightly dispatch: not done (ci.yml, the test timeouts and nightly-only files untouched)
+- mutation: no GATED function changed (`--check main`). Evidence gate: `push_checks.py evidence
+  HEAD`. Full suite: CI.
+
+Audit: code-review 2 important, 6 minor; silent-failure-hunter 2 high, 3 medium, 3 low;
+pr-test-analyzer 7 gaps (8, 7, 7, 6, 4, 4, 3); security-review 0 high, 1 medium (on main), 4 low;
+plus the commit hook's security review 1 medium.
+- Fixed red-first (eec7616 → c50f132): the worker's wait for memory (silent-failure 1, code
+  review 2); turning memory on later left it off (code review 1); Ollama's check before the model
+  (silent-failure 4); memory's ports on every interface (security 1); the API's base unpinned, the
+  Dockerfile's ARGs, `USER node`, curl in a check, the restart policy, the README's limits and
+  Compose version unchecked, `npm` matched anywhere (pr-test-analyzer); `.next` owned by root, step
+  numbering, `APP_ENV`, a 122-character comment (code review); stale `NEXT_PUBLIC_*` (silent-failure
+  7); the follows rows the proof promised (silent-failure 2: follows.md maps branches to PRs, so
+  they went to the handoff's carried list). The hook's fail-open with no git (c028d59 → 03adc15).
+- Not taken: a test parsing `rss.txt` (declined in 1b-3b-2-3b's audit; plants pin the constants);
+  `next.config.ts` → `.mjs` (it loads on the pinned Next; served 200); `/health` saying memory,
+  `pids_limit`, a frontend healthcheck, the reap's words, a run event when an insight isn't stored,
+  Ollama's `truncate` (product changes outside the Part: carried); `npm ci --ignore-scripts`
+  (integrity-hashed lockfile; a build change to prove separately); a Dependabot docker entry.
+
+Retro:
+- the compose stack had never run whole: the frontend's start-time build skipped devDependencies, the memory healthchecks called curl the images lack, `qdrant:latest` drifted → P58-118 (new)
+- "1 GiB for the rest of the stack" was never measured, and the S2 estimate for 2 at once (~1,750 MiB) was low against the 2,401 measured → P58-119 (new)
+- the worker never waited for memory: the opt-in written on the api, its one listed reader → D1-38 (recurrence: the readers were grepped by file, not by "who opens memory"; now a test reads every service whose environment names Qdrant)
+- a python heredoc edited `docker-compose.yml` past the shell-edit hook, its path in a variable → P58-38 (recurrence: the hook's targets were folders and a call shape from the edits seen; now git's own list of tracked names)
+
+**Spend:** $0; no AWS.

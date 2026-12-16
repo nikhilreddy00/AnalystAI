@@ -1,0 +1,63 @@
+# The 1b-3b-2-4 stacks in colima, all under ~/aai-1b-3b-2-4/ (colima mounts $HOME). Measuring method
+# copied from 1b-3b-2-3b (a fresh container per scenario, the held bytes sampled every 0.25 s), the
+# sampler new (harness/sample.py.txt: + file_mapped, pgmajfault). measure.env is 1b-3b-2-3b's
+# throwaway one (APP_ENV=production, unused keys).
+
+# the API image, from a clean archive of the commit; the throwaway copy's Dockerfile only raises
+# uv's download timeout (the session's 140-430 KB/s timed `uv sync` out at 30 s)
+git archive HEAD | tar -x -C ~/aai-1b-3b-2-4/ctx
+sed 's#^RUN uv sync --no-dev --frozen#RUN UV_HTTP_TIMEOUT=600 uv sync --no-dev --frozen#'  # (in the copy)
+docker build -t aai-api:1b-3b-2-4 ~/aai-1b-3b-2-4/ctx
+
+# the uploads: e2e-01's seed-1 frame (evals.run.dataset) tiled, each tile's order_id + i x 10 M
+#   tiled.csv 423 tiles (102.6 MB), tiled.json records 150 tiles (102.9 MB), tiled.xlsx 58 tiles
+
+# dc.sh (S1): docker compose -p aai4 --env-file measure.env -f ctx/docker-compose.yml -f measure.yml "$@"
+# measure.yml (S1): main's compose + the measured services' settings, LIMIT_<svc> when set (0: none)
+services:
+  worker:
+    image: aai-api:1b-3b-2-4
+    command: ["uv", "run", "python", "/h/worker_measure.py", "--files", "${FILES:-small.csv}"]
+    environment: [PYTHONPATH=/app, "WORKER_CONCURRENCY=${WC:-2}"]   # 4 for S1's first runs
+    volumes: [~/aai-1b-3b-2-4/h:/h, ~/aai-1b-3b-2-4/uploads:/app/uploads, sd:/app/session_data]
+    restart: "no"
+    mem_limit: ${LIMIT_WORKER:-0}
+  ollama:
+    environment: [OLLAMA_NUM_PARALLEL=4, OLLAMA_MAX_LOADED_MODELS=1, OLLAMA_KEEP_ALIVE=-1]
+  frontend:
+    # main's command fails (NODE_ENV=production skips devDependencies next build needs): measured with them
+    command: sh -c "npm install --include=dev && npm run build && npm start"
+    environment: [NODE_OPTIONS=--max-old-space-size=2048]
+    depends_on: !reset []
+
+# S1 runs
+wk.sh FILES        # a fresh worker container on FILES, sample.py until the harness touches h/worker.done
+  ./wk.sh small.csv,small.csv,small.csv,small.csv; ./wk.sh tiled.csv; ./wk.sh tiled.json; ./wk.sh tiled.xlsx
+  ./wk.sh tiled.json x4; ./wk.sh tiled.csv x4            (WC=4)
+  WC=2 ./wk.sh tiled.csv x4; WC=2 ./wk.sh tiled.json x4
+fe.sh              # a fresh frontend (rm -sfv: empty volumes), sampled to "Ready", then a 60-load burst sampled apart
+qdrant: up qdrant; sample.py idle; for N in 10000 40000: sample.py & qdrant_load.py N
+ollama: up ollama; `ollama pull nomic-embed-text`; --force-recreate; sample.py & ollama_load.py 1, 5, 8
+the frontend image: docker build (frontend/Dockerfile's draft) and run; sample.py & 200 page loads
+
+# S5: lc.sh: docker compose -p aai5 --env-file measure.env -f live/docker-compose.yml -f live.yml "$@"
+#   (live/ = git archive of e1ae959; the same uv-timeout line). live.yml: the branch's limits untouched
+services:
+  api: {image: aai-api:live}
+  worker:
+    image: aai-api:live
+    command: ["uv", "run", "python", "/h/worker_measure.py", "--files", "${FILES:-small.csv}"]
+    environment: [PYTHONPATH=/app]
+    volumes: [~/aai-1b-3b-2-4/h:/h, ~/aai-1b-3b-2-4/uploads:/app/uploads]
+    restart: "no"
+  frontend: {image: aai-fe:live}
+./lc.sh --profile memory build api frontend
+./lc.sh up -d postgres api frontend                         # the default stack
+./lc.sh --profile memory up -d postgres qdrant ollama api frontend; docker restart aai5-api-1
+FILES=tiled.csv,tiled.csv,tiled.csv,tiled.csv ./lc.sh up -d --no-deps --force-recreate worker   # + sample.py
+liveload.sh        # qdrant (collection deleted, --force-recreate) 10k + searches; ollama 1, 5 at once; each sampled
+frontend: sample.py & 200 page loads
+oom.yml: services: {worker: {mem_limit: ${OOM_LIMIT}, memswap_limit: ${OOM_LIMIT}}}
+OOM_LIMIT=600m ./oom.sh; OOM_LIMIT=1100m ./oom.sh   # one tiled.csv run under -f oom.yml; dmesg; the runs row;
+                                                    # postgres StartedAt + a new connection; api /health
+real.yml: services: {worker: {command: [uv, run, python, -m, worker]}}   # compose's own worker after the lease

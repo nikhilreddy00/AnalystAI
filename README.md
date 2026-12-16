@@ -83,7 +83,8 @@ After the first analysis, keep asking questions in the same session. Each turn i
 
 ## Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose
+- [Docker](https://docs.docker.com/get-docker/) and Docker Compose (2.20 or later)
+- Memory: plan **14 GiB of RAM** (16 GiB with institutional memory) for the host, the sum of the services' limits (below)
 - [Anthropic API key](https://console.anthropic.com) — for Claude Sonnet 4.6
 - [E2B API key](https://e2b.dev/dashboard) — for the code sandbox (free tier available)
 
@@ -100,14 +101,16 @@ cd AnalystAI
 cp .env.example .env
 # Edit .env and fill in ANTHROPIC_API_KEY, E2B_API_KEY
 
-# 3. Pull the embedding model (needed for institutional memory)
-docker compose up ollama -d
-docker compose exec ollama ollama pull nomic-embed-text
-
-# 4. Start everything
+# 3. Start everything (the first run builds the API and the web app; after a pull or a change
+#    to .env, `docker compose up --build`: the web app's settings are built into it)
 docker compose up
 
-# 5. Open the app
+# Optional: institutional memory (earlier reports inform new ones; +2 GiB of RAM)
+docker compose --profile memory up -d ollama
+docker compose exec ollama ollama pull nomic-embed-text
+docker compose --profile memory up -d --force-recreate api worker   # they read it at start
+
+# 4. Open the app
 open http://localhost:3000
 ```
 
@@ -162,8 +165,8 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   (the API, the worker, every `--workers`): a lock in `session_data/` they share, with users taking
   turns. Measured: 8 users uploading a 95 MB file at once while the worker read 4 more peaked at
   **3.3 GB** for the API, the worker and the reader together; the API alone holds 2.7 GiB for the
-  same 8 uploads. With imports (below), plan **7 GiB of RAM** for the host (Postgres, Qdrant, Ollama
-  and the frontend beside them). Past 16 files waiting, 1 GB of them, 5
+  same 8 uploads. Every service is capped (below): plan **14 GiB of RAM** (16 GiB with institutional memory).
+  Past 16 files waiting, 1 GB of them, 5
   of one user's, or 2 minutes' wait, an upload is refused with "try again in a minute". The limits
   hold on Linux, so in Docker (Docker Desktop on a Mac runs Linux); a bare `uvicorn` on macOS has
   none (it says so at start). One process run outside Docker beside the stack doesn't share its
@@ -190,6 +193,15 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   its log means it reached it) and is the last container the host's out-of-memory killer picks
   (`oom_score_adj: -900`; rootless Docker or Podman may refuse a negative score), so a host that
   runs out loses the API's work in progress, never the store.
+- **Every service has a memory limit**, 3× what it was measured to hold at its worst (Linux,
+  arm64, the pinned images; `docs/proof/1b-3b-2-4/`): the worker 7,232 MiB (2 runs at once,
+  `WORKER_CONCURRENCY`; each run re-reads its file, up to the 100 MB cap), the web app 320 MiB
+  (built once into its image), Qdrant 768 MiB (about 10,000 stored reports; past ~30,000 its
+  searches slow down before it is stopped), Ollama 1,216 MiB. A service past its limit is stopped
+  and restarted alone; a run the worker loses goes back to the queue. Raising
+  `WORKER_CONCURRENCY` needs about 1 GiB more for the worker per extra run (each measured 344 MiB).
+  The host's size assumes `APP_ENV=production` (set it in `.env`): in development the API also
+  runs the worker, inside its own limit.
 
 ---
 
@@ -265,7 +277,7 @@ npm run dev
 Run infrastructure only (without rebuilding the API container):
 
 ```bash
-docker compose up postgres qdrant ollama -d
+docker compose up postgres -d   # + `--profile memory up qdrant ollama -d` for institutional memory
 ```
 
 ---
