@@ -8,6 +8,16 @@
 # container, so the check runs beside a developer's own Postgres or dev stack.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The build writes ~5 GB of images and layers. On a Mac, colima's disk file grows on the host's
+# disk and shrinks only when trimmed: two runs filled the Mac and docker's store failed with I/O
+# errors (1b-3b-2-4 retro). So the host is asked first, and the check's images leave with it.
+MIN_FREE_GB=10
+free_gb=$(( $(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1048576 ))
+if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+  echo "compose_check: ${free_gb} GB free, the build needs ${MIN_FREE_GB} GB. On colima, after" \
+       "removing images: colima ssh -- sudo fstrim -v /var/lib/docker" >&2
+  exit 2
+fi
 P=aai-check
 tmp=$(mktemp -d)
 env_file=$tmp/env
@@ -21,7 +31,7 @@ services:
 EOF
 dc() { docker compose -p "$P" --env-file "$env_file" -f docker-compose.yml -f "$tmp/no-ports.yml" "$@"; }
 fail() { echo "compose_check: $*" >&2; dc ps -a >&2 || true; dc logs --tail 50 >&2 || true; exit 1; }
-cleanup() { dc --profile memory down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+cleanup() { dc --profile memory down -v --rmi local --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 cat >"$env_file" <<EOF

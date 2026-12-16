@@ -350,7 +350,7 @@ def test_the_compose_check_asks_for_disk_first_and_leaves_no_images():
     script = (ROOT / "scripts" / "compose_check.sh").read_text()
     assert "df -Pk" in script and "MIN_FREE_GB" in script, "no free-disk preflight"
     assert "--rmi local" in script, "the check's built images stay behind"
-    assert script.index("MIN_FREE_GB") < script.index(" build"), "the preflight runs after the build"
+    assert script.index("MIN_FREE_GB") < script.index("dc build"), "the preflight runs after the build"
 
 
 def test_a_service_past_its_limit_restarts_alone():
