@@ -14,8 +14,8 @@ HOOK = Path(__file__).resolve().parents[1] / "scripts" / "hooks" / "shell_writes
 
 
 def _git(root, *args):
-    return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
-                           *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          check=True).stdout
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +38,8 @@ def repo(tmp_path, git_as_on_ci):
     root = tmp_path / "r"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.name", "t")   # the repo's own: every commit here has it
+    _git(root, "config", "user.email", "t@t")
     (root / ".gitignore").write_text("ignored/\n.claude/\n")
     (root / "a.txt").write_text("one\n")
     (root / "b.txt").write_text("two\n")
@@ -117,7 +119,7 @@ def test_tool_edits_and_what_git_puts_back_are_silent(repo):
     assert silent(sh(repo, "git switch -q -c other && git switch -q main"))
     assert silent(sh(repo, "mkdir -p ignored && printf x > ignored/f"))
     assert silent(edit(repo, "a.txt", "one\nthree\nfour\n"))
-    assert silent(sh(repo, "git -c user.name=t -c user.email=t@t commit -qam c3"))   # nothing lost
+    assert silent(sh(repo, "git commit -qam c3"))   # nothing lost
     assert silent(sh(repo, "true"))
 
 
