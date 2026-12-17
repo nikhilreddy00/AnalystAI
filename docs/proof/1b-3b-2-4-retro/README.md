@@ -24,6 +24,7 @@ commit and green after its fix: [red.txt](red.txt). Every fix has a plant its te
 - `tests/test_read_gate.py::<module>` (module changed): tests added (healthchecks, the compose job,
   disk and images, `.dockerignore`, the sampler, the fake-docker compose failures); none removed
   or loosened.
+- `tests/test_shell_writes.py::<module>` (module changed): the file's git now runs as on CI (no global or system config, no identity guessed from the account or host), and the temp repo holds its own identity instead of `-c` on each call. A commit there had passed on the Mac's identity and failed in CI. No assertion loosened.
 - `tests/test_retro_ledger.py::test_every_retro_commit_changes_the_ledger` (body changed): git's
   short hash grew from 7 to 8 characters as the repo grew, so the grandfathered 7-character ids
   stopped matching and three old commits failed. It now reads full hashes and matches the

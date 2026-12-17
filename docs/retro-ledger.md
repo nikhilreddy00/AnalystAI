@@ -230,7 +230,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | PR24-02 | G | PR24 | `evals.snapshot text` compared a list as one string with a word-level difflib: on the new chart probes it ran over an hour (twice) | Lists of the same length are compared item by item | `tests/test_domain_diff_script.py::test_snapshot_text_reads_a_list_item_by_item` | 0 |
 | PR26-01 | C | D8 | Retro Domain 8 (no row then, d0b4d28): Domain 8's note trimmed three contract gates silently | Each session note states every gate under `## Gates`, done or not done with why | `tests/test_plan_steps.py::test_every_session_note_states_each_regression_gate` | 0 |
 | PR26-02 | G | D8 | Retro Domain 8: `suite.py` run from a linked worktree linked that worktree's .venv and reported 371 failures that weren't there | `suite.py` refuses a linked worktree and names the main checkout | `tests/test_suite_script.py::test_a_linked_worktree_is_refused_with_the_main_checkout_named` | 0 |
-| PR26-03 | B | D8 | Retro Domain 8: `logistics_chat.spec.ts` passed only on hand-built local fixtures; CI had none | Playwright's global setup builds the order_lines and dock_appointments fixtures; the spec that reads them fails in CI's Playwright job without them (a file check, no unit test) | `frontend/e2e/global-setup.ts`; `frontend/e2e/logistics_chat.spec.ts` | 0 |
+| PR26-03 | B | D8, 5.8cP6c1b3b24r | Retro Domain 8: `logistics_chat.spec.ts` passed only on hand-built local fixtures; CI had none | Playwright's global setup builds the order_lines and dock_appointments fixtures; the spec that reads them fails in CI's Playwright job without them (a file check, no unit test). 1b-3b-2-4 retro (recurrence: a test commit passed on the Mac's git identity, CI has none): the file's git runs with no machine config or guessed identity, the temp repo holds its own | `frontend/e2e/global-setup.ts`; `frontend/e2e/logistics_chat.spec.ts`; `tests/test_shell_writes.py::test_only_the_blocked_change_undone_passes_and_only_once` | 1 |
 | PR26-04 | G | D8 | Retro Domain 8: the mutation gate's rerun hint left out the callers' test files, so the printed command missed survivors | The hint names the refused functions' callers' test files and runs as printed | `tests/test_mutation_script.py::test_the_gates_rerun_command_runs_as_printed` | 0 |
 | PR26-05 | E | D8 | Retro Domain 8: no pointer to the live-stack browser run (production mode, asyncpg, the real worker) | A `CLAUDE.md` pointer to `scripts/live_check/README.md`; every pointer names a file that exists | `tests/test_steering_size.py::test_every_pointer_in_claude_md_names_a_file_that_exists` | 0 |
 | PR26-06 | C0 | D8, PR24 | Retro Domain 8: `glossary_hits(..., roles=None)` let four readers skip the tie-break (prose rule only); PR24: the D7-19 draft's `rows_for(count=False)` reached the reviewer | CODING_STANDARDS "a parameter that changes a shared rule's answer is required"; the guard covers its bool-flag half only (no defaulted bool on a public `domain_pack` function, four view flags named); a defaulted `None` like `roles=None` stays the reviewer's judgement | `tests/test_one_definition.py::test_a_shared_rule_takes_no_defaulted_flag` | 1 |
@@ -440,7 +440,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | C8 | 4 | 0 | 3 |
 | C9 | 3 | 0 | 3 |
 | A | 5 | 1 | 24 |
-| B | 23 | 3 | 26 |
+| B | 23 | 3 | 27 |
 | C | 13 | 3 | 4 |
 | D | 4 | 0 | 13 |
 | E | 4 | 0 | 5 |

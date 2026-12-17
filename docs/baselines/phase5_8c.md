@@ -2073,6 +2073,11 @@ Gates:
   compose on AWS: main exit 1 (qdrant unhealthy), the branch exit 0 in 75 s (`compose.txt`); the
   outcome hook live in this session (`hook.txt`).
 - mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
+- Pushes refused by the pre-push four times (an evidence reason, the outbound-http guard reading
+  `docs/`, then twice the Linux image without jq: `--plants` read all-skipped as MISSED, fixed).
+  CI's first run red on backend (3): a test commit with no git identity (fix 3c123f87, plan mode
+  first, on the user's word); the nightly's backend (3) failed in `setup-uv` (a GitHub API
+  outage, no test ran), dispatched again.
 
 Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (a general-purpose
 agent), then the security-guidance plugin on a commit.
@@ -2091,6 +2096,7 @@ Retro:
 - the evidence lines written in my own words, refused three rounds → P58-123 (new)
 - the memory sampler copied into three proofs → P58-124 (new)
 - the disk filled during builds (colima's disk never trimmed) → P58-67 (recurrence: the check now asks for 10 GB first and removes its images)
+- a test commit passed on the Mac's git identity and failed in CI, which has none → PR26-03 (recurrence: the old fix built CI's missing fixtures for one spec; the class is a machine supplying what CI lacks, now this file's git runs without machine config and its repo holds its identity)
 - the text hook refused its own commit messages, then the audit found ~10 escapes → P58-38 (recurrence: guessing writes from text can't hold; the outcome check is the guarantee)
 
 **Spend:** $0 model spend; AWS m6a.2xlarge ~40 min (~$0.40), terminated, nothing left.

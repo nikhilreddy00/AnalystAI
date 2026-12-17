@@ -41,5 +41,11 @@ the plant too. The plant replaced by the security finding itself, any change to 
 passing as its undo (`undo == [before, after]` -> `undo is not None`):
 a5 any change to a reported file passes as its undo  CAUGHT  E       AssertionError: assert None
 
+After PR #64's first CI run (the temp repo's identity, 3c123f87), run alone:
+a11 the temp repo has no identity of its own  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-C', '.../test_o...
+1 of 1 caught
+(it fails in the fixture's setup commit, so its E line is the fixture's; pytest exit 1 = CAUGHT.
+Without the file's no-machine-config env, the Mac's identity would let it through.)
+
 (r3a: its first run in the full list said ERROR "the tests fail without the plant": the Mac's
 disk was full and git could not write the worktree. Rerun alone with space, it was CAUGHT.)
