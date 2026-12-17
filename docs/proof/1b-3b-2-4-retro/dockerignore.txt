@@ -1,0 +1,33 @@
+R8: nothing git ignores enters the api image (2026-12-16, colima on the Mac)
+
+Before (main 5aaed4a's .dockerignore), a local `docker compose build` from the working copy:
+  aai-check-api:latest 10.5GB   (the earlier clean-copy builds: 1.33GB)
+  docker history aai-check-api:latest, its largest layer:
+    7.83GB /bin/sh -c #(nop) COPY dir:9c55283374021a2f1...     <- COPY . .
+  .live/ (the test databases' data dirs and their *.pw password files) and .pgdata/ were in it.
+  Two such builds filled the Mac (0.1 GiB free) and docker's containerd store failed with
+  "input/output error"; CI never saw it: a fresh checkout has no .live/.
+
+The red test (373b978): tests/test_read_gate.py::test_nothing_git_ignores_enters_the_api_image
+  AssertionError: git ignores these, the image doesn't: ['*.egg-info/', '.DS_Store',
+  '.claude-flow/', '.claude/', '.hypothesis/', '.import_linter_cache/', '.live/', '.pgdata/',
+  '.playwright-mcp/', '.venv', 'dist/', 'frontend/.env.local', 'frontend/.next/',
+  'frontend/node_modules/', 'mutants/', 'scripts/ui_check/fixtures/*/', ...]
+
+After (this branch's .dockerignore), the same working copy as a build context
+(`FROM alpine; COPY . /c`, then `du -sh /c; ls -a /c`):
+  22.1M	/c
+  --help . .. .dockerignore .env.example .githooks .github .gitleaks.toml .gitleaksignore
+  .python-version CLAUDE.md CODING_STANDARDS.md DESIGN.md Dockerfile GLOSSARY.md LICENSE agents
+  ai_data_analyst_agent_architecture.svg api connectors deterministic docker-compose.yml
+  domain_pack domain_packs guardrails.py llm memory orchestrator prompts pyproject.toml sandbox
+  scripts semantic_layer.py semantic_layers skills.md tests uv.lock worker
+  (no .live, .pgdata, .claude, .claude-flow, mutants, .hypothesis)
+
+Audit round (06ba891 red -> this commit): docker matches a bare pattern only at the context's
+root, git at any depth, so the test maps each such .gitignore line to `**/<pat>`. The red listed
+25 ('**/*.csv', '**/__pycache__/', '**/.live/', ...). The same context after:
+  6.8M	/c
+  find /c -name "*.csv" -o -name __pycache__ -o -name .DS_Store   -> nothing
+  /c/domain_packs, /c/prompts, /c/semantic_layers present (no tracked runtime file matches a
+  **/ pattern: `git ls-files` outside evals/ tests/ docs/ frontend/ has none)

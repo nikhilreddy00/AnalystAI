@@ -2018,3 +2018,86 @@ Retro:
 - a python heredoc edited `docker-compose.yml` past the shell-edit hook, its path in a variable → P58-38 (recurrence: the hook's targets were folders and a call shape from the edits seen; now git's own list of tracked names)
 
 **Spend:** $0; no AWS.
+
+## Part 6c-fixes-1b-3b-2-4 retro (2026-12-16, `5.8c-1b-3b-2-4-retro`): the whole stack in CI; shell writes caught by outcome
+
+Wall clock: 12.2 h (session start 2026-12-16 15:10 → last commit 2026-12-17 03:23)
+(includes ~4 h waiting on CI and on the user's plan-mode approval after the first CI run)
+
+No estimate set (a retro follow-up, the user's "fix all of those, in the right priority order";
+unsure or repeating → plan mode). Plan: `~/.claude/plans/pasted-content-id-177f-start-clever-nebula-of-94f39a5a-4be6-4f09-9e2e-00442688dfc3.md`,
+two rounds: the six fixes, then the audit round (shell writes by outcome), each debated two rounds
+(red team vs advocate). The Mac's disk filled three times mid-Part (below); the compose runs went
+to AWS on the user's word.
+
+Repeat risks (`ledger.py --files` and the retro):
+- P58-38: the shell-edit hook, the fifth round: closed by outcome, not by text (below)
+- P58-67: the disk: a build now asks for 10 GB free first and removes its images
+- P58-118: the stack never ran whole: now CI's compose job on every run
+- D1-38: readers of `.dockerignore` (Dockerfile's `COPY . .`, test_boot's packs) grepped first
+- P58-108: each plant's `E` line read (two weren't CAUGHT at first: below). P58-32: tests their own step
+
+Built (branch `5.8c-1b-3b-2-4-retro`):
+- R1: `scripts/compose_check.sh` builds and starts compose as a user does (ports reset, `up
+  --wait`), checks every container running with no restarts, `/health` persistent, the web app
+  200, and the memory profile's warning once without Qdrant and gone with it; CI's `compose` job
+  runs it on every run. The api and frontend got healthchecks their images can run.
+- R2: the text hook's false refusals fixed (its own commit messages); then the audit round's
+  `scripts/hooks/shell_writes.py` (below).
+- R3: `mutation.py --plants FILE`: a committed literal list, CAUGHT/MISSED/ERROR with the `E` line
+  per row, a bad row an ERROR row; an empty list or a row with no tests exits 2.
+- R4: the handoff says the evidence lines are pasted from the gate. R5: a ledger row at most 2,500
+  characters, the longer ones grandfathered and never growing.
+- R6: one memory sampler, `scripts/live_check/memory_sample.py`; a proof keeps its output.
+- R7: the compose check refuses under 10 GB free (with colima's fstrim hint) and leaves no images.
+- R8: `.dockerignore` holds `.gitignore` by meaning: the build context 7.8 GB → 22 MB → 6.8 MB.
+- The audit round's outcome check: after every Bash call and at Stop, every non-ignored dirty or
+  untracked file (and `.claude/settings.local.json`, `.claude/hooks/`) is hashed and compared with
+  the state after the last tool call. A change that isn't HEAD's content blocks, naming the kept
+  pre-image to Write back; what git put back as HEAD has it is told with its pre-image; a restore
+  passes once, only as the blocked change's exact undo. Wired in the local settings (SessionStart,
+  PostToolUse Bash and Edit|Write|NotebookEdit, Stop), ~50 ms a call. The text hook is frozen
+  (patched only for a false refusal). Known limits in its header: a write committed in the same
+  command; git's own stash pop/apply/conflicted merges reported; parallel agents share the state.
+- Proof: `docs/proof/1b-3b-2-4-retro/` (red, plants, compose, dockerignore, hook).
+
+Not built: deleting the text hook (detection runs after the write; the refusal stops the common
+case first); a hash cache (git status ~9 ms); the ledger grandfather ratchet; a session-id warning.
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: scripts/, tests/, docs/, compose files)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 model spend)
+- playwright specs: done (pre-push hook)
+- New tests red at their test commits, then green (`red.txt`); 23 plants, all caught after two
+  fixes to the list (a9's OLD cut a line; a5's first mutant equivalent, replaced) (`plants.txt`);
+  compose on AWS: main exit 1 (qdrant unhealthy), the branch exit 0 in 75 s (`compose.txt`); the
+  outcome hook live in this session (`hook.txt`).
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
+- Pushes refused by the pre-push four times (an evidence reason, the outbound-http guard reading
+  `docs/`, then twice the Linux image without jq: `--plants` read all-skipped as MISSED, fixed).
+  CI's first run red on backend (3): a test commit with no git identity (fix 3c123f87, plan mode
+  first, on the user's word); the nightly's backend (3) failed in `setup-uv` (a GitHub API
+  outage, no test ran), dispatched again.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (a general-purpose
+agent), then the security-guidance plugin on a commit.
+- Fixed: ~10 escapes of R2's text hook, one a regression against main (a `cat >` script then run;
+  a subshell `cd`; a quoted path; `cat <<EOF | sh`; perl/`git show >`): the class, closed by the
+  outcome check; the compose check passing with no container listed or unreadable logs; the
+  sampler reading a gone container as 0 MiB; `--plants` passing on nothing to test; `.dockerignore`
+  matching only at the root; the plugin's fail-open restore (any change to a reported file passed
+  as its undo).
+- Not taken: the four above under Not built.
+
+Retro:
+- `.dockerignore` drifted from `.gitignore` and a local image took `.live/`, 10.5 GB, filling the Mac → P58-120 (new)
+- a plant runner rewritten in each Part's scratchpad → P58-121 (new)
+- ledger rows grew without bound → P58-122 (new)
+- the evidence lines written in my own words, refused three rounds → P58-123 (new)
+- the memory sampler copied into three proofs → P58-124 (new)
+- the disk filled during builds (colima's disk never trimmed) → P58-67 (recurrence: the check now asks for 10 GB first and removes its images)
+- a test commit passed on the Mac's git identity and failed in CI, which has none → PR26-03 (recurrence: the old fix built CI's missing fixtures for one spec; the class is a machine supplying what CI lacks, now this file's git runs without machine config and its repo holds its identity)
+- the text hook refused its own commit messages, then the audit found ~10 escapes → P58-38 (recurrence: guessing writes from text can't hold; the outcome check is the guarantee)
+
+**Spend:** $0 model spend; AWS m6a.2xlarge ~40 min (~$0.40), terminated, nothing left.

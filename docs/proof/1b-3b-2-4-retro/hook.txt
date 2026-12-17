@@ -1,0 +1,34 @@
+The outcome check live, in the session that built it (2026-12-16, the Mac, hooks wired in
+.claude/settings.local.json: SessionStart, PostToolUse Bash and Edit|Write|NotebookEdit, Stop)
+
+1. A shell write the text hook doesn't name (perl -pi; the old hook let it through):
+   $ perl -pi -e 's/Write tool/a shell command/' docs/proof/1b-3b-2-4-retro/live_probe.txt
+   PostToolUse:Bash hook blocking error: Changed in the repo since the last tool call, not by Edit/Write:
+   - docs/proof/1b-3b-2-4-retro/live_probe.txt (restore: Read, then Write it back from
+     /Users/uvnikhil/Projects/AnalystAI/.git/aai-shell/pre/c3b5c12859427805ea48e95a5df39d3ba9048a3a )
+   Repo files change through Edit/Write: restore each, then make the edit with Edit. If git did it
+   (stash pop, apply, a conflicted merge) or a generator wrote its output, say so instead.
+
+2. The restore it names: Read the pre-image ("written by the Write tool"), Write it back.
+   $ cat docs/proof/1b-3b-2-4-retro/live_probe.txt
+   written by the Write tool                      (no hook output: the undo passes, once)
+
+3. Work thrown away by git: an Edit-tool change to red.txt, then
+   $ git restore docs/proof/1b-3b-2-4-retro/red.txt
+   PostToolUse:Bash hook additional context: Git put these back as HEAD has them:
+   - docs/proof/1b-3b-2-4-retro/red.txt: now as HEAD has it; what it held, pre-image:
+     /Users/uvnikhil/Projects/AnalystAI/.git/aai-shell/pre/d7a5339f1c44ac5f39b1821e1129775a3f8459a9
+   (context, not a block)
+
+4. git stash push of an Edit-tool change:
+   $ git stash push -q -m "live probe" -- docs/proof/1b-3b-2-4-retro/red.txt
+   PostToolUse:Bash hook additional context: Git put these back as HEAD has them:
+   - docs/proof/1b-3b-2-4-retro/red.txt: now as HEAD has it; what it held, pre-image: .../4f715f0c...
+   (context, not a block; the plan said silent, the committed test says told: the work left the
+   tree, so it is named. The probe stash was dropped after.)
+
+5. rm of the untracked probe file: context naming its pre-image. Its first line said "Git put these
+   back" for a plain rm; reworded after this run to "Back as HEAD has them (git did it, or a new
+   file was deleted)".
+
+Measured: ~50 ms a call in this repo (git status + hash-object of the dirty set).

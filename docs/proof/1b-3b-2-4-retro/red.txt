@@ -1,0 +1,49 @@
+Each red test at its own commit, then green after its fix (1b-3b-2-4 retro, 2026-12-16, the Mac)
+
+R1 4e4c59c (red) -> 6eec1c0 (green)
+  test_every_served_service_answers_its_healthcheck_with_a_binary_its_image_has:
+    assert {...} == {'api', 'frontend', 'ollama', 'postgres', 'qdrant'}   (api and frontend had none)
+  test_ci_starts_the_whole_compose_stack_on_every_run:
+    KeyError: 'compose'
+
+R2 0c317c8 (red, in a --detach worktree of that commit) -> e7f1f78 (green, 96 passed)
+  FAILED ...[allow-git add x && git commit -q -F - <<'EOF'...      (its own commit message refused)
+  FAILED ...[allow-gh pr create --title t --body-file - <<'EO...
+  FAILED ...[allow-git commit -m "$(cat <<'EOF'...
+  FAILED ...[allow-cat > /tmp/scratch/plan.md <<'EOF'...
+  FAILED ...[allow-cd /tmp && sed -i '' 's/a/b/' Dockerfile &...
+  FAILED test_a_script_file_the_command_runs_is_read_as_code[deny-...python3 edit.py]
+  FAILED test_a_script_file_the_command_runs_is_read_as_code[deny-...uv run python -I ./edit.py]
+  FAILED test_a_script_file_the_command_runs_is_read_as_code[deny-...Path('tests/a.py').write_text]
+  8 failed, 88 passed
+  Replay: the 395 Bash commands of this session through the new hook deny 2, both copies of
+  the real escaped python edit of docker-compose.yml (1b-3b-2-4's rule break).
+
+R3 823fd73 (red) -> 7946810 (green, 63 passed, 1 skipped as before)
+  ImportError: cannot import name 'plants' from 'scripts.mutation'
+
+R5 797d928: the cap and its grandfathered lengths were written with the rule, so the test was
+  green at its first commit. Its red is the plant: r5 in plants.txt (D1-38 grown by one clause:
+  {'D1-38': 11972} -> CAUGHT).
+
+R6 86cde0d: green at its commit (no fifth copy exists). Its red is the plant r6 in plants.txt.
+  The first plant run said ERROR: the committed plant list itself held the planted
+  "/sys/fs/cgroup" text and failed the test without the plant; 649543a skips plant lists.
+
+R7 7f477ee (red) -> 2d21d48 (green)
+  AssertionError: no free-disk preflight
+  (and the first fix failed the test's own order check: " build" matched the header's "never
+  built"; the anchor is now "dc build")
+
+R8 373b978 (red) -> 9be9a28 (green)
+  AssertionError: git ignores these, the image doesn't: ['*.egg-info/', '.DS_Store',
+  '.claude-flow/', '.claude/', '.hypothesis/', '.import_linter_cache/', '.live/', '.pgdata/', ...]
+
+PR #64's first CI run (backend (3)): a commit inside test_shell_writes.py passed on the Mac on the
+machine's git identity; CI's runner has none.
+  3384246d (red, the Mac, the file's git run as on CI: no machine config, no guessed identity)
+    E  subprocess.CalledProcessError: Command '['bash', '-c', 'printf P > c.txt && git add c.txt
+       && git commit -qm p']' returned non-zero exit status 128.
+    FAILED tests/test_shell_writes.py::test_only_the_blocked_change_undone_passes_and_only_once
+    1 failed, 18 passed   (the only one: the stash and the other commits passed)
+  -> 3c123f87 (green, the temp repo holds its own identity): 19 passed

@@ -1,0 +1,51 @@
+uv run python scripts/mutation.py --plants docs/proof/1b-3b-2-4-retro/plants.py (2026-12-16, the Mac, at c1fdccb)
+
+r1a the api's healthcheck back to curl  CAUGHT  E           AssertionError: ('api', ['CMD-SHELL', 'curl -sf http://127.0.0.1:8000/health'])
+r1b the compose job only on push  CAUGHT  E       assert ('if' not in {'if': "github.event_name == 'push'", 'runs-on': 'ubuntu-latest', 'steps': [{'uses': 'actions/checkout@11d5960a326750d...85af67726
+r1c /health ok without the store  CAUGHT  E           AssertionError: "persistent":true
+r2a every heredoc read as text  CAUGHT  E       AssertionError: python - <<EOF
+r2b a scratch script never read  CAUGHT  E       AssertionError: python3 edit.py
+r2c a cd out of the repo ignored  CAUGHT  E       AssertionError: cd /tmp && sed -i '' 's/a/b/' Dockerfile && cat > Dockerfile <<'EOF'
+r3a a bad row ends the run  CAUGHT  E       KeyError: 'p3 a misspelt key'
+r3b no refusal of uncommitted files  CAUGHT  E   AssertionError: ran
+r7 the check's images stay behind  CAUGHT  E       AssertionError: the check's built images stay behind
+r8 .live/ back in the image  CAUGHT  E       AssertionError: git ignores these, the image doesn't: ['.live/']
+r5 D1-38 grows again  CAUGHT  E       AssertionError: the story goes in the Part note's Retro line; the row takes the domain, the count and one clause naming the check: {'D1-38': 11972}
+11 of 11 caught
+
+The R6 row, added after (a70d1c8, rerun alone at 649543a):
+r6 a fifth sampler copy in a proof  CAUGHT  E       AssertionError: sample with scripts/live_check/memory_sample.py
+1 of 1 caught
+
+The audit round, the whole list rerun at 7ba87ce (the a-rows added at f2658fc):
+a1 git's own work not told apart  CAUGHT  E       AssertionError: assert (0 == 0 and 'decision' not in {'decision': 'block', ...
+a2 no pre-image kept  CAUGHT  E       IndexError: list index out of range
+a3 a dead hook's lock never taken over  CAUGHT  E       AssertionError: assert False
+a4 Stop blocks forever  CAUGHT  E       AssertionError: assert (0 == 0 and 'decision' not in {'decision': 'block', ...
+a5 a restore remembered forever  MISSED  MISSED: every selected test passed
+a6 no container listed passes  CAUGHT  E       AssertionError: (0, '')
+a7 unreadable logs count 0  CAUGHT  E       AssertionError: (0, '')
+a8 a gone container read as 0 MiB  CAUGHT  E       AssertionError: a failed docker exec must raise, never read as 0 MiB
+a9 an empty plant list passes  ERROR  ERROR: pytest exit 4
+a10 a csv in a subfolder enters the image  CAUGHT  E       AssertionError: git ignores these, the image doesn't: ['**/*.csv']
+(the eleven r-rows CAUGHT again, r8 against its `**/.live/` spelling)
+20 of 22 caught
+
+a9: its OLD stopped partway through the line's comment, so the plant left a syntax error (pytest
+exit 4). With the whole line (46a6c5b6): CAUGHT  E       AssertionError: assert 0 == 2
+a5 (`reported.pop` -> `.get`): equivalent. After an undo passes, the file holds what the report
+said it held, so the next change of that file starts from there (or from nothing once it is
+clean), never from what was blocked; SessionStart empties the reports. One use follows from every
+change being judged. A test for the commit path was added anyway (179ab7b2), and it passes with
+the plant too. The plant replaced by the security finding itself, any change to a reported file
+passing as its undo (`undo == [before, after]` -> `undo is not None`):
+a5 any change to a reported file passes as its undo  CAUGHT  E       AssertionError: assert None
+
+After PR #64's first CI run (the temp repo's identity, 3c123f87), run alone:
+a11 the temp repo has no identity of its own  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-C', '.../test_o...
+1 of 1 caught
+(it fails in the fixture's setup commit, so its E line is the fixture's; pytest exit 1 = CAUGHT.
+Without the file's no-machine-config env, the Mac's identity would let it through.)
+
+(r3a: its first run in the full list said ERROR "the tests fail without the plant": the Mac's
+disk was full and git could not write the worktree. Rerun alone with space, it was CAUGHT.)

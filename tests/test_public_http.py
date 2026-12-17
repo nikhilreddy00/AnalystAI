@@ -33,7 +33,7 @@ def test_every_outbound_http_goes_through_the_guarded_client():
     and the dev scripts are the only others."""
     out = subprocess.run(
         ["git", "grep", "-nE", r"httpx\.(Async)?Client\(|requests\.|urlopen\(|aiohttp", "--",
-         "*.py", ":!tests", ":!scripts", ":!evals", ":!connectors/base.py",
+         "*.py", ":!tests", ":!scripts", ":!evals", ":!docs", ":!connectors/base.py",
          ":!memory/vector_store.py"], cwd=ROOT, capture_output=True, text=True, check=False)
     assert out.stdout == "", out.stdout
 

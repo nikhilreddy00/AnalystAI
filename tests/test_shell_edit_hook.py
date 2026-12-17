@@ -47,6 +47,22 @@ CASES = [
     ("deny", f"echo x >> {HOOK.parents[2]}/tests/test_a.py"),
     ("allow", "cat README.md > /tmp/scratch/readme.md"),
     ("allow", "cd ~/aai && ./lc.sh build > live_build.log 2>&1"),
+    # 1b-3b-2-4 env R2: a heredoc is text only when its own command takes text (a commit message,
+    # a PR body, a scratch file); every other body is code. The first is the refused message.
+    ("allow", "git add x && git commit -q -F - <<'EOF'\nfix: the hook let p='docker-compose.yml';"
+              " open(p,'w') through\nEOF"),
+    ("allow", "gh pr create --title t --body-file - <<'EOF'\nwas: p='README.md'; open(p,'w')\nEOF"),
+    ("allow", "git commit -m \"$(cat <<'EOF'\nsee p='README.md'; open(p,'w')\nEOF\n)\""),
+    ("allow", "cat > /tmp/scratch/plan.md <<'EOF'\np='docker-compose.yml'; open(p,'w')\nEOF"),
+    ("deny", "cat <<'EOF' | sh\nsed -i '' 's/a/b/' tests/test_x.py\nEOF"),
+    ("deny", "python3.11 - <<'EOF'\nopen('tests/x.py','w').write('x')\nEOF"),
+    # a cd out of the repo: its relative paths are that folder's (1b-3b-2-4's harness copies)
+    ("allow", "cd /tmp && sed -i '' 's/a/b/' Dockerfile && cat > Dockerfile <<'EOF'\nx\nEOF"),
+    ("deny", f"cd /tmp && sed -i '' 's/a/b/' {HOOK.parents[2]}/Dockerfile"),
+    ("deny", f"cd {HOOK.parents[2]} && sed -i '' 's/a/b/' Dockerfile"),
+    ("deny", "python3 -c \"$(cat <<'EOF'\np='docker-compose.yml'; open(p,'w').write('x')\nEOF\n)\""),
+    ("deny", "cat > /tmp/s/x.py <<'EOF'\nx\nEOF\ngit commit -m y; python3 - <<'EOF'\n"
+             "p='README.md'; open(p,'w')\nEOF"),
 ]
 
 
@@ -70,6 +86,25 @@ def test_with_no_git_the_hook_still_guards_the_source_folders(tmp_path):
         out = subprocess.run(["bash", str(copy)], input=json.dumps({"tool_input": {"command": cmd}}),
                              capture_output=True, text=True, check=True, cwd=tmp_path).stdout
         assert ("deny" if '"deny"' in out else "allow") == want, cmd
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
+@pytest.mark.parametrize("want,body,run", [
+    # 1b-3b-2-4 env R2: a script file's text is code too, its path resolved against the call's cwd
+    ("deny", "p = 'docker-compose.yml'\nopen(p, 'w').write('x')\n", "python3 edit.py"),
+    ("deny", "p = 'docker-compose.yml'\nopen(p, 'w').write('x')\n", "uv run python -I ./edit.py"),
+    ("deny", "from pathlib import Path\nPath('tests/a.py').write_text('x')\n", "python {abs}"),
+    ("allow", "print(open('README.md').read())\nopen('/tmp/out.txt', 'w').write('x')\n",
+     "python3 edit.py"),
+])
+def test_a_script_file_the_command_runs_is_read_as_code(tmp_path, want, body, run):
+    script = tmp_path / "edit.py"
+    script.write_text(body)
+    cmd = run.format(abs=script)
+    payload = {"tool_input": {"command": cmd}, "cwd": str(tmp_path)}
+    out = subprocess.run(["bash", str(HOOK)], input=json.dumps(payload), capture_output=True,
+                         text=True, check=True).stdout
+    assert ("deny" if '"deny"' in out else "allow") == want, cmd
 
 
 PIPED = HOOK.with_name("no_piped_test_commit.sh")

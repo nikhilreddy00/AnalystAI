@@ -305,6 +305,139 @@ def test_memory_is_ready_only_once_the_model_answers_and_never_on_the_network():
     assert services["ollama"]["healthcheck"]["test"] == ["CMD", "ollama", "show", model]
 
 
+# each served service's healthcheck runs a binary its own image has (P58-118: qdrant's and ollama's
+# called curl, which neither has, and never passed); the worker serves nothing: the compose check
+# holds it to running with no restart
+HEALTH_BINARY = {"postgres": "pg_isready", "qdrant": "bash", "ollama": "ollama",
+                 "api": "python", "frontend": "wget"}
+
+
+def test_every_served_service_answers_its_healthcheck_with_a_binary_its_image_has():
+    services = _compose()["services"]
+    assert {s for s, v in services.items() if "healthcheck" in v} == set(HEALTH_BINARY)
+    for s, binary in HEALTH_BINARY.items():
+        test = services[s]["healthcheck"]["test"]
+        first = test[1].split()[0] if test[0] == "CMD-SHELL" else test[1]
+        assert first == binary, (s, test)
+    for s in ("api", "frontend"):   # busybox wget resolves localhost to ::1, the servers bind v4
+        assert "http://127.0.0.1:" in str(services[s]["healthcheck"]["test"]), s
+
+
+def test_ci_starts_the_whole_compose_stack_on_every_run():
+    """P58-118: every compose test read YAML and none ran it, so a stack that never started stayed
+    green. CI's `compose` job builds and starts it (scripts/compose_check.sh) on every run: no
+    `if:`, no path filter (the api's build context is the whole repo)."""
+    import yaml
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    job = ci["jobs"]["compose"]
+    assert "if" not in job and job["timeout-minutes"] <= 30
+    assert [s.get("run") for s in job["steps"] if "run" in s] == ["bash scripts/compose_check.sh"]
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@") and "@v" not in checkout["uses"]
+    assert checkout["with"]["persist-credentials"] is False
+    for event in ("push", "pull_request"):
+        assert not (ci[True].get(event) or {}).get("paths"), event   # yaml reads `on` as True
+    script = (ROOT / "scripts" / "compose_check.sh").read_text()
+    for step in ("--wait-timeout", "RestartCount", '"persistent":true', "--force-recreate",
+                 "down -v"):
+        assert step in script, step
+
+
+FAKE_DOCKER = r"""#!/bin/bash
+case "$*" in
+  *" ps -aq"*) [ -n "$FAKE_NO_PS" ] || echo c1 ;;
+  inspect*) echo "/c1 running 0" ;;
+  *"exec -T api"*) echo '{"status":"ok","persistent":true}' ;;
+  *" logs api"*) n=$(cat "$FAKE_DIR/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/n"
+    if [ "$n" = 0 ]; then echo "UserWarning: Qdrant/Ollama unavailable"
+    elif [ -n "$FAKE_LOGS_FAIL" ]; then exit 1; fi ;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.parametrize("fault, said", [("FAKE_NO_PS", "no container"),
+                                         ("FAKE_LOGS_FAIL", "logs")])
+def test_the_compose_check_fails_when_docker_says_nothing(tmp_path, fault, said):
+    """Audit: a check that reads nothing passed: no container listed made the restart loop run
+    zero times, and the api's logs failing on the second read made a count of 0, "memory on"."""
+    (tmp_path / "docker").write_text(FAKE_DOCKER)
+    (tmp_path / "docker").chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "FAKE_DIR": str(tmp_path),
+           "COMPOSE_CHECK_SETTLE": "0", fault: "1"}
+    r = subprocess.run(["bash", str(ROOT / "scripts" / "compose_check.sh")], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and said in r.stderr, (r.returncode, r.stderr[-400:])
+
+
+def test_the_memory_sampler_says_when_its_container_went_away(monkeypatch, capsys):
+    """Audit: `docker exec` on a gone container returned empty text, read as 0 MiB until the
+    deadline, and the end's memory.events (its oom_kill count) came out {}."""
+    import json
+    from scripts.live_check import memory_sample as ms
+    stats = iter(["anon 104857600\nshmem 0\nkernel 0\nsock 0\nfile_mapped 0\npgmajfault 1\n",
+                  "anon 209715200\nshmem 0\nkernel 0\nsock 0\nfile_mapped 0\npgmajfault 3\n"])
+
+    def run(cmd, **kw):
+        assert kw.get("check") is True, "a failed docker exec must raise, never read as 0 MiB"
+        try:
+            return subprocess.CompletedProcess(cmd, 0, stdout=next(stats))
+        except StopIteration:
+            raise subprocess.CalledProcessError(1, cmd, stderr="No such container") from None
+    monkeypatch.setattr(ms.subprocess, "run", run)
+    monkeypatch.setattr(ms.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "argv", ["memory_sample.py", "c", "--deadline", "60"])
+    ms.main()
+    out = json.loads(capsys.readouterr().out)
+    assert out["held_max_MiB"] == 200 and out["samples"] == 1
+    assert "No such container" in out["stopped_early"] and out["events"] is None
+
+
+def test_a_memory_sampler_lives_once_in_scripts_live_check():
+    """1b-3b-2-4 retro: three Parts each copied their own cgroup sampler into docs/proof. Memory is
+    sampled by scripts/live_check/memory_sample.py; a proof keeps its output, not a fifth copy."""
+    copies = {"docs/proof/1b-3b-2-2/harness/drive.py.txt",
+              "docs/proof/1b-3b-2-3b/harness/drive.py.txt", "docs/proof/1b-3b-2-3b/harness/stack.txt",
+              "docs/proof/1b-3b-2-4/harness/sample.py.txt"}   # before the one sampler existed
+
+    def code(p):   # a proof's harness, never its prose, its output or a plant list's planted text
+        return p.name != "plants.py" and ("harness" in p.parts or p.suffix in (".py", ".sh")
+                                          or p.name.endswith((".py.txt", ".sh.txt")))
+    readers = {p.relative_to(ROOT).as_posix() for p in (ROOT / "docs" / "proof").rglob("*")
+               if p.is_file() and code(p) and "/sys/fs/cgroup" in p.read_text(errors="ignore")}
+    assert copies <= readers, "no vacuous pass: the old copies are found"
+    assert readers - copies == set(), "sample with scripts/live_check/memory_sample.py"
+    assert "memory_sample.py" in (ROOT / "scripts" / "live_check" / "README.md").read_text()
+
+
+def test_nothing_git_ignores_enters_the_api_image():
+    """1b-3b-2-4 retro: `.dockerignore` was a hand-kept copy of `.gitignore` and drifted. A local
+    build's `COPY . .` took .live/ (the test databases' data and password files) and .pgdata/
+    into the image: 7.8 GB, which filled the Mac. What git ignores is local state, never source."""
+    def entries(path):
+        return {ln.strip() for ln in path.read_text().splitlines()
+                if ln.strip() and not ln.lstrip().startswith(("#", "!"))}
+
+    def as_docker(pat):
+        # by meaning (audit): git matches a pattern with no inner slash at any depth, docker only
+        # at the context's root, so `*.csv` is `**/*.csv` there. `!` re-includes are skipped:
+        # docker excluding more is the safe side. Nested .gitignore files aren't read (frontend/
+        # is excluded whole).
+        return pat if "/" in pat.rstrip("/") else f"**/{pat}"
+    missing = {as_docker(p) for p in entries(ROOT / ".gitignore")} - entries(ROOT / ".dockerignore")
+    assert missing == set(), f"git ignores these, the image doesn't: {sorted(missing)}"
+
+
+def test_the_compose_check_asks_for_disk_first_and_leaves_no_images():
+    """1b-3b-2-4 retro: two local runs filled the Mac (colima's disk grows on it and gives back
+    only when trimmed), and docker's store failed with I/O errors. The check refuses up front
+    when the disk is short, and takes its 1.3 GB images with it when it ends."""
+    script = (ROOT / "scripts" / "compose_check.sh").read_text()
+    assert "df -Pk" in script and "MIN_FREE_GB" in script, "no free-disk preflight"
+    assert "--rmi local" in script, "the check's built images stay behind"
+    assert script.index("MIN_FREE_GB") < script.index("dc build"), "the preflight runs after the build"
+
+
 def test_a_service_past_its_limit_restarts_alone():
     """README: a service past its limit is stopped and restarted alone (test-analyzer 4)."""
     assert {s: v.get("restart") for s, v in _compose()["services"].items()} == \

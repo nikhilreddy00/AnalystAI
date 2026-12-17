@@ -14,7 +14,7 @@ ROADMAP say "built, finishing in parts" until Part 5.
 
 ## Standing rules (unchanged; also in CLAUDE.md and the user's brief)
 - Never commit keys, tokens or connection strings; keys stay in the gitignored `.env`, never pasted in chat.
-- Repo files change only through Edit/Write (hook `scripts/hooks/no_shell_edits.sh`).
+- Repo files change only through Edit/Write (hook `scripts/hooks/shell_writes.py` blocks any file a shell changed).
 - No `pkill -f`. Stop stacks with `scripts/live_check`, databases with `scripts/test_dbs.sh down`.
 - Run tests as their own step, then commit (a piped pytest followed by a commit is refused, P58-32).
 - Never push with `--no-verify`. CI green (`gh run list`) before any merge. The user approves every merge.
@@ -27,7 +27,10 @@ ROADMAP say "built, finishing in parts" until Part 5.
   causes), never by naming its test. Proof files go in `docs/proof/<part>/`.
 - **Evidence is checked (1b-v-1):** the pre-push hook and CI run `push_checks.py evidence`. A change to a
   test that was already there needs its reason line in `docs/proof/<part>/README.md` → `## Tests changed`
-  (the tool prints the lines to paste); product code needs a proof file the branch added in that folder;
+  (the tool prints the lines to paste: after the last test commit run
+  `uv run python scripts/push_checks.py evidence HEAD` and paste its `` - `key` (kind): <why> `` lines
+  as they are, then write each `<why>`; its kinds, never your own words, are what it matches);
+  product code needs a proof file the branch added in that folder;
   every branch adds its `docs/follows.md` row. The PR body's Evidence and "Tests changed" copy that README.
 
 ## Mutation gate: lessons from this session (read before Parts 1–2)
@@ -330,8 +333,13 @@ Order:
             (~10,000 in 768 MiB); a report over Ollama's 2,048-token context is never remembered
             (`/api/embed` with `truncate`, or `num_ctx`); a file that OOMs the worker is
             re-claimed up to the crash cap, taking its neighbour each time, and the reap's words
-            don't say memory; `/health` doesn't say whether memory is on; `pids_limit`; a
-            frontend healthcheck.
+            don't say memory; `/health` doesn't say whether memory is on; `pids_limit` (the
+            frontend healthcheck built in its retro).
+          - [x] **1b-3b-2-4 retro** (2026-12-16, `docs/baselines/phase5_8c.md` → Part
+            6c-fixes-1b-3b-2-4 retro): the whole stack started in CI (`scripts/compose_check.sh`);
+            `.dockerignore` holds `.gitignore` by meaning; `mutation.py --plants`; shell writes
+            blocked by outcome (`scripts/hooks/shell_writes.py`), the text hook frozen
+            (`docs/proof/1b-3b-2-4-retro/`).
       - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
         `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
         `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports

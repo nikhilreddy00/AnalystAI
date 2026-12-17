@@ -31,3 +31,8 @@ Spend: each overview is a paid run (~$0.13) and a targeted question runs the who
 (~$0.11); announce it first. What the stack has spent, browser runs included:
 `uv run python scripts/live_check/spend.py --since "<start>" --budget <estimate>` (exit 1 when over).
 Domain end check for the finished domains at $0: `scripts/ui_check` with `make_fixture.py --dataset <name>`.
+
+**Measuring memory** (sizing a `mem_limit`): `uv run python scripts/live_check/memory_sample.py
+<container> --until <file> --deadline <s>` beside the load, one fresh container per scenario; its
+docstring says what "held" counts. The whole stack as `docker compose up` starts it, built and
+asked to answer: `bash scripts/compose_check.sh` (CI's `compose` job).

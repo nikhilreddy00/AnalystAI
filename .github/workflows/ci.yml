@@ -211,6 +211,18 @@ jobs:
           python-version: "3.11"
       - run: npx playwright test
 
+  # P58-118: compose was only ever read as YAML, and on main it never started. Build and start
+  # the stack as `docker compose up` does, on every run (no path filter: the api's build context
+  # is the whole repo, so any file can break its image)
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/compose_check.sh
+
   evals:
     if: github.event_name == 'workflow_dispatch' && inputs.eval_suite != 'none'
     needs: backend

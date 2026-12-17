@@ -127,6 +127,15 @@ def test_a_plant_is_caught_only_by_tests_that_pass_without_it():
     assert plant_verdict(0, 5)[1] == 2   # pytest selected nothing
 
 
+def test_a_plant_whose_tests_all_skip_is_an_error_not_missed():
+    """1b-3b-2-4 retro: in the Linux image (no jq) the hook's tests skipped, pytest exited 0 with
+    and without the plant, and the plant read MISSED. Nothing ran, so it proves nothing."""
+    word, code = plant_verdict(0, 0, clean_out="3 skipped in 0.10s\n")
+    assert code == 2 and "skipped" in word
+    assert plant_verdict(0, 1, clean_out="2 passed, 1 skipped in 0.1s\n") == ("caught", 0)
+    assert plant_verdict(0, 0, clean_out="1 passed in 0.1s\n")[1] == 1
+
+
 def test_a_plant_refuses_tests_the_gate_never_runs(capsys):
     """Retro 5.7b-2c: a kill planted against test_one_definition.py said 'caught', and the gate,
     which leaves that file out, still found the survivor."""
@@ -150,7 +159,7 @@ def test_a_logged_run_keeps_mutmuts_lines_but_not_its_spinner():
 def test_a_plant_must_match_exactly_once():
     assert planted("a = 1\nb = 2\n", "b = 2", "b = 3") == "a = 1\nb = 3\n"
     for text in ("a = 1\n", "b = 2\nb = 2\n"):
-        with pytest.raises(SystemExit, match="exactly 1"):
+        with pytest.raises(ValueError, match="exactly 1"):   # a value: --plants goes on
             planted(text, "b = 2", "b = 3")
 
 
@@ -321,6 +330,66 @@ def test_a_plant_says_its_failure_line_and_a_flag_is_never_a_test(capsys):
     p = subprocess.run([sys.executable, str(ROOT / "scripts/mutation.py"), "f", "--tests=-rf"],
                        capture_output=True, text=True, timeout=60)   # the tests: ["-rf"]
     assert p.returncode == 2 and "-rf" in p.stderr and "not a test" in p.stderr
+
+
+def test_plants_runs_every_row_says_each_and_a_bad_row_never_stops_the_run(tmp_path, capsys):
+    """1b-3b-2-4 env R3: each Part rewrote a scratch runner for its plants (12 proofs), and this
+    Part's printed an empty line for 8 plants that never ran. `--plants FILE` reads a committed
+    list (a literal: nothing runs), says CAUGHT, MISSED or ERROR with its reason on every row, keeps
+    the source-guard tests (the hook's own), and a bad row is an ERROR row, never the end."""
+    if not _IN_GIT:
+        pytest.skip("a plant runs in a worktree of HEAD; this copy isn't a checkout")
+    from scripts.mutation import plants
+    old = 'head == branch or head == "HEAD" and branch in _git('
+    wall = ["tests/test_wall_clock.py::test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip"]
+    hook = ["tests/test_shell_edit_hook.py::test_the_hook_refuses_a_write_into_a_repo_file_and_nothing_else"]
+    f = tmp_path / "plants.py"
+    f.write_text("# a Part's plants\nPLANTS = " + repr([
+        {"name": "p1 the ledger's branch check", "file": "scripts/ledger.py", "old": old,
+         "new": old.replace('head == "HEAD"', "False"), "tests": wall},
+        {"name": "p2 an old text twice", "file": "scripts/ledger.py", "old": "def ",
+         "new": "def  ", "tests": wall},
+        {"name": "p3 a misspelt key", "file": "scripts/ledger.py", "old": old, "new": old,
+         "test": wall},
+        {"name": "p4 the hook allows", "file": "scripts/hooks/no_shell_edits.sh",
+         "old": 'permissionDecision: "deny"', "new": 'permissionDecision: "allow"', "tests": hook},
+    ]) + "\n")
+    assert plants(str(f)) == 2
+    lines = capsys.readouterr().out.splitlines()
+    row = {ln.split("  ")[0]: ln for ln in lines if ln.startswith("p")}
+    assert "CAUGHT" in row["p1 the ledger's branch check"]
+    assert "E       assert (None)" in row["p1 the ledger's branch check"]
+    assert "ERROR" in row["p2 an old text twice"] and "occurs" in row["p2 an old text twice"]
+    assert "ERROR" in row["p3 a misspelt key"] and "test" in row["p3 a misspelt key"]
+    # a source-guard test runs here; without jq (the Linux image) it skips: an ERROR, never MISSED
+    assert ("CAUGHT" if shutil.which("jq") else "ERROR") in row["p4 the hook allows"]
+    assert lines[-1] == f"{2 if shutil.which('jq') else 1} of 4 caught"
+
+
+def test_plants_refuses_an_uncommitted_file_before_any_worktree(tmp_path, monkeypatch):
+    import scripts.mutation as m
+    monkeypatch.setattr(m, "uncommitted", lambda paths, root=m.ROOT: ["scripts/ledger.py"])
+    monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    f = tmp_path / "plants.py"
+    f.write_text('PLANTS = [{"name": "a", "file": "scripts/ledger.py", "old": "x", "new": "y",'
+                 ' "tests": ["tests/test_wall_clock.py"]}]\n')
+    with pytest.raises(SystemExit) as e:
+        m.plants(str(f))
+    assert e.value.code == 2
+
+
+def test_plants_with_nothing_to_test_never_pass(tmp_path, monkeypatch, capsys):
+    """Audit: an empty list printed "0 of 0 caught" and exited 0, and a row with `tests: []` ran
+    the whole suite, so CAUGHT meant any test anywhere failed."""
+    import scripts.mutation as m
+    monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    f = tmp_path / "plants.py"
+    f.write_text("PLANTS = []\n")
+    assert m.plants(str(f)) == 2
+    f.write_text('PLANTS = [{"name": "p", "file": "scripts/ledger.py", "old": "x", "new": "y",'
+                 ' "tests": []}]\n')
+    assert m.plants(str(f)) == 2
+    assert "p  ERROR  " in capsys.readouterr().out
 
 
 def test_the_stats_phase_is_estimated_from_its_last_run_on_this_host():

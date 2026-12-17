@@ -72,6 +72,8 @@ CI_STEPS = {
     "node --experimental-strip-types --test src/lib/*.test.ts":
         "node --experimental-strip-types --test src/lib/*.test.ts",
     "npx playwright test": "npx playwright test",
+    # P58-118: builds three images (~10 min) and needs a docker daemon the hook can't assume
+    "bash scripts/compose_check.sh": "CI only: the compose stack needs docker (colima: run it by hand)",
 }
 
 
