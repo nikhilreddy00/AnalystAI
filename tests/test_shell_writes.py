@@ -18,8 +18,23 @@ def _git(root, *args):
                            *args], capture_output=True, text=True, check=True).stdout
 
 
+@pytest.fixture(autouse=True)
+def git_as_on_ci(monkeypatch):
+    """Every git this file starts runs as on CI's runner: no machine config, and no identity git
+    guesses from the account or the host (PR #64's first CI run: a commit here passed on the Mac
+    on the machine's identity, and CI's runner has none). Pattern: tests/test_evidence.py GIT_ENV."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "user.useConfigOnly")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    for name in ("EMAIL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                 "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path, git_as_on_ci):
     root = tmp_path / "r"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
