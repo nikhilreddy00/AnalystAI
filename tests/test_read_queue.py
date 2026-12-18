@@ -417,3 +417,31 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
     s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
     with pytest.raises(cc.ReaderBusy):
         await _last_turn_pii(s)
+
+
+async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes(
+        tmp_path, monkeypatch):
+    """1b-3c S9 (pr-test-analyzer): a caller back on `read_bytes` holds the whole file in the API
+    while its read waits, and every outcome test still passes: the readers' argument is the check."""
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes.chat import _last_turn_pii
+    from evals import datagen
+    from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
+    df, _ = datagen.make("encounters", 1)   # patient columns: the switch reads its earlier file
+    _, contract = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    path = tmp_path / "old.csv"
+    path.write_bytes(df.to_csv(index=False).encode())
+    given = []
+
+    async def spy(source, *_a, **_k):
+        given.append(source)
+        raise cc.ReaderBusy("stop here")
+    monkeypatch.setattr(cc, "read_untrusted", spy)
+    monkeypatch.setattr(cc, "_validate_upload_path", lambda p: path)   # tmp_path isn't uploads/
+    config = ConnectorConfig(type=ConnectorType.CSV, file_path=str(path))
+    with pytest.raises(cc.ReaderBusy):   # a run's read (the ingestion connector)
+        await cc.CSVConnector(config)._read()
+    with pytest.raises(cc.ReaderBusy):   # chat's dataset switch
+        await _last_turn_pii(AnalysisSession(session_id="s", cleaned_data_path="x",
+                                             data_contract=contract, connector_config=config))
+    assert len(given) == 2 and all(isinstance(g, cc.Path) and g == path for g in given), given
