@@ -261,6 +261,19 @@ async def test_a_crash_can_dump_no_core_whatever_the_hosts_core_pattern():
     assert df["core"].iloc[0] == 0
 
 
+def _oom_adj(content, suffix):   # the child's own OOM-killer adjustment, as a one-cell frame
+    return pd.DataFrame({"adj": [int(Path("/proc/self/oom_score_adj").read_text())]}), {}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc/self/oom_score_adj is Linux's")
+async def test_the_reader_child_is_the_oom_killers_first_pick():
+    """1b-3b-2-3b: at its RLIMIT_DATA the child leaves ~74 MiB of the api's limit; in a cgroup OOM
+    the kernel could pick the API, holding every waiting request. The child raises its own (an
+    unprivileged process may), so it goes first."""
+    df, _ = await cc.read_untrusted(b"x", ".csv", _target=_oom_adj)
+    assert df["adj"].iloc[0] == 1000
+
+
 async def test_pyarrows_own_abort_on_a_crafted_parquet_is_refused():
     """R5: a byte-flipped parquet (fuzz seed 2) ended the API process in pyarrow's C++
     (`Definition level histogram size mismatch`, exit 134)."""
