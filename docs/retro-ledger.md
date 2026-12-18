@@ -424,6 +424,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | P58-122 | E | 5.8cP6c1b3b24r | Retro: a recurrence appended its whole story to its row, so rows grew without bound (D1-38 to 11,935 characters, read whole for every edit) | The story goes in the Part note's Retro line; a row is at most 2,500 characters and the longer ones may not grow | `tests/test_retro_ledger.py::test_a_row_stays_short_and_a_long_one_never_grows` | 0 |
 | P58-123 | G | 5.8cP6c1b3b24r | Retro: the evidence gate's reason lines were written in my own words and refused three rounds running: it matches its own kind labels | The handoff's evidence rule: run `push_checks.py evidence HEAD` after the last test commit and paste its lines, then write each why; the gate prints the exact line it accepts | `tests/test_evidence.py::test_a_reason_covers_only_its_own_kind_and_file_and_never_the_placeholder` | 0 |
 | P58-124 | G | 5.8cP6c1b3b24r | Retro: the cgroup memory sampler was copied into three Parts' proof folders as `.txt` | One sampler, `scripts/live_check/memory_sample.py`, pointed at from its README; only the old proof copies read `/sys/fs/cgroup` | `tests/test_read_gate.py::test_a_memory_sampler_lives_once_in_scripts_live_check` | 0 |
+| P58-125 | G | 5.8cP6c1b3c | 1b-3c S11: a `[tool.mutmut]` edit in pyproject.toml re-hashed the Linux test image, and its rebuild's `uv sync` failed on DNS three times running (colima's resolver; one lookup alone passed): the touched tests couldn't run in Linux before the push. With the sync retried, all 5 tries still failed: lookups time out only while the downloads fill this network's slow link | The sync is retried 5 times, 4 downloads at once, and still fails the build when it never works; when the link can't carry it, the image built from the same uv.lock is tagged with the new hash (the user's call) | `tests/test_push_checks.py::test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_for_good` | 0 |
 ## Majors per class (the 5.7b class baseline)
 
 | class | rows | unenforced | recurrences |
@@ -444,7 +445,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | D | 4 | 0 | 13 |
 | E | 4 | 0 | 5 |
 | F | 4 | 1 | 4 |
-| G | 53 | 1 | 43 |
+| G | 54 | 1 | 43 |
 
 ## Classes closed (5.7b-2, 5.7b-3)
 

@@ -2174,5 +2174,6 @@ Deviations:
 
 Retro:
 - the record's preflight was red on files test_read_gate reads that mutmut's copy lacked → P58-67 (recurrence: also_copy is a hand list nothing checked until a record; a guard now checks it at every push)
+- the Linux test image's rebuild failed on DNS mid `uv sync`, retried or not; the sync is now retried and bounded, and on this link the image built from the same uv.lock was tagged with the new hash (the user's call), then the touched files ran: 315 passed → P58-125 (new)
 
 **Spend:** $0 model spend; AWS m6a.2xlarge for the record (see the proof README), terminated after.
