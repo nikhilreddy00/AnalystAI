@@ -719,3 +719,28 @@ def test_an_importer_must_spell_the_name_whole():
 def test_the_hook_runs_the_changed_modules_importers():
     hook = (ROOT / ".githooks" / "pre-push").read_text()
     assert "scripts/push_checks.py importers" in hook and "$importers" in hook
+
+
+@pytest.mark.parametrize("fails, ok", [(0, True), (2, True), (5, False)])
+def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_for_good(
+        tmp_path, fails, ok):
+    """1b-3c: colima's resolver dropped lookups mid `uv sync` three times running (a single lookup
+    passed): the image never built and the Linux tests never ran. The recipe's sync is retried a
+    bounded number of times with fewer downloads at once, and a sync that never works still fails
+    the build. Run here: the recipe's own RUN line, a fake uv failing `fails` times."""
+    script = (ROOT / "scripts" / "linux_tests.sh").read_text()
+    run = next(ln for ln in script.splitlines() if "uv sync" in ln).removeprefix("RUN ").rstrip("'")
+    assert "UV_CONCURRENT_DOWNLOADS=4" in script
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    count = tmp_path / "count"
+    count.write_text("0")
+    (bin_ / "uv").write_text(f'#!/bin/sh\nn=$(($(cat {count}) + 1)); echo $n > {count}\n'
+                             f'[ $n -gt {fails} ]\n')
+    (bin_ / "sleep").write_text("#!/bin/sh\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    r = subprocess.run(["/bin/sh", "-c", run], env={"PATH": f"{bin_}:/usr/bin:/bin"},
+                       capture_output=True, text=True, timeout=30)
+    assert (r.returncode == 0) == ok, r.stdout + r.stderr
+    assert int(count.read_text()) == (fails + 1 if ok else 5)   # bounded: 5 tries, never forever
