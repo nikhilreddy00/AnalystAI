@@ -1,0 +1,31 @@
+# 1b-3c live proof, 2026-12-18, the Mac (live_check stacks: production mode, asyncpg, API + worker,
+# dummy model keys, $0) and colima (aarch64, the aai-linux image). main = 03c14a9c (a detached
+# worktree), branch = 29a0932b. Each stack freshly started before its run. Harness: harness/.
+
+## harness/proof.py (P1, P2b, P2, P3)
+[main] P2b upload of 44 MiB of one-digit ints (23M cells): 200 in 3.2 s; API RSS before 339 MiB, peak 430 MiB (+91)
+[main] P2 upload of 95 MiB: 200 in 5.7 s; API RSS before 398 MiB, peak 632 MiB (+234)
+[main] P1 curl gave up after 5.0 s (code 000)
+[main] P1 api.log while the lock is still held: no caller-left line
+[main] P1 sha256 4fcc5d3b00c4 stored 5 s after the lock's release: True
+[main] P3 worker RSS while its read waits 20 s: start 87 MiB, max 391, last 391 MiB
+[main] P3 run d1892fff-e553-49a5-b6b8-5cbc78dc5660: cancelled
+[branch] P2b upload of 44 MiB of one-digit ints (23M cells): 200 in 3.4 s; API RSS before 312 MiB, peak 402 MiB (+90)
+[branch] P2 upload of 95 MiB: 200 in 5.9 s; API RSS before 399 MiB, peak 590 MiB (+192)
+[branch] P1 curl gave up after 5.0 s (code 000)
+[branch] P1 api.log while the lock is still held: ['2026-12-18 14:23:30,668 [INFO] connectors.csv_connector: file read dropped: its caller left']
+[branch] P1 sha256 3732035e322b stored 5 s after the lock's release: False
+[branch] P3 worker RSS while its read waits 20 s: start 284 MiB, max 305, last 305 MiB
+[branch] P3 run 5d8f8ee4-5abb-4708-89e7-6a3355e3baf5: cancelled
+
+## harness/shape_peak.py (P2c: `_shape` in a fresh process, ru_maxrss)
+ai-proof-main: 44 MiB file, 2300001 rows x 10 cols; API peak before _shape 186 MiB, after 406 MiB (+220)
+ai-proof-main: 95 MiB file, 2449519 rows x 5 cols; API peak before _shape 237 MiB, after 481 MiB (+244)
+AnalystAI: 44 MiB file, 2300001 rows x 10 cols; API peak before _shape 186 MiB, after 230 MiB (+44)
+AnalystAI: 95 MiB file, 2449519 rows x 5 cols; API peak before _shape 237 MiB, after 332 MiB (+95)
+
+## harness/p4.py (P4, colima, the container at oom_score_adj 0 as the API is in compose)
+[main] api   pid 1: oom_score_adj 0, oom_score 697
+[main] child pid 17: oom_score_adj 0, oom_score 748
+[branch] api   pid 1: oom_score_adj 0, oom_score 696
+[branch] child pid 17: oom_score_adj 1000, oom_score 1415
