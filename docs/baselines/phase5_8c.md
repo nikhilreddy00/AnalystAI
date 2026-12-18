@@ -2104,7 +2104,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3c (2026-12-18, `5.8c-1b-3c`): the reader child's minors; a client that left stops its read; stored uploads opened in the child
 
-Wall clock: 5.0 h (session start 2026-12-18 10:55 → last commit 2026-12-18 15:53)
+Wall clock: 6.7 h (session start 2026-12-18 10:55 → last commit 2026-12-18 17:34)
 
 Estimate ~10.5 h, stop line 12 h, the record to start by 5.0 h. Plan:
 `~/.claude/plans/pasted-content-id-c00f-part-1-federated-valiant-of-db0bfb79-0c92-4397-a680-1bebdf233a83.md`
