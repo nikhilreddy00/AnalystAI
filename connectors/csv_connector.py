@@ -898,7 +898,8 @@ def _said(exc: BaseException) -> tuple:
     MemoryError; the resident-peak share in _outcome catches it only near the limit."""
     # Both links, unlike a traceback (which drops a suppressed context): `raise X from Y` while
     # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
-    # wins over a later error: running out is the cause the user can act on.
+    # wins over a later error: running out is the cause the user can act on. A group's members
+    # too (1b-3c): `subgroup` would miss a member's own chain.
     seen, links = set(), [exc]
     while links:
         link = links.pop()
@@ -907,7 +908,8 @@ def _said(exc: BaseException) -> tuple:
         if isinstance(link, MemoryError):
             return ("memory", None, None)
         seen.add(id(link))
-        links += [link.__cause__, link.__context__]
+        links += [link.__cause__, link.__context__,
+                  *(link.exceptions if isinstance(link, BaseExceptionGroup) else ())]
     if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
         return ("refused", exc.detail, exc.user_message)
     import traceback
