@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import errno
+import io
 import os
 import pickle
 import signal
@@ -394,7 +396,8 @@ def _big_result(content, suffix):
     return b"x" * (8 * 2**20), {}
 
 
-async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch):
+@pytest.mark.parametrize("shape", [False, True])   # 1b-3c: a shape read dumps the frame first
+async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch, shape):
     """r2a review 2: the child wrote its whole result (1.1 GB measured) to the temp directory
     before the parent saw its size; the OS bounds what it writes at the cap."""
     monkeypatch.setattr(cc, "_MAX_RESULT", 2**20)
@@ -405,7 +408,7 @@ async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch):
         unlink(path)
     monkeypatch.setattr(cc.os, "unlink", measured)
     with pytest.raises(IngestionError) as e:
-        await cc.read_untrusted(b"x", ".csv", _target=_big_result)
+        await cc.read_untrusted(b"x", ".csv", _target=_big_result, shape=shape)
     assert e.value.detail == "read result too large" and sizes and max(sizes) <= 2**20 + 1
 
 
@@ -540,6 +543,90 @@ def test_a_hosts_lower_hard_limit_still_bounds_both_and_the_words_say_it():
                          text=True, timeout=200, cwd=Path(__file__).parent.parent).stdout
     assert "read memory | " in out and "(1 GB)" in out
     assert "read time | " in out   # the CPU limit set although the data limit was clamped
+
+
+# ── a stored upload is opened in the child; a shape read hands back (columns, rows) (1b-3c) ──────
+
+async def test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api(tmp_path,
+                                                                                 monkeypatch):
+    """A run's or a switch's read held the file's bytes in the API while it waited (up to the
+    100 MB cap), then pickled them to the child: the child opens the path itself."""
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"a,b\n1,2\n3,4\n")
+    opened = []
+    real_open = os.open
+    monkeypatch.setattr(os, "open", lambda p, *a, **k: opened.append(p) or real_open(p, *a, **k))
+    df, _ = await cc.read_untrusted(path, ".csv")
+    assert list(df.columns) == ["a", "b"] and len(df) == 2
+    assert str(path) not in map(str, opened)   # this process never opened it: the child did
+
+
+def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monkeypatch):
+    """In process (mutmut can't see into the child): a missing upload says so; any other failure
+    to open it (a permission, an I/O error, a planted symlink) is a refusal in words, never our
+    bug's traceback."""
+    with pytest.raises(IngestionError) as e:
+        cc._bytes_of(tmp_path / "gone.csv")
+    assert e.value.detail == "missing upload" and "Upload it again" in e.value.user_message
+    (tmp_path / "x.csv").write_bytes(b"a\n1\n")
+    assert cc._bytes_of(tmp_path / "x.csv") == b"a\n1\n" and cc._bytes_of(b"raw") == b"raw"
+    (tmp_path / "link.csv").symlink_to(tmp_path / "x.csv")
+    for path, err in [(tmp_path / "link.csv", None),   # O_NOFOLLOW: ELOOP
+                      (tmp_path / "x.csv", PermissionError(errno.EACCES, "Permission denied")),
+                      (tmp_path / "x.csv", OSError(errno.EIO, "Input/output error"))]:
+        if err is not None:
+            def fail(*a, err=err, **k):
+                raise err
+            monkeypatch.setattr(cc.os, "open", fail)
+        with pytest.raises(IngestionError) as e:
+            cc._bytes_of(path)
+        assert e.value.detail.startswith("upload unreadable"), e.value.detail
+        assert "can't be opened" in e.value.user_message
+        monkeypatch.undo()
+
+
+def _frame_bytes(suffix: str) -> bytes:
+    df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    buf = io.BytesIO()
+    if suffix == ".xlsx":
+        df.to_excel(buf, index=False)
+    elif suffix == ".parquet":
+        df.to_parquet(buf, index=False)
+    elif suffix == ".json":
+        buf.write(df.to_json(orient="records").encode())
+    else:
+        buf.write(df.to_csv(index=False).encode())
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx", ".json", ".parquet"])
+async def test_a_shape_read_hands_back_the_columns_and_rows_never_the_frame(suffix):
+    """The upload's check unpickled the whole frame into the API (up to the 512 MiB result cap)
+    for its columns and row count: the child sends those two only."""
+    content = _frame_bytes(suffix)
+    shape, _ = await cc.read_untrusted(content, suffix, shape=True)
+    df, _ = await cc.read_untrusted(content, suffix)
+    assert isinstance(shape, tuple) and shape == (list(df.columns), len(df))
+
+
+def test_a_shape_is_written_only_for_a_frame_whose_dump_fit_the_cap():
+    """In process: the child dumps the frame as a run's read does first (a file the upload passes
+    is one every run can read, r2a), then writes its shape; a dump past the cap stays too large
+    where no RLIMIT_FSIZE stopped it (macOS)."""
+    out = ("ok", pd.DataFrame({"a": [1, 2], "b": [3, 4]}), {"x": 1})
+    assert cc._shape_of(out, 100, 100) == ("ok", (["a", "b"], 2), {"x": 1})
+    assert cc._shape_of(out, 101, 100) == ("too large", None, None)
+
+
+async def test_the_upload_check_asks_the_child_for_the_shape_only(monkeypatch):
+    from api.routes import connectors as routes
+    asked = {}
+
+    async def spy(content, suffix, **kw):
+        asked.update(kw)
+        return (["a"], 1), {}
+    monkeypatch.setattr(routes, "read_untrusted", spy)
+    assert await routes._shape(b"a\n1\n", ".csv") == (["a"], 1) and asked.get("shape") is True
 
 
 def test_a_test_that_lowers_the_cpu_limit_expects_only_time_words():

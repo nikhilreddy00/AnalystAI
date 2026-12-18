@@ -217,6 +217,25 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
     assert (turns.reads, turns.bytes, dict(turns.asked), turns.busy) == (0, 0, {}, False)
 
 
+async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path):
+    """1b-3c: a run's or a switch's read of a stored upload holds nothing while it waits (the child
+    opens the path), so it counts no bytes against a request's room; a purged upload is said at
+    once, never after its turn."""
+    from agents.errors import IngestionError
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"x" * MB)
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(path, ".csv", _target=_quick))
+    try:
+        await asyncio.sleep(0.2)
+        assert cc._turns().reads == 1 and cc._turns().bytes == 0
+        with pytest.raises(IngestionError) as e:
+            await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
+        assert e.value.detail == "missing upload"
+    finally:
+        await _end([task])
+
+
 # ── the routes say it ──────────────────────────────────────────────────────────────────────────
 
 async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_is_read(
