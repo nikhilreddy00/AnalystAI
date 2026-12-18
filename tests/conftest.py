@@ -169,7 +169,8 @@ def _worker_database(var: str) -> None:
     os.environ[var] = base.set(database=name).render_as_string(hide_password=False)
 
 
-_NESTED_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "VIRTUAL_ENV", "CI")
+_NESTED_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV", "CI",
+                "SSL_CERT_FILE")   # LC_ALL wins over LANG; a TLS proxy's CA (1b-3c)
 
 
 def nested_pytest_env(**extra: str) -> dict[str, str]:

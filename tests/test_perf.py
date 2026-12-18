@@ -122,7 +122,8 @@ def test_a_nested_pytest_gets_only_the_allowed_environment(monkeypatch):
     monkeypatch.setenv("UV_CACHE_DIR", "/c")
     env = nested_pytest_env(TEST_MSSQL_URL="u")
     assert {k for k in env if not k.startswith("UV_")} <= {
-        "PATH", "HOME", "LANG", "TMPDIR", "VIRTUAL_ENV", "CI", "TEST_MSSQL_URL"}
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV", "CI", "SSL_CERT_FILE",
+        "TEST_MSSQL_URL"}
     assert env["PATH"] == os.environ["PATH"] and env["UV_CACHE_DIR"] == "/c"
     assert env["TEST_MSSQL_URL"] == "u"
 

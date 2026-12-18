@@ -51,3 +51,5 @@ red  (test commit): 5 failed, 19 passed (test_reader_guards.py)
 ## I7 a nested pytest keeps LC_ALL and SSL_CERT_FILE
 red  (test commit): 1 failed, 1 passed (test_perf.py -k "nested or locale")
   FAILED test_a_nested_pytest_keeps_the_locale_and_the_certificates
+green (fix commit): test_reader_guards + test_perf 27 passed; the real tree's 34 relative imports
+  now read, none a parser without its bound

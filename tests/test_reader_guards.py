@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import importlib.util
 import subprocess
 from pathlib import Path
 
@@ -237,6 +238,19 @@ def _non_parser(origin: str) -> bool:
     return False
 
 
+def _from_module(rel: str, node: ast.ImportFrom) -> str:
+    """The module a `from ... import` names: a relative one resolved against its file's package
+    (the file's directory, for a module and an `__init__` alike: 1b-3c, the guard skipped them).
+    One that can't resolve fails the guard by its file, never a crash."""
+    if not node.level:
+        return node.module
+    try:
+        return importlib.util.resolve_name("." * node.level + (node.module or ""),
+                                           rel.rpartition("/")[0].replace("/", "."))
+    except (ImportError, ValueError) as exc:
+        raise AssertionError(f"{rel}: {ast.unparse(node)}: {exc}") from None
+
+
 def _parser_calls(planted: dict[str, str] | None = None) -> set[tuple[str, str, str]]:
     """(file, innermost function or class or "<module>", the name as written) of every use of a
     parser in the product, called or not; `planted` adds code to a file (the guard's own test)."""
@@ -250,9 +264,12 @@ def _parser_calls(planted: dict[str, str] | None = None) -> set[tuple[str, str, 
                 for a in n.names:
                     names[a.asname or a.name.split(".")[0]] = a.name if a.asname else \
                         a.name.split(".")[0]
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            elif isinstance(n, ast.ImportFrom):
+                module = _from_module(rel, n)
                 for a in n.names:
-                    names[a.asname or a.name] = f"{n.module}.{a.name}"
+                    if a.name == "*":   # binds names the guard can't follow: a finding no bound lists
+                        found.add((rel, "<module>", f"from {module} import *"))
+                    names[a.asname or a.name] = f"{module}.{a.name}"
         here = rel[:-3].replace("/", ".")
         for own in _OWN_PARSERS.get(here, ()):   # an own parser used in the file that defines it
             names.setdefault(own, f"{here}.{own}")
@@ -359,8 +376,8 @@ def _unjudged_modules(planted: dict[str, str] | None = None) -> set[str]:
         for n in ast.walk(ast.parse((ROOT / rel).read_text() + planted.get(rel, ""))):
             if isinstance(n, ast.Import):
                 mods |= {a.name.split(".")[0] for a in n.names}
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-                mods.add(n.module.split(".")[0])
+            elif isinstance(n, ast.ImportFrom):
+                mods.add(_from_module(rel, n).split(".")[0])
     return mods - own - _PARSING_MODULES - _NON_PARSING_MODULES
 
 
