@@ -629,6 +629,22 @@ async def test_a_shape_read_hands_back_the_columns_and_rows_never_the_frame(suff
     assert isinstance(shape, tuple) and shape == (list(df.columns), len(df))
 
 
+@pytest.mark.parametrize(("content", "suffix"), [(b"not a parquet file", ".parquet"),
+                                                 (b"PK\x03\x04 not a workbook", ".xlsx")])
+async def test_a_file_the_reader_refuses_is_refused_in_the_same_words_by_a_shape_read(
+        content, suffix):
+    """1b-3c post-green holdout (MISSED): a shape read rewrote the child's file for any outcome,
+    not only a frame, so an upload the reader refuses (every bad upload goes through `_shape`)
+    lost its reason. The upload's refusal must be the run's."""
+    with pytest.raises(IngestionError) as whole:
+        await asyncio.wait_for(cc.read_untrusted(content, suffix), 30)
+    with pytest.raises(IngestionError) as shape:
+        await asyncio.wait_for(cc.read_untrusted(content, suffix, shape=True), 30)
+    assert (shape.value.detail, shape.value.user_message) == (
+        whole.value.detail, whole.value.user_message)
+    assert not whole.value.detail.startswith("read ")   # a refusal of the file, not a bound
+
+
 def test_a_shape_is_written_only_for_a_frame_whose_dump_fit_the_cap():
     """In process: the child dumps the frame as a run's read does first (a file the upload passes
     is one every run can read, r2a), then writes its shape; a dump past the cap stays too large
