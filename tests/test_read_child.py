@@ -586,7 +586,7 @@ def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monke
         def fail(*a, err=err, **k):
             raise err
         monkeypatch.setattr(cc.os, "open", fail)
-        with pytest.raises(OSError) as e:
+        with pytest.raises(OSError, match=err.strerror) as e:
             cc._bytes_of(tmp_path / "x.csv")
         assert e.value is err
         monkeypatch.undo()

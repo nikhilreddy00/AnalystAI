@@ -38,3 +38,6 @@ red  (test commit): 4 failed, 76 passed, 3 skipped (test_read_queue + test_read_
   FAILED test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits  (no log line)
   FAILED test_a_stored_upload_the_child_cant_open_is_refused_in_words  (EACCES/EIO/EMFILE said as
          the user's file)
+green (fix commit): test_read_queue, test_read_child, test_one_definition, test_phi_review_fixes,
+  test_connectors_sources, test_read_gate: 456 passed, 120 skipped (no local DBs); test_read_child
+  again after ruff's match=: 55 passed, 3 skipped

@@ -930,8 +930,9 @@ def _missing_upload() -> IngestionError:
 def _bytes_of(source: bytes | Path) -> bytes:
     """The bytes a read reads: as given, or a stored upload opened here, in the child (1b-3c: the
     API never holds a waiting read's file). Never through a symlink as the last component (the
-    parent's path checks cover the rest). Any failure to open or read it is a refusal in words,
-    never our bug: a purged upload says so."""
+    parent's path checks cover the rest). A purged upload or a planted link is a refusal in words;
+    any other failure (out of descriptors, a volume's owner, an I/O error) is the server's, so it
+    stays our bug with its traceback and errno (review: said as "upload again", no one heard)."""
     if not isinstance(source, Path):
         return source
     try:
@@ -940,7 +941,9 @@ def _bytes_of(source: bytes | Path) -> bytes:
     except FileNotFoundError:
         raise _missing_upload() from None
     except OSError as exc:
-        raise IngestionError(f"upload unreadable ({exc.strerror})", "The file behind this dataset "
+        if exc.errno != errno.ELOOP:
+            raise
+        raise IngestionError("upload unreadable (a link)", "The file behind this dataset "
                              "can't be opened. Upload it again to continue.") from None
 
 
@@ -1246,6 +1249,8 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
     reader."""
     if isinstance(source, Path):
         if not await asyncio.to_thread(source.is_file):   # purged: said now, never after a turn
+            # with its path: an unmounted volume shows as every upload missing (review)
+            logger.info("file read refused: stored upload missing: %s", source)
             raise _missing_upload()
         source = source.absolute()   # the child's working directory is the forkserver's
     receive = request_receive.get() if _reader()[1] else None   # a background read: no one to leave
@@ -1256,23 +1261,30 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
             watcher = asyncio.ensure_future(_watch(receive, left))
             try:
                 return await _read_gated(source, suffix, shape, advice, _target)
-            finally:   # never left running, its outcome retrieved. A client that left as the read
-                watcher.cancel()   # finished is still said as gone: no one hears the answer
+            finally:   # never left running. A client that left as the read finished is still
+                watcher.cancel()   # said as gone: no one hears the answer
                 await asyncio.wait([watcher])
-    except TimeoutError:   # only `left` ends that way: _gate says its own wait as ReaderBusy
+                if not watcher.cancelled() and (bug := watcher.exception()):   # retrieved, said
+                    logger.error("file read: its caller's watch failed", exc_info=bug)
+    except TimeoutError:   # ETIMEDOUT is one too (an NFS temp dir): only `left`'s is the caller's
+        if not left.expired():
+            raise
         logger.info("file read dropped: its caller left")
         raise ReaderBusy("caller left") from None
 
 
 async def _watch(receive, left: asyncio.Timeout) -> None:
     """Ends `left` (the read, through its own cancel path: the child killed, the gate freed) when
-    the request's client disconnects. A `receive` that fails stops listening, said: the read goes
-    on, bounded as ever."""
+    the request's client disconnects. A `receive` that fails, or answers anything else (a body
+    the route never read: listening on would eat it), stops listening, said: the read goes on,
+    bounded as ever."""
     try:
-        while (await receive()).get("type") != "http.disconnect":
-            pass
+        said = (await receive()).get("type")
     except Exception:   # noqa: BLE001 — logged; the read itself is unaffected
         logger.warning("file read: can't tell whether its caller left", exc_info=True)
+        return
+    if said != "http.disconnect":
+        logger.warning("file read: its request's body was not read (%s); not listening", said)
         return
     left.reschedule(asyncio.get_running_loop().time())
 
