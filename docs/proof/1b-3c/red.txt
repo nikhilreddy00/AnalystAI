@@ -1,5 +1,19 @@
 # 1b-3c: each test red at its test commit, then green after the fix (pytest -q output, last lines)
 
 ## I1 _said walks exception groups
-red  (test commit): FAILED tests/test_read_child.py::test_how_the_child_says_an_end_in_process (line 491: a group holding a MemoryError said as "bug")
+red  (test commit 7dc7d933): FAILED tests/test_read_child.py::test_how_the_child_says_an_end_in_process (line 491: a group holding a MemoryError said as "bug")
 green (fix commit): tests/test_read_child.py 46 passed, 3 skipped (Linux-only)
+
+## I3 a stored upload opened in the child; I4 a shape read
+red  (test commit a43822b3): 11 failed, 61 passed, 3 skipped (test_read_child.py + test_read_queue.py)
+  FAILED test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api
+  FAILED test_a_stored_upload_the_child_cant_open_is_refused_in_words
+  FAILED test_a_shape_read_hands_back_the_columns_and_rows_never_the_frame[.csv/.xlsx/.json/.parquet]
+  FAILED test_the_upload_check_asks_the_child_for_the_shape_only
+  FAILED test_a_shape_is_written_only_for_a_frame_whose_dump_fit_the_cap
+  FAILED test_a_result_past_its_cap_is_never_written_whole[False] and [True] (no `shape` parameter)
+  FAILED test_read_queue.py::test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits
+green (fix commit): test_read_child, test_read_queue, test_read_gate, test_read_minors,
+  test_phi_review_fixes, test_channels, test_reader_guards, test_big_uploads, test_workspace_api:
+  316 passed, 8 skipped; test_connectors_sources, test_durable_runs, test_import_engine,
+  test_import_stripe, test_one_definition, test_imports_audit: 379 passed, 118 skipped (no local DBs)
