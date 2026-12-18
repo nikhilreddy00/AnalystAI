@@ -2,7 +2,7 @@
 # dummy model keys, $0) and colima (aarch64, the aai-linux image). main = 03c14a9c (a detached
 # worktree), branch = 29a0932b. Each stack freshly started before its run. Harness: harness/.
 
-## harness/proof.py (P1, P2b, P2, P3)
+## harness/proof.py.txt (P1, P2b, P2, P3)
 [main] P2b upload of 44 MiB of one-digit ints (23M cells): 200 in 3.2 s; API RSS before 339 MiB, peak 430 MiB (+91)
 [main] P2 upload of 95 MiB: 200 in 5.7 s; API RSS before 398 MiB, peak 632 MiB (+234)
 [main] P1 curl gave up after 5.0 s (code 000)
@@ -18,13 +18,13 @@
 [branch] P3 worker RSS while its read waits 20 s: start 284 MiB, max 305, last 305 MiB
 [branch] P3 run 5d8f8ee4-5abb-4708-89e7-6a3355e3baf5: cancelled
 
-## harness/shape_peak.py (P2c: `_shape` in a fresh process, ru_maxrss)
+## harness/shape_peak.py.txt (P2c: `_shape` in a fresh process, ru_maxrss)
 ai-proof-main: 44 MiB file, 2300001 rows x 10 cols; API peak before _shape 186 MiB, after 406 MiB (+220)
 ai-proof-main: 95 MiB file, 2449519 rows x 5 cols; API peak before _shape 237 MiB, after 481 MiB (+244)
 AnalystAI: 44 MiB file, 2300001 rows x 10 cols; API peak before _shape 186 MiB, after 230 MiB (+44)
 AnalystAI: 95 MiB file, 2449519 rows x 5 cols; API peak before _shape 237 MiB, after 332 MiB (+95)
 
-## harness/p4.py (P4, colima, the container at oom_score_adj 0 as the API is in compose)
+## harness/p4.py.txt (P4, colima, the container at oom_score_adj 0 as the API is in compose)
 [main] api   pid 1: oom_score_adj 0, oom_score 697
 [main] child pid 17: oom_score_adj 0, oom_score 748
 [branch] api   pid 1: oom_score_adj 0, oom_score 696

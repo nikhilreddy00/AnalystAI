@@ -4,7 +4,8 @@ The reader child's minors: ExceptionGroups said by their cause, a read dropped w
 left, stored uploads opened in the child, the upload's shape check without the frame, the child
 first in the OOM killer's line, and the parser guard and the nested-pytest environment. Each item's
 test was red at its commit and green after ([red.txt](red.txt)); 17 plants, every one caught
-([plants.txt](plants.txt)); the live runs in [live.txt](live.txt), from [harness/](harness/).
+([plants.txt](plants.txt)); the live runs in [live.txt](live.txt), from [harness/](harness/) (kept as `.py.txt`, as earlier Parts' are: records, never product code
+the reader guards read).
 
 ## Claims
 
@@ -12,9 +13,9 @@ test was red at its commit and green after ([red.txt](red.txt)); 17 plants, ever
 |---|---|---|---|---|
 | I1 | a MemoryError inside an ExceptionGroup (nested, or as a group's context) is said as memory, not our bug | red.txt I1; plants p1 | `pytest tests/test_read_child.py -k says_an_end` | red at 7dc7d933, green at b652894c |
 | I3 | a stored upload is opened in the child (O_NOFOLLOW), never read in the API; a missing one is refused before it queues; a link is refused in words; any other OSError stays a bug | red.txt I3/I4; plants p3, p4, p7, p8 | `pytest tests/test_read_child.py tests/test_read_queue.py` | P3 below: worker +304 MiB (main) → +21 MiB (branch) |
-| I4 | the upload's shape check gets (columns, rows) from the child: the frame never enters the API, and a frame past the cap is still refused | red.txt I3/I4; plants p5, p6 | `harness/shape_peak.py <checkout> <file>` | P2c below: `_shape` +220 → +44 MiB, +244 → +95 MiB |
-| I5 | a request whose client disconnected stops waiting and reading: "file read dropped: its caller left", nothing stored | red.txt I5; plants p9–p12 | `harness/proof.py` (P1) | P1 below: main stored the abandoned upload, the branch dropped it |
-| I2 | the reader child is the OOM killer's first pick (oom_score_adj 1000) | red.txt I2 (Linux); plants p2 by hand | `harness/p4.py` in the Linux image; `scripts/linux_tests.sh tests/test_read_child.py` | P4 below: child 0/748 (main) → 1000/1415 (branch); the API 0/~697 both |
+| I4 | the upload's shape check gets (columns, rows) from the child: the frame never enters the API, and a frame past the cap is still refused | red.txt I3/I4; plants p5, p6 | `harness/shape_peak.py.txt <checkout> <file>` (run as a .py) | P2c below: `_shape` +220 → +44 MiB, +244 → +95 MiB |
+| I5 | a request whose client disconnected stops waiting and reading: "file read dropped: its caller left", nothing stored | red.txt I5; plants p9–p12 | `harness/proof.py.txt` (P1) | P1 below: main stored the abandoned upload, the branch dropped it |
+| I2 | the reader child is the OOM killer's first pick (oom_score_adj 1000) | red.txt I2 (Linux); plants p2 by hand | `harness/p4.py.txt` in the Linux image; `scripts/linux_tests.sh tests/test_read_child.py` | P4 below: child 0/748 (main) → 1000/1415 (branch); the API 0/~697 both |
 | I6 | the parser guard reads relative imports and refuses star imports | red.txt I6; plants p12a–d, p13, p14 | `pytest tests/test_reader_guards.py` | green; domain_pack's relative imports now read |
 | I7 | `nested_pytest_env` keeps LC_ALL and SSL_CERT_FILE | red.txt I7; plants p15 | `pytest tests/test_perf.py -k nested` | green |
 | G | the gate: every changed gated function at its mutation score | `docs/mutation/gate.json` (the AWS record) | `uv run python scripts/mutation.py --check main` | see "Mutation" below |
