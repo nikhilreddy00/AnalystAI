@@ -1,0 +1,4 @@
+# 1b-3c: each test red at its test commit, then green after the fix (pytest -q output, last lines)
+
+## I1 _said walks exception groups
+red  (test commit): FAILED tests/test_read_child.py::test_how_the_child_says_an_end_in_process (line 491: a group holding a MemoryError said as "bug")

@@ -486,6 +486,15 @@ def test_how_the_child_says_an_end_in_process():
     both = RuntimeError("both")
     both.__cause__, both.__context__ = cause, other
     assert cc._said(both) == ("memory", None, None)
+    # an exception group (1b-3c, r2b minor): its members are walked, nested groups and a group in
+    # the chain too; a group holding no MemoryError is still our bug
+    assert cc._said(ExceptionGroup("g", [ValueError("v"), MemoryError()])) == ("memory", None, None)
+    nested = ExceptionGroup("outer", [KeyError("k"), ExceptionGroup("inner", [MemoryError()])])
+    assert cc._said(nested) == ("memory", None, None)
+    in_chain = RuntimeError("top")
+    in_chain.__context__ = ExceptionGroup("g", [MemoryError()])
+    assert cc._said(in_chain) == ("memory", None, None)
+    assert cc._said(ExceptionGroup("g", [ValueError("v")]))[0] == "bug"
     kind, trace, extra = cc._said(_raised(_our_bug))
     assert (kind, extra) == ("bug", None) and "KeyError: 'a bug of ours'" in trace
     lines = trace.splitlines()   # Python's own traceback, line for line, as the log shows it
