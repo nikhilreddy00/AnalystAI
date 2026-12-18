@@ -1,0 +1,26 @@
+`uv run python scripts/mutation.py --plants docs/proof/1b-3c/plants.py` at 491254cc (Mac, 2026-12-18):
+each plant's first `E` line, as printed (long paths cut here only).
+
+p1 a group's members never walked  CAUGHT  E       AssertionError: assert ('bug', '  | ...----\n', None) == ('memory', None, None)
+p3 a stored upload read in the API  CAUGHT  E       AssertionError: assert ([PosixPath('.../reader0/reader.lock'), '/var/folders/.../T/analystai-read-zwu94_0i'] and '.../test_a_stored_upload_is_read_b0/x.csv' not in <map object ...>)
+p4 a stored upload counted at its size  CAUGHT  E           assert (1 == 1 and 1048576 == 0)
+p5 a shape read hands back the frame  CAUGHT  E       assert (False)
+p6 a shape read skips the frame's dump  CAUGHT  E       RuntimeError: file reader ended (1) without a result
+p7 a purged upload not said in the child  CAUGHT  E           FileNotFoundError: [Errno 2] No such file or directory: '.../gone.csv'
+p8 a server fault said as the user's file  CAUGHT  E           agents.errors.IngestionError: ingestion: upload unreadable (a link)
+p9 the watcher never ends the read  CAUGHT  E                   BlockingIOError: [Errno 35] Resource temporarily unavailable
+p10 a background read listens  CAUGHT  E       assert 1 == 0
+p11 the middleware hands no receive  CAUGHT  E       assert ([False] == [True]
+p12a a failing receive ends the read  CAUGHT  E           connectors.csv_connector.ReaderBusy: caller left
+p12b a body chunk heard as the client leaving  CAUGHT  E           connectors.csv_connector.ReaderBusy: caller left
+p12c any timeout said as the caller leaving  CAUGHT  E           connectors.csv_connector.ReaderBusy: caller left
+p12d a purged upload unlogged  CAUGHT  E           AssertionError: assert 'stored upload missing: .../gone.csv' in ''
+p13 the package taken as the module itself  CAUGHT  E       AssertionError: assert ('memory/run_store.py', '_planted', 'rf') in {...}
+p14 a star import never a finding  CAUGHT  E       AssertionError: assert ('worker/__main__.py', '<module>', 'from pandas import *') in {...}
+p15 LC_ALL dropped from a nested pytest  CAUGHT  E       AssertionError: assert (None, '/certs.pem') == ('C.UTF-8', '/certs.pem')
+17 of 17 caught
+mutation: exit 0
+
+Read: p9's BlockingIOError is the next read finding the host lock still held (the child was never
+killed); p6 is caught by the child failing, not by the cap's own words. p2 (Linux only) by hand:
+red.txt's I2 lines (`0 == 1000` with the write absent, green with it).
