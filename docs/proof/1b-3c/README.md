@@ -18,7 +18,7 @@ the reader guards read).
 | I2 | the reader child is the OOM killer's first pick (oom_score_adj 1000) | red.txt I2 (Linux); plants p2 by hand | `harness/p4.py.txt` in the Linux image; `scripts/linux_tests.sh tests/test_read_child.py` | P4 below: child 0/748 (main) → 1000/1415 (branch); the API 0/~697 both |
 | I6 | the parser guard reads relative imports and refuses star imports | red.txt I6; plants p12a–d, p13, p14 | `pytest tests/test_reader_guards.py` | green; domain_pack's relative imports now read |
 | I7 | `nested_pytest_env` keeps LC_ALL and SSL_CERT_FILE | red.txt I7; plants p15 | `pytest tests/test_perf.py -k nested` | green |
-| G | the gate: every changed gated function at its mutation score | `docs/mutation/gate.json` (the AWS record) | `uv run python scripts/mutation.py --check main` | PENDING: the record runs on AWS (29a0932b); its gate.json lands before the PR |
+| G | the gate: every changed gated function at its mutation score | `docs/mutation/gate.json` (the AWS record) | `uv run python scripts/mutation.py --check main` | the record at 29a0932b (AWS, 53 test files): 9 functions, every one 1.0, 160 killed, 0 survivors, 0 timeouts; `--check main` exit 0 |
 | R | mutmut's copy holds every tracked file a test names (P58-67's class, fifth time) | d48589da red, 07766b45/29a0932b green | `pytest tests/test_mutation_script.py -k every_repo_file` | red on test_read_gate's 4 paths, then green; the Mac preflight in mutmut's copy green |
 
 **Not in this Part.** "k reader slots", in the handoff's 1b-3c line, moved to 1b-3d by the
@@ -67,7 +67,23 @@ _read_in_child read_untrusted _watch _read_gated CSVConnector._read --lines main
 first try, on cf881c16, stopped in its preflight within minutes: two test_read_gate tests read
 `.gitignore`, `.dockerignore` and frontend's files, which mutmut's copy lacked (row R; the Mac
 preflight in mutmut's copy then found that mutmut never makes a nested file's folder, fixed in
-29a0932b before the second try).
+29a0932b before the second try). The second try, on 29a0932b, its log read at +10 min:
+
+| function | score | killed |
+|---|---|---|
+| `_said` | 1.0 | 4 |
+| `_missing_upload` | 1.0 | 12 |
+| `_bytes_of` | 1.0 | 25 |
+| `_shape_of` | 1.0 | 5 |
+| `_read_in_child` | 1.0 | 6 |
+| `read_untrusted` | 1.0 | 57 |
+| `_watch` | 1.0 | 21 |
+| `_read_gated` | 1.0 | 22 |
+| `CSVConnector._read` | 1.0 | 8 |
+
+0 survivors, 0 timeouts, 0 without tests; `docs/mutation/gate.json` is the host's file byte for byte.
+`_child` (and its oom_score_adj write) is `@_runs_in_child`: mutmut skips it, its tests are its check
+(I2 by hand in the Linux image).
 
 The narrow Mac run (tests read_child, read_queue, read_minors) before the record: every function
 1.0 but `_bytes_of`, 25/26: the survivor `O_RDONLY & O_CLOEXEC` was equivalent (PEP 446: `os.open`
