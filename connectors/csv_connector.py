@@ -756,6 +756,12 @@ reading_for: contextvars.ContextVar[tuple[str, bool] | None] = contextvars.Conte
 # its user: a read still UNSIGNED is a route reading without it, refused loudly (review: an unset
 # user silently read as background, never bounded or timed). Compared by identity.
 UNSIGNED: tuple[str, bool] = ("", True)
+# The request's ASGI `receive` (1b-3c), set by api.middleware.ReadsForRequests for every request:
+# a request read listens on it, so a client that leaves (a closed tab) stops its wait and its read.
+# Starlette never cancels a plain handler when its client goes. Every reading route has read its
+# body before it reads a file (FastAPI parses the form or the JSON before the handler runs), so
+# what `receive` answers then is only the disconnect. None: no request (a run, a script, a test).
+request_receive: contextvars.ContextVar = contextvars.ContextVar("request_receive", default=None)
 
 
 def _reader() -> tuple[str, bool]:
@@ -1242,6 +1248,37 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
         if not await asyncio.to_thread(source.is_file):   # purged: said now, never after a turn
             raise _missing_upload()
         source = source.absolute()   # the child's working directory is the forkserver's
+    receive = request_receive.get() if _reader()[1] else None   # a background read: no one to leave
+    if receive is None:
+        return await _read_gated(source, suffix, shape, advice, _target)
+    try:
+        async with asyncio.timeout(None) as left:
+            watcher = asyncio.ensure_future(_watch(receive, left))
+            try:
+                return await _read_gated(source, suffix, shape, advice, _target)
+            finally:   # never left running, its outcome retrieved. A client that left as the read
+                watcher.cancel()   # finished is still said as gone: no one hears the answer
+                await asyncio.wait([watcher])
+    except TimeoutError:   # only `left` ends that way: _gate says its own wait as ReaderBusy
+        logger.info("file read dropped: its caller left")
+        raise ReaderBusy("caller left") from None
+
+
+async def _watch(receive, left: asyncio.Timeout) -> None:
+    """Ends `left` (the read, through its own cancel path: the child killed, the gate freed) when
+    the request's client disconnects. A `receive` that fails stops listening, said: the read goes
+    on, bounded as ever."""
+    try:
+        while (await receive()).get("type") != "http.disconnect":
+            pass
+    except Exception:   # noqa: BLE001 — logged; the read itself is unaffected
+        logger.warning("file read: can't tell whether its caller left", exc_info=True)
+        return
+    left.reschedule(asyncio.get_running_loop().time())
+
+
+async def _read_gated(source: bytes | Path, suffix: str, shape: bool, advice: str, _target):
+    """read_untrusted's read: its turn at the gate, then the child."""
     async with _gate(0 if isinstance(source, Path) else len(source)):
         started: list = []
         left = threading.Event()

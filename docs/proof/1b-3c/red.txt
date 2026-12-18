@@ -26,3 +26,6 @@ red  (test commit): 6 failed, 17 passed (test_read_queue.py; no `request_receive
   FAILED test_a_background_read_never_listens_for_a_client
   FAILED test_a_receive_that_fails_leaves_the_read_to_finish
   FAILED test_every_request_hands_its_reads_the_requests_receive
+green (fix commit): test_read_queue + test_read_child 78 passed, 3 skipped; the routes, guards,
+  imports, runs and channels (14 files) 603 passed, 123 skipped (no local DBs) after the paging
+  guard's two entries (the cancel loop moved to `_read_gated`; `_watch` listens on the request)

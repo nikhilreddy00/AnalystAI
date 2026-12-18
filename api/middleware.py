@@ -12,7 +12,8 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from connectors.base import _SCOPE as _credential_scope, credential_scope
-from connectors.csv_connector import MAX_UPLOAD_MB, UNSIGNED, ReaderBusy, reading_for
+from connectors.csv_connector import (MAX_UPLOAD_MB, UNSIGNED, ReaderBusy, reading_for,
+                                      request_receive)
 
 logger = logging.getLogger(__name__)
 UNEXPECTED = {"detail": "An unexpected error occurred. Please try again."}
@@ -21,7 +22,8 @@ UNEXPECTED = {"detail": "An unexpected error occurred. Please try again."}
 class ReadsForRequests:
     """Every request's file reads start UNSIGNED until api.auth.get_current_user names the user:
     a route that reads without it is refused loudly (csv_connector._reader), never read as the
-    shared background user, unbounded and untimed (review of 6c-fixes-1b-2)."""
+    shared background user, unbounded and untimed (review of 6c-fixes-1b-2). Each request's reads
+    also listen on its `receive`, so a client that leaves stops them (1b-3c)."""
 
     def __init__(self, app):
         self.app = app
@@ -30,9 +32,11 @@ class ReadsForRequests:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         token = reading_for.set(UNSIGNED)
+        listening = request_receive.set(receive)   # a request read stops when its client leaves
         try:
             await self.app(scope, receive, send)
         finally:
+            request_receive.reset(listening)
             reading_for.reset(token)
 
 
