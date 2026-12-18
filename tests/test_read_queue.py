@@ -236,6 +236,87 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
         await _end([task])
 
 
+# ── a request whose client left stops waiting and reading (1b-3c) ─────────────────────────────
+
+class _Client:
+    """A request's ASGI `receive` once its body is read: it answers when the client leaves."""
+
+    def __init__(self) -> None:
+        self.gone, self.calls = asyncio.Event(), 0
+
+    async def receive(self):
+        self.calls += 1
+        await self.gone.wait()
+        return {"type": "http.disconnect"}
+
+
+async def test_a_request_whose_client_left_stops_waiting_and_frees_its_place(held):
+    """A closed tab kept its upload in the queue up to 120 s, holding its bytes, then read and
+    stored it for no one."""
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    task = asyncio.ensure_future(_read("u0", b"x" * MB))
+    await asyncio.sleep(0.2)
+    assert cc._turns().reads == 1 and cc._turns().bytes == MB
+    client.gone.set()
+    with pytest.raises(cc.ReaderBusy) as e:
+        await asyncio.wait_for(task, 3)
+    assert e.value.detail == "caller left"
+    await _end([])
+
+
+async def test_a_request_whose_client_left_mid_read_kills_its_child(reader_lock):
+    from tests.test_read_child import _hang
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    await asyncio.sleep(1)   # the child is reading (60 s)
+    client.gone.set()
+    with pytest.raises(cc.ReaderBusy):
+        await asyncio.wait_for(task, 10)
+    cc.request_receive.set(None)
+    await asyncio.wait_for(_read("u1", b"a"), 10)   # the reader is free at once: the child is gone
+    await _end([])
+
+
+async def test_a_request_whose_client_stays_reads_and_stops_listening(reader_lock):
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and client.calls == 1
+    assert not [t for t in asyncio.all_tasks() if "_watch" in repr(t.get_coro())]
+
+
+async def test_a_background_read_never_listens_for_a_client(reader_lock):
+    """A run's or a refresh's read copied a request's context: no one waits on it to leave."""
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    await asyncio.wait_for(_read("u0", b"a", request=False), 10)
+    assert client.calls == 0
+
+
+async def test_a_receive_that_fails_leaves_the_read_to_finish(reader_lock, caplog):
+    async def broken():
+        raise RuntimeError("receive broke")
+    cc.request_receive.set(broken)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and "can't tell whether its caller left" in caplog.text
+
+
+async def test_every_request_hands_its_reads_the_requests_receive():
+    from api.middleware import ReadsForRequests
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(cc.request_receive.get() is receive)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+    await ReadsForRequests(app)({"type": "http"}, receive, None)
+    assert seen == [True] and cc.request_receive.get() is None
+
+
 # ── the routes say it ──────────────────────────────────────────────────────────────────────────
 
 async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_is_read(
