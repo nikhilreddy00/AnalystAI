@@ -127,13 +127,15 @@ also_copy = ["agents/", "api/", "connectors/", "domain_packs/", "evals/", "llm/"
              "docker-compose.yml",   # the store's port: test_the_app_store_is_not_published…
              "Dockerfile",   # 1b-2: the one API worker test_rate_limits pins (its record died here)
              # 1b-3c (its record's preflight): test_read_gate holds the images to git's ignores
-             ".gitignore", ".dockerignore", "frontend/.dockerignore", "frontend/Dockerfile",
+             ".gitignore", ".dockerignore",
              # 5.8c: a --record runs every caller's test file, found by name: generic names
              # (said, fetch, refresh) reach the tests that read the ledger, the notes, the
              # steering files, the hooks and CI; without them the gate's baseline can't pass
              "docs/", "CLAUDE.md", "CODING_STANDARDS.md", ".githooks/", ".github/",
              # the ledger's checks name frontend specs, the gitleaks config and this file
              "frontend/src/", "frontend/e2e/", "pyproject.toml", ".gitleaks.toml",
+             # after frontend/src/: mutmut copies a file into its folder but never makes the folder
+             "frontend/.dockerignore", "frontend/Dockerfile",
              ".gitleaksignore"]
 
 [tool.importlinter]
