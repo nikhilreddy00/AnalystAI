@@ -126,6 +126,8 @@ also_copy = ["agents/", "api/", "connectors/", "domain_packs/", "evals/", "llm/"
              "semantic_layer.py", "README.md",   # README: tests/test_sources_readme.py
              "docker-compose.yml",   # the store's port: test_the_app_store_is_not_published…
              "Dockerfile",   # 1b-2: the one API worker test_rate_limits pins (its record died here)
+             # 1b-3c (its record's preflight): test_read_gate holds the images to git's ignores
+             ".gitignore", ".dockerignore", "frontend/.dockerignore", "frontend/Dockerfile",
              # 5.8c: a --record runs every caller's test file, found by name: generic names
              # (said, fetch, refresh) reach the tests that read the ledger, the notes, the
              # steering files, the hooks and CI; without them the gate's baseline can't pass
