@@ -73,6 +73,19 @@ The narrow Mac run (tests read_child, read_queue, read_minors) before the record
 1.0 but `_bytes_of`, 25/26: the survivor `O_RDONLY & O_CLOEXEC` was equivalent (PEP 446: `os.open`
 is close-on-exec already), so the flag was removed (cf881c16).
 
+## Tests changed
+
+- `tests/conftest.py::<module>` (module changed): `_NESTED_KEEP` adds `LC_ALL` and `SSL_CERT_FILE` (I7). Nothing is removed; every other name the allow list held is still kept.
+- `tests/test_one_definition.py::<module>` (module changed): in `_NOT_PAGING`, the entry for `read_untrusted` moves to `_read_gated`, the function that now holds the repeated-cancel wait (I5 split the read in two). `_watch` is added with its reason: it reads the request's channel until the client leaves, and is cancelled when the read ends. No entry is dropped without its function moving.
+- `tests/test_perf.py::test_a_nested_pytest_gets_only_the_allowed_environment` (check changed): the expected allow list gains `LC_ALL` and `SSL_CERT_FILE`, exactly the two names I7 adds. The disallowed names (CI_SHARD, xdist's) are still asserted absent, and `test_a_nested_pytest_keeps_the_locale_and_the_certificates` is new.
+- `tests/test_read_child.py::test_a_result_past_its_cap_is_never_written_whole` (check changed): the read now passes `shape=shape`; with `shape=False` it is the same check as before. With `shape=True` it adds the shape read's own case (the frame is dumped first, so a frame past the cap is still refused). The asserts are unchanged.
+- `tests/test_read_child.py::test_a_result_past_its_cap_is_never_written_whole` (decorator changed): `@pytest.mark.parametrize("shape", [False, True])`, as above. The `False` case is the old test; nothing is skipped or marked xfail.
+- `tests/test_read_child.py::test_how_the_child_says_an_end_in_process` (body changed): only added, 4 asserts for I1 (a group holding a MemoryError, a nested group, a group as `__context__`, a group without one still a bug). No existing assert changed.
+- `tests/test_read_queue.py::<module>` (module skip): the new `_Client` class has an `__init__`. It is the fake ASGI client the I5 tests drive (one body chunk, then a wait or a disconnect), not a test class: pytest never collected it, and nothing is skipped.
+- `tests/test_reader_guards.py::<module>` (module changed): `import importlib.util`, for `_from_module`'s `resolve_name` (I6).
+- `tests/test_reader_guards.py::_parser_calls` (body changed): a relative import is now resolved to its module through `_from_module` (it was skipped), and a star import is a finding. Stronger: the guard reads imports it used to skip (I6; plants p12a–d, p13, p14).
+- `tests/test_reader_guards.py::_unjudged_modules` (body changed): the same resolution through `_from_module`, so a relative import's module is judged too.
+
 ## Reviews
 
 | stage | reviewer | majors | minors | outcome |

@@ -340,13 +340,23 @@ Order:
             `.dockerignore` holds `.gitignore` by meaning; `mutation.py --plants`; shell writes
             blocked by outcome (`scripts/hooks/shell_writes.py`), the text hook frozen
             (`docs/proof/1b-3b-2-4-retro/`).
-      - [ ] **1b-3c** (~8.5 h, one AWS mutation record: all in `connectors/csv_connector.py`):
-        `_said`'s ExceptionGroup; `is_disconnected` polled in the wait; disk readers pass a Path and
-        `_shape` gets (columns, rows); k reader slots; r2b's guard minors (relative imports
-        *resolved*, `domain_pack` uses 8; star imports refused) and `nested_pytest_env`'s `LC_ALL`.
+      - [x] **1b-3c** (2026-12-18, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-3c,
+        `docs/proof/1b-3c/`): `_said` walks ExceptionGroups; a request whose client left stops
+        waiting and reading (the ASGI `receive`, no poll); disk readers pass a Path opened in the
+        child and `_shape` gets (columns, rows) (`_shape` +220 → +44 MiB, a waiting run's worker
+        +304 → +21 MiB); the reader child at `oom_score_adj` 1000; the guard resolves relative
+        imports and refuses star imports; `nested_pytest_env` keeps `LC_ALL` and `SSL_CERT_FILE`;
+        mutmut's copy checked against what tests read (P58-67's class). k reader slots moved to
+        1b-3d (user, 2026-12-18).
       - [ ] **1b-3d** (~10 h+, re-planned at its start): hash-first refresh with a reader version per
         dataset version (one without the other re-opens the stale-reader gap); the briefing as one
-        map; the langgraph bump (reproduce first); the REST source and `get_json` in the child.
+        map; the langgraph bump (reproduce first); the REST source and `get_json` in the child;
+        **k reader slots** (from 1b-3c: it pays its own record here). 1b-3c's follow-ups, all in
+        gated code (each would have cost a record): `_validate_upload_path` inside `read_untrusted`
+        for a Path (chat's switch reads an owner-checked path without it; O_NOFOLLOW covers the last
+        part only); `read_untrusted`'s return typed by `shape` (overloads); the `oom_score_adj`
+        write logged once when it fails on Linux; ENFILE/ESTALE said as retryable, not a bug; a
+        disconnect test through the whole app stack (BodyLimit's `receive` included).
       The items as carried, with their reasons:
       - stated limits, revisit on a recurrence: a new assert with side effects is free (a position
         rule still frees a trailing one, a "calls anything" rule flags nearly every assert); a

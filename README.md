@@ -192,7 +192,9 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   refresh). Postgres is capped at 1.5 GB ("terminated by signal 9" in
   its log means it reached it) and is the last container the host's out-of-memory killer picks
   (`oom_score_adj: -900`; rootless Docker or Podman may refuse a negative score), so a host that
-  runs out loses the API's work in progress, never the store.
+  runs out loses the API's work in progress, never the store. The file reader's child is the
+  first it picks (`oom_score_adj` 1000, set by the child itself): one read fails in words, and the
+  API keeps every other request.
 - **Every service has a memory limit**, 3× what it was measured to hold at its worst (Linux,
   arm64, the pinned images; `docs/proof/1b-3b-2-4/`): the worker 7,232 MiB (2 runs at once,
   `WORKER_CONCURRENCY`; each run re-reads its file, up to the 100 MB cap), the web app 320 MiB

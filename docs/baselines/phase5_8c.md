@@ -2101,3 +2101,78 @@ Retro:
 - the text hook refused its own commit messages, then the audit found ~10 escapes → P58-38 (recurrence: guessing writes from text can't hold; the outcome check is the guarantee)
 
 **Spend:** $0 model spend; AWS m6a.2xlarge ~40 min (~$0.40), terminated, nothing left.
+
+## Part 6c-fixes-1b-3c (2026-12-18, `5.8c-1b-3c`): the reader child's minors; a client that left stops its read; stored uploads opened in the child
+
+Wall clock: 3.6 h (session start 2026-12-18 10:55 → last commit 2026-12-18 14:29)
+
+Estimate ~10.5 h, stop line 12 h, the record to start by 5.0 h. Plan:
+`~/.claude/plans/pasted-content-id-c00f-part-1-federated-valiant-of-db0bfb79-0c92-4397-a680-1bebdf233a83.md`
+(F1–F13 the skills in order, S1–S12; plan debate two rounds, then a third on the two reversed
+decisions at the user's word: both KEEP). "k reader slots" moved to 1b-3d (user, 2026-12-18).
+AWS for the record, approved for this Part. Proof: `docs/proof/1b-3c/` (claims table first).
+
+Repeat risks (`ledger.py --files connectors/csv_connector.py`, and the rows by meaning):
+- P58-55: the reader's bounds: unchanged; a Path read counts 0 bytes but the count caps hold
+- D1-38: every reader of `read_untrusted`, `_shape` and "missing upload" grepped; channels.md updated
+- P58-80: the client-left cancel goes through the one tested cancel path (the child killed, the gate freed)
+- P58-81: the guard's new cases read git: test_reader_guards stays in SOURCE_GUARDS
+- P58-67: the record's preflight (below: it recurred)
+- P58-32: tests their own step (the hook refused one piped run). P58-38: edits through Edit/Write
+
+Built (branch `5.8c-1b-3c`):
+- I1 `_said` walks ExceptionGroups (members, nested, in the chain): a MemoryError in a group is memory.
+- I3 a stored upload goes to the reader as its Path: the parent stats it (a missing upload never
+  queues, logged), the child opens it `O_NOFOLLOW`; a link is refused in words; any other OSError
+  stays a bug with its traceback (review). Both callers pass the Path (S9's test, plants p16/p17).
+  A waiting run's worker: +304 MiB (main) → +21 MiB.
+- I4 `_shape` asks `shape=True`: the child dumps the frame (the cap still refuses), then hands back
+  (columns, rows); `_shape_of` checks the dump's own size (macOS has no FSIZE). `_shape`'s peak in the
+  API: +220 → +44 MiB (23M ints), +244 → +95 MiB (the 95 MiB CSV), by ru_maxrss.
+- I5 a request's read stops when its client disconnects: `ReadsForRequests` hands the ASGI `receive`
+  (`request_receive`); `_watch` reads one message and, on `http.disconnect`, reschedules an
+  `asyncio.timeout(None)`; the read is cancelled through the existing path; "file read dropped: its
+  caller left" (a 503). Live: main stored an abandoned upload, the branch dropped it.
+- I2 the child writes 1000 to its `oom_score_adj` (Linux): colima, child 0/748 → 1000/1415 beside
+  the API's 0/~697. README's limits say it.
+- I6 the parser guard resolves relative imports (`importlib.util.resolve_name`) and finds star imports.
+- I7 `nested_pytest_env` keeps `LC_ALL` and `SSL_CERT_FILE`.
+- mutmut's copy: `also_copy` holds what test_read_gate reads, and a guard checks every `ROOT / "..."`
+  a test names against it (below).
+
+Gates:
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no domain code)
+- all-domain answer probe: not done (no agent change; a $0 part)
+- playwright specs: done (pre-push hook)
+- touched tests red at each test commit, then green (`docs/proof/1b-3c/red.txt`); 19 plants, 19
+  caught (`plants.txt`; p2 by hand in the Linux image)
+- mutation: the record on AWS (see the proof README's row G and `docs/mutation/gate.json`); the
+  narrow Mac run first: all 1.0 but `_bytes_of` 25/26, an equivalent (`O_CLOEXEC` under PEP 446),
+  removed
+- live proof: `docs/proof/1b-3c/live.txt` (main vs branch, P1–P4)
+
+Audit: gated review before the record (code-review high + silent-failure-hunter: 4 major, fixed
+red-first), debate round 3 (0 major). Whole diff (S9): code-review 1 blocker + 2 major (the harness
+as tracked `.py` turned test_reader_guards red: kept as `.py.txt`; k slots and row G said),
+silent-failure-hunter the same blocker + 2 minor, pr-test-analyzer 1 major (no test saw a caller go
+back to its bytes: new test, p16/p17 caught) + 4 minor, security-review 0 high/medium + 2 low (round
+3's residuals), type-design-analyzer 0 major + 4 minor. Majors in all: 8, under the breaker's 10.
+The minors in gated code are 1b-3d's follow-ups (the handoff), each would cost a record.
+
+Deviations:
+- The first record (cf881c16) stopped in its preflight within minutes (P58-67 below); I read its log
+  only at a 2 h check-in, and the host had stopped itself. The stop rule: plan mode, the fix
+  approved, the guard red then green, the Mac preflight in mutmut's copy (which found mutmut never
+  makes a nested file's folder), then the second record on 29a0932b, its log read at +10 min.
+- The first live runs measured nothing: the route answers bytes the user already has from the
+  store, and both stacks share one Postgres. The harness now writes fresh bytes and asks for the
+  exact sha256; `ps` sampling can't see a frame held for tens of milliseconds, so I4 is measured by
+  ru_maxrss in-process (P2c).
+- For the retro (no check yet, so no ledger row): a background record's log read at +10 min; a live
+  number that doesn't move between main and the branch checked for what it measured before quoting.
+
+Retro:
+- the record's preflight was red on files test_read_gate reads that mutmut's copy lacked → P58-67 (recurrence: also_copy is a hand list nothing checked until a record; a guard now checks it at every push)
+
+**Spend:** $0 model spend; AWS m6a.2xlarge for the record (see the proof README), terminated after.
