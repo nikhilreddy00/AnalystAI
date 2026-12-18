@@ -975,6 +975,11 @@ def _child(out_path: str, source: bytes | Path, suffix: str, data: int, cpu: int
                                      else min(hard, cap)))
         except (ValueError, OSError):   # macOS: no limit (start_reader said so)
             pass
+    try:   # the OOM killer's first pick, never the API holding every waiting request (1b-3c); an
+        with open("/proc/self/oom_score_adj", "w") as f:   # unprivileged process may raise its own
+            f.write("1000")
+    except OSError:   # not Linux: no OOM killer to steer (the RLIMITs still bound it)
+        pass
     pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
     try:
         out = ("ok", *(target or _read_bytes)(_bytes_of(source), suffix))
