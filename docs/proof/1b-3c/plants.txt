@@ -21,6 +21,11 @@ p15 LC_ALL dropped from a nested pytest  CAUGHT  E       AssertionError: assert 
 17 of 17 caught
 mutation: exit 0
 
+S9 (5a501ea5, `mutation.py --plant ... --tests tests/test_read_queue.py`, one at a time):
+p16 chat's switch reads the bytes in the API  CAUGHT  E       AssertionError: [PosixPath('.../old.csv'), b'encounter_id,mrn,patient_name,...']
+p17 a run's connector reads the bytes in the API  CAUGHT  E       AssertionError: [b'encounter_id,mrn,patient_name,...', PosixPath('.../old.csv')]
+19 of 19 caught (the E lines cut; the bytes are datagen's synthetic encounters)
+
 Read: p9's BlockingIOError is the next read finding the host lock still held (the child was never
 killed); p6 is caught by the child failing, not by the cap's own words. p2 (Linux only) by hand:
 red.txt's I2 lines (`0 == 1000` with the write absent, green with it).

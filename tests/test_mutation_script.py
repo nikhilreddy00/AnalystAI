@@ -669,7 +669,8 @@ def test_every_repo_file_a_test_names_is_in_mutmuts_copy():
     doesn't copy, and the next record's preflight was red on AWS. `also_copy` is a hand list, so it
     is checked when a test starts reading a file, by its text: each `ROOT / "..."` a test file
     names that git tracks is copied, or the file is a source guard. A path built another way
-    (`Path(__file__).parents[1] / ...`) is still the preflight's job."""
+    (`Path(__file__).parents[1] / ...`, an f-string, a third part, a test under a subfolder of
+    tests/) is still the preflight's job."""
     import re
     import tomllib
     from scripts.mutation import SOURCE_GUARDS

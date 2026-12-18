@@ -63,4 +63,13 @@ PLANTS = [
     {"name": "p15 LC_ALL dropped from a nested pytest", "file": "tests/conftest.py",
      "old": "\"LANG\", \"LC_ALL\", ", "new": "\"LANG\", ",
      "tests": ["tests/test_perf.py::test_a_nested_pytest_keeps_the_locale_and_the_certificates"]},
+    # S9 (pr-test-analyzer): the callers back on their bytes, which no outcome test saw
+    {"name": "p16 chat's switch reads the bytes in the API", "file": "api/routes/chat.py",
+     "old": "raw, _ = await read_untrusted(Path(path), Path(path).suffix.lower())",
+     "new": "raw, _ = await read_untrusted(Path(path).read_bytes(), Path(path).suffix.lower())",
+     "tests": ["tests/test_read_queue.py::test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes"]},
+    {"name": "p17 a run's connector reads the bytes in the API", "file": "connectors/csv_connector.py",
+     "old": "df, self.read_info = await read_untrusted(path, path.suffix.lower())",
+     "new": "df, self.read_info = await read_untrusted(path.read_bytes(), path.suffix.lower())",
+     "tests": ["tests/test_read_queue.py::test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes"]},
 ]
