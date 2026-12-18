@@ -2104,7 +2104,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3c (2026-12-18, `5.8c-1b-3c`): the reader child's minors; a client that left stops its read; stored uploads opened in the child
 
-Wall clock: 3.6 h (session start 2026-12-18 10:55 → last commit 2026-12-18 14:29)
+Wall clock: 5.0 h (session start 2026-12-18 10:55 → last commit 2026-12-18 15:53)
 
 Estimate ~10.5 h, stop line 12 h, the record to start by 5.0 h. Plan:
 `~/.claude/plans/pasted-content-id-c00f-part-1-federated-valiant-of-db0bfb79-0c92-4397-a680-1bebdf233a83.md`
@@ -2176,4 +2176,6 @@ Retro:
 - the record's preflight was red on files test_read_gate reads that mutmut's copy lacked → P58-67 (recurrence: also_copy is a hand list nothing checked until a record; a guard now checks it at every push)
 - the Linux test image's rebuild failed on DNS mid `uv sync`, retried or not; the sync is now retried and bounded, and on this link the image built from the same uv.lock was tagged with the new hash (the user's call), then the touched files ran: 315 passed → P58-125 (new)
 
-**Spend:** $0 model spend; AWS m6a.2xlarge for the record (see the proof README), terminated after.
+**Spend:** $0 model spend; AWS m6a.2xlarge 3.11 h over 3 boots, ~$1.07 (`hours.sh`; EBS while
+stopped not counted), terminated, its SSH rule revoked, nothing left. The record: 9 functions at
+1.0, 160 killed, 0 survivors; `--check main` exit 0.
