@@ -29,3 +29,12 @@ red  (test commit): 6 failed, 17 passed (test_read_queue.py; no `request_receive
 green (fix commit): test_read_queue + test_read_child 78 passed, 3 skipped; the routes, guards,
   imports, runs and channels (14 files) 603 passed, 123 skipped (no local DBs) after the paging
   guard's two entries (the cancel loop moved to `_read_gated`; `_watch` listens on the request)
+
+## S5 gated review findings (code-review high + silent-failure-hunter, fresh agents)
+red  (test commit): 4 failed, 76 passed, 3 skipped (test_read_queue + test_read_child, --timeout 60)
+  FAILED test_a_message_other_than_the_disconnect_stops_listening_said   (a body chunk eaten unsaid;
+         a fake answering at once without waiting hung the whole run: `_watch` spun the loop)
+  FAILED test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving
+  FAILED test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits  (no log line)
+  FAILED test_a_stored_upload_the_child_cant_open_is_refused_in_words  (EACCES/EIO/EMFILE said as
+         the user's file)

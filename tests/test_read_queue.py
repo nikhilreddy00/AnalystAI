@@ -217,7 +217,8 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
     assert (turns.reads, turns.bytes, dict(turns.asked), turns.busy) == (0, 0, {}, False)
 
 
-async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path):
+async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path,
+                                                                                    caplog):
     """1b-3c: a run's or a switch's read of a stored upload holds nothing while it waits (the child
     opens the path), so it counts no bytes against a request's room; a purged upload is said at
     once, never after its turn."""
@@ -229,9 +230,11 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
     try:
         await asyncio.sleep(0.2)
         assert cc._turns().reads == 1 and cc._turns().bytes == 0
-        with pytest.raises(IngestionError) as e:
+        with caplog.at_level("INFO", logger=cc.logger.name), pytest.raises(IngestionError) as e:
             await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
         assert e.value.detail == "missing upload"
+        # said in the log with its path: an unmounted volume shows as every upload missing
+        assert f"stored upload missing: {tmp_path / 'gone.csv'}" in caplog.text
     finally:
         await _end([task])
 
@@ -302,6 +305,32 @@ async def test_a_receive_that_fails_leaves_the_read_to_finish(reader_lock, caplo
     cc.request_receive.set(broken)
     df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
     assert len(df) == 1 and "can't tell whether its caller left" in caplog.text
+
+
+async def test_a_message_other_than_the_disconnect_stops_listening_said(reader_lock, caplog):
+    """A route that read a file before its body: the watcher would eat its body (review)."""
+    seen, never = [], asyncio.Event()
+
+    async def body():   # one chunk, then waits, as uvicorn's does
+        seen.append(1)
+        if len(seen) > 1:
+            await never.wait()
+        return {"type": "http.request", "body": b"x", "more_body": True}
+    cc.request_receive.set(body)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and seen == [1] and "file read: its request's body was not read" in caplog.text
+
+
+async def test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving(reader_lock,
+                                                                                    monkeypatch):
+    """TimeoutError is also OSError's ETIMEDOUT (an NFS temp dir): our fault, never "caller left"
+    (review)."""
+    def stalled(*a, **k):
+        raise TimeoutError(110, "Connection timed out")
+    monkeypatch.setattr(cc.tempfile, "mkstemp", stalled)
+    cc.request_receive.set(_Client().receive)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(_read("u0", b"a"), 10)
 
 
 async def test_every_request_hands_its_reads_the_requests_receive():

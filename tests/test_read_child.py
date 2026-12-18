@@ -554,34 +554,41 @@ async def test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api
     path = tmp_path / "x.csv"
     path.write_bytes(b"a,b\n1,2\n3,4\n")
     opened = []
-    real_open = os.open
-    monkeypatch.setattr(os, "open", lambda p, *a, **k: opened.append(p) or real_open(p, *a, **k))
+    for mod, name in [(os, "open"), (io, "open")]:   # io.open: Path.read_bytes and open() (review:
+        real = getattr(mod, name)                    # an os.open spy alone never saw read_bytes)
+        monkeypatch.setattr(mod, name, lambda p, *a, real=real, **k: opened.append(p) or
+                            real(p, *a, **k))
     df, _ = await cc.read_untrusted(path, ".csv")
     assert list(df.columns) == ["a", "b"] and len(df) == 2
-    assert str(path) not in map(str, opened)   # this process never opened it: the child did
+    assert opened and str(path) not in map(str, opened)   # never opened here: the child did
 
 
 def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monkeypatch):
-    """In process (mutmut can't see into the child): a missing upload says so; any other failure
-    to open it (a permission, an I/O error, a planted symlink) is a refusal in words, never our
-    bug's traceback."""
+    """In process (mutmut can't see into the child): a missing upload and a planted symlink are
+    refusals in words; the server's own fault (out of descriptors, a volume with the wrong owner,
+    an I/O error) stays our bug, with its traceback and errno (silent-failure review: said as
+    "upload again", an operator never heard of it)."""
     with pytest.raises(IngestionError) as e:
         cc._bytes_of(tmp_path / "gone.csv")
-    assert e.value.detail == "missing upload" and "Upload it again" in e.value.user_message
+    assert (e.value.detail, e.value.user_message) == ("missing upload", "The file behind this "
+                                                      "dataset is no longer available. Upload it "
+                                                      "again to continue.")
     (tmp_path / "x.csv").write_bytes(b"a\n1\n")
     assert cc._bytes_of(tmp_path / "x.csv") == b"a\n1\n" and cc._bytes_of(b"raw") == b"raw"
     (tmp_path / "link.csv").symlink_to(tmp_path / "x.csv")
-    for path, err in [(tmp_path / "link.csv", None),   # O_NOFOLLOW: ELOOP
-                      (tmp_path / "x.csv", PermissionError(errno.EACCES, "Permission denied")),
-                      (tmp_path / "x.csv", OSError(errno.EIO, "Input/output error"))]:
-        if err is not None:
-            def fail(*a, err=err, **k):
-                raise err
-            monkeypatch.setattr(cc.os, "open", fail)
-        with pytest.raises(IngestionError) as e:
-            cc._bytes_of(path)
-        assert e.value.detail.startswith("upload unreadable"), e.value.detail
-        assert "can't be opened" in e.value.user_message
+    with pytest.raises(IngestionError) as e:   # O_NOFOLLOW: ELOOP
+        cc._bytes_of(tmp_path / "link.csv")
+    assert (e.value.detail, e.value.user_message) == ("upload unreadable (a link)", "The file "
+                                                      "behind this dataset can't be opened. "
+                                                      "Upload it again to continue.")
+    for err in [PermissionError(errno.EACCES, "Permission denied"),
+                OSError(errno.EIO, "Input/output error"), OSError(errno.EMFILE, "Too many")]:
+        def fail(*a, err=err, **k):
+            raise err
+        monkeypatch.setattr(cc.os, "open", fail)
+        with pytest.raises(OSError) as e:
+            cc._bytes_of(tmp_path / "x.csv")
+        assert e.value is err
         monkeypatch.undo()
 
 
