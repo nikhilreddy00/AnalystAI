@@ -663,6 +663,33 @@ def test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard():
     assert lists - SOURCE_GUARDS == set()
 
 
+def test_every_repo_file_a_test_names_is_in_mutmuts_copy():
+    """1b-3c (P58-67's class, fifth time: P58-81, the Dockerfile, the README, `.gitignore`, then
+    test_read_gate's `.dockerignore`s and frontend/Dockerfile): a test read a tracked file mutmut
+    doesn't copy, and the next record's preflight was red on AWS. `also_copy` is a hand list, so it
+    is checked when a test starts reading a file, by its text: each `ROOT / "..."` a test file
+    names that git tracks is copied, or the file is a source guard. A path built another way
+    (`Path(__file__).parents[1] / ...`) is still the preflight's job."""
+    import re
+    import tomllib
+    from scripts.mutation import SOURCE_GUARDS
+    cfg = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]
+    copied = [*cfg["source_paths"], *cfg["also_copy"], "tests/", "pyproject.toml", "uv.lock"]
+    tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True,
+                                 text=True, check=True).stdout.splitlines())
+    named = re.compile(r"""ROOT\s*/\s*["']([^"']+)["'](?:\s*/\s*["']([^"']+)["'])?""")
+    missing = set()
+    for p in sorted((ROOT / "tests").glob("test_*.py")):
+        if f"tests/{p.name}" in SOURCE_GUARDS:
+            continue
+        for m in named.finditer(p.read_text()):
+            path = "/".join(filter(None, m.groups()))
+            if (path in tracked or any(t.startswith(path + "/") for t in tracked)) and not any(
+                    path == c.rstrip("/") or path.startswith(c.rstrip("/") + "/") for c in copied):
+                missing.add(f"tests/{p.name}: {path}")
+    assert missing == set(), f"add to [tool.mutmut] also_copy: {sorted(missing)}"
+
+
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
     """Retro 5.8c Part 6b (Part 2's class again): a mutant made a refund loop ask a fake forever;
     mutmut counted a timeout, a timeout can't be named, and a 2 h record was lost. The mutant run
