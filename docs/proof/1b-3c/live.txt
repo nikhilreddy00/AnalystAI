@@ -29,3 +29,7 @@ AnalystAI: 95 MiB file, 2449519 rows x 5 cols; API peak before _shape 237 MiB, a
 [main] child pid 17: oom_score_adj 0, oom_score 748
 [branch] api   pid 1: oom_score_adj 0, oom_score 696
 [branch] child pid 17: oom_score_adj 1000, oom_score 1415
+
+# S12 rerun of P3 on main (03c14a9c), a warm-up run first, the baseline before the POST
+[main] P3 warm worker RSS while its read waits 20 s: before its POST 1315 MiB, max 1315 (+0), last 890 MiB
+[main] P3 run e18b363e-4df0-42fd-afae-cef8862d5853: cancelled

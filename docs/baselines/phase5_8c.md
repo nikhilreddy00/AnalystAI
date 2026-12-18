@@ -2125,7 +2125,8 @@ Built (branch `5.8c-1b-3c`):
 - I3 a stored upload goes to the reader as its Path: the parent stats it (a missing upload never
   queues, logged), the child opens it `O_NOFOLLOW`; a link is refused in words; any other OSError
   stays a bug with its traceback (review). Both callers pass the Path (S9's test, plants p16/p17).
-  A waiting run's worker: +304 MiB (main) → +21 MiB.
+  A waiting run's worker RSS was withdrawn as a measure (S12: cold main vs warm branch; warm, main
+  shows +0).
 - I4 `_shape` asks `shape=True`: the child dumps the frame (the cap still refuses), then hands back
   (columns, rows); `_shape_of` checks the dump's own size (macOS has no FSIZE). `_shape`'s peak in the
   API: +220 → +44 MiB (23M ints), +244 → +95 MiB (the 95 MiB CSV), by ru_maxrss.

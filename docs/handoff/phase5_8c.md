@@ -343,8 +343,8 @@ Order:
       - [x] **1b-3c** (2026-12-18, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-3c,
         `docs/proof/1b-3c/`): `_said` walks ExceptionGroups; a request whose client left stops
         waiting and reading (the ASGI `receive`, no poll); disk readers pass a Path opened in the
-        child and `_shape` gets (columns, rows) (`_shape` +220 → +44 MiB, a waiting run's worker
-        +304 → +21 MiB); the reader child at `oom_score_adj` 1000; the guard resolves relative
+        child and `_shape` gets (columns, rows) (`_shape` +220 → +44 MiB; a waiting run's worker
+        RSS withdrawn as a measure, S12); the reader child at `oom_score_adj` 1000; the guard resolves relative
         imports and refuses star imports; `nested_pytest_env` keeps `LC_ALL` and `SSL_CERT_FILE`;
         mutmut's copy checked against what tests read (P58-67's class). k reader slots moved to
         1b-3d (user, 2026-12-18).

@@ -3,8 +3,8 @@
 The reader child's minors: ExceptionGroups said by their cause, a read dropped when its caller
 left, stored uploads opened in the child, the upload's shape check without the frame, the child
 first in the OOM killer's line, and the parser guard and the nested-pytest environment. Each item's
-test was red at its commit and green after ([red.txt](red.txt)); 19 plants, every one caught
-([plants.txt](plants.txt)); the live runs in [live.txt](live.txt), from [harness/](harness/) (kept as `.py.txt`, as earlier Parts' are: records, never product code
+test was red at its commit and green after ([red.txt](red.txt)); 19 of 19 automated plants caught, plus p2 by hand in the Linux image
+([plants.txt](plants.txt)); 6 blind holdout plants, 6 caught after one new test (S12 below); the live runs in [live.txt](live.txt), from [harness/](harness/) (kept as `.py.txt`, as earlier Parts' are: records, never product code
 the reader guards read).
 
 ## Claims
@@ -12,7 +12,7 @@ the reader guards read).
 | # | claim | artifact | reproduce | result |
 |---|---|---|---|---|
 | I1 | a MemoryError inside an ExceptionGroup (nested, or as a group's context) is said as memory, not our bug | red.txt I1; plants p1 | `pytest tests/test_read_child.py -k says_an_end` | red at 7dc7d933, green at b652894c |
-| I3 | a stored upload is opened in the child (O_NOFOLLOW), never read in the API (both callers pass the Path: plants p16, p17); a missing one is refused before it queues; a link is refused in words; any other OSError stays a bug | red.txt I3/I4; plants p3, p4, p7, p8 | `pytest tests/test_read_child.py tests/test_read_queue.py` | P3 below: worker +304 MiB (main) → +21 MiB (branch) |
+| I3 | a stored upload is opened in the child (O_NOFOLLOW), never read in the API (both callers pass the Path: plants p16, p17); a missing one is refused before it queues; a link is refused in words; any other OSError stays a bug | red.txt I3/I4; plants p3, p4, p7, p8 | `pytest tests/test_read_child.py tests/test_read_queue.py` the tests and plants (P3 below is withdrawn: RSS can't separate main from the branch) |
 | I4 | the upload's shape check gets (columns, rows) from the child: the frame never enters the API, and a frame past the cap is still refused | red.txt I3/I4; plants p5, p6 | `harness/shape_peak.py.txt <checkout> <file>` (run as a .py) | P2c below: `_shape` +220 → +44 MiB, +244 → +95 MiB |
 | I5 | a request whose client disconnected stops waiting and reading: "file read dropped: its caller left", nothing stored | red.txt I5; plants p9–p12 | `harness/proof.py.txt` (P1) | P1 below: main stored the abandoned upload, the branch dropped it |
 | I2 | the reader child is the OOM killer's first pick (oom_score_adj 1000) | red.txt I2 (Linux); plants p2 by hand | `harness/p4.py.txt` in the Linux image; `scripts/linux_tests.sh tests/test_read_child.py` | P4 below: child 0/748 (main) → 1000/1415 (branch); the API 0/~697 both |
@@ -46,7 +46,7 @@ nothing; they are not quoted.)
 | probe | main | branch |
 |---|---|---|
 | P1 an upload abandoned (curl --max-time 5) while the host lock is held | no log line; stored once the lock was released (its sha256 found) | "file read dropped: its caller left"; never stored |
-| P3 a run's read waiting 20 s on the held lock: the worker's RSS | 87 → 391 MiB (+304) | 284 → 305 MiB (+21) |
+| P3 a run's read waiting 20 s on the held lock: the worker's RSS (**withdrawn**, below) | 87 → 391 MiB (+304) cold; warm: 1315 → 1315 (+0) | 284 → 305 MiB (+21) |
 | P2c `_shape` in a fresh process, the kernel's peak (ru_maxrss): 44 MiB of one-digit ints (2.3M × 10) | +220 MiB | +44 MiB |
 | P2c the same, the 95 MiB CSV (2.4M × 5) | +244 MiB | +95 MiB (the bytes' pickled copy to the child) |
 | P2b, P2 the API's whole upload, `ps` every 50 ms: ints / 95 MiB | +91 / +234 MiB | +90 / +192 MiB |
@@ -56,8 +56,14 @@ P2b and P2 don't separate main from the branch: main holds the frame for the ten
 between unpickling and taking its length, between `ps` samples, and the request's peak is the body
 plus its pickled copy. P2c, in-process by the kernel's own count, is I4's measure.
 
-P4 is what an operator acts on. On main the child and the API score within 51 points of each other,
-so in a cgroup OOM the kernel may take the API, with every waiting request. On the branch the
+P3 is withdrawn (post-green audit). Main's +304 was a cold worker (its first run loads the
+libraries and graph) against a warm branch worker. Rerun with a warm-up run first, main shows +0:
+the warm-up's high-water RSS hides the 95 MiB read. A worker's RSS can't tell main from the branch,
+so I3 rests on its tests and plants (p3, p16, p17: the parent never reads a stored upload).
+
+P4 is what an operator acts on. On main the child already scores above the API, but only by 51
+points: the API's memory growing past the child's (every waiting request) puts the API first. On
+the branch the
 child is ahead by more than 700.
 
 ## Mutation
@@ -113,3 +119,33 @@ is close-on-exec already), so the flag was removed (cf881c16).
 | S9 | pr-test-analyzer | 1 | 4 | the major: no test saw either caller go back to reading bytes (new test 5a501ea5, plants p16/p17 caught); minors: the cap test's shape case runs the same code where FSIZE holds (the in-process `_shape_of` test is its check), no disconnect through the whole app stack (the middleware and the watcher are each tested; follow-up), the purged switch's log without a traceback, five awaits bounded by the reader's 120 s, not 10 s |
 | S9 | security review | 0 high, 0 medium | 2 low + 1 note | the lows are round 3's residuals (the uid in the missing-upload log line; chat's path check, follows.md); the note: a future route that reads a file before its body would lose a body chunk to the watcher (logged, the pipelining limit; no route does today) |
 | S9 | type-design-analyzer | 0 | 4 | follow-ups (gated code: each would cost a record): overloads on `shape`, the path check in `read_untrusted`, `_shape_of`'s kind, the ContextVar's type |
+
+## S12 post-green proof audit
+
+**Fresh auditor** (no build context; given only the PR body, this folder, the diff and the handoff
+entry; brief: disprove). Verdict: "I could not disprove any claim." Re-ran: the touched tests (303
+passed, 5 skipped), `--check main` (exit 0), `--plants plants.py` (19 of 19), `evidence HEAD`
+(exit 0); no product code changed after 29a0932b, the commit the live runs and the record used.
+
+| finding | severity | outcome |
+|---|---|---|
+| P3's +304 → +21 compared a cold main worker with a warm branch worker | major | rerun warm: main +0, so RSS can't separate them; P3 withdrawn, I3 rests on its tests and plants |
+| P4's words: on main the child already scored above the API | minor | reworded: the change widens a 51-point lead to over 700 |
+| "19 plants" counted p2, which runs by hand | minor | "19 of 19 automated, plus p2 by hand" |
+| P58-125's retry has never built a real image (the run used the old image, retagged) | minor | said in P58-125 and the PR; it runs at the next `uv.lock` change |
+
+**Blind holdout**: a second agent, which never saw `tests/` or the plant list, wrote 6 plants
+from the product diff alone (sha256 `6d6dcdd3…cc438`), run with the touched test files:
+
+| plant | first run | after |
+|---|---|---|
+| `_said` skips a group's members | CAUGHT | CAUGHT |
+| `_bytes_of` follows symlinks | CAUGHT | CAUGHT |
+| the child shapes a refusal too (`if shape:` without `out[0] == "ok"`) | **MISSED** | CAUGHT: new test da3995eb (a refused file says the same words on a shape read) |
+| `_watch` never ends the read | CAUGHT | CAUGHT |
+| the middleware leaks `receive` | CAUGHT | CAUGHT |
+| chat passes the path as a str | CAUGHT | CAUGHT |
+
+The missed plant: the mutation record's survivors were 0 because `_child` is `@_runs_in_child`, so
+mutmut never mutates it; only plants reach it. The new test passed on the branch at its commit and
+fails under the plant (`RuntimeError: file reader ended (1) without a result`).
