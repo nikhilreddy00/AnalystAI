@@ -936,7 +936,7 @@ def _bytes_of(source: bytes | Path) -> bytes:
     if not isinstance(source, Path):
         return source
     try:
-        with open(os.open(source, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW), "rb") as f:
+        with open(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:   # close-on-exec: PEP 446
             return f.read()
     except FileNotFoundError:
         raise _missing_upload() from None

@@ -42,6 +42,10 @@ green (fix commit): test_read_queue, test_read_child, test_one_definition, test_
   test_connectors_sources, test_read_gate: 456 passed, 120 skipped (no local DBs); test_read_child
   again after ruff's match=: 55 passed, 3 skipped
 
+## I2 the reader child is the OOM killer's first pick (Linux: the AWS host, x86_64)
+red  (test commit 2555fab4): 1 failed: `E assert np.int64(0) == 1000`
+green (fix commit 56afc2f3): test_read_child.py 59 passed (Linux, -n 8)
+
 ## I6 the parser guard reads relative and star imports
 red  (test commit): 5 failed, 19 passed (test_reader_guards.py)
   FAILED test_a_relative_import_is_read_as_its_module (3 cases: run_store, __init__, `from . import`)
