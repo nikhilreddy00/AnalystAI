@@ -41,3 +41,13 @@ red  (test commit): 4 failed, 76 passed, 3 skipped (test_read_queue + test_read_
 green (fix commit): test_read_queue, test_read_child, test_one_definition, test_phi_review_fixes,
   test_connectors_sources, test_read_gate: 456 passed, 120 skipped (no local DBs); test_read_child
   again after ruff's match=: 55 passed, 3 skipped
+
+## I6 the parser guard reads relative and star imports
+red  (test commit): 5 failed, 19 passed (test_reader_guards.py)
+  FAILED test_a_relative_import_is_read_as_its_module (3 cases: run_store, __init__, `from . import`)
+  FAILED test_a_relative_import_resolves_from_the_files_package_and_a_bad_one_fails_by_name
+  FAILED test_a_star_import_is_a_finding_no_bound_lists
+
+## I7 a nested pytest keeps LC_ALL and SSL_CERT_FILE
+red  (test commit): 1 failed, 1 passed (test_perf.py -k "nested or locale")
+  FAILED test_a_nested_pytest_keeps_the_locale_and_the_certificates

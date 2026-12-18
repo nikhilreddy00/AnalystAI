@@ -319,6 +319,37 @@ def test_every_module_attribute_is_a_bound_parser_or_a_listed_non_parser(call, c
         _parser_calls({"worker/__main__.py": planted})
 
 
+@pytest.mark.parametrize("rel, call", [
+    ("memory/run_store.py", "from .session_data import read_frame as rf\n    return rf(b)"),
+    ("memory/__init__.py", "from .session_data import read_frame as rf\n    return rf(b)"),
+    ("memory/run_store.py", "from . import session_data as sd\n    return sd.read_frame(b)"),
+])
+def test_a_relative_import_is_read_as_its_module(rel, call):
+    """1b-3c (r2b): the guard skipped every `from .x import y` (domain_pack/__init__.py alone has
+    8): a parser imported that way was never seen."""
+    planted = f"\n\ndef _planted(b):\n    {call}\n"
+    callee = call.split("return ")[1].split("(")[0]
+    assert (rel, "_planted", callee) in _parser_calls({rel: planted})
+
+
+def test_a_relative_import_resolves_from_the_files_package_and_a_bad_one_fails_by_name():
+    parse = lambda src: ast.parse(src).body[0]   # noqa: E731
+    assert _from_module("api/routes/chat.py", parse("from ..lib import report")) == "api.lib"
+    assert _from_module("api/routes/chat.py", parse("from . import x")) == "api.routes"
+    assert _from_module("api/__init__.py", parse("from .lib.report import x")) == "api.lib.report"
+    assert _from_module("api/x.py", parse("from os import path")) == "os"
+    for rel, src in [("api/routes/chat.py", "from ...x import y"), ("main.py", "from .x import y")]:
+        with pytest.raises(AssertionError, match=rel):
+            _from_module(rel, parse(src))
+
+
+def test_a_star_import_is_a_finding_no_bound_lists():
+    found = _parser_calls({"worker/__main__.py": "\nfrom pandas import *\n"})
+    assert ("worker/__main__.py", "<module>", "from pandas import *") in found
+    assert ("memory/run_store.py", "<module>", "from memory.session_data import *") in \
+        _parser_calls({"memory/run_store.py": "\nfrom .session_data import *\n"})
+
+
 def _unjudged_modules(planted: dict[str, str] | None = None) -> set[str]:
     """Top-level modules the product imports that are neither ours, parsing nor judged not."""
     planted, files = planted or {}, _product_files()
