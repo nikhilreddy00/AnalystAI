@@ -253,27 +253,67 @@ def _grep(pattern: str, *paths: str, root: Path = ROOT) -> list[str]:
     return got.stdout.split()
 
 
-def caller_tests(names: list[str], root: Path = ROOT) -> list[str]:
-    """The test files that name a function, and those that import a module calling it (retro
-    Domain 8: a hand-picked list missed one), so the gate's rerun runs as printed."""
-    # ponytail: module-level importers over-include (35 files for story's tie-break); narrow to the
-    # calling functions' names if a gate run gets slow
+def _named(name: str, root: Path) -> set[str]:
+    """The test files that name a function, and those that import a module naming it (retro
+    Domain 8: a hand-picked list missed one)."""
     tests: set[str] = set()
-    for name in {n.rsplit(".", 1)[-1] for n in names}:
-        for f in _grep(f"-w\0{name}", "*.py", root=root):
-            if f.startswith("tests/"):
-                tests.add(f)
-            else:
-                tests.update(_grep(f"-F\0{f[:-3].replace('/', '.')}", "tests/*.py", root=root))
-    return sorted(t for t in tests if t.startswith("tests/test_"))
+    for f in _grep(f"-w\0{name.rsplit('.', 1)[-1]}", "*.py", root=root):
+        if f.startswith("tests/"):
+            tests.add(f)
+        else:
+            tests.update(_grep(f"-F\0{f[:-3].replace('/', '.')}", "tests/*.py", root=root))
+    return {t for t in tests if t.startswith("tests/test_")}
 
 
-def record_tests(names: list[str], given: list[str] | None, root: Path = ROOT) -> list[str]:
+def homes(name: str, root: Path = ROOT) -> set[str]:
+    """The source_paths files that define a function (bare or `Class.meth`)."""
+    files = [g for p in source_paths(root) for g in ((root / p).rglob("*.py") if p.endswith("/")
+                                                     else [root / p])]
+    return {str(g.relative_to(root)) for g in files if g.is_file()
+            and any(n == name or n.rsplit(".", 1)[-1] == name
+                    for n, _ in _defs(g.read_text(), every=True))}
+
+
+def caller_tests(names: list[str], root: Path = ROOT,
+                 defined_in: dict[str, set[str]] | None = None) -> list[str]:
+    """The test files that name a function or import a module naming it, kept only when their
+    imports reach a file defining it (`defined_in`, else every source_paths file that does), so
+    the gate's rerun runs as printed. 1b-3c: `check`, a bare name, pulled 111 test files into a
+    record of scripts/evidence.py's `check` (~70 min of stats each time); one imports evidence.py.
+    Measured on that record's stats (857 functions): no test that reached a function is dropped.
+    A name no source_paths file defines keeps its named tests. ponytail: code built in a string
+    that names no module (a computed import) is unseen; such a test needs its import spelled."""
+    from scripts.push_checks import import_closure
+    files = subprocess.run(["git", "-C", str(root), "ls-files", "*.py"], capture_output=True,
+                           text=True).stdout.split()
+    reach = import_closure({f: (root / f).read_text() for f in files if (root / f).is_file()})
+    tests: set[str] = set()
+    for name in names:
+        where = (defined_in or {}).get(name) or homes(name, root)
+        tests |= {t for t in _named(name, root) if not where or reach.get(t, set()) & where}
+    return sorted(tests)
+
+
+def defining(names: list[str], ref: str) -> dict[str, set[str]]:
+    """Per named function, the files the diff ref...HEAD changes it in: the ones a --lines run
+    mutates (a bare `check` is evidence.py's when only evidence.py's changed)."""
+    out: dict[str, set[str]] = {}
+    for f, lines in changed_lines(ref).items():
+        for n in functions_touching((ROOT / f).read_text(), lines, every=True):
+            for name in names:
+                if name in (n, n.rsplit(".", 1)[-1]):
+                    out.setdefault(name, set()).add(f)
+    return out
+
+
+def record_tests(names: list[str], given: list[str] | None, root: Path = ROOT,
+                 ref: str | None = None) -> list[str]:
     """The tests a --record runs: every caller's test file (runnable under mutmut) and any extra
     given. A given list that leaves a caller's out is refused, naming it: a shorter list hides
     survivors the full one shows, so each hand-picked re-record found a different one (PR9-02
-    recurred twice: the hint printed the callers, main still took any --tests)."""
-    callers = runnable(caller_tests(names, root))
+    recurred twice: the hint printed the callers, main still took any --tests). `ref`: the
+    --lines REF, whose diff says which file each name is."""
+    callers = runnable(caller_tests(names, root, defining(names, ref) if ref else None))
     if given is None:
         return callers
     if missing := [t for t in callers if t not in given]:
@@ -859,7 +899,7 @@ def main() -> int:
         try:
             names = [*args.functions, *(changed_functions(args.changed_since)
                                         if args.changed_since else [])]
-            args.tests = record_tests(names, args.tests)
+            args.tests = record_tests(names, args.tests, ref=args.lines)
         except ValueError as e:
             ap.error(str(e))
         if split := record_split(check(args.lines), names, args.lines):

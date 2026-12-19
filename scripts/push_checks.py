@@ -10,11 +10,13 @@
 Retro 5.8c Part 6a: a push whose golden moved skipped Playwright (opt-in only) and CI found the
 stale tiles; a red $0 eval said only "a suite failed" and its case took eight calls to find."""
 import ast
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -130,19 +132,75 @@ TEST_FILE = re.compile(r"tests/test_\w+\.py")
 DOTTED = re.compile(r"[A-Za-z_]\w*(\.\w+)+")
 
 
-def _imported(text: str) -> set[str]:
+PY_PATH = re.compile(r"(?:[\w-]+/)+\w+\.py")
+# an import line inside a string: code a test runs in a child (`_in_a_child(f"""from a.b import c
+# …""")`, `python -c`); a regex, since an f-string's pieces don't parse on their own
+CODE_IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+([\w, ]+)|import\s+([\w., ]+))", re.M)
+
+
+def _imported(text: str, package: str | None = None) -> set[str]:
     """Every module a file imports: `from a.b import c` counts as both a.b and a.b.c, and a dotted
-    string (`monkeypatch.setattr("a.b.X", …)`, `import_module("a.b")`) as the path it names."""
+    string (`monkeypatch.setattr("a.b.X", …)`, `import_module("a.b")`) as the path it names; a
+    path string (`scripts/x.py`, run by a subprocess) as its module; an import line inside a
+    string as an import. `package`: the file's own package, to resolve relative imports (unread
+    without it)."""
     names = set()
     for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
-            names.add(node.value)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            value = node.value
+            if DOTTED.fullmatch(value):
+                names.add(value)
+            elif PY_PATH.fullmatch(value):
+                names.add(value[:-3].removesuffix("/__init__").replace("/", "."))
+            if "import" in value:
+                for m in CODE_IMPORT.finditer(value):
+                    if m[1]:
+                        names.add(m[1])
+                        names.update(f"{m[1]}.{a.strip()}" for a in m[2].split(",") if a.strip())
+                    else:
+                        names.update(a.strip().split(" ")[0] for a in m[3].split(","))
         elif isinstance(node, ast.Import):
             names.update(a.name for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module)
-            names.update(f"{node.module}.{a.name}" for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and (node.module or node.level):
+            if node.level and package is None:
+                continue
+            base = (importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                    if node.level else node.module)
+            names.add(base)
+            names.update(f"{base}.{a.name}" for a in node.names)
     return names
+
+
+def import_closure(texts: Mapping[str, str]) -> dict[str, set[str]]:
+    """Per .py file (repo path → its text), every repo file it imports, directly or through the
+    files those import: what a test can load. Importing a.b.c loads a and a.b too."""
+    module = {p: p[:-3].removesuffix("/__init__").replace("/", ".") for p in texts}
+    path_of = {m: p for p, m in module.items()}
+    direct = {}
+    for p, text in texts.items():
+        package = module[p] if p.endswith("__init__.py") else module[p].rpartition(".")[0]
+        try:
+            with warnings.catch_warnings():   # another file's invalid escapes: not ours to say
+                warnings.simplefilter("ignore", SyntaxWarning)
+                warnings.simplefilter("ignore", DeprecationWarning)
+                names = _imported(text, package or None)
+        except (SyntaxError, ImportError, ValueError):   # unparseable, or a relative import past the top
+            names = set()
+        direct[p] = {path_of[q] for n in names for q in _prefixes(n) if q in path_of}
+    out: dict[str, set[str]] = {}
+    for p in texts:
+        seen, todo = set(), [p]
+        while todo:
+            for q in direct[todo.pop()] - seen:
+                seen.add(q)
+                todo.append(q)
+        out[p] = seen
+    return out
+
+
+def _prefixes(name: str) -> list[str]:
+    parts = name.split(".")
+    return [".".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
 def _bound(node: ast.stmt) -> list[str] | None:

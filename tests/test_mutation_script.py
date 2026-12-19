@@ -429,7 +429,7 @@ def test_a_record_naming_part_of_the_refused_functions_stops_in_main(monkeypatch
     refused = ["a.py::f: changed since abc with no clean mutation gate recorded",
                "a.py::P.k: changed since abc with no clean mutation gate recorded"]
     monkeypatch.setattr(m, "check", lambda ref, root=m.ROOT: refused if ref == "abc" else [])
-    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT: ["tests/test_x.py"])
+    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT, **k: ["tests/test_x.py"])
     monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
     with pytest.raises(SystemExit) as e:
         m.main()
@@ -485,6 +485,50 @@ def test_a_record_runs_every_callers_tests_never_a_hand_picked_few():
     with pytest.raises(ValueError, match="test_second_pack.py"):
         record_tests(["glossary_hits"], ["tests/test_unit_words.py"])
     assert record_tests(["glossary_hits"], [*callers, "tests/test_x.py"])[-1] == "tests/test_x.py"
+
+
+_CALLERS = {
+    "pyproject.toml": '[tool.mutmut]\nsource_paths = ["pkg/"]\n',
+    "pkg/__init__.py": "",
+    "pkg/m.py": "def lookup():\n    return 1\n",
+    "pkg/other.py": "def lookup():\n    return 2\n",
+    "pkg/caller.py": "from pkg.m import lookup\n\ndef g():\n    return lookup()\n",
+    "pkg/sub/__init__.py": "",
+    "pkg/sub/rel.py": "from ..m import lookup\n\ndef h():\n    return lookup()\n",
+    # must pick: each reaches pkg/m.py a different way
+    "tests/test_direct.py": "from pkg.m import lookup\n",
+    "tests/test_package_form.py": "from pkg import m\n\ndef test():\n    m.lookup()\n",
+    "tests/test_deep.py": "from pkg.caller import g\n",
+    "tests/test_relative.py": "from pkg.sub.rel import h\n",
+    "tests/test_late.py": "def test():\n    from pkg.m import lookup\n",
+    "tests/test_path.py": 'import subprocess\nsubprocess.run(["python", "pkg/m.py"])  # lookup\n',
+    "tests/test_child.py": 'n = 1\ncode = f"""from pkg.m import lookup\nprint(lookup() + {n})"""\n',
+    # must not pick: names it, imports only the other definition, or nothing of pkg
+    "tests/test_other.py": "from pkg.other import lookup\n",
+    "tests/test_unrelated.py": "def test():\n    lookup = 3\n    assert lookup\n",
+}
+_MUST_PICK = {"tests/test_direct.py", "tests/test_package_form.py", "tests/test_deep.py",
+              "tests/test_relative.py", "tests/test_late.py", "tests/test_path.py",
+              "tests/test_child.py"}
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="the caller search reads git")
+def test_a_record_picks_every_test_that_imports_the_function_never_one_that_only_names_it(tmp_path):
+    """Part 2-tools (1b-3c's largest time sink): a bare name picked every test file that spelled
+    it, so `check` (scripts/evidence.py's) pulled 111 test files into its record, ~70 min of
+    stats each of three times. A test is kept only when its imports reach the file defining the
+    function: each way of reaching it is a row here (a plant dropping one turns this red)."""
+    from scripts.mutation import caller_tests
+    for path, text in _CALLERS.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    for cmd in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@t"],
+                ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path), *cmd], check=True, capture_output=True)
+    picked = set(caller_tests(["lookup"], tmp_path, {"lookup": {"pkg/m.py"}}))
+    assert picked == _MUST_PICK
+    # with no diff to say which: every file defining the name, still never a name-only test
+    assert set(caller_tests(["lookup"], tmp_path)) == _MUST_PICK | {"tests/test_other.py"}
 
 
 def test_the_hooks_nightly_warning_names_the_failed_jobs_and_is_said_last():
@@ -947,7 +991,7 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
     def past(*a, **k):
         raise _PastTheRefusal
     monkeypatch.setattr(mutation, "_refuse_uncommitted", past)
-    monkeypatch.setattr(mutation, "record_tests", lambda names, tests: ["tests/test_oracle.py"])
+    monkeypatch.setattr(mutation, "record_tests", lambda names, tests, **k: ["tests/test_oracle.py"])
     # nothing refused: a record's split check reads git refs CI's checkout lacks (1b-3b-2-3 retro)
     monkeypatch.setattr(mutation, "check", lambda ref, root=None: [])
     monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
