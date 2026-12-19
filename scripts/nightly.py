@@ -139,6 +139,19 @@ def durations(log: str) -> dict[str, float]:
     return out
 
 
+def unfinished(log: str) -> list[str]:
+    """The backend shards in a CI log that never printed pytest's durations (cut, or timed out):
+    their tests are absent, and an absent test reads as under DURATIONS_MIN."""
+    jobs, done = set(), set()
+    for line in log.splitlines():
+        job = line.split("\t", 1)[0]
+        if job.startswith("backend"):
+            jobs.add(job)
+            if "slowest durations" in line:
+                done.add(job)
+    return sorted(jobs - done)
+
+
 def over_bound(bounds: list[dict], calls: dict[str, float]) -> list[str]:
     """Each bound under 2× the longest recorded call of the tests it bounds (`by`: node-id prefixes,
     "*" every test; a test absent from the log took under DURATIONS_MIN). Part 2-tools (P58-107: a
@@ -187,15 +200,18 @@ def main() -> None:
             print("  test:", t)
         for d in draws:
             print("  " + d.replace("\n", "\n  "))
-    if runs:
-        _print_bounds(str(runs[0]["databaseId"]))
+    if done := next((r for r in runs if r["conclusion"]), None):   # a running one has no log yet
+        _print_bounds(str(done["databaseId"]))
     _print_rate()
 
 
 def _print_bounds(rid: str) -> None:
-    calls = durations(_out("gh", "run", "view", rid, "--log"))
-    if not calls:
-        print(f"bounds: run {rid} printed no durations (an older ci.yml, or its log is gone): unchecked")
+    log = _out("gh", "run", "view", rid, "--log")
+    if not (calls := durations(log)):
+        print(f"bounds: run {rid} printed no durations (an older ci.yml, or no log from gh): unchecked")
+        return
+    if cut := unfinished(log):
+        print(f"bounds: run {rid}: {', '.join(cut)} printed no durations (cut short): unchecked")
         return
     bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls)
     print(f"bounds: run {rid}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))

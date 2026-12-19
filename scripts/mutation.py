@@ -288,7 +288,7 @@ def caller_tests(names: list[str], root: Path = ROOT,
     that names no module (a computed import) is unseen; such a test needs its import spelled."""
     from scripts.push_checks import import_closure
     files = subprocess.run(["git", "-C", str(root), "ls-files", "*.py"], capture_output=True,
-                           text=True).stdout.split()
+                           text=True, check=True).stdout.split()
     reach = import_closure({f: (root / f).read_text() for f in files if (root / f).is_file()})
     tests: set[str] = set()
     for name in names:

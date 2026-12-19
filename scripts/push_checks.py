@@ -185,7 +185,8 @@ def import_closure(texts: Mapping[str, str]) -> dict[str, set[str]]:
                 warnings.simplefilter("ignore", DeprecationWarning)
                 names = _imported(text, package or None)
         except (SyntaxError, ImportError, ValueError):   # unparseable, or a relative import past the top
-            names = set()
+            direct[p] = set(texts)   # unread: it may reach anything, so it is kept (review, 2-tools)
+            continue
         direct[p] = {path_of[q] for n in names for q in _prefixes(n) if q in path_of}
     out: dict[str, set[str]] = {}
     for p in texts:

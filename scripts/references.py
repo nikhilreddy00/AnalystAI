@@ -57,7 +57,11 @@ def _key(node) -> str | None:
 
 
 def _owner(node) -> str | None:
-    """The name of what is read from: `roles` for `roles[...]`, `ctx.roles[...]` and `roles.get`."""
+    """The name of what is read from: `roles` for `roles[...]`, `ctx.roles[...]`, `roles.get` and
+    `in roles.keys()`."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("keys", "values", "items")):
+        node = node.func.value
     return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
 
 
@@ -95,7 +99,8 @@ def readers(field: str, of: str | None = None, *, files: list[str] | None = None
             elif (isinstance(node, ast.Compare) and _key(node.left) == field
                   and isinstance(node.ops[0], (ast.In, ast.NotIn))):
                 read_of = node.comparators[0]
-            if read_of is not None and (of is None or _owner(read_of) == of):
+            # `of` ends the owner's name, as the regex it replaced read (`pack_roles[...]`)
+            if read_of is not None and (of is None or (_owner(read_of) or "").endswith(of)):
                 found.add((rel, where or "<module>", node.lineno))
             for child in ast.iter_child_nodes(node):
                 visit(child, where)

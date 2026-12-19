@@ -503,13 +503,15 @@ _CALLERS = {
     "tests/test_late.py": "def test():\n    from pkg.m import lookup\n",
     "tests/test_path.py": 'import subprocess\nsubprocess.run(["python", "pkg/m.py"])  # lookup\n',
     "tests/test_child.py": 'n = 1\ncode = f"""from pkg.m import lookup\nprint(lookup() + {n})"""\n',
+    "tests/test_dash_c.py": 'cmd = ["python", "-c", "import pkg.m as m; print(m.lookup())"]\n',
+    "tests/test_unread.py": "def (:\n    lookup\n",   # won't parse: may reach anything, so kept
     # must not pick: names it, imports only the other definition, or nothing of pkg
     "tests/test_other.py": "from pkg.other import lookup\n",
     "tests/test_unrelated.py": "def test():\n    lookup = 3\n    assert lookup\n",
 }
 _MUST_PICK = {"tests/test_direct.py", "tests/test_package_form.py", "tests/test_deep.py",
               "tests/test_relative.py", "tests/test_late.py", "tests/test_path.py",
-              "tests/test_child.py"}
+              "tests/test_child.py", "tests/test_dash_c.py", "tests/test_unread.py"}
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="the caller search reads git")
@@ -529,6 +531,33 @@ def test_a_record_picks_every_test_that_imports_the_function_never_one_that_only
     assert picked == _MUST_PICK
     # with no diff to say which: every file defining the name, still never a name-only test
     assert set(caller_tests(["lookup"], tmp_path)) == _MUST_PICK | {"tests/test_other.py"}
+
+
+def test_a_record_narrows_to_the_files_its_diff_changes_the_function_in(monkeypatch, tmp_path):
+    """Review (2-tools): the record's narrowing (`defining`, from the ref's changed lines) had no
+    test: a bare `check` or a `Class.meth` named by its method missed made the pick wrong."""
+    import scripts.mutation as m
+    (tmp_path / "a.py").write_text("def check():\n    return 1\n\nclass P:\n    def kpi(self):\n"
+                                   "        return 2\n")
+    (tmp_path / "b.py").write_text("def check():\n    return 3\n")
+    monkeypatch.setattr(m, "ROOT", tmp_path)
+    monkeypatch.setattr(m, "changed_lines", lambda ref: {"a.py": {2, 6}} if ref == "abc" else {})
+    assert m.defining(["check", "kpi", "P.kpi", "gone"], "abc") == {
+        "check": {"a.py"}, "kpi": {"a.py"}, "P.kpi": {"a.py"}}   # b.py's check is unchanged
+
+
+def test_a_records_main_narrows_by_its_lines_ref(monkeypatch):
+    import scripts.mutation as m
+    seen = {}
+
+    def record_tests(names, given, root=m.ROOT, ref=None):
+        seen["ref"] = ref
+        raise ValueError("stop here")
+    monkeypatch.setattr(m, "record_tests", record_tests)
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
+    with pytest.raises(SystemExit):
+        m.main()
+    assert seen == {"ref": "abc"}
 
 
 def test_the_hooks_nightly_warning_names_the_failed_jobs_and_is_said_last():

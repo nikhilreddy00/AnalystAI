@@ -1,12 +1,14 @@
 """Part 2-tools, item 5 (P58-107, P58-55): every bound docs/measurements/bounds.json names is the
 literal in its file, and sits at 2× its measurement or more. A bound sized in one environment
 (the 300 s per-test bound, then 900 s at the nightly's 500 examples) failed in the next."""
+import ast
 import json
 import re
+import warnings
 
 import pytest
 
-from scripts.nightly import BOUNDS, durations, over_bound
+from scripts.nightly import BOUNDS, durations, over_bound, unfinished
 
 ROOT = BOUNDS.parents[2]
 DATA = json.loads(BOUNDS.read_text())
@@ -20,8 +22,23 @@ def test_each_bound_is_its_literal_and_twice_its_measurement(b):
     assert b["source"].strip()
     if "pending" in b:   # a product bound waiting on the user: said, never silently passed
         assert b["pending"].strip()
+        warnings.warn(f"{b['name']}: {b['value']} {b['unit']} unchecked, pending: {b['pending']}",
+                      stacklevel=1)
         return
     assert b["value"] >= 2 * b["measured"], f"{b['name']}: {b['value']} under 2× {b['measured']}"
+
+
+def test_every_test_a_bound_names_exists():
+    """Review (2-tools): a renamed test leaves its old id in `by`, matches no logged call, and the
+    bound reads as under 1 s on every nightly."""
+    for b in DATA["bounds"]:
+        for test in b.get("by", []):
+            if test == "*":
+                continue
+            path, _, name = test.partition("::")
+            defs = {n.name for n in ast.walk(ast.parse((ROOT / path).read_text()))
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            assert not name or name in defs, f"{b['name']}: no test {test}"
 
 
 def test_every_named_measurement_file_exists():
@@ -45,3 +62,14 @@ def test_a_bound_under_twice_cis_recorded_call_is_named():
               {"name": "e", "value": 30, "unit": "s"}]                              # no `by`
     assert over_bound(bounds, calls) == ["a: 20 s is under 2× CI's 12.5 s",
                                          "c: 1.5 s is under 2× CI's 1 s"]
+
+
+def test_a_shard_that_printed_no_durations_is_said_unchecked():
+    """Review (2-tools): a shard cut before pytest's summary leaves its tests out of the log, and
+    a test out of the log reads as under 1 s: its bounds would pass unread."""
+    done = "backend (0)\tRun tests\t2026-12-19T10:00:00Z ===== slowest durations =====\n"
+    log = (done + "backend (0)\tRun tests\t2026-12-19T10:00:01Z 2.00s call     tests/test_a.py::t\n"
+           "backend (1)\tRun tests\t2026-12-19T10:00:00Z collected 900 items\n"
+           "frontend\tlint\t2026-12-19T10:00:00Z ok\n")
+    assert unfinished(log) == ["backend (1)"]
+    assert unfinished(done) == []

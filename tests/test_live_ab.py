@@ -17,3 +17,4 @@ def test_1b_3cs_p3_reads_within_noise_once_main_is_measured_twice():
     said = ab("worker RSS growth while a read waits", [304, 0], [21], "MiB")
     assert "B−A = -131 MiB" in said and "A/A spread 304 MiB: within noise" in said
     assert "beyond noise" in ab("stats phase", [4290, 4321], [120], "s")
+    assert "within noise" in ab("at the edge", [10, 20], [25], "s")   # B−A 10 = the spread
