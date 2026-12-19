@@ -2285,7 +2285,8 @@ Built (branch `5.8c-2-tools`):
   defining the function (a `--record` takes those files from its diff). `push_checks._imported`
   now reads relative imports, path strings and imports inside strings, and `import_closure`
   follows them. On 1b-3c's own 111-file stats (857 functions), no test that reached a function is
-  dropped; `check` goes 111 → 3 files, `findings` 78 → 1. Record 3's stats phase: 6 files, 322 s,
+  dropped (one record's measurement; a test reaching the code only through a `conftest.py`
+  fixture is unmodelled); `check` goes 111 → 3 files, `findings` 78 → 1. Record 3's stats phase: 6 files, 322 s,
   against 111 files, 4,290 s and 4,321 s (`callers.txt`, said through `ab()`).
 - Item 2, the measurement: the cell-bound workbook test raises the reader child's limits ×10 only
   so that a slow read finishes, warns the child's own CPU (`cpu_s`), and asserts the product's
@@ -2304,7 +2305,9 @@ Built (branch `5.8c-2-tools`):
 - Item 5, bounds: `docs/measurements/bounds.json` (pattern, count, value, measured, source, `by`),
   checked offline by `tests/test_bounds.py` (2× headroom, literal, every `by` test exists); ci.yml
   logs every call ≥ 1 s; `nightly.py` checks each bound against the last finished nightly's
-  durations at Step 0 (`--bounds <run>`), unchecked when a shard printed none.
+  durations at Step 0 (`--bounds <run>`), unchecked when a shard printed none. On PR CI's run
+  every bound held at 2×, except the reader's CPU (30 s against 16.4 s), which is pending the 60 s
+  change in 1b-3d and warned, not passed; until then a nightly can refuse it as on 12-19.
 - Item 6, `scripts/live_check/ab.py`: a B−A said only beside its A/A spread; first caller this
   Part's item 1 proof.
 - Plants: 26 of 26 caught (`plants.txt`); red evidence per test in `red.txt`.
