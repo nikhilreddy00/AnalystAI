@@ -252,13 +252,30 @@ def test_the_measured_limit_was_in_force_an_ordinary_file_is_refused_under_it(mo
     assert e.value.detail == "read memory"
 
 
-def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path):
+def test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits(tmp_path, monkeypatch):
     """6c-fixes-1a: 2 M cells measured 8.0 s / 277 MB (numbers) on Linux, 16.6 s / 505 MB with
     2 M distinct strings. R14: this test's own 20 s bound failed under suite load (20.2 s CPU; 8 s
     alone): a test's time bound needs headroom over the product's. The product's bound is the
     reader's child (30 s CPU, 2.5 GiB on Linux), so the read must finish inside it; the 20 s
-    figure is measured, load-free, in the baseline table."""
+    figure is measured, load-free, in the baseline table.
+    Part 2-tools: the 12-19 nightly refused this read ("read time"), which left no number. The
+    child's limits are raised here only so a slow read still finishes and says its CPU (the
+    child measures it, `cpu_s`); the assertion is the product's own bound. The warning is the
+    measurement, read from CI's log (docs/proof/2-tools/read_cpu.txt)."""
+    import warnings
+
+    from connectors import csv_connector
     from connectors.csv_connector import read_untrusted
+    bound = csv_connector._READ_CPU
+    monkeypatch.setattr(csv_connector, "_READ_CPU", bound * 10)
+    monkeypatch.setattr(csv_connector, "_READ_WALL", csv_connector._READ_WALL * 10)
+    seen = []
+
+    def spy(exitcode, payload, *rest, **kw):
+        seen.append(payload)
+        return real(exitcode, payload, *rest, **kw)
+    real = csv_connector._outcome
+    monkeypatch.setattr(csv_connector, "_outcome", spy)
     path = tmp_path / "bound.xlsx"
     _in_a_child(f"""
 from openpyxl import Workbook
@@ -272,6 +289,10 @@ wb.save({str(path)!r})
 """)
     df, _ = asyncio.run(read_untrusted(path.read_bytes(), ".xlsx"))
     assert df.shape == (2_000_000 // 16 - 1, 16)
+    cpu = seen[-1][4]
+    warnings.warn(f"reader child CPU {cpu:.1f} s for the cell-bound workbook (bound {bound} s)",
+                  stacklevel=1)
+    assert cpu <= bound, f"the read took {cpu:.1f} s of CPU, past the reader's {bound} s"
 
 
 _DENSE = {   # each under the byte cap, each past what a read may build: (suffix, build, detail)

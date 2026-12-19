@@ -2261,10 +2261,12 @@ Retro:
 
 ## Part 2-tools (2026-12-19, `5.8c-2-tools`): the gates' hand lists derived; the reader's CPU measured
 
-Wall clock: (from `ledger.py --wall-clock main` at the end)
+Wall clock: 1.0 h (session start 2026-12-19 13:16 → last commit 2026-12-19 14:14) (interim:
+rewritten at the end)
 
-Estimate ~6 h, stop line 8 h. At the first step gate the projection was ~8.0 h, and the user chose
-the full plan. Plan:
+Estimate ~6 h, stop line 8 h. At the first step gate I said the projection was ~8.0 h, and the user
+chose the full plan. That figure read the scheduled wakeup times as the clock: the ledger's wall
+clock gave 1.1 h spent, so the projection was ~6.9 h. Plan:
 `~/.claude/plans/execute-part-2-tools-of-synthetic-pillow-of-2c3f0b9b-534a-4807-b8b9-0945c6443087.md`
 (S1–S11; two rounds of plan debate). Proof: `docs/proof/2-tools/`.
 
@@ -2280,9 +2282,18 @@ and the rows by meaning):
 - P58-129: every "no record" claim cites `mutation.py --check main`
 
 Built (branch `5.8c-2-tools`):
+- Item 2, the measurement: the cell-bound workbook test raises the reader child's limits ×10 only
+  so that a slow read finishes, warns the child's own CPU (`cpu_s`), and asserts the product's
+  30 s. On the Mac: 6.3 s.
 
 Gates:
+- live browser at 1440 px: not done (no product or UI code)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; $0 model spend)
+- playwright specs: done (pre-push hook)
 
-Audit:
+Audit: pending S10: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each
+given the diff only, in parallel.
 
 Retro:
+- mutmut's copy was a hand list, and five records failed on files it lacked → P58-67 (recurrence: each fix guarded the list instead of deriving it)
