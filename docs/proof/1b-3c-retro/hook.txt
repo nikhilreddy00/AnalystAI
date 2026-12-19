@@ -1,0 +1,19 @@
+# .githooks/post-commit, live (2026-12-19)
+
+## a scratch worktree of main (2ecbe608): part_commits edited (`.strip() + ""`), committed
+post-commit (a record is due before the push): scripts/ledger.py::part_commits: changed since 2ecbe608fc8c with no clean mutation gate recorded
+run: uv run python scripts/mutation.py part_commits --lines 2ecbe608fc8cb7239223c86b6659d2e16302ec6e --record
+
+## the same worktree: an empty commit after it (the gate is branch-wide, so it still warns)
+post-commit (a record is due before the push): scripts/ledger.py::part_commits: changed since 2ecbe608fc8c with no clean mutation gate recorded
+run: uv run python scripts/mutation.py part_commits --lines 2ecbe608fc8cb7239223c86b6659d2e16302ec6e --record
+
+## this branch's commit c50dcd75 (no GATED function changed)
+(no output)
+
+## a repo with no origin/main (after the silent-failure review's finding)
+post-commit: no merge-base with origin/main (no such ref, or a shallow clone): the GATED check skipped; pre-push still gates
+exit 0
+
+## the check's own time
+( uv run python scripts/mutation.py --check ; )  0.31s user 0.13s system 95% cpu 0.459 total
