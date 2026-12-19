@@ -1017,8 +1017,9 @@ def test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both(repo):
     assert _check(repo) == [unplanted]
     row = ('PLANTS = [{"name": "n", "file": "app/child.py", "old": "%s", "new": "x = 0",'
            ' "tests": ["tests/test_a.py"]}]\n')
-    repo.write("docs/proof/p/plants.py", row % "return x")   # a plant in another function
-    assert _check(repo) == [unplanted]
+    repo.write("docs/proof/p/plants.py", row % "return x")   # a plant in another function, never run
+    assert _check(repo) == [unplanted, "stale plants: docs/proof/p/plants.txt last changed before "
+                            "docs/proof/p/plants.py, which docs/proof/p/plants.py names: run it again"]
     repo.write("docs/proof/p/plants.py", row % "data = out + 2")
     repo.write("docs/proof/p/plants.txt", "run 2\n")
     assert _check(repo) == []
@@ -1029,4 +1030,5 @@ def test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both(repo):
     assert _check(repo) == []
     repo.edit("app/child.py", "return x", "return x + 1")   # parent code: no plant asked
     repo.write("docs/proof/p/plants.txt", "run 4\n")
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt) after the parent's change\n")
     assert _check(repo) == []
