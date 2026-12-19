@@ -169,7 +169,7 @@ security found nothing at major or above. Ranked, with what was done:
 | 6 | medium | five new reads in tests were bounded only by the reader's 120 s | `wait_for` 30–60 s | — |
 | 7 | medium | `source.absolute()` untested | measured equivalent: a forkserver child starts in its parent's directory; no test, the line goes to 1b-3d | [harness/forkserver_cwd.py.txt](harness/forkserver_cwd.py.txt): child cwd `/private/tmp` after the parent's chdir |
 | 8 | minor | docs: plant count, "ENFILE (ledger)", stale carried items, the Key File Map | fixed | this commit |
-| 9 | process | the pre-push port check came last (a 15-minute run lost); tree guards ran only via importers (the harness blocker) | ports right after `evidence`; the guards always run (+16 s) | hook test red on the old hook, green on the new; P58-127 |
+| 9 | process | the pre-push port check came last (a 15-minute run lost); tree guards ran only via importers (the harness blocker) | ports right after `evidence`; the guards always run (+16 s) | hook test red on the old hook, green on the new; with :3100 held, the hook stops in 2 s; P58-127 |
 
 Cut at the plan debate: a queue-wait test with `receive` set (no plant fails only it: `_gate` says
 its own timeout) and a whole-stack ASGI disconnect test (its plant is p11, already caught). Both
@@ -198,3 +198,39 @@ The five classes:
 
 This audit built the fixes for 3 (P58-126) and 4 (P58-127). The fixes for 1, 2 and 5 are "Part
 2-tools" in the handoff, ~6 h, ranked by recurrences prevented per hour.
+
+### The second review (the audit's own diff, `78f3e7f6..HEAD`)
+
+Two reviewers ran in parallel, given the code only: code-review (with F6's three doubts) and
+pr-test-analyzer. Then a second blind holdout aimed at this diff.
+
+| finding | sev | done | proof |
+|---|---|---|---|
+| a `plants.py` that doesn't parse, isn't a literal, or has a row whose tests aren't a list crashed `evidence` with a traceback | important | a finding names the file and why | 3 parametrized cases, red (49b6cbaa) then green |
+| a renamed file read every child function as changed | important | the guard reads `changes()`' old path | the moved-and-commented case |
+| `PLANTS: list = [...]`, and `@module._runs_in_child`, unread | minor | both read | their cases |
+| the plant checks ran only when product code changed | minor | they run on every branch | the unreadable-list cases (no product change) |
+| the purge test slept 0.5 s and left its read behind on a red run | minor | it polls, and ends its read on failure | — |
+| "an old Part's merged list counts" (test analyzer, rank 1) | — | not a bug: `present` is the branch's changed files; `evidence HEAD` exit 0, and only this Part's list is in the diff | `git diff --name-only` |
+| `old` inside the function's text accepts a comment's words; a decorated method isn't read | minor | stated in the docstring (`ponytail:`) | — |
+
+**F6, the three doubts** (doubt-driven-development, a fresh reviewer given the code):
+- **(a) The watcher's cancel semantics: holds.** A cancel can't leak the child or the gate. A read
+  that finishes just as its client leaves is said as "caller left"; the client is gone, so no one
+  hears it (already stated).
+- **(b) Dump, then rewrite: holds.** `f.tell()` inside the open file counts the buffered bytes. A
+  child killed between the truncate and the rewrite has a negative exit code, so its file is never
+  unpickled.
+- **(c) A Path counting 0 bytes: holds.** The byte budget bounds the API's memory, and a waiting
+  Path holds none; the read count and per-user caps still bound the queue.
+
+**Second blind holdout** (6 plants on `evidence.py` and the hook, written without `tests/`;
+sha256 `d2fce9cb…a420`; [harness/holdout2_plants.py.txt](harness/holdout2_plants.py.txt)):
+- **First run: 0 of 6.** Each plant runs in a fresh worktree of HEAD, and I committed the red cases
+  mid-run, so the tests were red without any plant. A slip of mine, not a result.
+- **Then 4 of 6.** h3 (a list never run on the branch passed as current) and h5 (a port dropped
+  from the hook's check) were MISSED.
+- **After the two tests (7beebfaa): 6 of 6.**
+- A pre-existing test fails only in the plant runner's stripped environment, on main too:
+  `tests/test_push_checks.py::test_the_nightlys_own_path_bare_given_under_deep_is_bounded`. Its
+  plants therefore name the guard's tests (1b-3d, the handoff).
