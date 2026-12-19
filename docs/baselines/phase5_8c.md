@@ -2261,8 +2261,7 @@ Retro:
 
 ## Part 2-tools (2026-12-19, `5.8c-2-tools`): the gates' hand lists derived; the reader's CPU measured
 
-Wall clock: 1.0 h (session start 2026-12-19 13:16 → last commit 2026-12-19 14:14) (interim:
-rewritten at the end)
+Wall clock: 1.0 h (session start 2026-12-19 13:16 → last commit 2026-12-19 14:16)
 
 Estimate ~6 h, stop line 8 h. At the first step gate I said the projection was ~8.0 h, and the user
 chose the full plan. That figure read the scheduled wakeup times as the clock: the ledger's wall
