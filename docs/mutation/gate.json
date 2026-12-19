@@ -1926,6 +1926,10 @@
   ],
   "hash": "1ab5165a0ca4f26e"
  },
+ "scripts/evidence.py::_child_defs": {
+  "equivalents": [],
+  "hash": "0569ae343497a4ca"
+ },
  "scripts/evidence.py::_classes": {
   "equivalents": [],
   "hash": "6c4d32841561879e"
@@ -2075,6 +2079,14 @@
   "equivalents": [],
   "hash": "3e6d97b7ffad7b7f"
  },
+ "scripts/evidence.py::_plant_rows": {
+  "equivalents": [],
+  "hash": "a46e0184a8455a54"
+ },
+ "scripts/evidence.py::_plants": {
+  "equivalents": [],
+  "hash": "8cc9319beeb5a97f"
+ },
  "scripts/evidence.py::_proof": {
   "equivalents": [
    {
@@ -2129,7 +2141,7 @@
  },
  "scripts/evidence.py::check": {
   "equivalents": [],
-  "hash": "1d71823ced8dcab7"
+  "hash": "0c01d3e597c20944"
  },
  "scripts/evidence.py::collected": {
   "equivalents": [],
@@ -2203,7 +2215,7 @@
     "reason": "on the Mac's case-insensitive filesystem git resolves 'head' as HEAD (the record ran there); on Linux the mutant raises in git, a failure, never a wrong answer"
    }
   ],
-  "hash": "8c900d262589e151"
+  "hash": "b23e753ded9d0a83"
  },
  "scripts/ledger.py::session_start": {
   "equivalents": [],
