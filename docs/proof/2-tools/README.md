@@ -15,6 +15,8 @@ CI.
 
 ## Tests changed
 
+- `tests/test_mutation_script.py::test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard` (deleted): renamed and widened to `test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard`. Its rule was `ls-files` only. The copy measurement (guards.txt) shows `git grep` and `git clone` fail or pass vacuously there the same way, so the rule now covers all three verbs, each pinned by a file that uses it. It also refuses a stale entry. Nothing it checked before is dropped.
+
 - `tests/test_one_definition.py::test_a_spells_ended_statuses_are_read_once` (body changed): finds who reads `.ended` with `scripts/references.readers` (AST, every product file). It used a line regex over the hand list `SHARED` (agents, guardrails.py, domain_pack). The check is wider: it now also reads api/, connectors/, orchestrator/, evals/ and the rest. Its one new exception is `evals/reference_kpis.py`, the oracle, which is built apart from the product by design. The allowed reader is still only `domain_pack/spell.py::_ended_undated`, now named by function instead of by line range.
 - `tests/test_one_definition.py::test_shared_code_never_names_a_pack_role` (body changed): the same AST scan, reading only from `roles` (`roles[...]`, `ctx.roles[...]`, `roles.get(...)`, `... in roles`), so a read split across lines is found too. The scan is wider than `SHARED`. Its exceptions are `evals/cleangen.py` and `evals/run.py`, the dataset generators, which name the roles of the datasets they build. Neither is shared code, and the old regex never read them.
 
