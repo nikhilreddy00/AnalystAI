@@ -500,9 +500,11 @@ def test_a_property_tests_bound_scales_with_its_own_examples_capped(monkeypatch)
     assert pr_min == 60
 
 
-def test_the_nightlys_own_path_bare_given_under_deep_is_bounded():
+def test_the_nightlys_own_path_bare_given_under_deep_is_bounded(monkeypatch):
     """Review (pr-test-analyzer 8): the 19 timeouts were bare `@given` tests taking `deep`'s 500
-    from the loaded profile, not an explicit `@settings`. Loaded here and restored."""
+    from the loaded profile, not an explicit `@settings`. Loaded here and restored.
+    1b-3c retro: PYTEST_TIMEOUT unset, as the bound reads it (mutation.py's runs set it: red)."""
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)
     from types import SimpleNamespace
 
     from hypothesis import given, settings, strategies as st
@@ -530,9 +532,10 @@ def test_the_nightlys_own_path_bare_given_under_deep_is_bounded():
     assert [m.args for m in item.marks] == [(PROPERTY_CAP_S,)]
 
 
-def test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin():
+def test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin(monkeypatch):
     """Review (silent-failure, code review): Hypothesis' settings attribute is private; renamed, every
     property test would fall back to 900 s silently. And `-p no:timeout` has no `timeout` value."""
+    monkeypatch.delenv("PYTEST_TIMEOUT", raising=False)   # 1b-3c retro: as above
     from types import SimpleNamespace
 
     from tests.conftest import _bound_property_tests

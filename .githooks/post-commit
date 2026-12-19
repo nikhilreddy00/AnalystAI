@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# 1b-3c retro: the plan said "no GATED function changed" and nothing checked it until the push, so
+# a whole record cycle went unplanned. The pre-push gate (< 1 s) runs after every commit too and
+# only warns: the first commit that changes a GATED function says a mutation record is due.
+cd "$(git rev-parse --show-toplevel)" || exit 0
+base=$(git merge-base HEAD origin/main 2>/dev/null) || exit 0
+uv run python scripts/mutation.py --check "$base" 2>&1 >/dev/null | sed 's/^pre-push: /post-commit (a record is due before the push): /' || true
+exit 0

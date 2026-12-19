@@ -348,6 +348,10 @@ Order:
         imports and refuses star imports; `nested_pytest_env` keeps `LC_ALL` and `SSL_CERT_FILE`;
         mutmut's copy checked against what tests read (P58-67's class). k reader slots moved to
         1b-3d (user, 2026-12-18).
+          - [x] **1b-3c retro** (2026-12-19, `docs/baselines/phase5_8c.md` → Part 6c-fixes-1b-3c
+            retro): the two property-bound tests red under `child_env()` fixed (P58-128); the
+            gate's `--check` warns after every commit (`.githooks/post-commit`, P58-129); the
+            ledger names the retro-line form.
       - [ ] **1b-3d** (~10 h+, re-planned at its start): hash-first refresh with a reader version per
         dataset version (one without the other re-opens the stale-reader gap); the briefing as one
         map; the langgraph bump (reproduce first); the REST source and `get_json` in the child;
@@ -370,12 +374,11 @@ Order:
         - pre-existing in chat.py: our bug said as a 409 "start a new analysis" (re-raise what
           isn't an IngestionError: a 500 and an ERROR log); `check_upload_owner` before the read;
         - k reader slots' queue-wait test with a request's `receive` set (no plant fails it today:
-          `_gate` says its own timeout);
-        - `tests/test_push_checks.py::test_the_nightlys_own_path_bare_given_under_deep_is_bounded`
-          fails under `mutation.py`'s `child_env()` (on main too): a plant run naming that file is
-          red before its plant.
+          `_gate` says its own timeout).
       - [ ] **Part 2-tools** (~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
-        fix commits since 2026-12-04 fixed the gates, not the product): mutmut's copy derived from
+        fix commits since 2026-12-04 fixed the gates, not the product). First (1b-3c retro: the
+        largest time sink, ~7 h of its 17.1 h in three records): `caller_tests` narrowed to the
+        module that defines a function, as below. Then: mutmut's copy derived from
         `git ls-files` so `also_copy` is deleted (P58-67 ×5, P58-81 ×5: a hand list fixed one
         environment at a time); the remaining hand lists derived from their source of truth
         (`SOURCE_GUARDS`; readers by an AST scan of attribute and key access, D1-38); bounds in
