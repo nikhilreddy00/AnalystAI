@@ -542,9 +542,9 @@ def _plants(base: str, head: str, rows_changed: list[tuple[str, str, str]]) -> l
         txt = p[:-3] + ".txt"
         named = sorted({f for r in got for f in [r.get("file"), *r.get("tests", [])]
                         if isinstance(f, str)} | {p})
-        ran = git("log", "-1", "--format=%H", f"{base}..{head}", "--", txt).strip()
+        ran = git("rev-list", "-1", head, "--", txt).strip()   # no range: `moved` is the branch's
         for f in named:
-            moved = git("log", "-1", "--format=%H", f"{base}..{head}", "--", f.split("::")[0]).strip()
+            moved = git("rev-list", "-1", f"{base}..{head}", "--", f.split("::")[0]).strip()
             if moved and (not ran or subprocess.run([GIT, "merge-base", "--is-ancestor", moved, ran]).returncode):
                 out.append(f"stale plants: {txt} last changed before {f.split('::')[0]}, which {p} "
                            "names: run it again")

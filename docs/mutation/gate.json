@@ -2192,14 +2192,14 @@
    },
    {
     "n": 1,
-    "new": "root, \"branch\", \"--points-at\", \"HEAD\", ).split():",
-    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
-    "reason": "git's default listing ('* (HEAD detached at <sha>)', then '  <name>' per branch) still holds each branch at HEAD as one word after split(); it differs only for a branch named '*', '(HEAD', 'detached', 'at' or a short sha"
+    "new": "root, \"branch\", \"--contains\", \"HEAD\", ).split():",
+    "old": "root, \"branch\", \"--contains\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "reason": "git's default listing ('* (HEAD detached at <sha>)', then '  <name>' per branch) still holds each branch containing HEAD as one word after split(); it differs only for a branch named '*', '(HEAD', 'detached', 'at' or a short sha"
    },
    {
     "n": 1,
-    "new": "root, \"branch\", \"--points-at\", \"head\", \"--format=%(refname:short)\").split():",
-    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "new": "root, \"branch\", \"--contains\", \"head\", \"--format=%(refname:short)\").split():",
+    "old": "root, \"branch\", \"--contains\", \"HEAD\", \"--format=%(refname:short)\").split():",
     "reason": "on the Mac's case-insensitive filesystem git resolves 'head' as HEAD (the record ran there); on Linux the mutant raises in git, a failure, never a wrong answer"
    }
   ],

@@ -1065,6 +1065,7 @@ def test_a_moved_or_commented_child_function_asks_nothing_and_a_new_one_asks_a_p
     ("PLANTS = [dict(name='n')]\n", "its PLANTS isn't a literal"),
     ("PLANTS = [{'name': 'n', 'file': 'app/child.py', 'old': 'x', 'new': 'y', 'tests': None}]\n",
      "a row's tests aren't a list"),
+    ("PLANTS = [1]\n", "its PLANTS isn't a list of rows"),
 ])
 def test_a_plant_list_the_gate_cant_read_is_named_never_a_traceback(repo, plants, why):
     _child_repo(repo, plants)
@@ -1087,8 +1088,72 @@ def test_a_plant_list_never_run_on_the_branch_is_stale(repo):
 def test_an_annotated_plant_list_is_read(repo):
     _child_repo(repo)
     repo.edit("app/child.py", "data = out + 1", "data = out + 2")
-    repo.write("docs/proof/p/plants.py", 'PLANTS: list = [{"name": "n", "file": "app/child.py", '
+    # a docstring, an attribute target and a bare annotation come first (the record's survivors)
+    repo.write("docs/proof/p/plants.py", '"""Plants."""\nns.attr = 1\nPLANTS: list\n'
+               'PLANTS: list = [{"name": "n", "file": "app/child.py", '
                '"old": "data = out + 2", "new": "data = 0", "tests": ["tests/test_a.py"]}]\n')
     repo.commit()
     repo.write("docs/proof/p/plants.txt", "run 2\n")
     assert _check(repo) == []
+
+
+CHILD2 = CHILD + '''
+
+@_runs_in_child
+def _child2(out):
+    data = out + 3
+    return data
+'''
+
+
+@pytest.mark.parametrize(("old", "found"), [
+    (None, True),                              # the unchanged _child before it stops no search
+    ("data = out + 4\\n    return data", False),   # an `old` over two lines inside it
+    ("@_runs_in_child", True),                 # the decorator line is outside the function
+])
+def test_each_changed_child_function_is_read_whole_from_its_def(repo, old, found):
+    repo.write("app/child.py", CHILD2)
+    repo.commit("child")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.follows()
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt)\n")
+    repo.edit("app/child.py", "data = out + 3", "data = out + 4")
+    if old:
+        repo.write("docs/proof/p/plants.py", 'PLANTS = [{"name": "n", "file": "app/child.py", '
+                   f'"old": "{old}", "new": "x = 0", "tests": ["tests/test_a.py"]}}]\n')
+    repo.write("docs/proof/p/plants.txt", "run\n")
+    assert _check(repo) == (["child code without a plant: app/child.py::_child2 changed (mutmut "
+                             "never mutates `@_runs_in_child`); add a row to this branch's "
+                             "docs/proof/<part>/plants.py whose `old` lies inside it, and run it"]
+                            if found else [])
+
+
+def test_a_run_is_stale_after_its_plants_file_or_a_tests_node_file_moves(repo):
+    """The record's survivors: a row's `file` and a node id's file count as named; a row may name
+    no tests, or a test file not in the repo."""
+    _child_repo(repo, 'PLANTS = [{"name": "n", "file": "app/child.py", "old": "return x", '
+                '"new": "x = 0", "tests": ["tests/test_a.py::test_x", "tests/test_gone.py"]},\n'
+                '{"name": "m", "file": "app/core.py", "old": "X = 1", "new": "X = 2"}]\n')
+    assert _check(repo) == []
+    stale = ("stale plants: docs/proof/p/plants.txt last changed before {}, which "
+             "docs/proof/p/plants.py names: run it again")
+    repo.write("tests/test_a.py", BASE_TEST + "\n\ndef test_x():\n    assert 1\n")
+    assert _check(repo) == [stale.format("tests/test_a.py")]
+    repo.write("docs/proof/p/plants.txt", "run 2\n")
+    assert _check(repo) == []
+    repo.edit("app/core.py", "X = 1", "X = 3")
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt) after core\n")
+    assert _check(repo) == [stale.format("app/core.py")]
+
+
+def test_a_deleted_list_is_never_read_and_an_unreadable_one_stops_no_other(repo):
+    repo.write("docs/proof/old/plants.py", "PLANTS = []\n")
+    _child_repo(repo, 'PLANTS = [{"name": "n", "file": "app/child.py", "old": "return x", '
+                '"new": "x = 0", "tests": ["tests/test_a.py"]}]\n')
+    repo.git("rm", "-q", "docs/proof/old/plants.py")
+    assert _check(repo) == []
+    repo.write("docs/proof/a/plants.py", "PLANTS = [\n")
+    repo.write("tests/test_a.py", BASE_TEST + "\n\ndef test_x():\n    assert 1\n")
+    assert _check(repo) == ["unreadable plants: docs/proof/a/plants.py (it doesn't parse)",
+                            "stale plants: docs/proof/p/plants.txt last changed before "
+                            "tests/test_a.py, which docs/proof/p/plants.py names: run it again"]
