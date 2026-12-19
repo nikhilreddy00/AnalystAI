@@ -2258,3 +2258,31 @@ Retro:
 - the plan said no GATED function changed and only the pre-push gate said otherwise → P58-129 (new)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 2-tools (2026-12-19, `5.8c-2-tools`): the gates' hand lists derived; the reader's CPU measured
+
+Wall clock: (from `ledger.py --wall-clock main` at the end)
+
+Estimate ~6 h, stop line 8 h. At the first step gate the projection was ~8.0 h, and the user chose
+the full plan. Plan:
+`~/.claude/plans/execute-part-2-tools-of-synthetic-pillow-of-2c3f0b9b-534a-4807-b8b9-0945c6443087.md`
+(S1–S11; two rounds of plan debate). Proof: `docs/proof/2-tools/`.
+
+Repeat risks (`ledger.py --files scripts/mutation.py pyproject.toml tests/test_mutation_script.py`,
+and the rows by meaning):
+- P58-67: mutmut's copy came from a hand list (`also_copy`); now derived from `git ls-files` (item 3)
+- P58-81: the source guards were a hand list; now derived (item 4a)
+- P58-125: a pyproject edit re-hashes the Linux image; one pyproject commit, rebuilt after it
+- P58-107: a bound sized in one environment; bounds now named by a measurement file (item 5)
+- P58-55: the reader's bounds, measured on CI before any change (item 2)
+- D1-38: readers found by AST, not kept in a hand list (item 4b)
+- P58-128: the plants baseline is green under `child_env()`'s variables first
+- P58-129: every "no record" claim cites `mutation.py --check main`
+
+Built (branch `5.8c-2-tools`):
+
+Gates:
+
+Audit:
+
+Retro:
