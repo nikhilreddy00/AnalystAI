@@ -380,7 +380,9 @@ Order:
         environment at a time); the remaining hand lists derived from their source of truth
         (`SOURCE_GUARDS`; readers by an AST scan of attribute and key access, D1-38); bounds in
         tests and compose named by a measurement file, with 2× headroom checked against CI's
-        recorded durations (P58-107, P58-55); a live A/B number printed only beside its A/A control.
+        recorded durations (P58-107, P58-55); a live A/B number printed only beside its A/A control;
+        `caller_tests` matching a bare name (`check` pulled 111 test files into 1b-3c's audit
+        record, ~70 min of stats each) narrowed to the module that defines it.
       The items as carried, with their reasons:
       - stated limits, revisit on a recurrence: a new assert with side effects is free (a position
         rule still frees a trailing one, a "calls anything" rule flags nearly every assert); a

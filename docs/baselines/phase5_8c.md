@@ -2104,7 +2104,7 @@ Retro:
 
 ## Part 6c-fixes-1b-3c (2026-12-18, `5.8c-1b-3c`): the reader child's minors; a client that left stops its read; stored uploads opened in the child
 
-Wall clock: 6.7 h (session start 2026-12-18 10:55 → last commit 2026-12-18 17:34)
+Wall clock: 17.1 h (session start 2026-12-18 10:55 → last commit 2026-12-19 04:00)
 
 Estimate ~10.5 h, stop line 12 h, the record to start by 5.0 h. Plan:
 `~/.claude/plans/pasted-content-id-c00f-part-1-federated-valiant-of-db0bfb79-0c92-4397-a680-1bebdf233a83.md`
@@ -2169,6 +2169,10 @@ at major or above in the product. 4 major gaps in the proof, each fixed with its
 - the child's own open untested through a real child (p19: a link, a purge while queued);
 - child code with no automatic check (`evidence` now asks for a plant inside it);
 - the plan's F6/F5 never done (step 5's reviewers, the README).
+The audit ran past the 12 h stop line, to 17.1 h. Its own review and the second blind holdout (6 of
+6 after two new tests) took ~2 h. The guard's mutation record took ~7 h of the rest: three Mac
+records of 111 test files each, because the record picks every test that names `check`. One died
+on P58-67, one left 30 survivors, and the third had 0.
 Plus the mid-read kill waiting on its child (p21), reads bounded at 30–60 s, and the pre-push
 order (ports first, tree guards always). `.absolute()`'s plant was equivalent (a forkserver child
 starts in its parent's directory, measured): no p20. Deferred to 1b-3d, all gated text a record
@@ -2193,6 +2197,7 @@ Retro:
 - the Linux test image's rebuild failed on DNS mid `uv sync`, retried or not; the sync is now retried and bounded, and on this link the image built from the same uv.lock was tagged with the new hash (the user's call), then the touched files ran: 315 passed → P58-125 (new)
 - a blind plant in `_child` was missed (mutmut skips child code) and two tests passed without proving their claim (an `io.open` spy, a sleep-based kill test) → P58-126 (new)
 - a tracked harness `.py` met the reader guard only at review, and a live stack left up stopped the push after its 15-minute run → P58-127 (new)
+- the audit's Mac record died 69 min into stats: I committed while it ran, and the wall-clock test knew a detached checkout only at its branch's tip → P58-67 (recurrence: the preflight checks mutmut's copy once and nothing held the history still; a detached checkout on the branch's line is now its work, `test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on`)
 
 **Spend:** $0 model spend; AWS m6a.2xlarge 3.11 h over 3 boots, ~$1.07 (`hours.sh`; EBS while
 stopped not counted), terminated, its SSH rule revoked, nothing left. The record: 9 functions at

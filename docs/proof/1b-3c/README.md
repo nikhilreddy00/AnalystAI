@@ -234,3 +234,15 @@ sha256 `d2fce9cb…a420`; [harness/holdout2_plants.py.txt](harness/holdout2_plan
 - A pre-existing test fails only in the plant runner's stripped environment, on main too:
   `tests/test_push_checks.py::test_the_nightlys_own_path_bare_given_under_deep_is_bounded`. Its
   plants therefore name the guard's tests (1b-3d, the handoff).
+
+**The guard's mutation record** (Mac, $0; the plan had wrongly said no gated function changed):
+- **Record 1 died 69 min into stats.** I committed while it ran, so its detached copy was no longer
+  at the branch's tip, and `part_commits` then found "no commits of" the branch: P58-67's
+  recurrence. Fix, red first (26e8b31b → fb6954bf): a detached checkout on the branch's line is
+  that branch's work.
+- **Record 2: 30 survivors.** `_plant_rows` had 7, `_plants` 20, `part_commits` 3. Each became a
+  case in `tests/test_evidence.py` (d52b48cc). Two git calls became simpler forms: one
+  `branch --contains`, and `rev-list` in place of `log --format=%H`. Before the re-record, the 17
+  distinct survivors were run as plants against the new tests: **17 of 17 caught**.
+- **Record 3 (28bcd274):** `_plant_rows` 42 killed, `_child_defs` 21, `_plants` 146, `check` 8,
+  `part_commits` 16 plus 2 named equivalents: **0 survivors**. `--check main` exit 0.
