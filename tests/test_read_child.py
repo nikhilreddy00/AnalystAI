@@ -6,6 +6,7 @@ hold only on Linux (macOS enforces no RLIMIT_DATA or RLIMIT_CPU: measured on Dar
 from __future__ import annotations
 
 import asyncio
+import builtins
 import ctypes
 import errno
 import io
@@ -270,7 +271,7 @@ async def test_the_reader_child_is_the_oom_killers_first_pick():
     """1b-3b-2-3b: at its RLIMIT_DATA the child leaves ~74 MiB of the api's limit; in a cgroup OOM
     the kernel could pick the API, holding every waiting request. The child raises its own (an
     unprivileged process may), so it goes first."""
-    df, _ = await cc.read_untrusted(b"x", ".csv", _target=_oom_adj)
+    df, _ = await asyncio.wait_for(cc.read_untrusted(b"x", ".csv", _target=_oom_adj), 30)
     assert df["adj"].iloc[0] == 1000
 
 
@@ -421,7 +422,8 @@ async def test_a_result_past_its_cap_is_never_written_whole(monkeypatch, shape):
         unlink(path)
     monkeypatch.setattr(cc.os, "unlink", measured)
     with pytest.raises(IngestionError) as e:
-        await cc.read_untrusted(b"x", ".csv", _target=_big_result, shape=shape)
+        await asyncio.wait_for(cc.read_untrusted(b"x", ".csv", _target=_big_result, shape=shape),
+                               60)
     assert e.value.detail == "read result too large" and sizes and max(sizes) <= 2**20 + 1
 
 
@@ -567,11 +569,13 @@ async def test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api
     path = tmp_path / "x.csv"
     path.write_bytes(b"a,b\n1,2\n3,4\n")
     opened = []
-    for mod, name in [(os, "open"), (io, "open")]:   # io.open: Path.read_bytes and open() (review:
-        real = getattr(mod, name)                    # an os.open spy alone never saw read_bytes)
+    # os.open, io.open (Path.read_bytes) and builtins.open (`open()`: patching io.open doesn't
+    # rebind it; pre-merge audit, an `open(p).read()` in the parent passed)
+    for mod, name in [(os, "open"), (io, "open"), (builtins, "open")]:
+        real = getattr(mod, name)
         monkeypatch.setattr(mod, name, lambda p, *a, real=real, **k: opened.append(p) or
                             real(p, *a, **k))
-    df, _ = await cc.read_untrusted(path, ".csv")
+    df, _ = await asyncio.wait_for(cc.read_untrusted(path, ".csv"), 30)
     assert list(df.columns) == ["a", "b"] and len(df) == 2
     assert opened and str(path) not in map(str, opened)   # never opened here: the child did
 
@@ -605,6 +609,25 @@ def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monke
         monkeypatch.undo()
 
 
+async def test_a_link_or_a_relative_path_reaches_the_child_and_is_said_there(tmp_path,
+                                                                              monkeypatch):
+    """Pre-merge audit: every missing case stopped at the parent's `is_file`, so no test saw the
+    child's own `_bytes_of` (it must stay inside the child's `try`, or a link is "our bug"). A
+    symlink passes `is_file` (it follows) and is refused by the child's O_NOFOLLOW. A relative path
+    is made absolute: the child's working directory is the forkserver's."""
+    import multiprocessing.forkserver
+    (tmp_path / "x.csv").write_bytes(b"a\n1\n")
+    (tmp_path / "link.csv").symlink_to(tmp_path / "x.csv")
+    with pytest.raises(IngestionError) as e:
+        await asyncio.wait_for(cc.read_untrusted(tmp_path / "link.csv", ".csv"), 30)
+    assert e.value.detail == "upload unreadable (a link)"
+    # the forkserver started before the chdir (else it inherits tmp_path and hides the plant)
+    multiprocessing.forkserver.ensure_running()
+    monkeypatch.chdir(tmp_path)
+    df, _ = await asyncio.wait_for(cc.read_untrusted(Path("x.csv"), ".csv"), 30)
+    assert list(df["a"]) == [1]
+
+
 def _frame_bytes(suffix: str) -> bytes:
     df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     buf = io.BytesIO()
@@ -624,8 +647,8 @@ async def test_a_shape_read_hands_back_the_columns_and_rows_never_the_frame(suff
     """The upload's check unpickled the whole frame into the API (up to the 512 MiB result cap)
     for its columns and row count: the child sends those two only."""
     content = _frame_bytes(suffix)
-    shape, _ = await cc.read_untrusted(content, suffix, shape=True)
-    df, _ = await cc.read_untrusted(content, suffix)
+    shape, _ = await asyncio.wait_for(cc.read_untrusted(content, suffix, shape=True), 30)
+    df, _ = await asyncio.wait_for(cc.read_untrusted(content, suffix), 30)
     assert isinstance(shape, tuple) and shape == (list(df.columns), len(df))
 
 

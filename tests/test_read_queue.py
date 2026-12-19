@@ -239,6 +239,29 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
         await _end([task])
 
 
+async def test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child(reader_lock,
+                                                                                  tmp_path):
+    """Pre-merge audit: the parent's `is_file` passed, then the file went before the child's turn.
+    The child's own open says it in the same words (never "our bug")."""
+    from agents.errors import IngestionError
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"a\n1\n")
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # another process's read holds the host
+    try:
+        cc.reading_for.set(("u0", True))
+        task = asyncio.ensure_future(cc.read_untrusted(path, ".csv"))
+        await asyncio.sleep(0.5)
+        assert cc._turns().reads == 1   # past the parent's check, waiting its turn
+        path.unlink()
+    finally:
+        os.close(fd)
+    with pytest.raises(IngestionError) as e:
+        await asyncio.wait_for(task, 30)
+    assert e.value.detail == "missing upload"
+    await _end([])
+
+
 # ── a request whose client left stops waiting and reading (1b-3c) ─────────────────────────────
 
 class _Client:
@@ -268,13 +291,21 @@ async def test_a_request_whose_client_left_stops_waiting_and_frees_its_place(hel
     await _end([])
 
 
-async def test_a_request_whose_client_left_mid_read_kills_its_child(reader_lock):
+async def test_a_request_whose_client_left_mid_read_kills_its_child(reader_lock, monkeypatch):
     from tests.test_read_child import _hang
+    started = []   # pre-merge audit: a sleep(1) on a cold forkserver tested the pre-start kill
+    real_start = cc._CTX.Process.start
+    monkeypatch.setattr(cc._CTX.Process, "start",
+                        lambda self: (real_start(self), started.append(self))[0])
     client = _Client()
     cc.request_receive.set(client.receive)
     cc.reading_for.set(("u0", True))
     task = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
-    await asyncio.sleep(1)   # the child is reading (60 s)
+    for _ in range(100):   # until the child was started (it hangs 60 s)
+        if started:
+            break
+        await asyncio.sleep(0.1)
+    assert started and started[0].is_alive()
     client.gone.set()
     with pytest.raises(cc.ReaderBusy):
         await asyncio.wait_for(task, 10)
