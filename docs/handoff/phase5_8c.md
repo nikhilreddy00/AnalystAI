@@ -375,8 +375,9 @@ Order:
           isn't an IngestionError: a 500 and an ERROR log); `check_upload_owner` before the read;
         - k reader slots' queue-wait test with a request's `receive` set (no plant fails it today:
           `_gate` says its own timeout).
-      - From Part 2-tools, for 1b-3d: the reader's CPU bound (`_READ_CPU`, the user's call on
-        `docs/proof/2-tools/read_cpu.txt`; bounds.json's pending entry); ledger.py checks a fix
+      - From Part 2-tools, for 1b-3d: `_READ_CPU` 30 → 60 s (the user's decision, 2026-12-19, on
+        `docs/proof/2-tools/read_cpu.txt`: CI reads the cell-bound workbook in ~16 s, 12-19 past
+        30 s; `_READ_WALL` stays 120), with bounds.json's entry's `pending` removed in that commit; ledger.py checks a fix
         commit's `Readers:` line against `references.py readers <field>` (GATED); 1b-3d's live
         proof is `ab()`'s first live caller (`scripts/live_check/ab.py`).
       - [x] **Part 2-tools** (done 2026-12-19, `docs/baselines/phase5_8c.md`; ~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125

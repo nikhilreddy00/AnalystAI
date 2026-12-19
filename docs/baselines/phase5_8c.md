@@ -2261,7 +2261,7 @@ Retro:
 
 ## Part 2-tools (2026-12-19, `5.8c-2-tools`): the gates' hand lists derived; the reader's CPU measured
 
-Wall clock: 2.2 h (session start 2026-12-19 13:16 → last commit 2026-12-19 15:31)
+Wall clock: 3.6 h (session start 2026-12-19 13:16 → last commit 2026-12-19 16:53)
 
 Estimate ~6 h, stop line 8 h. At the first step gate I said the projection was ~8.0 h, and the user
 chose the full plan. That figure read the scheduled wakeup times as the clock: the ledger's wall
@@ -2289,8 +2289,8 @@ Built (branch `5.8c-2-tools`):
   against 111 files, 4,290 s and 4,321 s (`callers.txt`, said through `ab()`).
 - Item 2, the measurement: the cell-bound workbook test raises the reader child's limits ×10 only
   so that a slow read finishes, warns the child's own CPU (`cpu_s`), and asserts the product's
-  30 s. Mac 6.3 s, colima Linux 6.5 s; CI samples in `read_cpu.txt`. The bound is the user's call,
-  landing with 1b-3d's record (csv_connector.py is GATED).
+  30 s. Mac 6.3 s, colima Linux 6.5 s, CI 16.4 s and 15.6 s; the 12-19 nightly past 30 s
+  (`read_cpu.txt`). The user chose 60 s; it lands with 1b-3d's record (csv_connector.py is GATED).
 - Item 3, mutmut's copy: `also_copy` deleted from pyproject.toml; mutation.py writes it from
   `git ls-files` (every tracked top-level entry but the source paths).
 - Item 4a, `SOURCE_GUARDS`: what fails in mutmut's own trampolined copy, measured (`guards.txt`):
