@@ -1,0 +1,27 @@
+Item 1: caller_tests narrowed to the tests whose imports reach the defining file (2026-12-19, Mac).
+
+1. Ground truth: 1b-3c's 111-file record stats (.live/stats/947cfa6ef24e0ef8.json,
+   tests_by_mangled_function_name: which test files really reached each function), replayed
+   against the old pick and the new one at ce56f826:
+functions: 857; test files that reached a function, picked today but dropped: 0
+mean test files per function: today 27.5, narrowed 26.3
+check (scripts/evidence.py): today 111, narrowed 3
+findings (scripts/evidence.py): today 78, narrowed 1
+part_commits (scripts/ledger.py): today 4, narrowed 4
+read_untrusted (connectors/csv_connector.py): today 46, narrowed 46
+1b-3c record 3's functions (_plant_rows _child_defs _plants check part_commits): narrowed pick 6 files: tests/test_domain_diff_script.py tests/test_evidence.py tests/test_nightly.py tests/test_plan_steps.py tests/test_suite_script.py tests/test_wall_clock.py
+
+2. The stats phase on that pick, at 148ad159: mutation.py main's own steps (worktree, the
+   config with the 6 files, `mutmut run no_such_mutant`), timed by a scratch driver.
+   (`mutation.py ... --lines HEAD` refused first: 10.1 GB free under its 20 GB floor, which is
+   sized for a mutant run; the stats phase writes one copy.) 209 passed, 3 skipped; stats saved.
+   Through scripts/live_check/ab.py, A = 1b-3c's two 111-file stats runs (.live/stats/durations.jsonl):
+record 3 stats phase (darwin-10cpu, s): B−A = -3984 s (A/A spread 31 s: beyond noise; A [4290, 4321], B [322])
+
+3. The pre-push importer pick (push_checks.importers, which now also reads relative imports,
+   path strings and imports inside strings) on this branch's changed files: main's rule 15
+   test files, this branch's 15; none added, none dropped.
+
+4. Red first: tests/test_mutation_script.py::test_a_record_picks_every_test_that_imports_the_function_never_one_that_only_names_it
+   on main fails (caller_tests takes no defined_in, and its name pick holds test_unrelated.py);
+   each kind of import it must pick is a plant (plants.py i1a–i1e).
