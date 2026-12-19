@@ -375,7 +375,11 @@ Order:
           isn't an IngestionError: a 500 and an ERROR log); `check_upload_owner` before the read;
         - k reader slots' queue-wait test with a request's `receive` set (no plant fails it today:
           `_gate` says its own timeout).
-      - [ ] **Part 2-tools** (~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
+      - From Part 2-tools, for 1b-3d: the reader's CPU bound (`_READ_CPU`, the user's call on
+        `docs/proof/2-tools/read_cpu.txt`; bounds.json's pending entry); ledger.py checks a fix
+        commit's `Readers:` line against `references.py readers <field>` (GATED); 1b-3d's live
+        proof is `ab()`'s first live caller (`scripts/live_check/ab.py`).
+      - [x] **Part 2-tools** (done 2026-12-19, `docs/baselines/phase5_8c.md`; ~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
         fix commits since 2026-12-04 fixed the gates, not the product). First (1b-3c retro: the
         largest time sink, ~7 h of its 17.1 h in three records): `caller_tests` narrowed to the
         module that defines a function, as below. Also from the retro: the 2026-12-19 nightly
