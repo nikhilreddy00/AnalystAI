@@ -2146,8 +2146,9 @@ Gates:
 - finished domains' filter reads: not done (no domain code)
 - all-domain answer probe: not done (no agent change; a $0 part)
 - playwright specs: done (pre-push hook)
-- touched tests red at each test commit, then green (`docs/proof/1b-3c/red.txt`); 19 plants, 19
-  caught (`plants.txt`; p2 by hand in the Linux image)
+- touched tests red at each test commit, then green (`docs/proof/1b-3c/red.txt`); 22 of 22
+  automated plants caught after the pre-merge audit's p18–p21 (`plants.txt`), plus p2 by hand in
+  the Linux image
 - mutation: the record on AWS (see the proof README's row G and `docs/mutation/gate.json`); the
   narrow Mac run first: all 1.0 but `_bytes_of` 25/26, an equivalent (`O_CLOEXEC` under PEP 446),
   removed
@@ -2161,6 +2162,18 @@ back to its bytes: new test, p16/p17 caught) + 4 minor, security-review 0 high/m
 3's residuals), type-design-analyzer 0 major + 4 minor. Majors in all: 8, under the breaker's 10.
 The minors in gated code are 1b-3d's follow-ups (the handoff), each would cost a record.
 
+Audit after S12 (the user's pre-merge audit, after CI was green): six reviewers in parallel
+(correctness, silent-failure, test-gap, security, unfinished work, and the 6c root cause). No bug
+at major or above in the product. 4 major gaps in the proof, each fixed with its plant caught:
+- `open()` unseen by the "never in the API" spy (p18);
+- the child's own open untested through a real child (p19: a link, a purge while queued);
+- child code with no automatic check (`evidence` now asks for a plant inside it);
+- the plan's F6/F5 never done (step 5's reviewers, the README).
+Plus the mid-read kill waiting on its child (p21), reads bounded at 30–60 s, and the pre-push
+order (ports first, tree guards always). `.absolute()`'s plant was equivalent (a forkserver child
+starts in its parent's directory, measured): no p20. Deferred to 1b-3d, all gated text a record
+each, listed with their tests in the handoff.
+
 Deviations:
 - The first record (cf881c16) stopped in its preflight within minutes (P58-67 below); I read its log
   only at a 2 h check-in, and the host had stopped itself. The stop rule: plan mode, the fix
@@ -2171,11 +2184,15 @@ Deviations:
   exact sha256; `ps` sampling can't see a frame held for tens of milliseconds, so I4 is measured by
   ru_maxrss in-process (P2c).
 - For the retro (no check yet, so no ledger row): a background record's log read at +10 min; a live
-  number that doesn't move between main and the branch checked for what it measured before quoting.
+  number that doesn't move between main and the branch checked for what it measured before quoting;
+  an A/B number has its control (the same warm state on both sides: P3 compared a cold main worker
+  with a warm branch one and was withdrawn at S12).
 
 Retro:
 - the record's preflight was red on files test_read_gate reads that mutmut's copy lacked → P58-67 (recurrence: also_copy is a hand list nothing checked until a record; a guard now checks it at every push)
 - the Linux test image's rebuild failed on DNS mid `uv sync`, retried or not; the sync is now retried and bounded, and on this link the image built from the same uv.lock was tagged with the new hash (the user's call), then the touched files ran: 315 passed → P58-125 (new)
+- a blind plant in `_child` was missed (mutmut skips child code) and two tests passed without proving their claim (an `io.open` spy, a sleep-based kill test) → P58-126 (new)
+- a tracked harness `.py` met the reader guard only at review, and a live stack left up stopped the push after its 15-minute run → P58-127 (new)
 
 **Spend:** $0 model spend; AWS m6a.2xlarge 3.11 h over 3 boots, ~$1.07 (`hours.sh`; EBS while
 stopped not counted), terminated, its SSH rule revoked, nothing left. The record: 9 functions at

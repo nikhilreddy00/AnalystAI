@@ -100,7 +100,12 @@ connectors/
                              (API lifespan, worker main). The read gate (6c-fixes-1b-2): one child a
                              host (_host_lock, an flock in session_data/), _Turns fair across users,
                              the queue bounded for request reads (ReaderBusy → 503); reading_for =
-                             (user, request) set by get_current_user, the runner, imports' refresh
+                             (user, request) set by get_current_user, the runner, imports' refresh.
+                             1b-3c: a source is bytes or a stored upload's Path the child opens
+                             (O_NOFOLLOW, _bytes_of); shape=True hands back (columns, rows), the
+                             frame dumped first; a request's read watches request_receive (_watch)
+                             and ends as ReaderBusy("caller left") when the client goes; the child
+                             sets oom_score_adj 1000
   sql_connector.py         — SQLAlchemy; DIALECTS (postgres/psycopg, mysql + mariadb/pymysql,
                              mssql/pyodbc with a read-only-login check, sqlite dev): an
                              engine without a row is refused (ADR-0010); safe_url() = the connection
@@ -127,7 +132,9 @@ api/
   rate_limit.py            — the slowapi limiter (per user); ROUTES: every changing route classified,
                              READS limited (tests/test_rate_limits.py)
   middleware.py            — CredentialScope, BodyLimit, rate_limited (429 in words + Retry-After),
-                             reader_busy (503): side-effect free, the route tests install them too
+                             reader_busy (503): side-effect free, the route tests install them too;
+                             ReadsForRequests sets request_receive (the ASGI receive) for the
+                             reader's disconnect watcher, reset after (1b-3c)
   config.py                — pydantic-settings (reads .env)
   routes/chat.py           — POST /chat → stores a run (or resumes the one waiting at a gate)
   routes/runs.py           — GET /runs/{id}, /runs/{id}/events (SSE, Last-Event-ID replay),

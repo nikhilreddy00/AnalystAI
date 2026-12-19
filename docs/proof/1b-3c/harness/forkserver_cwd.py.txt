@@ -1,0 +1,21 @@
+# The pre-merge audit's measurement for `source.absolute()` (no p20): a forkserver child starts in
+# the working directory its parent had when it started the child, not the forkserver's.
+# Saved as .py and run with the repo's Python 3.11: prints "child cwd: /private/tmp" on the Mac.
+import multiprocessing as mp
+import multiprocessing.forkserver
+import os
+
+
+def f(q):
+    q.put(os.getcwd())
+
+
+if __name__ == "__main__":
+    ctx = mp.get_context("forkserver")
+    multiprocessing.forkserver.ensure_running()   # the forkserver starts in the old directory
+    os.chdir("/tmp")
+    q = ctx.Queue()
+    p = ctx.Process(target=f, args=(q,))
+    p.start()
+    print("child cwd:", q.get())
+    p.join()

@@ -356,7 +356,28 @@ Order:
         for a Path (chat's switch reads an owner-checked path without it; O_NOFOLLOW covers the last
         part only); `read_untrusted`'s return typed by `shape` (overloads); the `oom_score_adj`
         write logged once when it fails on Linux; ENFILE/ESTALE said as retryable, not a bug; a
-        disconnect test through the whole app stack (BodyLimit's `receive` included).
+        disconnect test through the whole app stack (BodyLimit's `receive` included). From 1b-3c's
+        pre-merge audit (gated text, each with its test):
+        - the parent's `is_file` says an unmounted uploads volume or a symlink loop as "missing
+          upload": check the user's upload root, our bug at ERROR when it is gone (test: a removed
+          root gives a 500 and one ERROR line);
+        - the watcher's non-disconnect answer logged at ERROR (a route broke "body read first"),
+          plus a test that every route reading a file has read its body;
+        - `source.absolute()` and its comment deleted (a forkserver child starts in its parent's
+          directory: measured, its plant equivalent); the "said as gone" comment's overclaim; the
+          watcher's log branch only a BaseException reaches;
+        - the stored path out of the INFO log (a hash or the suffix);
+        - pre-existing in chat.py: our bug said as a 409 "start a new analysis" (re-raise what
+          isn't an IngestionError: a 500 and an ERROR log); `check_upload_owner` before the read;
+        - k reader slots' queue-wait test with a request's `receive` set (no plant fails it today:
+          `_gate` says its own timeout).
+      - [ ] **Part 2-tools** (~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
+        fix commits since 2026-12-04 fixed the gates, not the product): mutmut's copy derived from
+        `git ls-files` so `also_copy` is deleted (P58-67 ×5, P58-81 ×5: a hand list fixed one
+        environment at a time); the remaining hand lists derived from their source of truth
+        (`SOURCE_GUARDS`; readers by an AST scan of attribute and key access, D1-38); bounds in
+        tests and compose named by a measurement file, with 2× headroom checked against CI's
+        recorded durations (P58-107, P58-55); a live A/B number printed only beside its A/A control.
       The items as carried, with their reasons:
       - stated limits, revisit on a recurrence: a new assert with side effects is free (a position
         rule still frees a trailing one, a "calls anything" rule flags nearly every assert); a
@@ -371,19 +392,14 @@ Order:
         parent, U22's ~957 MB, so the move as planned protected nothing). The child must return a
         bounded frame chunk and the next cursor, with the values budget kept in the child;
         `bounded_json(count_separators=True)` stays until then;
-      - disk readers (CSVConnector, chat's switch) pass a Path the child opens, and `_shape` gets
-        (columns, rows) from the child, not the frame (no bytes held waiting; up to 512 MiB kept out
-        of the API);
       - P58-55 (still open): import refreshes per process are unbounded; their reads now take the
         gate and count toward the bytes, but the number of refreshes needs its cap;
       - the per-IP ceilings behind a proxy (1b-2's automated security review): uvicorn reads the
         client from `X-Forwarded-For` only from `FORWARDED_ALLOW_IPS` (README says to set it); a test
         that two clients behind a trusted proxy get separate buckets;
-      - k reader slots a host (k lock files) and a per-user share of the wait: with one reader, a
-        few accounts uploading files built to take 30 s each can push others past the 2-minute wait
-        (1b-2 security review; per-IP ceilings and the request-only count narrow it);
-      - `mem_limit` per compose service, so the OOM killer picks the reader's container, never
-        Postgres; polling `is_disconnected` for a request whose tab closed while it waited;
+      - k reader slots a host (k lock files) and a per-user share of the wait (now 1b-3d's): with
+        one reader, a few accounts uploading files built to take 30 s each can push others past the
+        2-minute wait (1b-2 security review; per-IP ceilings and the request-only count narrow it);
       - the briefing as one map of column records, then reconsider the 2 Mi name bound;
       - a reader version per dataset version;
       - delete takes the upload lock;

@@ -425,6 +425,8 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | P58-123 | G | 5.8cP6c1b3b24r | Retro: the evidence gate's reason lines were written in my own words and refused three rounds running: it matches its own kind labels | The handoff's evidence rule: run `push_checks.py evidence HEAD` after the last test commit and paste its lines, then write each why; the gate prints the exact line it accepts | `tests/test_evidence.py::test_a_reason_covers_only_its_own_kind_and_file_and_never_the_placeholder` | 0 |
 | P58-124 | G | 5.8cP6c1b3b24r | Retro: the cgroup memory sampler was copied into three Parts' proof folders as `.txt` | One sampler, `scripts/live_check/memory_sample.py`, pointed at from its README; only the old proof copies read `/sys/fs/cgroup` | `tests/test_read_gate.py::test_a_memory_sampler_lives_once_in_scripts_live_check` | 0 |
 | P58-125 | G | 5.8cP6c1b3c | 1b-3c S11: a `[tool.mutmut]` edit in pyproject.toml re-hashed the Linux test image, and its rebuild's `uv sync` failed on DNS three times running (colima's resolver; one lookup alone passed): the touched tests couldn't run in Linux before the push. With the sync retried, all 5 tries still failed: lookups time out only while the downloads fill this network's slow link | The sync is retried 5 times, 4 downloads at once, and still fails the build when it never works; when the link can't carry it, the image built from the same uv.lock is tagged with the new hash (the user's call) | `tests/test_push_checks.py::test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_for_good` | 0 |
+| P58-126 | G | 5.8cP6c1b3c | 1b-3c S12 and the pre-merge audit: proof that passed for the wrong reason. A blind plant in `_child` (a shape read rewriting a refusal) was MISSED: the record's "9 functions at 1.0, 0 survivors" never covered it, mutmut skips `@_runs_in_child`. The "never read in the API" test patched `io.open`, which `open()` doesn't go through; a mid-read kill test slept 1 s and could test the pre-start kill instead | `evidence` asks a changed `@_runs_in_child` function for a plant row inside it, and a plant list's `plants.txt` to be newer than every file its rows name; the spy patches `builtins.open` (p18), the kill test waits on its child's start (p21) | `tests/test_evidence.py::test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both`; `tests/test_read_child.py::test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api` | 0 |
+| P58-127 | G | 5.8cP6c1b3c | 1b-3c: checks that ran late. A tracked harness `.py` turned test_reader_guards red, found only at the S9 review (a docs file imports nothing, so pre-push's importer pick never ran the guard); a live stack left up stopped the push only after the hook's 15-minute run (the port check sat beside Playwright, at the end) | pre-push always runs the tree-reading guards (reader, prose, ledger, mutmut's copy) and checks the live stack's ports right after `evidence`, before the long run | `tests/test_push_checks.py::test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards` | 0 |
 ## Majors per class (the 5.7b class baseline)
 
 | class | rows | unenforced | recurrences |
@@ -445,7 +447,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | D | 4 | 0 | 13 |
 | E | 4 | 0 | 5 |
 | F | 4 | 1 | 4 |
-| G | 54 | 1 | 43 |
+| G | 56 | 1 | 43 |
 
 ## Classes closed (5.7b-2, 5.7b-3)
 

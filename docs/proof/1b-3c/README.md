@@ -107,13 +107,15 @@ is close-on-exec already), so the flag was removed (cf881c16).
 - `tests/test_reader_guards.py::<module>` (module changed): `import importlib.util`, for `_from_module`'s `resolve_name` (I6).
 - `tests/test_reader_guards.py::_parser_calls` (body changed): a relative import is now resolved to its module through `_from_module` (it was skipped), and a star import is a finding. Stronger: the guard reads imports it used to skip (I6; plants p12a–d, p13, p14).
 - `tests/test_reader_guards.py::_unjudged_modules` (body changed): the same resolution through `_from_module`, so a relative import's module is judged too.
+- `tests/test_evidence.py::<module>` (module changed): the module constant `CHILD`, a source with one `@_runs_in_child` function, for the new test of the child-code plant guard (pre-merge audit). No existing statement changed.
+- `tests/test_push_checks.py::<module>` (module changed): the module constant `TREE_GUARDS` and the helper `_always_run`, for the new test that the hook checks its ports first and always runs the tree guards (pre-merge audit). No existing statement changed.
 
 ## Reviews
 
 | stage | reviewer | majors | minors | outcome |
 |---|---|---|---|---|
 | S5 gated | code-review (high), silent-failure-hunter | 4 | several | fixed red-first before the record (798c1faa, b7ca6674): server faults stay bugs, the missing-upload log line, `expired()`, the watcher reads one message and its exception is retrieved, the stored-upload test spies on `io.open` |
-| S5 debate round 3 | red team vs advocate on the two reversals | 0 | 3 | both KEEP; residuals: chat's path check (follows.md), ENFILE/ESTALE as retryable (ledger), the uid in a log line (accepted: opaque, the scrubber masks PII) |
+| S5 debate round 3 | red team vs advocate on the two reversals | 0 | 3 | both KEEP; residuals: chat's path check (follows.md), ENFILE/ESTALE as retryable (1b-3d, the handoff), the uid in a log line (accepted: opaque, the scrubber masks PII) |
 | S9 | code-review (standards + spec) | 1 blocker, 2 major | 0 | the blocker: the harness as tracked `.py` turned test_reader_guards red (fixed: `.py.txt`, 8c19258d); the majors: "k reader slots" not said as moved and row G's record not landed (both said above; G lands before the PR) |
 | S9 | silent-failure-hunter | the same blocker | 2 | the oom write's OSError passes silently on a Linux with a read-only /proc (follow-up: gated code, a record each); the also_copy guard's regex skips f-strings and a third path part (named in its docstring) |
 | S9 | pr-test-analyzer | 1 | 4 | the major: no test saw either caller go back to reading bytes (new test 5a501ea5, plants p16/p17 caught); minors: the cap test's shape case runs the same code where FSIZE holds (the in-process `_shape_of` test is its check), no disconnect through the whole app stack (the middleware and the watcher are each tested; follow-up), the purged switch's log without a traceback, five awaits bounded by the reader's 120 s, not 10 s |
@@ -135,7 +137,8 @@ passed, 5 skipped), `--check main` (exit 0), `--plants plants.py` (19 of 19), `e
 | P58-125's retry has never built a real image (the run used the old image, retagged) | minor | said in P58-125 and the PR; it runs at the next `uv.lock` change |
 
 **Blind holdout**: a second agent, which never saw `tests/` or the plant list, wrote 6 plants
-from the product diff alone (sha256 `6d6dcdd3…cc438`), run with the touched test files:
+from the product diff alone (sha256 `6d6dcdd3…cc438`;
+[harness/holdout_plants.py.txt](harness/holdout_plants.py.txt)), run with the touched test files:
 
 | plant | first run | after |
 |---|---|---|
@@ -149,3 +152,49 @@ from the product diff alone (sha256 `6d6dcdd3…cc438`), run with the touched te
 The missed plant: the mutation record's survivors were 0 because `_child` is `@_runs_in_child`, so
 mutmut never mutates it; only plants reach it. The new test passed on the branch at its commit and
 fails under the plant (`RuntimeError: file reader ended (1) without a result`).
+
+## Pre-merge audit (the user's, after S12)
+
+Six reviewers ran in parallel, each given the code and not my conclusions: correctness,
+silent-failure, test gaps, security, unfinished work, and the root cause across 6c. Correctness and
+security found nothing at major or above. Ranked, with what was done:
+
+| # | sev | finding | done | proof |
+|---|---|---|---|---|
+| 1 | major | the "never read in the API" spy patched `io.open`; `open()` doesn't go through it (checked in 3.11) | `builtins.open` patched too | p18 CAUGHT |
+| 2 | major | the child's own `_bytes_of` was never reached through a real child (the parent's `is_file` stopped every missing case) | a link through `read_untrusted`; an upload purged while its read waits | p19 CAUGHT by both |
+| 3 | major | child code had no automatic check (mutmut skips `@_runs_in_child`: the S12 miss) | `evidence` asks a changed child function for a plant inside it, and a plant list for a run newer than what it names | test red (395d27d6), then green; on this branch it passes on p6 |
+| 4 | major | the plan's F6 doubt verdicts and F5 weakened-bar report were never done | F5 below; F6 in the second review | below |
+| 5 | medium | the mid-read kill test slept 1 s, so on a cold forkserver it could test the pre-start kill | it waits until its child was started | p21 CAUGHT |
+| 6 | medium | five new reads in tests were bounded only by the reader's 120 s | `wait_for` 30–60 s | — |
+| 7 | medium | `source.absolute()` untested | measured equivalent: a forkserver child starts in its parent's directory; no test, the line goes to 1b-3d | [harness/forkserver_cwd.py.txt](harness/forkserver_cwd.py.txt): child cwd `/private/tmp` after the parent's chdir |
+| 8 | minor | docs: plant count, "ENFILE (ledger)", stale carried items, the Key File Map | fixed | this commit |
+| 9 | process | the pre-push port check came last (a 15-minute run lost); tree guards ran only via importers (the harness blocker) | ports right after `evidence`; the guards always run (+16 s) | hook test red on the old hook, green on the new; P58-127 |
+
+Cut at the plan debate: a queue-wait test with `receive` set (no plant fails only it: `_gate` says
+its own timeout) and a whole-stack ASGI disconnect test (its plant is p11, already caught). Both
+are in 1b-3d. Deferred to 1b-3d because each is gated text, a record apiece: the unmounted volume
+said as "missing upload", the oom write silent on a read-only /proc, the watcher's non-disconnect
+at ERROR, the path in an INFO log, and chat's pre-existing 409 for our bug.
+
+**F5, the weakened bar** (constraint-driven-development; `evidence HEAD` exit 0 plus a grep of the
+diff outside docs):
+- 0 removed asserts.
+- 0 xfail, 0 `pytest.skip`, 0 `type: ignore`, 0 `pragma: no mutate`.
+- 1 `skipif`: the oom test, Linux only. It runs in the Linux image (`red.txt` I2) and in CI.
+- 2 new `noqa`:
+  - BLE001 in `_watch`: a `receive` that raises is logged and the read goes on (plant p12a);
+  - E731 in a guard test's lambda.
+- The child's BLE001 was already on main.
+
+**Root cause of the repeats** (the 6c ledger and Part notes, counted): G (tooling) holds 56 rows and
+43 recurrences, and 44 of the 125 fix commits since 2026-12-04 fixed the gates, not the product.
+The five classes:
+1. checks written in one environment that fail in another;
+2. hand lists instead of derived ones;
+3. proof that passes for the wrong reason;
+4. checks that run late;
+5. bounds guessed on one machine.
+
+This audit built the fixes for 3 (P58-126) and 4 (P58-127). The fixes for 1, 2 and 5 are "Part
+2-tools" in the handoff, ~6 h, ranked by recurrences prevented per hour.
