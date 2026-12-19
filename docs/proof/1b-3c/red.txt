@@ -1,0 +1,59 @@
+# 1b-3c: each test red at its test commit, then green after the fix (pytest -q output, last lines)
+
+## I1 _said walks exception groups
+red  (test commit 7dc7d933): FAILED tests/test_read_child.py::test_how_the_child_says_an_end_in_process (line 491: a group holding a MemoryError said as "bug")
+green (fix commit): tests/test_read_child.py 46 passed, 3 skipped (Linux-only)
+
+## I3 a stored upload opened in the child; I4 a shape read
+red  (test commit a43822b3): 11 failed, 61 passed, 3 skipped (test_read_child.py + test_read_queue.py)
+  FAILED test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api
+  FAILED test_a_stored_upload_the_child_cant_open_is_refused_in_words
+  FAILED test_a_shape_read_hands_back_the_columns_and_rows_never_the_frame[.csv/.xlsx/.json/.parquet]
+  FAILED test_the_upload_check_asks_the_child_for_the_shape_only
+  FAILED test_a_shape_is_written_only_for_a_frame_whose_dump_fit_the_cap
+  FAILED test_a_result_past_its_cap_is_never_written_whole[False] and [True] (no `shape` parameter)
+  FAILED test_read_queue.py::test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits
+green (fix commit): test_read_child, test_read_queue, test_read_gate, test_read_minors,
+  test_phi_review_fixes, test_channels, test_reader_guards, test_big_uploads, test_workspace_api:
+  316 passed, 8 skipped; test_connectors_sources, test_durable_runs, test_import_engine,
+  test_import_stripe, test_one_definition, test_imports_audit: 379 passed, 118 skipped (no local DBs)
+
+## I5 a request whose client left stops waiting and reading
+red  (test commit): 6 failed, 17 passed (test_read_queue.py; no `request_receive`: nothing listened)
+  FAILED test_a_request_whose_client_left_stops_waiting_and_frees_its_place
+  FAILED test_a_request_whose_client_left_mid_read_kills_its_child
+  FAILED test_a_request_whose_client_stays_reads_and_stops_listening
+  FAILED test_a_background_read_never_listens_for_a_client
+  FAILED test_a_receive_that_fails_leaves_the_read_to_finish
+  FAILED test_every_request_hands_its_reads_the_requests_receive
+green (fix commit): test_read_queue + test_read_child 78 passed, 3 skipped; the routes, guards,
+  imports, runs and channels (14 files) 603 passed, 123 skipped (no local DBs) after the paging
+  guard's two entries (the cancel loop moved to `_read_gated`; `_watch` listens on the request)
+
+## S5 gated review findings (code-review high + silent-failure-hunter, fresh agents)
+red  (test commit): 4 failed, 76 passed, 3 skipped (test_read_queue + test_read_child, --timeout 60)
+  FAILED test_a_message_other_than_the_disconnect_stops_listening_said   (a body chunk eaten unsaid;
+         a fake answering at once without waiting hung the whole run: `_watch` spun the loop)
+  FAILED test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving
+  FAILED test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits  (no log line)
+  FAILED test_a_stored_upload_the_child_cant_open_is_refused_in_words  (EACCES/EIO/EMFILE said as
+         the user's file)
+green (fix commit): test_read_queue, test_read_child, test_one_definition, test_phi_review_fixes,
+  test_connectors_sources, test_read_gate: 456 passed, 120 skipped (no local DBs); test_read_child
+  again after ruff's match=: 55 passed, 3 skipped
+
+## I2 the reader child is the OOM killer's first pick (Linux: the AWS host, x86_64)
+red  (test commit 2555fab4): 1 failed: `E assert np.int64(0) == 1000`
+green (fix commit 56afc2f3): test_read_child.py 59 passed (Linux, -n 8)
+
+## I6 the parser guard reads relative and star imports
+red  (test commit): 5 failed, 19 passed (test_reader_guards.py)
+  FAILED test_a_relative_import_is_read_as_its_module (3 cases: run_store, __init__, `from . import`)
+  FAILED test_a_relative_import_resolves_from_the_files_package_and_a_bad_one_fails_by_name
+  FAILED test_a_star_import_is_a_finding_no_bound_lists
+
+## I7 a nested pytest keeps LC_ALL and SSL_CERT_FILE
+red  (test commit): 1 failed, 1 passed (test_perf.py -k "nested or locale")
+  FAILED test_a_nested_pytest_keeps_the_locale_and_the_certificates
+green (fix commit): test_reader_guards + test_perf 27 passed; the real tree's 34 relative imports
+  now read, none a parser without its bound

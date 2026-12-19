@@ -167,9 +167,10 @@ def part_commits(branch: str, base: str = "main", root: Path = ROOT) -> dict | N
             p1, p2 = parents.split()   # a PR's merge has two parents
             return _span(root, p1, p2, _when(when))
     head = _git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    # or a detached checkout of its tip (1b-3b-2-3: mutation.py's and suite.py's worktrees)
+    # or a detached checkout on its line (1b-3b-2-3: mutation.py's and suite.py's worktrees; 1b-3c:
+    # the branch may move on while a record runs, so its tip need not be HEAD any more)
     if head == branch or head == "HEAD" and branch in _git(
-            root, "branch", "--points-at", "HEAD", "--format=%(refname:short)").split():
+            root, "branch", "--contains", "HEAD", "--format=%(refname:short)").split():
         return _span(root, base, "HEAD", None)
     if head == "HEAD" and os.environ.get("GITHUB_HEAD_REF") == branch \
             and MERGE_CI.match(_git(root, "log", "-1", "--format=%s").strip()):

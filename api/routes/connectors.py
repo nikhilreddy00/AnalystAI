@@ -118,10 +118,9 @@ async def _shape(content: bytes, suffix: str) -> tuple[list, int]:
     """(columns, rows) of a file's bytes read exactly as a run will read them (IngestionError if
     they aren't a table: a file that passes here can be analysed; r2a review: a shape-only check
     passed a file every run then refused). THE read before any new dataset version: an upload's,
-    a link's, an import's table."""
-    df, _ = await read_untrusted(content, suffix)
-    shape = (list(df.columns), len(df))
-    del df
+    a link's, an import's table. The child sends only the shape, after the frame passed the
+    result cap a run's read meets (1b-3c: the frame was unpickled here, up to 512 MiB)."""
+    shape, _ = await read_untrusted(content, suffix, shape=True)
     return shape
 
 

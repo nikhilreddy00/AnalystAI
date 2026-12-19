@@ -217,6 +217,172 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
     assert (turns.reads, turns.bytes, dict(turns.asked), turns.busy) == (0, 0, {}, False)
 
 
+async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path,
+                                                                                    caplog):
+    """1b-3c: a run's or a switch's read of a stored upload holds nothing while it waits (the child
+    opens the path), so it counts no bytes against a request's room; a purged upload is said at
+    once, never after its turn."""
+    from agents.errors import IngestionError
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"x" * MB)
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(path, ".csv", _target=_quick))
+    try:
+        await asyncio.sleep(0.2)
+        assert cc._turns().reads == 1 and cc._turns().bytes == 0
+        with caplog.at_level("INFO", logger=cc.logger.name), pytest.raises(IngestionError) as e:
+            await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
+        assert e.value.detail == "missing upload"
+        # said in the log with its path: an unmounted volume shows as every upload missing
+        assert f"stored upload missing: {tmp_path / 'gone.csv'}" in caplog.text
+    finally:
+        await _end([task])
+
+
+async def test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child(reader_lock,
+                                                                                  tmp_path):
+    """Pre-merge audit: the parent's `is_file` passed, then the file went before the child's turn.
+    The child's own open says it in the same words (never "our bug")."""
+    from agents.errors import IngestionError
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"a\n1\n")
+    fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # another process's read holds the host
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(path, ".csv"))
+    try:
+        for _ in range(100):   # past the parent's check (a thread hop), waiting its turn
+            if cc._turns().reads == 1:
+                break
+            await asyncio.sleep(0.05)
+        assert cc._turns().reads == 1
+        path.unlink()
+    except BaseException:
+        os.close(fd)
+        await _end([task])   # never a read left behind on a red run (second review)
+        raise
+    os.close(fd)
+    with pytest.raises(IngestionError) as e:
+        await asyncio.wait_for(task, 30)
+    assert e.value.detail == "missing upload"
+    await _end([])
+
+
+# ── a request whose client left stops waiting and reading (1b-3c) ─────────────────────────────
+
+class _Client:
+    """A request's ASGI `receive` once its body is read: it answers when the client leaves."""
+
+    def __init__(self) -> None:
+        self.gone, self.calls = asyncio.Event(), 0
+
+    async def receive(self):
+        self.calls += 1
+        await self.gone.wait()
+        return {"type": "http.disconnect"}
+
+
+async def test_a_request_whose_client_left_stops_waiting_and_frees_its_place(held):
+    """A closed tab kept its upload in the queue up to 120 s, holding its bytes, then read and
+    stored it for no one."""
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    task = asyncio.ensure_future(_read("u0", b"x" * MB))
+    await asyncio.sleep(0.2)
+    assert cc._turns().reads == 1 and cc._turns().bytes == MB
+    client.gone.set()
+    with pytest.raises(cc.ReaderBusy) as e:
+        await asyncio.wait_for(task, 3)
+    assert e.value.detail == "caller left"
+    await _end([])
+
+
+async def test_a_request_whose_client_left_mid_read_kills_its_child(reader_lock, monkeypatch):
+    from tests.test_read_child import _hang
+    started = []   # pre-merge audit: a sleep(1) on a cold forkserver tested the pre-start kill
+    real_start = cc._CTX.Process.start
+    monkeypatch.setattr(cc._CTX.Process, "start",
+                        lambda self: (real_start(self), started.append(self))[0])
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(b"x", ".csv", _target=_hang))
+    for _ in range(100):   # until the child was started (it hangs 60 s)
+        if started:
+            break
+        await asyncio.sleep(0.1)
+    assert started and started[0].is_alive()
+    client.gone.set()
+    with pytest.raises(cc.ReaderBusy):
+        await asyncio.wait_for(task, 10)
+    cc.request_receive.set(None)
+    await asyncio.wait_for(_read("u1", b"a"), 10)   # the reader is free at once: the child is gone
+    await _end([])
+
+
+async def test_a_request_whose_client_stays_reads_and_stops_listening(reader_lock):
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and client.calls == 1
+    assert not [t for t in asyncio.all_tasks() if "_watch" in repr(t.get_coro())]
+
+
+async def test_a_background_read_never_listens_for_a_client(reader_lock):
+    """A run's or a refresh's read copied a request's context: no one waits on it to leave."""
+    client = _Client()
+    cc.request_receive.set(client.receive)
+    await asyncio.wait_for(_read("u0", b"a", request=False), 10)
+    assert client.calls == 0
+
+
+async def test_a_receive_that_fails_leaves_the_read_to_finish(reader_lock, caplog):
+    async def broken():
+        raise RuntimeError("receive broke")
+    cc.request_receive.set(broken)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and "can't tell whether its caller left" in caplog.text
+
+
+async def test_a_message_other_than_the_disconnect_stops_listening_said(reader_lock, caplog):
+    """A route that read a file before its body: the watcher would eat its body (review)."""
+    seen, never = [], asyncio.Event()
+
+    async def body():   # one chunk, then waits, as uvicorn's does
+        seen.append(1)
+        if len(seen) > 1:
+            await never.wait()
+        return {"type": "http.request", "body": b"x", "more_body": True}
+    cc.request_receive.set(body)
+    df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
+    assert len(df) == 1 and seen == [1] and "file read: its request's body was not read" in caplog.text
+
+
+async def test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving(reader_lock,
+                                                                                    monkeypatch):
+    """TimeoutError is also OSError's ETIMEDOUT (an NFS temp dir): our fault, never "caller left"
+    (review)."""
+    def stalled(*a, **k):
+        raise TimeoutError(110, "Connection timed out")
+    monkeypatch.setattr(cc.tempfile, "mkstemp", stalled)
+    cc.request_receive.set(_Client().receive)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(_read("u0", b"a"), 10)
+
+
+async def test_every_request_hands_its_reads_the_requests_receive():
+    from api.middleware import ReadsForRequests
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(cc.request_receive.get() is receive)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+    await ReadsForRequests(app)({"type": "http"}, receive, None)
+    assert seen == [True] and cc.request_receive.get() is None
+
+
 # ── the routes say it ──────────────────────────────────────────────────────────────────────────
 
 async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_is_read(
@@ -288,3 +454,31 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
     s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
     with pytest.raises(cc.ReaderBusy):
         await _last_turn_pii(s)
+
+
+async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes(
+        tmp_path, monkeypatch):
+    """1b-3c S9 (pr-test-analyzer): a caller back on `read_bytes` holds the whole file in the API
+    while its read waits, and every outcome test still passes: the readers' argument is the check."""
+    from agents.ingestion_agent import build_contract, prepare_frame
+    from api.routes.chat import _last_turn_pii
+    from evals import datagen
+    from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
+    df, _ = datagen.make("encounters", 1)   # patient columns: the switch reads its earlier file
+    _, contract = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
+    path = tmp_path / "old.csv"
+    path.write_bytes(df.to_csv(index=False).encode())
+    given = []
+
+    async def spy(source, *_a, **_k):
+        given.append(source)
+        raise cc.ReaderBusy("stop here")
+    monkeypatch.setattr(cc, "read_untrusted", spy)
+    monkeypatch.setattr(cc, "_validate_upload_path", lambda p: path)   # tmp_path isn't uploads/
+    config = ConnectorConfig(type=ConnectorType.CSV, file_path=str(path))
+    with pytest.raises(cc.ReaderBusy):   # a run's read (the ingestion connector)
+        await cc.CSVConnector(config)._read()
+    with pytest.raises(cc.ReaderBusy):   # chat's dataset switch
+        await _last_turn_pii(AnalysisSession(session_id="s", cleaned_data_path="x",
+                                             data_contract=contract, connector_config=config))
+    assert len(given) == 2 and all(isinstance(g, cc.Path) and g == path for g in given), given

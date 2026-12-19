@@ -27,13 +27,14 @@ fi
 # The image holds only the dependencies. libodbc2: pyodbc's wheel loads it (a test builds an
 # mssql+pyodbc engine); no SQL Server driver. git: as CI's runners, for the tests that build a
 # repo in tmp_path (P58-109: six failed here, unseen 3 weeks). UV_PROJECT_ENVIRONMENT: the venv
-# lives outside /src, where the repo's files are copied at run time.
+# lives outside /src, where the repo's files are copied at run time. The sync: 5 tries, 4 downloads
+# at once (1b-3c: colima's resolver dropped lookups mid-sync three times running; one lookup passed).
 dockerfile='FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
 RUN apt-get update -q && apt-get install -yq --no-install-recommends libodbc2 git && rm -rf /var/lib/apt/lists/*
 ENV UV_PROJECT_ENVIRONMENT=/venv PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --extra dev --no-install-project'
+RUN for try in 1 2 3 4 5; do UV_CONCURRENT_DOWNLOADS=4 uv sync --frozen --extra dev --no-install-project && exit 0; echo "uv sync failed (try $try of 5)"; sleep 15; done; exit 1'
 # tagged by what decides it (never stale); the one before is removed (they are 1.3 GB each)
 h=$( (cat pyproject.toml uv.lock; printf '%s' "$dockerfile") | shasum | cut -c1-12)
 if ! docker image inspect "aai-linux:$h" >/dev/null 2>&1; then

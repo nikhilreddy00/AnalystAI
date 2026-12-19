@@ -122,9 +122,19 @@ def test_a_nested_pytest_gets_only_the_allowed_environment(monkeypatch):
     monkeypatch.setenv("UV_CACHE_DIR", "/c")
     env = nested_pytest_env(TEST_MSSQL_URL="u")
     assert {k for k in env if not k.startswith("UV_")} <= {
-        "PATH", "HOME", "LANG", "TMPDIR", "VIRTUAL_ENV", "CI", "TEST_MSSQL_URL"}
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV", "CI", "SSL_CERT_FILE",
+        "TEST_MSSQL_URL"}
     assert env["PATH"] == os.environ["PATH"] and env["UV_CACHE_DIR"] == "/c"
     assert env["TEST_MSSQL_URL"] == "u"
+
+
+def test_a_nested_pytest_keeps_the_locale_and_the_certificates(monkeypatch):
+    """1b-3c (r2b): LC_ALL overrides LANG, so a child without it parsed in another locale; and
+    SSL_CERT_FILE is how a host behind a TLS proxy trusts it."""
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    monkeypatch.setenv("SSL_CERT_FILE", "/certs.pem")
+    env = nested_pytest_env()
+    assert (env.get("LC_ALL"), env.get("SSL_CERT_FILE")) == ("C.UTF-8", "/certs.pem")
 
 
 def test_perf_tests_run_only_when_asked_for():

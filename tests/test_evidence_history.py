@@ -21,7 +21,9 @@ def test_merged_prs_the_rule_was_not_written_from_are_red(monkeypatch):
     assert ("tests/test_imports.py::test_every_recorded_shopify_page_imports",
             "expected value changed") in findings("273e0c9", "7f20a5f")
     got = check("0d06e75", True, base="4c1c766")
-    assert got[-2].startswith("no proof: product files changed (")
+    assert got[-3].startswith("no proof: product files changed (")
+    # 1b-3c audit: #46 changed `_child` with no plant, which the plant guard now says
+    assert got[-2].startswith("child code without a plant: connectors/csv_connector.py::_child ")
     assert got[-1].startswith("no follows row:")
 
 

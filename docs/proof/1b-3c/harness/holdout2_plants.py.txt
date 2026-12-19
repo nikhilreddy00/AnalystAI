@@ -1,0 +1,25 @@
+# The pre-merge audit's second blind holdout, as its writer handed it over (sha256 d2fce9cb…a420):
+# written from the diff of scripts/evidence.py and .githooks/pre-push alone, never `tests/`.
+# "TOUCHED" was replaced, after the hash, by tests/test_evidence.py and
+# tests/test_push_checks.py::test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards.
+# 4 of 6 at first (h3, h5 MISSED), 6 of 6 after 7beebfaa.
+PLANTS = [
+    {"name": "h1", "file": "scripts/evidence.py",
+     "old": "if name in old and ast.dump(old[name]) == ast.dump(fn):",
+     "new": "if name in old:", "tests": ["TOUCHED"]},
+    {"name": "h2", "file": "scripts/evidence.py",
+     "old": "isinstance(r.get(\"old\"), str) and r[\"old\"] in src",
+     "new": "isinstance(r.get(\"old\"), str) and r[\"old\"] in new_text", "tests": ["TOUCHED"]},
+    {"name": "h3", "file": "scripts/evidence.py",
+     "old": "if moved and (not ran or subprocess.run(",
+     "new": "if moved and (ran and subprocess.run(", "tests": ["TOUCHED"]},
+    {"name": "h4", "file": "scripts/evidence.py",
+     "old": "if isinstance(f, str)} | {p})",
+     "new": "if isinstance(f, str)})", "tests": ["TOUCHED"]},
+    {"name": "h5", "file": ".githooks/pre-push",
+     "old": "for port in 3100 8100 54321; do",
+     "new": "for port in 3100 8100; do", "tests": ["TOUCHED"]},
+    {"name": "h6", "file": ".githooks/pre-push",
+     "old": "    tests/test_reader_guards.py tests/test_prose_audit.py",
+     "new": "    tests/test_prose_audit.py", "tests": ["TOUCHED"]},
+]

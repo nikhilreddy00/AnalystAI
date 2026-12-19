@@ -756,6 +756,12 @@ reading_for: contextvars.ContextVar[tuple[str, bool] | None] = contextvars.Conte
 # its user: a read still UNSIGNED is a route reading without it, refused loudly (review: an unset
 # user silently read as background, never bounded or timed). Compared by identity.
 UNSIGNED: tuple[str, bool] = ("", True)
+# The request's ASGI `receive` (1b-3c), set by api.middleware.ReadsForRequests for every request:
+# a request read listens on it, so a client that leaves (a closed tab) stops its wait and its read.
+# Starlette never cancels a plain handler when its client goes. Every reading route has read its
+# body before it reads a file (FastAPI parses the form or the JSON before the handler runs), so
+# what `receive` answers then is only the disconnect. None: no request (a run, a script, a test).
+request_receive: contextvars.ContextVar = contextvars.ContextVar("request_receive", default=None)
 
 
 def _reader() -> tuple[str, bool]:
@@ -898,7 +904,8 @@ def _said(exc: BaseException) -> tuple:
     MemoryError; the resident-peak share in _outcome catches it only near the limit."""
     # Both links, unlike a traceback (which drops a suppressed context): `raise X from Y` while
     # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
-    # wins over a later error: running out is the cause the user can act on.
+    # wins over a later error: running out is the cause the user can act on. A group's members
+    # too (1b-3c): `subgroup` would miss a member's own chain.
     seen, links = set(), [exc]
     while links:
         link = links.pop()
@@ -907,16 +914,53 @@ def _said(exc: BaseException) -> tuple:
         if isinstance(link, MemoryError):
             return ("memory", None, None)
         seen.add(id(link))
-        links += [link.__cause__, link.__context__]
+        links += [link.__cause__, link.__context__,
+                  *(link.exceptions if isinstance(link, BaseExceptionGroup) else ())]
     if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
         return ("refused", exc.detail, exc.user_message)
     import traceback
     return ("bug", "".join(traceback.format_exception(exc)), None)
 
 
+def _missing_upload() -> IngestionError:
+    return IngestionError("missing upload", "The file behind this dataset is no longer available. "
+                          "Upload it again to continue.")
+
+
+def _bytes_of(source: bytes | Path) -> bytes:
+    """The bytes a read reads: as given, or a stored upload opened here, in the child (1b-3c: the
+    API never holds a waiting read's file). Never through a symlink as the last component (the
+    parent's path checks cover the rest). A purged upload or a planted link is a refusal in words;
+    any other failure (out of descriptors, a volume's owner, an I/O error) is the server's, so it
+    stays our bug with its traceback and errno (review: said as "upload again", no one heard)."""
+    if not isinstance(source, Path):
+        return source
+    try:
+        with open(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:   # close-on-exec: PEP 446
+            return f.read()
+    except FileNotFoundError:
+        raise _missing_upload() from None
+    except OSError as exc:
+        if exc.errno != errno.ELOOP:
+            raise
+        raise IngestionError("upload unreadable (a link)", "The file behind this dataset "
+                             "can't be opened. Upload it again to continue.") from None
+
+
+def _shape_of(out: tuple, size: int, result: int) -> tuple:
+    """What a shape read writes in place of the frame it dumped (1b-3c): the frame's (columns,
+    rows), when its dump fit the result cap. The dump runs first, as a run's read does, so a file
+    the upload passes is one every run can read (r2a); where no RLIMIT_FSIZE stopped a dump past
+    the cap, it is still too large."""
+    if size > result:
+        return ("too large", None, None)
+    kind, frame, info = out
+    return (kind, (list(frame.columns), len(frame)), info)
+
+
 @_runs_in_child
-def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, result: int,
-           target=None) -> None:
+def _child(out_path: str, source: bytes | Path, suffix: str, data: int, cpu: int, result: int,
+           target=None, shape: bool = False) -> None:
     import resource
     signal.signal(signal.SIGINT, signal.SIG_DFL)   # Ctrl-C ends it as a signal, not our "bug"
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # a crash dumps nothing in the work dir
@@ -931,20 +975,30 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
                                      else min(hard, cap)))
         except (ValueError, OSError):   # macOS: no limit (start_reader said so)
             pass
+    try:   # the OOM killer's first pick, never the API holding every waiting request (1b-3c); an
+        with open("/proc/self/oom_score_adj", "w") as f:   # unprivileged process may raise its own
+            f.write("1000")
+    except OSError:   # not Linux: no OOM killer to steer (the RLIMITs still bound it)
+        pass
     pa.set_memory_pool(pa.system_memory_pool())   # Arrow's default pool reserves 0.5-0.7 GB more
     try:
-        out = ("ok", *(target or _read_bytes)(content, suffix))
+        out = ("ok", *(target or _read_bytes)(_bytes_of(source), suffix))
     except BaseException as exc:   # noqa: BLE001 — each said below by what ended the read
         try:
             out = _said(exc)
         except MemoryError:   # walking or formatting the chain ran out too, near the limit: a
             out = ("memory", None, None)   # memory refusal, never "ended without a result" (CI 1b-1)
-    del content
+    del source
     usage = resource.getrusage(resource.RUSAGE_SELF)
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)   # KiB on Linux
+    cpu_s = usage.ru_utime + usage.ru_stime
     try:   # streamed to a file: pickle.dumps grew a second copy of the frame and failed a 99 MB
         with open(out_path, "wb") as f:   # file of short codes at the limit (r2a review)
-            pickle.dump((*out, peak, usage.ru_utime + usage.ru_stime), f, protocol=5)
+            pickle.dump((*out, peak, cpu_s), f, protocol=5)
+            size = f.tell()
+        if shape and out[0] == "ok":   # the frame dumped whole first, then only its shape kept
+            with open(out_path, "wb") as f:
+                pickle.dump((*_shape_of(out, size, result), peak, cpu_s), f)
         said = None
     except MemoryError:
         said = "memory"
@@ -960,8 +1014,8 @@ def _child(out_path: str, content: bytes, suffix: str, data: int, cpu: int, resu
     os._exit(0)
 
 
-def _read_in_child(content: bytes, suffix: str, target, started: list,
-                   left: threading.Event, advice: str = _ADVICE) -> tuple:
+def _read_in_child(source: bytes | Path, suffix: str, target, started: list,
+                   left: threading.Event, advice: str = _ADVICE, shape: bool = False) -> tuple:
     """One read in a child, waited for on this thread: (frame, info) or the refusal. The child is
     put on `started` as it starts, so a caller that leaves can kill it; one that left while it
     was starting (`left` set before it was on the list) is killed here."""
@@ -972,7 +1026,8 @@ def _read_in_child(content: bytes, suffix: str, target, started: list,
     try:
         # the result cap clamped to the host's hard FSIZE: one above it failed setrlimit in the
         # child, which then wrote unbounded (1a-r2a re-review)
-        child = _CTX.Process(target=_child, args=(out, content, suffix, *limits, result, target))
+        child = _CTX.Process(target=_child, args=(out, source, suffix, *limits, result, target,
+                                                  shape))
         child.start()
         started.append(child)
         if left.is_set():   # the caller sets `left`, then kills what is on the list: one of us
@@ -1186,18 +1241,66 @@ def lock_holds() -> bool:
         os.close(a)
 
 
-async def read_untrusted(content: bytes, suffix: str, *, advice: str = _ADVICE, _target=None):
+async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = False,
+                         advice: str = _ADVICE, _target=None):
     """Read untrusted bytes as `_read_bytes` does, in a child the OS bounds: (frame, info), or
     IngestionError in the words of what ran out (`advice`: what the user can do about a file too
-    big, an upload's by default). One child a host (`_gate`), fair across users; a caller that
-    leaves kills its child. A request's read that ended for the server's reason (a stop, a full
-    disk) is ReaderBusy: a 503, try again, never the file's 400. `_target` lets a test run a crash
-    in the child instead of the reader."""
-    async with _gate(len(content)):
+    big, an upload's by default). `source`: the bytes, or a stored upload's path the child opens
+    (1b-3c: a waiting read holds no file in the API, so it counts no bytes). `shape`: ((columns,
+    rows), info) instead of the frame, after the frame passed the result cap (the upload's check).
+    One child a host (`_gate`), fair across users; a caller that leaves kills its child. A
+    request's read that ended for the server's reason (a stop, a full disk) is ReaderBusy: a 503,
+    try again, never the file's 400. `_target` lets a test run a crash in the child instead of the
+    reader."""
+    if isinstance(source, Path):
+        if not await asyncio.to_thread(source.is_file):   # purged: said now, never after a turn
+            # with its path: an unmounted volume shows as every upload missing (review)
+            logger.info("file read refused: stored upload missing: %s", source)
+            raise _missing_upload()
+        source = source.absolute()   # the child's working directory is the forkserver's
+    receive = request_receive.get() if _reader()[1] else None   # a background read: no one to leave
+    if receive is None:
+        return await _read_gated(source, suffix, shape, advice, _target)
+    try:
+        async with asyncio.timeout(None) as left:
+            watcher = asyncio.ensure_future(_watch(receive, left))
+            try:
+                return await _read_gated(source, suffix, shape, advice, _target)
+            finally:   # never left running. A client that left as the read finished is still
+                watcher.cancel()   # said as gone: no one hears the answer
+                await asyncio.wait([watcher])
+                if not watcher.cancelled() and (bug := watcher.exception()):   # retrieved, said
+                    logger.error("file read: its caller's watch failed", exc_info=bug)
+    except TimeoutError:   # ETIMEDOUT is one too (an NFS temp dir): only `left`'s is the caller's
+        if not left.expired():
+            raise
+        logger.info("file read dropped: its caller left")
+        raise ReaderBusy("caller left") from None
+
+
+async def _watch(receive, left: asyncio.Timeout) -> None:
+    """Ends `left` (the read, through its own cancel path: the child killed, the gate freed) when
+    the request's client disconnects. A `receive` that fails, or answers anything else (a body
+    the route never read: listening on would eat it), stops listening, said: the read goes on,
+    bounded as ever."""
+    try:
+        said = (await receive()).get("type")
+    except Exception:   # noqa: BLE001 — logged; the read itself is unaffected
+        logger.warning("file read: can't tell whether its caller left", exc_info=True)
+        return
+    if said != "http.disconnect":
+        logger.warning("file read: its request's body was not read (%s); not listening", said)
+        return
+    left.reschedule(asyncio.get_running_loop().time())
+
+
+async def _read_gated(source: bytes | Path, suffix: str, shape: bool, advice: str, _target):
+    """read_untrusted's read: its turn at the gate, then the child."""
+    async with _gate(0 if isinstance(source, Path) else len(source)):
         started: list = []
         left = threading.Event()
-        reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, content, suffix,
-                                                          _target, started, left, advice))
+        reading = asyncio.ensure_future(asyncio.to_thread(_read_in_child, source, suffix,
+                                                          _target, started, left, advice, shape))
         try:
             return await asyncio.shield(reading)
         except IngestionError as exc:
@@ -1226,13 +1329,8 @@ class CSVConnector(DataConnector):
         raw_path = self.config.file_path
         if not raw_path:
             raise ValueError("file_path is required for CSV connector")
-        path = _validate_upload_path(raw_path)
-        try:
-            content = await asyncio.to_thread(path.read_bytes)
-        except FileNotFoundError as exc:   # purged, or the disk was replaced
-            raise IngestionError("missing upload", "The file behind this dataset is no longer "
-                                 "available. Upload it again to continue.") from exc
-        df, self.read_info = await read_untrusted(content, path.suffix.lower())
+        path = _validate_upload_path(raw_path)   # purged, or the disk replaced: "missing upload"
+        df, self.read_info = await read_untrusted(path, path.suffix.lower())
         return df
 
     async def test_connection(self) -> tuple[bool, str]:
