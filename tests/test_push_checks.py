@@ -750,7 +750,7 @@ def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_fo
 
 
 TREE_GUARDS = ["tests/test_reader_guards.py", "tests/test_prose_audit.py", "tests/test_retro_ledger.py",
-               "tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy"]
+               "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"]
 
 
 def _always_run(hook: str) -> str:

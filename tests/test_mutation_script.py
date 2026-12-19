@@ -716,32 +716,38 @@ def test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard():
     assert lists - SOURCE_GUARDS == set()
 
 
-def test_every_repo_file_a_test_names_is_in_mutmuts_copy():
-    """1b-3c (P58-67's class, fifth time: P58-81, the Dockerfile, the README, `.gitignore`, then
-    test_read_gate's `.dockerignore`s and frontend/Dockerfile): a test read a tracked file mutmut
-    doesn't copy, and the next record's preflight was red on AWS. `also_copy` is a hand list, so it
-    is checked when a test starts reading a file, by its text: each `ROOT / "..."` a test file
-    names that git tracks is copied, or the file is a source guard. A path built another way
-    (`Path(__file__).parents[1] / ...`, an f-string, a third part, a test under a subfolder of
-    tests/) is still the preflight's job."""
-    import re
+@pytest.mark.skipif(not shutil.which("git"), reason="the copy is what git tracks")
+def test_mutmuts_copy_is_every_tracked_file(tmp_path):
+    """Part 2-tools (P58-67's class, five times: P58-81, the Dockerfile, the README, `.gitignore`,
+    then test_read_gate's `.dockerignore`s and frontend/Dockerfile): `also_copy` was a hand list,
+    and each time a test read a tracked file it lacked, a record's preflight or stats phase died.
+    The copy is now every top-level entry git tracks (a fresh worktree holds nothing else), but a
+    whole source_paths entry, which mutmut copies and mutates itself. An untracked file is never
+    copied at the top; one inside a tracked folder would be, which a fresh worktree never holds."""
     import tomllib
-    from scripts.mutation import SOURCE_GUARDS
-    cfg = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]
-    copied = [*cfg["source_paths"], *cfg["also_copy"], "tests/", "pyproject.toml", "uv.lock"]
-    tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True,
-                                 text=True, check=True).stdout.splitlines())
-    named = re.compile(r"""ROOT\s*/\s*["']([^"']+)["'](?:\s*/\s*["']([^"']+)["'])?""")
-    missing = set()
-    for p in sorted((ROOT / "tests").glob("test_*.py")):
-        if f"tests/{p.name}" in SOURCE_GUARDS:
-            continue
-        for m in named.finditer(p.read_text()):
-            path = "/".join(filter(None, m.groups()))
-            if (path in tracked or any(t.startswith(path + "/") for t in tracked)) and not any(
-                    path == c.rstrip("/") or path.startswith(c.rstrip("/") + "/") for c in copied):
-                missing.add(f"tests/{p.name}: {path}")
-    assert missing == set(), f"add to [tool.mutmut] also_copy: {sorted(missing)}"
+
+    from scripts.mutation import copied, mutmut_tree, preflight, worktree_config
+    files = {"src.py": "X = 1\n", "docs/notes/x.md": "read by a test\n", "pkg/m.py": "Y = 2\n",
+             "pyproject.toml": '[tool.mutmut]\nsource_paths = ["src.py", "pkg/"]\n'
+                               "[tool.pytest.ini_options]\n",
+             "tests/test_reads.py": "from pathlib import Path\ndef test_reads():\n    assert (Path("
+                                    "__file__).resolve().parents[1] / 'docs/notes/x.md').exists()\n"}
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    for cmd in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@t"],
+                ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path), *cmd], check=True, capture_output=True)
+    (tmp_path / "scratch.txt").write_text("untracked\n")
+    copy = copied(tmp_path)
+    assert copy == ["docs/", "pyproject.toml", "tests/"]   # src.py and pkg/ are source paths
+    cfg = tmp_path / "pyproject.toml"
+    cfg.write_text(worktree_config(cfg.read_text(), ["tests/test_reads.py"], copy=copy))
+    with mutmut_tree(tmp_path) as tree:
+        assert (tree / "docs/notes/x.md").is_file() and not (tree / "scratch.txt").exists()
+        assert preflight(["tests/test_reads.py"], tree) is None
+    # the repo keeps no hand list: the derived one is the only copy
+    assert "also_copy" not in tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]
 
 
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():

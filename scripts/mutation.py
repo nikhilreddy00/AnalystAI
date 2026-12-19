@@ -510,17 +510,31 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     return run, killed
 
 
-def worktree_config(text: str, tests: list[str], debug: bool = False) -> str:
+def copied(wt: Path) -> list[str]:
+    """mutmut's `also_copy`: every top-level entry git tracks in the worktree (a fresh worktree
+    holds nothing else), but a whole `source_paths` entry, which mutmut copies and mutates itself.
+    Part 2-tools: a hand list here lost five records to a file a test read that it lacked
+    (P58-67: the Dockerfile, the README, `.gitignore`, test_read_gate's ignores, frontend's)."""
+    tracked = subprocess.run(["git", "-C", str(wt), "ls-files"], capture_output=True, text=True,
+                             check=True).stdout.splitlines()
+    tops = {f.split("/", 1)[0] + ("/" if "/" in f else "") for f in tracked}
+    return sorted(tops - set(source_paths(wt)))
+
+
+def worktree_config(text: str, tests: list[str], debug: bool = False,
+                    copy: list[str] | None = None) -> str:
     """The throwaway worktree's pyproject: mutmut's test selection; its constant covering a
     fork's cold start (its limit is (Σ calls + constant) × 15; at the default 1 a few fast tests
     gave under the cold import, so a hang read as a timeout); pytest-timeout timing the call
     only, the phase mutmut's stats measure (retro 5.8c Part 6b: a setup-timed bound failed every
     fork's cold first test). `debug`: mutmut prints pytest's own output (the stats phase only:
-    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a)."""
+    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a). `copy`:
+    mutmut's `also_copy` (`copied()`), never a hand list in pyproject."""
     if "[tool.mutmut]\n" not in text or "[tool.pytest.ini_options]\n" not in text:
         raise SystemExit("pyproject.toml needs its [tool.mutmut] and [tool.pytest.ini_options] tables")
     return text.replace(
         "[tool.mutmut]\n", "[tool.mutmut]\n" + ("debug = true\n" if debug else "") +
+        (f"also_copy = {json.dumps(copy)}\n" if copy is not None else "") +
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
         f"timeout_constant = {COLD_START_S}\n"
         f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
@@ -927,15 +941,15 @@ def main() -> int:
                                f"{args.changed_since}...HEAD"], capture_output=True, text=True,
                               check=True).stdout.split()
         if outside := outside_source_paths(diff, source_paths()):
-            print(f"NOT MUTATED, changed but outside [tool.mutmut] source_paths (move a file "
-                  f"there from also_copy to gate it): {' '.join(outside)}")
+            print(f"NOT MUTATED, changed but outside [tool.mutmut] source_paths (add a file "
+                  f"there to gate it): {' '.join(outside)}")
         if not args.functions:
             return 0
     if not args.functions:
         ap.error("name a function, or pass --changed-since")
     if missing := undefined(args.functions, source_paths()):
-        ap.error(f"no [tool.mutmut] source_paths file defines {' '.join(missing)} (move its file "
-                 f"there from also_copy)")
+        ap.error(f"no [tool.mutmut] source_paths file defines {' '.join(missing)} (add its file "
+                 f"there)")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
     if short := short_of_disk():
@@ -947,8 +961,8 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        base = cfg.read_text()
-        cfg.write_text(worktree_config(base, tests, debug=True))
+        base, copy = cfg.read_text(), copied(wt)
+        cfg.write_text(worktree_config(base, tests, debug=True, copy=copy))
         cached, stats = cached_stats(tests), wt / "mutants" / "mutmut-stats.json"
         if not cached.is_file():   # kept stats: these tests already ran green here, serially
             with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
@@ -976,7 +990,7 @@ def main() -> int:
                                  env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
         gen.stdout, gen.stderr = progress.read_text(), ""
         note_stats_time(STATS_TIMES, reused, stats.is_file(), files, time.time() - began)
-        cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
+        cfg.write_text(worktree_config(base, tests, copy=copy))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
             cached.parent.mkdir(parents=True, exist_ok=True)

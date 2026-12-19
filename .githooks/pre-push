@@ -116,10 +116,11 @@ else
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
     tests/test_wall_clock.py tests/test_plan_steps.py \
     tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py \
-    "tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy"
+    "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"
   # ^ the guards that read the whole tree, whatever changed: a docs or harness file imports
   # nothing, so the importer pick never ran them (1b-3c: a tracked harness .py turned the reader
-  # guard red, found only at review; also_copy's drift only at the AWS record)
+  # guard red, found only at review; also_copy's drift only at the AWS record, until Part 2-tools
+  # derived the copy from git: the last test checks pyproject keeps no hand list)
 fi
 # the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,
 # P58-84: that behaviour was first seen in CI; P58-83: nothing beside the test databases' VM)
