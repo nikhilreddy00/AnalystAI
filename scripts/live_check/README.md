@@ -32,6 +32,11 @@ Spend: each overview is a paid run (~$0.13) and a targeted question runs the who
 `uv run python scripts/live_check/spend.py --since "<start>" --budget <estimate>` (exit 1 when over).
 Domain end check for the finished domains at $0: `scripts/ui_check` with `make_fixture.py --dataset <name>`.
 
+**A main-vs-branch number** (Part 2-tools): print it through `scripts/live_check/ab.py`'s `ab()`.
+It refuses without an A/A control, meaning A measured twice under the same setup and warm-up. It
+says a B−A inside that spread as "within noise" (1b-3c's P3 compared a cold main with a warm
+branch and was withdrawn).
+
 **Measuring memory** (sizing a `mem_limit`): `uv run python scripts/live_check/memory_sample.py
 <container> --until <file> --deadline <s>` beside the load, one fresh container per scenario; its
 docstring says what "held" counts. The whole stack as `docker compose up` starts it, built and
