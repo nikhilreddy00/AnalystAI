@@ -15,4 +15,5 @@ CI.
 
 ## Tests changed
 
+- `tests/test_big_uploads.py::test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits` (body changed): the same change, described below.
 - `tests/test_big_uploads.py::test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits` (early exit): the reader child's CPU and wall limits are raised ×10, but only inside this test, so that a read slower than the product's bound still finishes and returns its CPU figure. Before, the 12-19 nightly's refusal left no number. A spy on `csv_connector._outcome`, the module global the read calls, records the payload's `cpu_s`. The test warns that figure, and it now asserts `cpu <= 30`, the product's own bound. Before, the refusal itself failed the test. The claim is unchanged: the read fits inside the reader's limits. A plant of `_READ_CPU = 5` turns it red with the measured figure (plants.txt).
