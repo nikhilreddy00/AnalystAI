@@ -15,6 +15,9 @@ CI.
 
 ## Tests changed
 
+- `tests/test_one_definition.py::test_a_spells_ended_statuses_are_read_once` (body changed): finds who reads `.ended` with `scripts/references.readers` (AST, every product file). It used a line regex over the hand list `SHARED` (agents, guardrails.py, domain_pack). The check is wider: it now also reads api/, connectors/, orchestrator/, evals/ and the rest. Its one new exception is `evals/reference_kpis.py`, the oracle, which is built apart from the product by design. The allowed reader is still only `domain_pack/spell.py::_ended_undated`, now named by function instead of by line range.
+- `tests/test_one_definition.py::test_shared_code_never_names_a_pack_role` (body changed): the same AST scan, reading only from `roles` (`roles[...]`, `ctx.roles[...]`, `roles.get(...)`, `... in roles`), so a read split across lines is found too. The scan is wider than `SHARED`. Its exceptions are `evals/cleangen.py` and `evals/run.py`, the dataset generators, which name the roles of the datasets they build. Neither is shared code, and the old regex never read them.
+
 - `tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy` (deleted): it checked the hand list `also_copy` against the `ROOT / "..."` paths a test names, by text. That list is deleted (item 3). The copy is now every tracked top-level entry, and `test_mutmuts_copy_is_every_tracked_file` replaces this test. The new test checks that a tracked file under a folder is copied, that an untracked one is not, that the preflight passes in the copy, and that pyproject keeps no hand list. The paths the old test missed (f-strings, a third part, subfolders) can no longer be missed: every tracked file is copied.
 - `tests/test_push_checks.py::<module>` (module changed): `TREE_GUARDS` names the replacement test, matching the pre-push hook's always-run list.
 
