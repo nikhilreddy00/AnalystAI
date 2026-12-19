@@ -1,6 +1,6 @@
-`uv run python scripts/mutation.py --plants docs/proof/1b-3c/plants.py` at d12fd24f (Mac, 2026-12-18,
-the pre-merge audit's rerun, p18-p21 added): each plant's first `E` line, as printed (long paths and
-the synthetic patient rows cut here only).
+`uv run python scripts/mutation.py --plants docs/proof/1b-3c/plants.py` at 26eb9915 (Mac, 2026-12-19,
+the pre-merge audit's last rerun, after the purge test began polling; p18-p21 added at d12fd24f):
+each plant's first `E` line, as printed (long paths and the synthetic patient rows cut here only).
 
 p1 a group's members never walked  CAUGHT  E       AssertionError: assert ('bug', '  | ...----\n', None) == ('memory', None, None)
 p3 a stored upload read in the API  CAUGHT  E       AssertionError: assert ([PosixPath('.../T/analystai-read-mb1gjfpo', 24, ...] and '.../x.csv' not in <map object ...>)
