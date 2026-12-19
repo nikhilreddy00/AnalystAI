@@ -378,7 +378,13 @@ Order:
       - [ ] **Part 2-tools** (~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
         fix commits since 2026-12-04 fixed the gates, not the product). First (1b-3c retro: the
         largest time sink, ~7 h of its 17.1 h in three records): `caller_tests` narrowed to the
-        module that defines a function, as below. Then: mutmut's copy derived from
+        module that defines a function, as below. Also from the retro: the 2026-12-19 nightly
+        (run 50492010728, at 03c14a9) failed `test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits`
+        with "read time": a 2 M-cell workbook (measured 8 s CPU alone) passed the reader's 30 s
+        `RLIMIT_CPU` on 12-17 and 12-18 but not 12-19, so a user's workbook at the cell bound can be
+        refused on a slow host. Measure its CPU on the CI runner, then set the bound with the
+        bounds item below (csv_connector.py is GATED: the user's word, and 1b-3d's record). Then:
+        mutmut's copy derived from
         `git ls-files` so `also_copy` is deleted (P58-67 ×5, P58-81 ×5: a hand list fixed one
         environment at a time); the remaining hand lists derived from their source of truth
         (`SOURCE_GUARDS`; readers by an AST scan of attribute and key access, D1-38); bounds in
