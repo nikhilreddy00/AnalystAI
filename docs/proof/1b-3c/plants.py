@@ -80,12 +80,10 @@ PLANTS = [
     {"name": "p19 the child opens the upload outside its try", "file": "connectors/csv_connector.py",
      "old": "    try:\n        out = (\"ok\", *(target or _read_bytes)(_bytes_of(source), suffix))",
      "new": "    source = _bytes_of(source)\n    try:\n        out = (\"ok\", *(target or _read_bytes)(source, suffix))",
-     "tests": ["tests/test_read_child.py::test_a_link_or_a_relative_path_reaches_the_child_and_is_said_there",
+     "tests": ["tests/test_read_child.py::test_a_link_reaches_the_child_and_is_refused_there_in_words",
                "tests/test_read_queue.py::test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child"]},
-    {"name": "p20 a relative path sent as it is", "file": "connectors/csv_connector.py",
-     "old": "source = source.absolute()",
-     "new": "pass",
-     "tests": ["tests/test_read_child.py::test_a_link_or_a_relative_path_reaches_the_child_and_is_said_there"]},
+    # (no p20: `source.absolute()` dropped is equivalent, a forkserver child starts in its parent's
+    # working directory; measured, the line goes in 1b-3d's record)
     {"name": "p21 a started child never killed when its caller leaves", "file": "connectors/csv_connector.py",
      "old": "            for child in started:\n                child.kill()",
      "new": "            for child in []:\n                child.kill()",

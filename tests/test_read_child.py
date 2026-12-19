@@ -609,23 +609,16 @@ def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monke
         monkeypatch.undo()
 
 
-async def test_a_link_or_a_relative_path_reaches_the_child_and_is_said_there(tmp_path,
-                                                                              monkeypatch):
+async def test_a_link_reaches_the_child_and_is_refused_there_in_words(tmp_path):
     """Pre-merge audit: every missing case stopped at the parent's `is_file`, so no test saw the
     child's own `_bytes_of` (it must stay inside the child's `try`, or a link is "our bug"). A
-    symlink passes `is_file` (it follows) and is refused by the child's O_NOFOLLOW. A relative path
-    is made absolute: the child's working directory is the forkserver's."""
-    import multiprocessing.forkserver
+    symlink passes `is_file` (it follows) and is refused by the child's O_NOFOLLOW. (A relative
+    path needs no test: a forkserver child starts in its parent's working directory, measured.)"""
     (tmp_path / "x.csv").write_bytes(b"a\n1\n")
     (tmp_path / "link.csv").symlink_to(tmp_path / "x.csv")
     with pytest.raises(IngestionError) as e:
         await asyncio.wait_for(cc.read_untrusted(tmp_path / "link.csv", ".csv"), 30)
     assert e.value.detail == "upload unreadable (a link)"
-    # the forkserver started before the chdir (else it inherits tmp_path and hides the plant)
-    multiprocessing.forkserver.ensure_running()
-    monkeypatch.chdir(tmp_path)
-    df, _ = await asyncio.wait_for(cc.read_untrusted(Path("x.csv"), ".csv"), 30)
-    assert list(df["a"]) == [1]
 
 
 def _frame_bytes(suffix: str) -> bytes:
