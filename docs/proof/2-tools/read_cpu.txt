@@ -1,0 +1,23 @@
+Item 2: the reader child's CPU for the cell-bound workbook (2 M cells), from the test's own
+warning (tests/test_big_uploads.py: the child's `cpu_s`, with the limits raised x10 so a slow read
+finishes; the test still asserts the product's 30 s).
+
+host                                   run                       child CPU   result
+Mac (darwin, 10 CPU)                   local, 2026-12-19         6.3 s       pass
+colima Linux (aai-linux image)         local, 2026-12-19         6.5 s       pass
+GitHub runner, PR CI                   50547241071 (06b3b2cd)    16.4 s      pass (call 28.76 s)
+GitHub runner, nightly-mode dispatch   50539455419 (22c56265)    15.6 s      pass
+GitHub runner, nightly 2026-12-19      50492010728 (03c14a9)     >= 30 s     refused: "read time" (RLIMIT_CPU)
+GitHub runners, nightlies 12-17, 12-18 (main)                    < 30 s      pass
+
+Reading: CI's runner reads the workbook at ~2.5x the Mac's CPU, and the same runner type has
+gone from ~16 s to past 30 s (a noisy or slower host): 30 s holds ~1.8x the usual CI read, not
+2x, and not the tail the 12-19 night hit. The CPU limit is the only bound in the way: the wall
+bound is 120 s.
+
+Item 5 on CI's own durations: `uv run python scripts/nightly.py --bounds 50547241071` (the first
+run logging every call >= 1 s) -> "bounds: run 50547241071: each at 2× CI's durations".
+
+Proposal (the user's call; csv_connector.py is GATED, it lands with 1b-3d's record):
+_READ_CPU = 60 (>= 2x the refused read's >= 30 s; ~3.7x CI's usual 16 s). _READ_WALL stays 120
+(2x the new CPU bound). docs/measurements/bounds.json carries the entry as pending until then.
