@@ -744,3 +744,25 @@ def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_fo
                        capture_output=True, text=True, timeout=30)
     assert (r.returncode == 0) == ok, r.stdout + r.stderr
     assert int(count.read_text()) == (fails + 1 if ok else 5)   # bounded: 5 tries, never forever
+
+
+TREE_GUARDS = ["tests/test_reader_guards.py", "tests/test_prose_audit.py", "tests/test_retro_ledger.py",
+               "tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy"]
+
+
+def _always_run(hook: str) -> str:
+    """The pytest the hook runs on every push without PREPUSH_FULL (its touched and importers)."""
+    start = hook.index("uv run pytest -q -n 8 -rf $touched")
+    return hook[start:hook.index("\nfi", start)]
+
+
+def test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards():
+    """1b-3c pre-merge audit: a live stack left up stopped the push only after its 15-minute run
+    (the port check sat beside Playwright, at the end); and the guards that read the whole tree
+    ran only when a changed module's importer did, so a docs or harness file met them at review
+    or at the AWS record."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    assert hook.index("for port in 3100") < hook.index("uv run ruff check .")
+    assert hook.index("for port in 3100") < hook.index("uv run pytest -q -n 8 -rf $touched")
+    always = _always_run(hook)
+    assert all(t in always for t in TREE_GUARDS), always
