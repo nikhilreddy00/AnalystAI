@@ -1032,3 +1032,49 @@ def test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both(repo):
     repo.write("docs/proof/p/plants.txt", "run 4\n")
     repo.write("docs/proof/p/README.md", "[plants](plants.txt) after the parent's change\n")
     assert _check(repo) == []
+
+
+def _child_repo(repo, plants: str | None = None):
+    repo.write("app/child.py", CHILD)
+    repo.commit("child")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.follows()
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt)\n")
+    repo.write("docs/proof/p/plants.txt", "run\n")
+    if plants is not None:
+        repo.write("docs/proof/p/plants.py", plants)
+
+
+def test_a_moved_or_commented_child_function_asks_nothing_and_a_new_one_asks_a_plant(repo):
+    """Second review of the guard: a renamed file read as every child function changed; a comment
+    is no change (ast.dump); a child function the branch adds is changed code too, also when it is
+    decorated through its module (`@cc._runs_in_child`)."""
+    _child_repo(repo)
+    repo.git("mv", "app/child.py", "app/kid.py")
+    repo.edit("app/kid.py", "data = out + 1", "data = out + 1   # a comment")
+    assert _check(repo) == []
+    repo.write("app/new.py", "import cc\n\n\n@cc._runs_in_child\ndef _spawned(x):\n    return x\n")
+    assert _check(repo) == ["child code without a plant: app/new.py::_spawned changed (mutmut "
+                            "never mutates `@_runs_in_child`); add a row to this branch's "
+                            "docs/proof/<part>/plants.py whose `old` lies inside it, and run it"]
+
+
+@pytest.mark.parametrize(("plants", "why"), [
+    ("PLANTS = [\n", "it doesn't parse"),
+    ("PLANTS = [dict(name='n')]\n", "its PLANTS isn't a literal"),
+    ("PLANTS = [{'name': 'n', 'file': 'app/child.py', 'old': 'x', 'new': 'y', 'tests': None}]\n",
+     "a row's tests aren't a list"),
+])
+def test_a_plant_list_the_gate_cant_read_is_named_never_a_traceback(repo, plants, why):
+    _child_repo(repo, plants)
+    assert _check(repo) == [f"unreadable plants: docs/proof/p/plants.py ({why})"]
+
+
+def test_an_annotated_plant_list_is_read(repo):
+    _child_repo(repo)
+    repo.edit("app/child.py", "data = out + 1", "data = out + 2")
+    repo.write("docs/proof/p/plants.py", 'PLANTS: list = [{"name": "n", "file": "app/child.py", '
+               '"old": "data = out + 2", "new": "data = 0", "tests": ["tests/test_a.py"]}]\n')
+    repo.commit()
+    repo.write("docs/proof/p/plants.txt", "run 2\n")
+    assert _check(repo) == []
