@@ -543,7 +543,7 @@
  },
  "connectors/csv_connector.py::CSVConnector._read": {
   "equivalents": [],
-  "hash": "b8a1e0c3733078a7"
+  "hash": "1e2e25012e8bb7c8"
  },
  "connectors/csv_connector.py::ReaderBusy.__init__": {
   "equivalents": [],
@@ -576,6 +576,10 @@
  "connectors/csv_connector.py::_admit": {
   "equivalents": [],
   "hash": "d8ab0a228612ac4f"
+ },
+ "connectors/csv_connector.py::_bytes_of": {
+  "equivalents": [],
+  "hash": "eaebbe4453015f9c"
  },
  "connectors/csv_connector.py::_first_lines": {
   "equivalents": [
@@ -637,6 +641,10 @@
   "equivalents": [],
   "hash": "04955a75be1c7447"
  },
+ "connectors/csv_connector.py::_missing_upload": {
+  "equivalents": [],
+  "hash": "bdc58bcf5906a8e5"
+ },
  "connectors/csv_connector.py::_not_a_table": {
   "equivalents": [],
   "hash": "7f47c9fa605ba3ad"
@@ -678,9 +686,13 @@
   ],
   "hash": "d52df3a5115d78d2"
  },
+ "connectors/csv_connector.py::_read_gated": {
+  "equivalents": [],
+  "hash": "d3e0ed0f97b1151d"
+ },
  "connectors/csv_connector.py::_read_in_child": {
   "equivalents": [],
-  "hash": "9e058df8cb70ba90"
+  "hash": "fb314649264cd627"
  },
  "connectors/csv_connector.py::_read_parquet": {
   "equivalents": [],
@@ -728,11 +740,19 @@
  },
  "connectors/csv_connector.py::_said": {
   "equivalents": [],
-  "hash": "f7b69308a757b6fb"
+  "hash": "b68806693696d713"
+ },
+ "connectors/csv_connector.py::_shape_of": {
+  "equivalents": [],
+  "hash": "71a274b21fc2ba7b"
  },
  "connectors/csv_connector.py::_turns": {
   "equivalents": [],
   "hash": "e43f58c1729c0195"
+ },
+ "connectors/csv_connector.py::_watch": {
+  "equivalents": [],
+  "hash": "19822301278c4e53"
  },
  "connectors/csv_connector.py::check_room": {
   "equivalents": [],
@@ -744,7 +764,7 @@
  },
  "connectors/csv_connector.py::read_untrusted": {
   "equivalents": [],
-  "hash": "7f23f825d38dcbf2"
+  "hash": "5d88e9c2abb967ea"
  },
  "connectors/csv_connector.py::start_reader": {
   "equivalents": [],
@@ -1906,6 +1926,10 @@
   ],
   "hash": "1ab5165a0ca4f26e"
  },
+ "scripts/evidence.py::_child_defs": {
+  "equivalents": [],
+  "hash": "0569ae343497a4ca"
+ },
  "scripts/evidence.py::_classes": {
   "equivalents": [],
   "hash": "6c4d32841561879e"
@@ -2055,6 +2079,14 @@
   "equivalents": [],
   "hash": "3e6d97b7ffad7b7f"
  },
+ "scripts/evidence.py::_plant_rows": {
+  "equivalents": [],
+  "hash": "a46e0184a8455a54"
+ },
+ "scripts/evidence.py::_plants": {
+  "equivalents": [],
+  "hash": "8cc9319beeb5a97f"
+ },
  "scripts/evidence.py::_proof": {
   "equivalents": [
    {
@@ -2109,7 +2141,7 @@
  },
  "scripts/evidence.py::check": {
   "equivalents": [],
-  "hash": "1d71823ced8dcab7"
+  "hash": "0c01d3e597c20944"
  },
  "scripts/evidence.py::collected": {
   "equivalents": [],
@@ -2172,18 +2204,18 @@
    },
    {
     "n": 1,
-    "new": "root, \"branch\", \"--points-at\", \"HEAD\", ).split():",
-    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
-    "reason": "git's default listing ('* (HEAD detached at <sha>)', then '  <name>' per branch) still holds each branch at HEAD as one word after split(); it differs only for a branch named '*', '(HEAD', 'detached', 'at' or a short sha"
+    "new": "root, \"branch\", \"--contains\", \"HEAD\", ).split():",
+    "old": "root, \"branch\", \"--contains\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "reason": "git's default listing ('* (HEAD detached at <sha>)', then '  <name>' per branch) still holds each branch containing HEAD as one word after split(); it differs only for a branch named '*', '(HEAD', 'detached', 'at' or a short sha"
    },
    {
     "n": 1,
-    "new": "root, \"branch\", \"--points-at\", \"head\", \"--format=%(refname:short)\").split():",
-    "old": "root, \"branch\", \"--points-at\", \"HEAD\", \"--format=%(refname:short)\").split():",
+    "new": "root, \"branch\", \"--contains\", \"head\", \"--format=%(refname:short)\").split():",
+    "old": "root, \"branch\", \"--contains\", \"HEAD\", \"--format=%(refname:short)\").split():",
     "reason": "on the Mac's case-insensitive filesystem git resolves 'head' as HEAD (the record ran there); on Linux the mutant raises in git, a failure, never a wrong answer"
    }
   ],
-  "hash": "8c900d262589e151"
+  "hash": "b23e753ded9d0a83"
  },
  "scripts/ledger.py::session_start": {
   "equivalents": [],

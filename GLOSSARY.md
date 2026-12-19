@@ -188,6 +188,15 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   or a per-dialect name on the allow list; anything else is refused by name.
 - **Source invariance** — the same table from every source gives the same contract, cleaned frame,
   tiles and built-in answers; one oracle test owns it.
+- **Read source** — what `read_untrusted` is given: an upload's bytes (a new upload, a link, a
+  Sheet), or a stored upload's path that the reader child opens itself (a run, a dataset switch).
+  It is not a **Source**: both kinds of read source can come from the same file source.
+- **Shape read** — a read that returns a file's (columns, rows) and never its frame: the upload's
+  check. Its frame still has to pass the same result cap a run's read meets. It is not a sample,
+  and not a contract.
+- **Caller left** — a request read that stopped because its HTTP client disconnected: the
+  child is killed, its place in the queue freed, said as a 503 `ReaderBusy("caller left")`. It is
+  not a cancelled run (a run's read is background and never listens), and not "queue wait".
 - **Zero-event group** — a group whose ratio has a denominator of 0 (a machine with run time and
   no failures): its numerator is said ("no failure in 1,240 h"), never a 0, an infinity, a rank or
   a silently missing bar.

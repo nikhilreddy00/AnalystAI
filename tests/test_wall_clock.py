@@ -221,6 +221,21 @@ def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_pat
     assert part_commits("5.8c-d", root=other)["files"] == ["d1"]
 
 
+def test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on(tmp_path):
+    """1b-3c audit (P58-67): a record's worktree is detached at the tip; a commit on the branch while
+    it ran made its wall-clock test read 'no commits of' the branch, 69 min in."""
+    root, git = _repo(tmp_path)
+    tip = tmp_path / "tip"
+    git("worktree", "add", "-q", "--detach", str(tip), "5.8c-c")
+    (root / "c2").write_text("c2")
+    git("add", "c2")
+    git("commit", "-qm", "c2")   # the branch moves on; the worktree doesn't
+    c = part_commits("5.8c-c", root=tip)
+    assert c and (c["times"], c["files"]) == ([_at("2026-12-12T08:00:00-05:00")], ["c1"])
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "main"), "main")   # an ancestor with
+    assert part_commits("5.8c-c", root=tmp_path / "main") is None               # no work of its own
+
+
 def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, monkeypatch):
     """actions/checkout on a PR: HEAD detached on `Merge <tip> into <main>`, no branch ref."""
     root, git = _repo(tmp_path)

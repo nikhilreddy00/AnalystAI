@@ -163,8 +163,8 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
                 return await _reread_source_pii(session)
-            raw, _ = await read_untrusted(await asyncio.to_thread(Path(path).read_bytes),
-                                          Path(path).suffix.lower())
+            raw, _ = await read_untrusted(Path(path), Path(path).suffix.lower())   # opened in the
+            # child (1b-3c): the API holds no bytes while the read waits
         except ReaderBusy:   # the reader's queue is full: said as 503, try again (never "can't
             raise            # be read", which tells the user to start over)
         except Exception as exc:   # its patient names can't be guarded: don't switch blind
@@ -172,7 +172,7 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
             # MemoryError or a bug left no trace; r2a: the reader's reason, never only its class)
             log.warning("dataset switch: the earlier upload didn't read (%s)",
                         exc.detail if isinstance(exc, IngestionError) else type(exc).__name__,
-                        exc_info=not isinstance(exc, (IngestionError, FileNotFoundError)))
+                        exc_info=not isinstance(exc, IngestionError))
             raise HTTPException(status_code=409, detail="The earlier version of this dataset "
                                 "can't be read, so this conversation can't switch to a new one. "
                                 "Start a new analysis instead.") from exc

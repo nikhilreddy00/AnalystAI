@@ -39,6 +39,25 @@ fi
 # without its proof, a branch without its docs/follows.md row (1b-v-1; CI runs it again)
 uv run python scripts/push_checks.py evidence HEAD
 
+# CI's Playwright e2e ($0, mock backend, ~1-2 min): on any push that can move what the browser
+# shows (scripts/push_checks.py; retro 5.8c Part 6a: a golden re-pin pushed without it, CI found
+# the stale tiles); PREPUSH_E2E=1 runs it on any push. Asked here, first, with its ports: a live
+# stack left up stopped the push only at the end, after 15 minutes (1b-3c pre-merge audit)
+# the answer as its own assignment: a crash stops the push (set -e), never reads as "no" (PR #40
+# review round 2: `if … || push_checks.py e2e` took any exit 1, a crash too, as "skip Playwright")
+e2e=$(uv run python scripts/push_checks.py e2e "$base")
+case "$e2e" in   # a bare yes or no, or the push stops (review round 3: any other output skipped it)
+  yes|no) ;;
+  *) echo "pre-push: push_checks.py e2e answered '$e2e', not yes or no"; exit 1;;
+esac
+if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then
+  for port in 3100 8100 54321; do   # the live-check stack uses the same ports
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then
+      echo "pre-push: port $port is in use (the live stack? scripts/live_check/down.sh)"; exit 1
+    fi
+  done
+fi
+
 # a report a test reads must be committed (CI can't see an untracked one)
 missing=$(git ls-files --others --exclude-standard evals/reports | while read -r f; do
   grep -rqF "$(basename "$f")" tests/ && echo "$f"; done || true)
@@ -95,7 +114,12 @@ else
   # shellcheck disable=SC2086
   uv run pytest -q -n 8 -rf $touched $importers tests/test_one_definition.py tests/test_second_pack.py \
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
-    tests/test_wall_clock.py tests/test_plan_steps.py
+    tests/test_wall_clock.py tests/test_plan_steps.py \
+    tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py \
+    "tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy"
+  # ^ the guards that read the whole tree, whatever changed: a docs or harness file imports
+  # nothing, so the importer pick never ran them (1b-3c: a tracked harness .py turned the reader
+  # guard red, found only at review; also_copy's drift only at the AWS record)
 fi
 # the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,
 # P58-84: that behaviour was first seen in CI; P58-83: nothing beside the test databases' VM)
@@ -133,22 +157,7 @@ done
 rm -rf "$out"
 (cd frontend && npx tsc --noEmit && npm run lint --silent \
   && node --experimental-strip-types --test src/lib/*.test.ts > /dev/null)
-# CI's Playwright e2e ($0, mock backend, ~1-2 min): on any push that can move what the browser
-# shows (scripts/push_checks.py; retro 5.8c Part 6a: a golden re-pin pushed without it, CI found
-# the stale tiles); PREPUSH_E2E=1 runs it on any push
-# the answer as its own assignment: a crash stops the push (set -e), never reads as "no" (PR #40
-# review round 2: `if … || push_checks.py e2e` took any exit 1, a crash too, as "skip Playwright")
-e2e=$(uv run python scripts/push_checks.py e2e "$base")
-case "$e2e" in   # a bare yes or no, or the push stops (review round 3: any other output skipped it)
-  yes|no) ;;
-  *) echo "pre-push: push_checks.py e2e answered '$e2e', not yes or no"; exit 1;;
-esac
-if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then
-  for port in 3100 8100 54321; do   # the live-check stack uses the same ports
-    if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then
-      echo "pre-push: port $port is in use (the live stack? scripts/live_check/down.sh)"; exit 1
-    fi
-  done
+if [ "${PREPUSH_E2E:-0}" = 1 ] || [ "$e2e" = yes ]; then   # its ports were checked first
   (cd frontend && npx playwright test)   # e2e/global-setup.ts builds the fixtures, as on CI
 fi
 if [ "$(tree)" != "$start" ]; then

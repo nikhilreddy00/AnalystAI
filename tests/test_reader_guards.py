@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import importlib.util
 import subprocess
 from pathlib import Path
 
@@ -237,6 +238,19 @@ def _non_parser(origin: str) -> bool:
     return False
 
 
+def _from_module(rel: str, node: ast.ImportFrom) -> str:
+    """The module a `from ... import` names: a relative one resolved against its file's package
+    (the file's directory, for a module and an `__init__` alike: 1b-3c, the guard skipped them).
+    One that can't resolve fails the guard by its file, never a crash."""
+    if not node.level:
+        return node.module
+    try:
+        return importlib.util.resolve_name("." * node.level + (node.module or ""),
+                                           rel.rpartition("/")[0].replace("/", "."))
+    except (ImportError, ValueError) as exc:
+        raise AssertionError(f"{rel}: {ast.unparse(node)}: {exc}") from None
+
+
 def _parser_calls(planted: dict[str, str] | None = None) -> set[tuple[str, str, str]]:
     """(file, innermost function or class or "<module>", the name as written) of every use of a
     parser in the product, called or not; `planted` adds code to a file (the guard's own test)."""
@@ -250,9 +264,12 @@ def _parser_calls(planted: dict[str, str] | None = None) -> set[tuple[str, str, 
                 for a in n.names:
                     names[a.asname or a.name.split(".")[0]] = a.name if a.asname else \
                         a.name.split(".")[0]
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            elif isinstance(n, ast.ImportFrom):
+                module = _from_module(rel, n)
                 for a in n.names:
-                    names[a.asname or a.name] = f"{n.module}.{a.name}"
+                    if a.name == "*":   # binds names the guard can't follow: a finding no bound lists
+                        found.add((rel, "<module>", f"from {module} import *"))
+                    names[a.asname or a.name] = f"{module}.{a.name}"
         here = rel[:-3].replace("/", ".")
         for own in _OWN_PARSERS.get(here, ()):   # an own parser used in the file that defines it
             names.setdefault(own, f"{here}.{own}")
@@ -319,6 +336,37 @@ def test_every_module_attribute_is_a_bound_parser_or_a_listed_non_parser(call, c
         _parser_calls({"worker/__main__.py": planted})
 
 
+@pytest.mark.parametrize("rel, call", [
+    ("memory/run_store.py", "from .session_data import read_frame as rf\n    return rf(b)"),
+    ("memory/__init__.py", "from .session_data import read_frame as rf\n    return rf(b)"),
+    ("memory/run_store.py", "from . import session_data as sd\n    return sd.read_frame(b)"),
+])
+def test_a_relative_import_is_read_as_its_module(rel, call):
+    """1b-3c (r2b): the guard skipped every `from .x import y` (domain_pack/__init__.py alone has
+    8): a parser imported that way was never seen."""
+    planted = f"\n\ndef _planted(b):\n    {call}\n"
+    callee = call.split("return ")[1].split("(")[0]
+    assert (rel, "_planted", callee) in _parser_calls({rel: planted})
+
+
+def test_a_relative_import_resolves_from_the_files_package_and_a_bad_one_fails_by_name():
+    parse = lambda src: ast.parse(src).body[0]   # noqa: E731
+    assert _from_module("api/routes/chat.py", parse("from ..lib import report")) == "api.lib"
+    assert _from_module("api/routes/chat.py", parse("from . import x")) == "api.routes"
+    assert _from_module("api/__init__.py", parse("from .lib.report import x")) == "api.lib.report"
+    assert _from_module("api/x.py", parse("from os import path")) == "os"
+    for rel, src in [("api/routes/chat.py", "from ...x import y"), ("main.py", "from .x import y")]:
+        with pytest.raises(AssertionError, match=rel):
+            _from_module(rel, parse(src))
+
+
+def test_a_star_import_is_a_finding_no_bound_lists():
+    found = _parser_calls({"worker/__main__.py": "\nfrom pandas import *\n"})
+    assert ("worker/__main__.py", "<module>", "from pandas import *") in found
+    assert ("memory/run_store.py", "<module>", "from memory.session_data import *") in \
+        _parser_calls({"memory/run_store.py": "\nfrom .session_data import *\n"})
+
+
 def _unjudged_modules(planted: dict[str, str] | None = None) -> set[str]:
     """Top-level modules the product imports that are neither ours, parsing nor judged not."""
     planted, files = planted or {}, _product_files()
@@ -328,8 +376,8 @@ def _unjudged_modules(planted: dict[str, str] | None = None) -> set[str]:
         for n in ast.walk(ast.parse((ROOT / rel).read_text() + planted.get(rel, ""))):
             if isinstance(n, ast.Import):
                 mods |= {a.name.split(".")[0] for a in n.names}
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-                mods.add(n.module.split(".")[0])
+            elif isinstance(n, ast.ImportFrom):
+                mods.add(_from_module(rel, n).split(".")[0])
     return mods - own - _PARSING_MODULES - _NON_PARSING_MODULES
 
 

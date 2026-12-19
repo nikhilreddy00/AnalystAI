@@ -1,0 +1,30 @@
+# S12's blind holdout, as its writer handed it over (sha256 6d6dcdd3…cc438): written from the
+# product diff alone, never `tests/`. "TOUCHED" was replaced, after the hash, by
+# tests/test_read_child.py, tests/test_read_queue.py and tests/test_read_minors.py. Run it with
+# `mutation.py --plants` once saved as a .py; 5 of 6 at first, 6 of 6 after da3995eb.
+PLANTS = [
+    {"name": "said_skips_group_members", "file": "connectors/csv_connector.py",
+     "old": "        links += [link.__cause__, link.__context__,\n                  *(link.exceptions if isinstance(link, BaseExceptionGroup) else ())]",
+     "new": "        links += [link.__cause__, link.__context__]",
+     "tests": ["TOUCHED"]},
+    {"name": "bytes_of_follows_symlinks", "file": "connectors/csv_connector.py",
+     "old": "open(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), \"rb\")",
+     "new": "open(os.open(source, os.O_RDONLY), \"rb\")",
+     "tests": ["TOUCHED"]},
+    {"name": "child_shapes_refusals_too", "file": "connectors/csv_connector.py",
+     "old": "        if shape and out[0] == \"ok\":",
+     "new": "        if shape:",
+     "tests": ["TOUCHED"]},
+    {"name": "watch_never_ends_read", "file": "connectors/csv_connector.py",
+     "old": "    left.reschedule(asyncio.get_running_loop().time())",
+     "new": "    left.reschedule(None)",
+     "tests": ["TOUCHED"]},
+    {"name": "middleware_leaks_receive", "file": "api/middleware.py",
+     "old": "            request_receive.reset(listening)\n",
+     "new": "",
+     "tests": ["TOUCHED"]},
+    {"name": "chat_passes_str_path", "file": "api/routes/chat.py",
+     "old": "raw, _ = await read_untrusted(Path(path), Path(path).suffix.lower())",
+     "new": "raw, _ = await read_untrusted(path, Path(path).suffix.lower())",
+     "tests": ["TOUCHED"]},
+]

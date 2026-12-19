@@ -18,6 +18,10 @@ Guarded: `connectors/csv_connector.py::read_untrusted`
 Every read of untrusted bytes runs in a child the OS bounds (6c-fixes-1a-r2a). The guard per caller
 is whose read it is (`reading_for`: a request's user, refused in words when the queue is full, or a
 background read that waits), 6c-fixes-1b-2's review: a new caller inherited whatever user was set.
+1b-3c: a stored upload is passed as its Path (opened in the child, the API holds no bytes while it
+waits) and an upload's shape check asks `shape=True` (columns and rows back, never the frame); a
+request's read also stops when its client disconnects (`request_receive`, set by
+`api/middleware.py::ReadsForRequests`; a background read never listens).
 
 | Caller | Guard | Status | Test |
 |---|---|---|---|

@@ -473,6 +473,85 @@ def _proof(base: str, head: str, code: list[str], readmes: list[str], changed: s
     return [f"stale proof: {linked[0]} last changed before the product change {last_code[:7]}"]
 
 
+PLANTS_FILE = re.compile(r"^docs/proof/[^/]+/plants\.py$")
+
+
+def _plant_rows(rev: str, path: str) -> list[dict] | str:
+    """A plant list's rows, read as a literal (mutation.py's `load_plants`, from a revision), or
+    why the gate can't read them (second review: a list that didn't parse was a traceback)."""
+    try:
+        body = ast.parse(git("show", f"{rev}:{path}")).body
+    except SyntaxError:
+        return "it doesn't parse"
+    for node in body:
+        target = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(
+            node, ast.AnnAssign) and node.value else []
+        if [getattr(t, "id", None) for t in target] == ["PLANTS"]:
+            try:
+                rows = ast.literal_eval(node.value)
+            except ValueError:
+                return "its PLANTS isn't a literal"
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                return "its PLANTS isn't a list of rows"
+            if not all(isinstance(r.get("tests", []), list) for r in rows):
+                return "a row's tests aren't a list"
+            return rows
+    return []
+
+
+def _child_defs(text: str) -> dict[str, ast.AST]:
+    """Top-level functions decorated `@_runs_in_child` (or through its module): mutmut never
+    mutates them."""
+    try:
+        body = ast.parse(text).body
+    except SyntaxError:
+        return {}
+    return {n.name: n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any("_runs_in_child" in (getattr(d, "id", None), getattr(d, "attr", None))
+                    for d in n.decorator_list)}
+
+
+def _plants(base: str, head: str, rows_changed: list[tuple[str, str, str]]) -> list[str]:
+    """1b-3c pre-merge audit (the S12 holdout MISSED a branch in `_child`; "0 survivors" never
+    covered it): a child function this branch changed (by ast.dump: a comment or a move needs
+    nothing) needs a row of a plant list the branch changed whose `old` lies inside it; and each
+    such list's plants.txt is newer (by ancestry) than every file its rows name. ponytail: `old`
+    inside the function's text is enough (a comment's words count); a decorated method isn't read."""
+    present = {new for status, _, new in rows_changed if status != "D"}
+    lists = sorted(p for p in present if PLANTS_FILE.match(p))
+    read = {p: _plant_rows(head, p) for p in lists}
+    out = [f"unreadable plants: {p} ({why})" for p, why in read.items() if isinstance(why, str)]
+    rows = [r for got in read.values() if not isinstance(got, str) for r in got]
+    for _, was, path in (x for x in rows_changed if x[0] != "D" and x[2].endswith(".py")
+                         and product(x[2])):
+        new_text = git("show", f"{head}:{path}")
+        old = _child_defs(git("show", f"{base}:{was}")) if _exists(base, was) else {}
+        lines = new_text.splitlines(keepends=True)
+        for name, fn in _child_defs(new_text).items():
+            if name in old and ast.dump(old[name]) == ast.dump(fn):
+                continue
+            src = "".join(lines[fn.lineno - 1:fn.end_lineno])
+            if not any(r.get("file") == path and isinstance(r.get("old"), str) and r["old"] in src
+                       for r in rows):
+                out.append(f"child code without a plant: {path}::{name} changed (mutmut never "
+                           "mutates `@_runs_in_child`); add a row to this branch's "
+                           "docs/proof/<part>/plants.py whose `old` lies inside it, and run it")
+    for p, got in read.items():
+        if isinstance(got, str):
+            continue
+        txt = p[:-3] + ".txt"
+        named = sorted({f for r in got for f in [r.get("file"), *r.get("tests", [])]
+                        if isinstance(f, str)} | {p})
+        ran = git("rev-list", "-1", head, "--", txt).strip()   # no range: `moved` is the branch's
+        for f in named:
+            moved = git("rev-list", "-1", f"{base}..{head}", "--", f.split("::")[0]).strip()
+            if moved and (not ran or subprocess.run([GIT, "merge-base", "--is-ancestor", moved, ran]).returncode):
+                out.append(f"stale plants: {txt} last changed before {f.split('::')[0]}, which {p} "
+                           "names: run it again")
+                break
+    return out
+
+
 def _new_follows_row(base: str, head: str) -> bool:
     """A row the branch added to docs/follows.md, naming its branch: not an edited row, the header,
     its rule, or a row with no branch."""
@@ -505,6 +584,7 @@ def check(head: str, pull_request: bool, base: str | None = None) -> list[str]:
                  if why == PLACEHOLDER]
     if code := sorted({p for _, old, new in rows for p in (old, new) if product(p)}):
         problems += _proof(base, head, code, readmes, present)
+    problems += _plants(base, head, rows)   # a plant list is read on a docs-only branch too
     if not _new_follows_row(base, head):
         problems.append(f"no follows row: add `| <branch> | #<PR it follows> or — | "
                         f"feature/fix/retro/proof/revert |` to {FOLLOWS}")
