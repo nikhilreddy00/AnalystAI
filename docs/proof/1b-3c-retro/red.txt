@@ -1,0 +1,26 @@
+# 1b-3c retro: red then green, under mutation.py child_env()'s variables (ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0)
+
+## main (2ecbe608): tests/test_push_checks.py -k "bare_given_under_deep or cant_read_a_tests_examples"
+E       assert [] == [(9300,)]
+FAILED tests/test_push_checks.py::test_the_nightlys_own_path_bare_given_under_deep_is_bounded
+FAILED tests/test_push_checks.py::test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin
+2 failed, 77 deselected, 1 warning in 67.62s (0:01:07)
+
+## branch (c50dcd75), same command
+2 passed, 77 deselected in 4.64s
+
+## branch, whole file: under child_env()'s variables, then plain (ENCRYPTION_KEY=x)
+79 passed in 74.60s (0:01:14)
+79 passed in 46.23s
+
+## pr-test-analyzer: every file that reads PYTEST_TIMEOUT, ANALYSTAI_TODAY or HYPOTHESIS_PROFILE, or copies os.environ into a child, under child_env()'s variables
+856 passed, 6 skipped, 2 xfailed (203 s)
+
+# tests/test_mutation_script.py::test_the_post_commit_hook_shows_the_gates_problems
+
+## the hook's redirect planted as `>/dev/null 2>&1` (every warning silenced)
+E       assert 'scripts/mutation.py --check "$base" 2>&1 >/dev/null |' in '#!/usr/bin/env bash\n...'
+1 failed, 67 deselected in 2.98s
+
+## the hook as committed
+1 passed, 67 deselected in 1.70s

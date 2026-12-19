@@ -4,7 +4,7 @@
 recurrences, files a branch touches, unenforced).
 
 One row per audit, gate, browser or retro finding, so recurrences per class can be counted. Built 2026-11-09 from `docs/baselines/phase5_7_*.md`, the two research docs, PR #1–#3, `CODING_STANDARDS.md` and the domain-depth lessons. D1/D2 notes give only counts per audit pass, so their rows come from the post-domain audit, the gate causes, carry bullets and known limits.
-- **Add a row:** next id for the domain (`D7-01`, `PR4-01`); one class; `enforced-by` names the check. A finding that comes back is not a new row: add the domain to its row and raise `recurrences`. The recurrence's story goes in the Part note's Retro line; the row takes the domain, the count and one clause naming the new check (a row is at most 2,500 characters, and the longer ones may not grow: `tests/test_retro_ledger.py`).
+- **Add a row:** next id for the domain (`D7-01`, `PR4-01`); one class; `enforced-by` names the check. A finding that comes back is not a new row: add the domain to its row and raise `recurrences`. The recurrence's story goes in the Part note's Retro line (`- item → ROW-ID (new|recurrence: why)`, `tests/test_plan_steps.py`); the row takes the domain, the count and one clause naming the new check (a row is at most 2,500 characters, and the longer ones may not grow: `tests/test_retro_ledger.py`).
 - **Open:** a fix that starts "Open" is not fixed; its `enforced-by` is an xfail-strict test pinning the bug, which fails the suite (XPASS) the day the bug is fixed, so the row is updated then.
 - **Rule:** a finding closes only with a check (test, hook, type, property, cap). Prose-only (a lesson, CODING_STANDARDS, ROADMAP text, a brief) = `unenforced`. `recurrences` = later domains/PRs where the same finding came back after this row's fix. `tests/test_retro_ledger.py` checks the format, the paths and the summary.
 - **Bug classes** (PR #1): C1 rows a term counts · C2 window / partial month · C3 segment bridge · C4 level repair · C5 never a confident 0 or unknown · C6 words route meaning (glossary unit, question or header words) · C7 meaning or scale guessed from values · C8 a regex judges prose (benchmark, causal) · C9 domain words in shared Python · C0 one-off, fits no recurring class.
@@ -427,6 +427,8 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | P58-125 | G | 5.8cP6c1b3c | 1b-3c S11: a `[tool.mutmut]` edit in pyproject.toml re-hashed the Linux test image, and its rebuild's `uv sync` failed on DNS three times running (colima's resolver; one lookup alone passed): the touched tests couldn't run in Linux before the push. With the sync retried, all 5 tries still failed: lookups time out only while the downloads fill this network's slow link | The sync is retried 5 times, 4 downloads at once, and still fails the build when it never works; when the link can't carry it, the image built from the same uv.lock is tagged with the new hash (the user's call) | `tests/test_push_checks.py::test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_for_good` | 0 |
 | P58-126 | G | 5.8cP6c1b3c | 1b-3c S12 and the pre-merge audit: proof that passed for the wrong reason. A blind plant in `_child` (a shape read rewriting a refusal) was MISSED: the record's "9 functions at 1.0, 0 survivors" never covered it, mutmut skips `@_runs_in_child`. The "never read in the API" test patched `io.open`, which `open()` doesn't go through; a mid-read kill test slept 1 s and could test the pre-start kill instead | `evidence` asks a changed `@_runs_in_child` function for a plant row inside it, and a plant list's `plants.txt` to be newer than every file its rows name; the spy patches `builtins.open` (p18), the kill test waits on its child's start (p21) | `tests/test_evidence.py::test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both`; `tests/test_read_child.py::test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api` | 0 |
 | P58-127 | G | 5.8cP6c1b3c | 1b-3c: checks that ran late. A tracked harness `.py` turned test_reader_guards red, found only at the S9 review (a docs file imports nothing, so pre-push's importer pick never ran the guard); a live stack left up stopped the push only after the hook's 15-minute run (the port check sat beside Playwright, at the end) | pre-push always runs the tree-reading guards (reader, prose, ledger, mutmut's copy) and checks the live stack's ports right after `evidence`, before the long run | `tests/test_push_checks.py::test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards` | 0 |
+| P58-128 | G | 5.8cP6c1b3cr | Retro: two `_bound_property_tests` tests read `PYTEST_TIMEOUT` from the environment, and `mutation.py`'s `child_env()` sets it, so both failed in every plant run (on main too): 1b-3c's second holdout scored 0/6 ERROR on its baseline and cost an hour to trace | Each unsets it with `monkeypatch`, as their sibling already did; verified red, then green, under `child_env()`'s variables (2 failed → 79 passed). Known limit: only files a plant names run under `child_env()` | `tests/test_push_checks.py::test_the_nightlys_own_path_bare_given_under_deep_is_bounded`; `tests/test_push_checks.py::test_the_bound_says_when_it_cant_read_a_tests_examples_and_skips_without_the_plugin` | 0 |
+| P58-129 | B | 5.8cP6c1b3cr | Retro: 1b-3c's audit plan said no GATED function changed; four `scripts/evidence.py` functions had, and only the pre-push `--check` said so, after the work, so a ~3 h record went unplanned | The same `mutation.py --check` (0.5 s) runs after every commit and warns, naming the function and its record command; it never refuses a commit (red-first commits stay possible) | `.githooks/post-commit`; `tests/test_mutation_script.py::test_the_post_commit_hook_shows_the_gates_problems` | 0 |
 ## Majors per class (the 5.7b class baseline)
 
 | class | rows | unenforced | recurrences |
@@ -442,12 +444,12 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 | C8 | 4 | 0 | 3 |
 | C9 | 3 | 0 | 3 |
 | A | 5 | 1 | 24 |
-| B | 23 | 3 | 29 |
+| B | 24 | 3 | 29 |
 | C | 13 | 3 | 4 |
 | D | 4 | 0 | 13 |
 | E | 4 | 0 | 5 |
 | F | 4 | 1 | 4 |
-| G | 56 | 1 | 43 |
+| G | 57 | 1 | 43 |
 
 ## Classes closed (5.7b-2, 5.7b-3)
 

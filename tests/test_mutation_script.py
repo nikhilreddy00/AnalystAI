@@ -531,6 +531,15 @@ def test_the_hook_and_ci_both_run_the_gate():
     assert call in job and "fetch-depth: 0" in job
 
 
+def test_the_post_commit_hook_shows_the_gates_problems():
+    """1b-3c retro (P58-129): the gate warns after every commit. Git ignores a post-commit hook's
+    status, so a silenced hook would go unseen: the problems are on stderr, kept; stdout dropped."""
+    hook = (ROOT / ".githooks/post-commit").read_text()
+    assert 'scripts/mutation.py --check "$base" 2>&1 >/dev/null |' in hook
+    assert "sed 's/^pre-push: /" in hook
+    assert 'print(f"pre-push: {p}", file=sys.stderr)' in (ROOT / "scripts/mutation.py").read_text()
+
+
 def test_a_changed_product_file_outside_source_paths_is_named_never_silently_skipped():
     """Retro 5.7b-3: guardrails.py sat in also_copy only, so --changed-since never mutated its
     changed lines and said nothing; the gate found it at the end, a run late."""

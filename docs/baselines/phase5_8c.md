@@ -2202,3 +2202,59 @@ Retro:
 **Spend:** $0 model spend; AWS m6a.2xlarge 3.11 h over 3 boots, ~$1.07 (`hours.sh`; EBS while
 stopped not counted), terminated, its SSH rule revoked, nothing left. The record: 9 functions at
 1.0, 160 killed, 0 survivors; `--check main` exit 0.
+
+## Part 6c-fixes-1b-3c retro (2026-12-19, `5.8c-1b-3c-retro`): two tests red under the plant runner; the gate's check after every commit
+
+Wall clock: 0.1 h (session start 2026-12-19 12:08 → last commit 2026-12-19 12:17)
+(the retro's reading and the `/retro` report ran on main after the merge, from ~11:20)
+
+No estimate set: a retro follow-up, on the user's word "whatever you are able to fix in this
+phase, try to fix them in order; whatever belongs to the next phase, remember it". The seven
+candidates, in order:
+1. the 111-file test pick: next phase, first in Part 2-tools (handoff, memory);
+2. the plan's unchecked "no GATED function": built;
+3. a lock against committing during a record: not built (below);
+4. the 0/6 holdout baseline: built;
+5. the hooks I kept tripping: no change, they caught every case;
+6. the 16 KB memory sediment: pruned;
+7. the ledger's retro-line form: built.
+
+Repeat risks (`ledger.py --files tests/test_push_checks.py .githooks/pre-push` and by meaning):
+- P58-85: a test and its runner's environment: the two tests now set what they read
+- P58-67: a record losing its history: not rebuilt here (1b-3c's `part_commits` fix holds it)
+
+Built (branch `5.8c-1b-3c-retro`):
+- `tests/test_push_checks.py`: the two `_bound_property_tests` tests unset `PYTEST_TIMEOUT`, which
+  `mutation.py`'s `child_env()` sets: red on main under its variables, green on the branch.
+- `.githooks/post-commit`: the pre-push `mutation.py --check` (0.5 s) after every commit, warning
+  only. It says when it can't check (no `origin/main`) and is skipped while a rebase replays
+  commits. `test_the_post_commit_hook_shows_the_gates_problems` pins its redirect.
+- The ledger names the retro-line form; the 5.8c memory cut from 16 KB to the rule, the state and
+  the next Part's must-builds.
+- Proof: `docs/proof/1b-3c-retro/` (red.txt, hook.txt).
+
+Not built: a lock that refuses commits while a record runs. 1b-3c's `part_commits` reads a
+detached checkout on the branch's line, so the branch moving no longer kills a record; a lock
+would block every commit for 70+ min. Revisit on a P58-67 recurrence.
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: tests/, a hook, docs/)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 model spend)
+- playwright specs: done (pre-push hook)
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Full suite: CI.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer (each given the diff only, in
+parallel); security-review none (no product code, no input handling).
+- Fixed: the Part note missing (code-review: test_plan_steps red); the hook silent with no
+  `origin/main` (silent-failure-hunter); no test pinned the hook's redirect (pr-test-analyzer);
+  the hook ran on every replayed commit of a rebase, and uv's first-sync lines leaked in a fresh
+  worktree (code-review, minor); the hook's comment said only the first commit warns.
+- Checked, no finding: 856 passed under `child_env()`'s variables across every file that reads
+  them (pr-test-analyzer).
+
+Retro:
+- two tests read PYTEST_TIMEOUT, which the plant runner sets, so 1b-3c's holdout baseline was 0/6 ERROR → P58-128 (new)
+- the plan said no GATED function changed and only the pre-push gate said otherwise → P58-129 (new)
+
+**Spend:** $0 model spend, no AWS.
