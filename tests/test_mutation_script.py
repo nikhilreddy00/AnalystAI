@@ -704,16 +704,23 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
 
 
-def test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard():
+GIT_ON_REPO = r"""["'](?:ls-files|grep|clone)["']"""
+
+
+def test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard():
     """1b-3b-2-3: test_imports_resolve (PR #52) asked `git ls-files` for the repo's files; mutmut's
-    copy is no git repo, so it listed none and a record's preflight was red at its first run. A
-    test file that lists files through git can't run there: it is a source guard by its text."""
+    copy is no git repo, so it listed none and a record's preflight was red at its first run. Part
+    2-tools: `git grep` and `git clone` fail there the same way (measured: guards.txt). A test file
+    whose text runs one is a source guard by its text."""
     import re
     from scripts.mutation import SOURCE_GUARDS
-    lists = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py")
-             if re.search(r"""["']ls-files["']""", p.read_text())}
-    assert "tests/test_imports_resolve.py" in lists   # no vacuous pass
-    assert lists - SOURCE_GUARDS == set()
+    runs = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py")
+            if re.search(GIT_ON_REPO, p.read_text())}
+    assert {"tests/test_imports_resolve.py", "tests/test_evals.py",   # no vacuous pass: each verb
+            "tests/test_evidence_history.py"} <= runs
+    assert runs - SOURCE_GUARDS == set()
+    # and no stale entry: each guard file exists (a renamed test left its old name here)
+    assert {g for g in SOURCE_GUARDS if not (ROOT / g).is_file()} == set()
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="the copy is what git tracks")

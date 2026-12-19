@@ -91,22 +91,25 @@ def whole_selection() -> list[str]:
     return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
 # grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
 # there; r2a: the reader guards failed a record's stats run before any mutant)
-SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
-                 "tests/test_evidence_history.py",   # 1b-v-1: reads git history and clones the repo
-                 "tests/test_holdout.py",            # retro 1b-v-1: clones the repo
-                 # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
-                 # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
-                 "tests/test_push_checks.py",
-                 "tests/test_shell_edit_hook.py",   # the same: the hooks read `git log` (stale_pyright)
-                 # m2 on AWS: its memory bounds are calibrated to the plain tree; mutmut's trampolines
-                 # make the reader child's start heavier, so a bound fails as the wrong error (the
-                 # stats run, 2 h in). Its own CI runs still check the reader's bounds
-                 "tests/test_parser_bounds.py",
-                 # 1b-v-2: compare docs with the sources (git ls-files; the handoff and CLAUDE.md)
-                 "tests/test_channels.py", "tests/test_prose_audit.py",
-                 # 1b-3b-2-3: list the repo's files through git (`git ls-files`); every such test
-                 # is here, by its text (test_mutation_script's guard)
-                 "tests/test_imports_resolve.py", "tests/test_mutation_script.py"}
+# Part 2-tools: measured, not guessed. Each file below failed (or, the two marked, passed only
+# vacuously) in mutmut's own copy, sources rewritten into trampolines, no mutant active
+# (docs/proof/2-tools/guards.txt has the run). mutmut's copy is no git repo: a test that lists,
+# greps or clones the repo finds nothing there. A file whose own text does that is here by
+# test_mutation_script's guard; one that reaches git through a script is here by the measurement,
+# and a missed one turns the record's preflight (in the same copy) red in minutes.
+SOURCE_GUARDS = {
+    # their own text runs `git ls-files`, `git grep` or `git clone` on the repo
+    "tests/test_evidence_history.py", "tests/test_imports_resolve.py", "tests/test_mutation_script.py",
+    "tests/test_one_definition.py", "tests/test_push_checks.py", "tests/test_reader_guards.py",
+    "tests/test_evals.py", "tests/test_public_http.py",   # pass vacuously there: grep finds nothing
+    # through a script: references.py lists the repo (channels, references_readers); holdout.py
+    # clones it; the hooks read `git log` (shell_edit_hook)
+    "tests/test_channels.py", "tests/test_references_readers.py", "tests/test_holdout.py",
+    "tests/test_shell_edit_hook.py",
+    # the one not about git (m2 on AWS): its memory bounds are calibrated to the plain tree, and
+    # the trampolines make the reader child's start heavier, so a bound fails as the wrong error
+    # in the stats run, 2 h in (green in the Mac's copy). Its own CI runs check the bounds
+    "tests/test_parser_bounds.py"}
 # Prose audit M6 (1b-3a): a narrow --tests run refuses them: the oracle is ~6 of the 8.5 min the
 # narrow files take, and a 4 h narrow run with it never finished (cut, its results were lost).
 # A --record (the callers' own tests) and a --plant keep them.
