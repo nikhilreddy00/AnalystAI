@@ -15,6 +15,9 @@ CI.
 
 ## Tests changed
 
+- `tests/test_mutation_script.py::test_every_repo_file_a_test_names_is_in_mutmuts_copy` (deleted): it checked the hand list `also_copy` against the `ROOT / "..."` paths a test names, by text. That list is deleted (item 3). The copy is now every tracked top-level entry, and `test_mutmuts_copy_is_every_tracked_file` replaces this test. The new test checks that a tracked file under a folder is copied, that an untracked one is not, that the preflight passes in the copy, and that pyproject keeps no hand list. The paths the old test missed (f-strings, a third part, subfolders) can no longer be missed: every tracked file is copied.
+- `tests/test_push_checks.py::<module>` (module changed): `TREE_GUARDS` names the replacement test, matching the pre-push hook's always-run list.
+
 - `tests/test_mutation_script.py::<module>` (module changed): adds `_CALLERS` and `_MUST_PICK`, the temp repo for the new caller test (one file per way a test reaches a function).
 - `tests/test_mutation_script.py::test_a_narrow_run_refuses_the_oracle_and_the_properties` (body changed): its fake `record_tests` now takes `**k`, because `main` passes `ref=args.lines` (the diff that says which file each name is from). Its assertions are unchanged.
 - `tests/test_mutation_script.py::test_a_record_naming_part_of_the_refused_functions_stops_in_main` (body changed): the same `**k` on its fake `record_tests`. Its assertions are unchanged.
