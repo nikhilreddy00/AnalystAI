@@ -66,9 +66,12 @@ def test_shared_code_never_names_a_pack_role():
     code reading roles["order_id"] gives every other domain retail's behaviour, or none. Only the
     schema's reserved names (domain_pack.RESERVED_ROLES: status, currency) may be named."""
     import domain_pack
+    from scripts.references import readers
     names = {r for p in domain_pack.load_packs() for r in p.roles} - set(domain_pack.RESERVED_ROLES)
-    alt = "|".join(sorted(names))
-    found = _hits(rf"""roles(?:\.get\(|\[)\s*["']({alt})["']|["']({alt})["']\s+in\s+(?:ctx\.)?roles\b""")
+    # Part 2-tools (D1-38): every product file by AST, never a regex over the SHARED list; the
+    # eval generators build their own datasets, so they name those roles by design
+    found = sorted((f, fn, n) for r in names for f, fn, n in readers(r, "roles")
+                   if f not in {"evals/cleangen.py", "evals/run.py"})
     assert found == [], f"read the pack's field, not a role name: {found}"
 
 
@@ -321,11 +324,10 @@ def test_a_spells_ended_statuses_are_read_once():
     three users agree on the planted rows (5 Terminated, no date, on hr_roster)."""
     import domain_pack as dp
     from tests.test_oracle import _built
-    src = (ROOT / "domain_pack" / "spell.py").read_text().splitlines()
-    start = next(i for i, ln in enumerate(src, 1) if ln.startswith("def _ended_undated("))
-    end = next(i for i, ln in enumerate(src[start:], start + 1) if ln.startswith("def "))
-    readers = [h for h in _hits(r"\.ended\b") if not (h.startswith("domain_pack/spell.py:")
-                                                       and start <= int(h.split(":")[1]) < end)]
+    from scripts.references import readers as reads
+    # Part 2-tools (D1-38): every product file by AST; the oracle is built apart from the product
+    readers = sorted(r for r in reads("ended") if r[:2] != ("domain_pack/spell.py", "_ended_undated")
+                     and r[0] != "evals/reference_kpis.py")
     assert not readers, f"read the ended statuses through domain_pack._ended_undated: {readers}"
     _, df, contract, _ = _built("hr_roster")
     pack, roles = dp.pack_for("hr"), {r: c for r, c in contract.roles.items() if c in df.columns}
