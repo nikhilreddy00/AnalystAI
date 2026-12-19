@@ -979,3 +979,54 @@ def test_a_changed_frontend_test_is_compared_whole(repo):
         repo.write(path, "test('a', () => { expect(f()).toBe(1) })\n")
     repo.git("mv", "frontend/e2e/b.spec.ts", "frontend/e2e/c.spec.ts")   # renamed, same bytes: free
     assert _findings(repo) == []
+
+
+# ---- child code needs a plant; a plant list needs a current run (1b-3c pre-merge audit) --------
+
+CHILD = '''\
+def _runs_in_child(fn):
+    return fn
+
+
+@_runs_in_child
+def _child(out):
+    data = out + 1
+    return data
+
+
+def parent(x):
+    return x
+'''
+
+
+def test_child_code_needs_a_plant_inside_it_and_a_run_newer_than_both(repo):
+    """mutmut never mutates `@_runs_in_child`, so its record's "0 survivors" says nothing there: a
+    blind plant found a branch no test saw (1b-3c S12). A changed child function needs a plant row
+    whose `old` lies inside it, and the list's plants.txt must be newer than every file its rows
+    name (else the CAUGHT lines are an older code's)."""
+    repo.write("app/child.py", CHILD)
+    repo.commit("child")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.follows()
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt)\n")
+    repo.write("docs/proof/p/plants.txt", "run\n")
+    repo.edit("app/child.py", "data = out + 1", "data = out + 2")
+    unplanted = ("child code without a plant: app/child.py::_child changed (mutmut never mutates "
+                 "`@_runs_in_child`); add a row to this branch's docs/proof/<part>/plants.py "
+                 "whose `old` lies inside it, and run it")
+    assert _check(repo) == [unplanted]
+    row = ('PLANTS = [{"name": "n", "file": "app/child.py", "old": "%s", "new": "x = 0",'
+           ' "tests": ["tests/test_a.py"]}]\n')
+    repo.write("docs/proof/p/plants.py", row % "return x")   # a plant in another function
+    assert _check(repo) == [unplanted]
+    repo.write("docs/proof/p/plants.py", row % "data = out + 2")
+    repo.write("docs/proof/p/plants.txt", "run 2\n")
+    assert _check(repo) == []
+    repo.write("tests/test_a.py", BASE_TEST + "\n\ndef test_new():\n    assert 1\n")   # moved on
+    assert _check(repo) == ["stale plants: docs/proof/p/plants.txt last changed before "
+                            "tests/test_a.py, which docs/proof/p/plants.py names: run it again"]
+    repo.write("docs/proof/p/plants.txt", "run 3\n")
+    assert _check(repo) == []
+    repo.edit("app/child.py", "return x", "return x + 1")   # parent code: no plant asked
+    repo.write("docs/proof/p/plants.txt", "run 4\n")
+    assert _check(repo) == []
