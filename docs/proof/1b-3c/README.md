@@ -97,6 +97,7 @@ is close-on-exec already), so the flag was removed (cf881c16).
 
 ## Tests changed
 
+- `tests/test_evidence_history.py::test_merged_prs_the_rule_was_not_written_from_are_red` (check changed): PR #46 changed `_child` with no plant, and the plant guard now says so on that real history. The "no proof" line moves from `got[-2]` to `got[-3]`, the guard's finding is asserted at `got[-2]`, and "no follows row" stays last. Every earlier assert is kept.
 - `tests/conftest.py::<module>` (module changed): `_NESTED_KEEP` adds `LC_ALL` and `SSL_CERT_FILE` (I7). Nothing is removed; every other name the allow list held is still kept.
 - `tests/test_one_definition.py::<module>` (module changed): in `_NOT_PAGING`, the entry for `read_untrusted` moves to `_read_gated`, the function that now holds the repeated-cancel wait (I5 split the read in two). `_watch` is added with its reason: it reads the request's channel until the client leaves, and is cancelled when the read ends. No entry is dropped without its function moving.
 - `tests/test_perf.py::test_a_nested_pytest_gets_only_the_allowed_environment` (check changed): the expected allow list gains `LC_ALL` and `SSL_CERT_FILE`, exactly the two names I7 adds. The disallowed names (CI_SHARD, xdist's) are still asserted absent, and `test_a_nested_pytest_keeps_the_locale_and_the_certificates` is new.
