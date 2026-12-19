@@ -1071,6 +1071,19 @@ def test_a_plant_list_the_gate_cant_read_is_named_never_a_traceback(repo, plants
     assert _check(repo) == [f"unreadable plants: docs/proof/p/plants.py ({why})"]
 
 
+def test_a_plant_list_never_run_on_the_branch_is_stale(repo):
+    """Second holdout (h3 MISSED): every case had a plants.txt from the start; a list with none on
+    the branch is a run never made."""
+    repo.write("app/child.py", CHILD)
+    repo.commit("child")
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.follows()
+    repo.write("docs/proof/p/plants.py", 'PLANTS = [{"name": "n", "file": "app/child.py", '
+               '"old": "return x", "new": "x = 0", "tests": ["tests/test_a.py"]}]\n')
+    assert _check(repo) == ["stale plants: docs/proof/p/plants.txt last changed before "
+                            "docs/proof/p/plants.py, which docs/proof/p/plants.py names: run it again"]
+
+
 def test_an_annotated_plant_list_is_read(repo):
     _child_repo(repo)
     repo.edit("app/child.py", "data = out + 1", "data = out + 2")

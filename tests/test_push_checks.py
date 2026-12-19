@@ -762,7 +762,9 @@ def test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards():
     ran only when a changed module's importer did, so a docs or harness file met them at review
     or at the AWS record."""
     hook = (ROOT / ".githooks/pre-push").read_text()
-    assert hook.index("for port in 3100") < hook.index("uv run ruff check .")
-    assert hook.index("for port in 3100") < hook.index("uv run pytest -q -n 8 -rf $touched")
+    # every port Playwright and the live stack share (second holdout, h5: one dropped went unseen)
+    ports = "for port in 3100 8100 54321; do"
+    assert hook.index(ports) < hook.index("uv run ruff check .")
+    assert hook.index(ports) < hook.index("uv run pytest -q -n 8 -rf $touched")
     always = _always_run(hook)
     assert all(t in always for t in TREE_GUARDS), always
