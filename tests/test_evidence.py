@@ -1054,6 +1054,7 @@ def test_a_moved_or_commented_child_function_asks_nothing_and_a_new_one_asks_a_p
     repo.edit("app/kid.py", "data = out + 1", "data = out + 1   # a comment")
     assert _check(repo) == []
     repo.write("app/new.py", "import cc\n\n\n@cc._runs_in_child\ndef _spawned(x):\n    return x\n")
+    repo.write("docs/proof/p/README.md", "[plants](plants.txt) with new.py\n")
     assert _check(repo) == ["child code without a plant: app/new.py::_spawned changed (mutmut "
                             "never mutates `@_runs_in_child`); add a row to this branch's "
                             "docs/proof/<part>/plants.py whose `old` lies inside it, and run it"]

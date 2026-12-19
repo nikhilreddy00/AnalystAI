@@ -248,14 +248,20 @@ async def test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_chil
     path.write_bytes(b"a\n1\n")
     fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)   # another process's read holds the host
+    cc.reading_for.set(("u0", True))
+    task = asyncio.ensure_future(cc.read_untrusted(path, ".csv"))
     try:
-        cc.reading_for.set(("u0", True))
-        task = asyncio.ensure_future(cc.read_untrusted(path, ".csv"))
-        await asyncio.sleep(0.5)
-        assert cc._turns().reads == 1   # past the parent's check, waiting its turn
+        for _ in range(100):   # past the parent's check (a thread hop), waiting its turn
+            if cc._turns().reads == 1:
+                break
+            await asyncio.sleep(0.05)
+        assert cc._turns().reads == 1
         path.unlink()
-    finally:
+    except BaseException:
         os.close(fd)
+        await _end([task])   # never a read left behind on a red run (second review)
+        raise
+    os.close(fd)
     with pytest.raises(IngestionError) as e:
         await asyncio.wait_for(task, 30)
     assert e.value.detail == "missing upload"
