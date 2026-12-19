@@ -246,3 +246,6 @@ sha256 `d2fce9cb…a420`; [harness/holdout2_plants.py.txt](harness/holdout2_plan
   distinct survivors were run as plants against the new tests: **17 of 17 caught**.
 - **Record 3 (28bcd274):** `_plant_rows` 42 killed, `_child_defs` 21, `_plants` 146, `check` 8,
   `part_commits` 16 plus 2 named equivalents: **0 survivors**. `--check main` exit 0.
+- **The guard at work on this branch:** `evidence HEAD` refused "stale plants: plants.txt last
+  changed before tests/test_read_queue.py". The purge test began polling after the last plant run,
+  a gap I had missed. Rerun at 26eb9915: 22 of 22.
