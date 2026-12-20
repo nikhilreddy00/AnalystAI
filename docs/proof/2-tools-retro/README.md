@@ -9,13 +9,13 @@ Three recurrences, each fixed at the reason the last fix didn't hold (`docs/base
 | P58-32 | `scripts/hooks/no_piped_test_commit.sh` refuses a piped push and a piped gate before a commit or push | red.txt (6 rows red on main), plants.txt r2a–r2d |
 | D1-59 | `scripts/hooks/turn_clock.sh` gives every turn the machine's clock and the wall-clock line | red.txt, plants.txt r3a–r3b, clock.txt (live, on a turn the user didn't type) |
 
-Plants: 7 of 7 caught (plants.txt, at 8a97007f).
+Plants: 13 of 13 caught (plants.txt, at 5a23eed5, after the review's fixes).
 
 ## Tests changed
 
 New tests, not listed here, are named in the table and red.txt: the image-key test with its
-`_image_key` helper, ten rows added to `test_a_piped_test_run_never_commits` (every earlier row
-kept), and the clock test.
+`_image_key` helper, rows added to `test_a_piped_test_run_never_commits` (ten, then eleven from
+the review; every earlier row kept), and the clock test (five rows, one running the real ledger).
 
 - `tests/test_shell_edit_hook.py::<module>` (module changed): imports `os` and `re`, and names `CLOCK`.
 

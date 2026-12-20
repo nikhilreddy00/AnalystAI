@@ -2335,7 +2335,7 @@ Retro:
 
 ## Part 2-tools retro (2026-12-19, `5.8c-2-tools-retro`): three recurrences fixed at the reason the last fix didn't hold
 
-Wall clock: 0.2 h (session start 2026-12-19 18:50 → last commit 2026-12-19 19:03)
+Wall clock: 0.3 h (session start 2026-12-19 18:50 → last commit 2026-12-19 19:11)
 (the `/retro` report and the plan, with two debate rounds, ran on main after the merge)
 
 No estimate set beyond the plan's ~1.2 h: a retro follow-up, on the user's word "fix them in the
@@ -2366,6 +2366,36 @@ Built (branch `5.8c-2-tools-retro`):
   source fixed, not the class.
 - `CODING_STANDARDS.md`: a check that replaces another catches what the old one caught (P58-130).
 - Proof: `docs/proof/2-tools-retro/` (README, red.txt, clock.txt, plants.txt).
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: a script, two hooks, tests, docs)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 model spend)
+- playwright specs: done (pre-push hook)
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Plants: 13
+  of 13 caught (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
+  and a detached checkout gives a third). Full suite: CI.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (each given the diff
+only, in parallel).
+- Fixed: the piped hook allowed
+  - `git -C x commit` and `git -c k=v push`;
+  - an apostrophe inside a double-quoted message (single quotes were stripped first, hiding the
+    pipe and the commit);
+  - a `set +o pipefail` after a `set -o`;
+  - a `>&2` before the pipe;
+  - everything without jq (all three reviewers). It also refused a gate's name in a path and a
+    newline-separated command (code-review, pr-test-analyzer).
+  The clock hook
+  - kept a late stderr line over the wall clock;
+  - went silent without jq;
+  - had no timeout (silent-failure-hunter, pr-test-analyzer: and no row ran the real ledger
+    command).
+  All were fixed red-first, with 7 deny rows, 4 allow rows and 2 clock rows.
+- Left: a pipefail set inside a subshell reads as set; `bash -c`/`eval` bodies are unread (both
+  stated in the hook); a `[tool.uv]` setting that changes how uv installs would not re-key the
+  image (a `ponytail:` comment).
+- security-review: no findings.
 
 Retro:
 - a `[tool.mutmut]` edit rebuilt the Linux image and its sync failed on DNS 5 of 5 → P58-125 (recurrence: the retries made the rebuild survive DNS, but the key hashed all of pyproject.toml, which the frozen sync doesn't read)
