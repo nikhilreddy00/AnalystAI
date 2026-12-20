@@ -119,18 +119,26 @@ CLOCK = HOOK.with_name("turn_clock.sh")
      "Wall clock: 1.5 h"),
     ("echo 'ledger: no commits of 5.8c-x since main' >&2; exit 2", "no commits of 5.8c-x"),
     ("true", "printed nothing"),
+    (None, ""),   # the real ledger command: its line or its own error
+    ("echo 'Wall clock: 2.0 h (x)'; echo 'warning: late' >&2", "Wall clock: 2.0 h"),
 ])
 def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
     """Retro 2-tools (D1-59 recurred, the 11th): the hours said at two step gates were read off
     ScheduleWakeup's replies, an hour ahead of the machine's clock (14:44 when one said 16:00 for
     953 s on). Every turn, the user's and a wakeup's, now carries `date` and the tool's line, or
     the tool's own error: never nothing."""
+    env = {k: v for k, v in os.environ.items() if k != "LEDGER_CMD"}
+    if ledger is not None:
+        env["LEDGER_CMD"] = ledger
     out = subprocess.run(["bash", str(CLOCK)], input="{}", capture_output=True, text=True,
-                         check=True, env={**os.environ, "LEDGER_CMD": ledger}).stdout
+                         check=True, env=env).stdout
     ctx = json.loads(out)["hookSpecificOutput"]
     assert ctx["hookEventName"] == "UserPromptSubmit"
     assert re.search(r"Now: \d{4}-\d\d-\d\d \d\d:\d\d", ctx["additionalContext"])
     assert said in ctx["additionalContext"]
+    if ledger is None:   # the tool's own words, never "printed nothing" or a usage error
+        assert re.search(r"Session: (Wall clock: [\d.]+ h|no commits of )",
+                         ctx["additionalContext"]), ctx["additionalContext"]
 
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
@@ -154,6 +162,20 @@ def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
     ("allow", "set -o pipefail; git push | tail -3"),
     ("allow", 'gh pr create --title t --body "never git push | tail"'),   # quoted: no command
     ("allow", "git push origin b"),
+    # the review's cases: git's options before the verb, an apostrophe in a double-quoted
+    # message, pipefail turned off again, a gate's name in a path, a newline as a separator
+    ("deny", "uv run pytest -q a.py | tail -1 && git -C /r commit -m x"),
+    ("deny", "git -c core.hooksPath=.githooks push | tail -3"),
+    ("deny", "git commit -m \"it's done\" && uv run pytest | tail -1 && git push 'origin'"),
+    ("deny", "set -o pipefail; set +o pipefail; git push | tail"),
+    ("deny", "ENCRYPTION_KEY=x uv run --quiet python scripts/push_checks.py evidence HEAD | tail -2; git push"),
+    ("deny", "echo \"can't\"; pytest | tail -1 && git commit -m \"it's ok\""),
+    ("deny", "pytest >&2 | tail -1 && git commit -m x"),
+    ("deny", "pytest -q | tail -1 && git -c core.hooksPath=/dev/null commit"),
+    ("allow", "git diff scripts/push_checks.py | head -20; git commit -m x"),
+    ("allow", "cat pytest.ini | head; git commit -am x"),
+    ("allow", "pytest -q a.py\ngit log | head -1\ngit commit -m x"),
+    ("allow", "git commit -m \"$(cat <<'EOF'\nfix: no pytest | tail\nEOF\n)\" && git push > log 2>&1"),
 ])
 def test_a_piped_test_run_never_commits(want, cmd):
     out = subprocess.run(["bash", str(PIPED)], input=json.dumps({"tool_input": {"command": cmd}}),
