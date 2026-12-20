@@ -118,3 +118,13 @@ A shared cap, semaphore, queue, pool or lock states what one user, and a few tog
 everyone else and for how long; a test pins it (fair, or an open ledger row the user chose).
 
 **Why:** 1b-3b-1's refresh cap passed two plan debates, yet two accounts held all slots (P58-105).
+
+## A check that replaces another catches what the old one caught
+
+A new check standing in for an old one (an AST scan for a regex, a derived list for a hand one)
+is run on the old one's cases too: each case the old one flagged, the new one flags, or the
+commit names the case it drops and why. Its own planted cases prove only what it adds.
+
+**Why:** Part 2-tools' `readers()` scanned every product file where the regex read a hand list,
+yet read only an owner named exactly `roles`; the regex also caught `pack_roles[...]` and
+`in roles.keys()`. Its tests and plants were written against the new code, so all passed (P58-130).

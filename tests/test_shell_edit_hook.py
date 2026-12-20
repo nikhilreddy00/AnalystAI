@@ -2,6 +2,8 @@
 a write whose target is a repo file, and nothing else (P58-38: a grep for "sed -i" in the ledger
 and a scratchpad write naming tests/conftest.py in its text were refused)."""
 import json
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -108,6 +110,27 @@ def test_a_script_file_the_command_runs_is_read_as_code(tmp_path, want, body, ru
 
 
 PIPED = HOOK.with_name("no_piped_test_commit.sh")
+CLOCK = HOOK.with_name("turn_clock.sh")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook writes its output with jq")
+@pytest.mark.parametrize("ledger, said", [
+    ("echo 'Wall clock: 1.5 h (session start 2026-12-19 13:16 → last commit 2026-12-19 14:46)'",
+     "Wall clock: 1.5 h"),
+    ("echo 'ledger: no commits of 5.8c-x since main' >&2; exit 2", "no commits of 5.8c-x"),
+    ("true", "printed nothing"),
+])
+def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
+    """Retro 2-tools (D1-59 recurred, the 11th): the hours said at two step gates were read off
+    ScheduleWakeup's replies, an hour ahead of the machine's clock (14:44 when one said 16:00 for
+    953 s on). Every turn, the user's and a wakeup's, now carries `date` and the tool's line, or
+    the tool's own error: never nothing."""
+    out = subprocess.run(["bash", str(CLOCK)], input="{}", capture_output=True, text=True,
+                         check=True, env={**os.environ, "LEDGER_CMD": ledger}).stdout
+    ctx = json.loads(out)["hookSpecificOutput"]
+    assert ctx["hookEventName"] == "UserPromptSubmit"
+    assert re.search(r"Now: \d{4}-\d\d-\d\d \d\d:\d\d", ctx["additionalContext"])
+    assert said in ctx["additionalContext"]
 
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
@@ -119,6 +142,18 @@ PIPED = HOOK.with_name("no_piped_test_commit.sh")
     ("allow", "uv run pytest -q tests/a.py && git commit -m x"),
     ("allow", "set -o pipefail; uv run pytest -q tests/a.py | tail -1 && git commit -m x"),
     ("allow", 'git commit -m "tests: pytest | tail once misled us"'),
+    # retro 2-tools (P58-32 recurred): a piped push's status is tail's, and the push is the
+    # pre-push gate: push 1 read "exit 0" over a red hook
+    ("deny", "git push -u origin b 2>&1 | tail -5"),
+    ("deny", "git -C r push | grep x"),
+    ("deny", "(git push) | tail"),
+    ("deny", "git push | tail; set -o pipefail"),     # set after the pipe: too late
+    ("deny", "set +o pipefail; git push | tail"),     # +o turns it off
+    ("deny", "ruff check . | tail -1 && git commit -m x"),   # any gate, not only pytest
+    ("allow", 'git push > log 2>&1; echo "push exit $?"'),
+    ("allow", "set -o pipefail; git push | tail -3"),
+    ("allow", 'gh pr create --title t --body "never git push | tail"'),   # quoted: no command
+    ("allow", "git push origin b"),
 ])
 def test_a_piped_test_run_never_commits(want, cmd):
     out = subprocess.run(["bash", str(PIPED)], input=json.dumps({"tool_input": {"command": cmd}}),
