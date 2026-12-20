@@ -13,10 +13,10 @@ Plants: 7 of 7 caught (plants.txt, at 8a97007f).
 
 ## Tests changed
 
-- `tests/test_push_checks.py::test_the_linux_image_is_keyed_by_the_lock_and_the_recipe_never_a_tool_setting` (new): runs the script's own recipe block and `h=` line in a temp directory; a `[tool.mutmut]` edit keeps the key, a lock or recipe edit changes it.
-- `tests/test_push_checks.py::_image_key` (new helper): extracts the recipe block with its `h=` line (the line alone sees an empty recipe).
-- `tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits` (rows added): six deny rows (piped push, `git -C`, subshell, pipefail after the pipe, `set +o pipefail`, a piped ruff before a commit) and four allow rows (push to a log, pipefail first, a quoted `--body`, a plain push). Every earlier row is kept, unchanged.
-- `tests/test_shell_edit_hook.py::test_every_turn_carries_the_machines_clock_and_the_wall_clock` (new): a fake ledger's line, its error, and its silence each reach `additionalContext`, with the date.
+New tests, not listed here, are named in the table and red.txt: the image-key test with its
+`_image_key` helper, ten rows added to `test_a_piped_test_run_never_commits` (every earlier row
+kept), and the clock test.
+
 - `tests/test_shell_edit_hook.py::<module>` (module changed): imports `os` and `re`, and names `CLOCK`.
 
 No test was weakened or deleted.
