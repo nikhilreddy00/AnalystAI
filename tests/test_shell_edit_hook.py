@@ -136,9 +136,11 @@ def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
     assert ctx["hookEventName"] == "UserPromptSubmit"
     assert re.search(r"Now: \d{4}-\d\d-\d\d \d\d:\d\d", ctx["additionalContext"])
     assert said in ctx["additionalContext"]
-    if ledger is None:   # the tool's own words, never "printed nothing" or a usage error
-        assert re.search(r"Session: (Wall clock: [\d.]+ h|no commits of )",
-                         ctx["additionalContext"]), ctx["additionalContext"]
+    if ledger is None:   # the tool's own words (its line, or why it has none: no commits, a
+        # detached checkout), never silence, a usage error or a crash: a wrong call shows here
+        session = ctx["additionalContext"].split("Session: ", 1)[1]
+        assert session and not re.search(r"printed nothing|usage:|\.py: error:|Traceback|No such file",
+                                         session), session
 
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")
