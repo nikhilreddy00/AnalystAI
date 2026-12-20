@@ -1,0 +1,16 @@
+turn_clock.sh live, wired as UserPromptSubmit in .claude/settings.local.json (2026-12-19).
+
+1. The skew it answers. At 19:02 by `date`, ScheduleWakeup(120 s) replied:
+     Next wakeup scheduled for 20:04:00 (in 122s).
+   an hour ahead of the machine's clock (2-tools: 14:44 by `date` against "16:00 (in 953 s)").
+
+2. The hook on a turn the user didn't type (a background task's notification, 19:04), injected by
+   the harness into the agent's context:
+     UserPromptSubmit hook additional context: Now: 2026-12-19 19:04 CST (the machine's clock; a
+     wakeup reply's own times are not it). Session: Wall clock: 0.2 h (session start 2026-12-19
+     18:50 → last commit 2026-12-19 19:03)
+
+3. Before the branch's first commit (plan mode's case), run by hand at 19:01:
+     "additionalContext": "Now: 2026-12-19 19:01 CST (...). Session: no commits of
+     5.8c-2-tools-retro (merged on HEAD's line, or checked out)"
+   ledger's own error, never nothing. Run time 0.08 s.

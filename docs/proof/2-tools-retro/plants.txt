@@ -1,0 +1,11 @@
+$ ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 \
+    uv run python scripts/mutation.py --plants docs/proof/2-tools-retro/plants.py   # at 8a97007f
+r1 the key hashes pyproject again  CAUGHT  E       AssertionError: assert '0fdc2bda75b3' == '2b7e7f79a883'
+r2a a piped push allowed  CAUGHT  E       AssertionError: git push -u origin b 2>&1 | tail -5
+r2b quoted text read as a command  CAUGHT  E       AssertionError: gh pr create --title t --body "never git push | tail"
+r2c pipefail matched as a bare word  CAUGHT  E       AssertionError: set +o pipefail; git push | tail
+r2d only pytest is a gate  CAUGHT  E       AssertionError: ruff check . | tail -1 && git commit -m x
+r3a ledger's error dropped  CAUGHT  E       assert 'no commits of 5.8c-x' in "Now: 2026-12-19 19:04 CST (the machine's clock; a wakeup reply's own times are not it). Session: ledger.py --wall-clock printed nothing"
+r3b an empty ledger line said as nothing  CAUGHT  E       assert 'printed nothing' in "Now: 2026-12-19 19:04 CST (the machine's clock; a wakeup reply's own times are not it). Session: "
+7 of 7 caught
+mutation: exit 0

@@ -1,0 +1,19 @@
+The branch's tests on main's scripts (a detached worktree of main 7c8acf33 with the branch's
+tests/test_push_checks.py and tests/test_shell_edit_hook.py checked out):
+
+$ ENCRYPTION_KEY=x uv run pytest -q tests/test_push_checks.py tests/test_shell_edit_hook.py \
+    -k "keyed_by_the_lock or piped or clock"
+FAILED tests/test_push_checks.py::test_the_linux_image_is_keyed_by_the_lock_and_the_recipe_never_a_tool_setting
+FAILED tests/test_shell_edit_hook.py::test_every_turn_carries_the_machines_clock_and_the_wall_clock[echo 'Wall clock: 1.5 h ...]   (no hook: exit 127)
+FAILED tests/test_shell_edit_hook.py::test_every_turn_carries_the_machines_clock_and_the_wall_clock[echo 'ledger: no commits of 5.8c-x since main' >&2; exit 2-...]
+FAILED tests/test_shell_edit_hook.py::test_every_turn_carries_the_machines_clock_and_the_wall_clock[true-printed nothing]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-git push -u origin b 2>&1 | tail -5]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-git -C r push | grep x]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-(git push) | tail]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-git push | tail; set -o pipefail]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-set +o pipefail; git push | tail]
+FAILED tests/test_shell_edit_hook.py::test_a_piped_test_run_never_commits[deny-ruff check . | tail -1 && git commit -m x]
+10 failed, 10 passed, 169 deselected in 33.80s
+
+On the branch (8a97007f): 216 passed (tests/test_retro_ledger.py, test_shell_edit_hook.py,
+test_push_checks.py, -n 8).
