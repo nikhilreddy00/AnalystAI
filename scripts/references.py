@@ -52,6 +52,62 @@ def references(name: str, *, planted: str = "") -> set[tuple[str, str]]:
     return found
 
 
+def _key(node) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _owner(node) -> str | None:
+    """The name of what is read from: `roles` for `roles[...]`, `ctx.roles[...]`, `roles.get` and
+    `in roles.keys()`."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("keys", "values", "items")):
+        node = node.func.value
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+
+
+def readers(field: str, of: str | None = None, *, files: list[str] | None = None,
+            root: Path = ROOT) -> set[tuple[str, str, int]]:
+    """(file, innermost function, line) of every read of `field` in product code: `x.field`,
+    `x["field"]`, `x.get("field")`, `"field" in x`; `of`: only reads from an object so named (`roles`).
+    D1-38 (Part 2-tools): who reads a field was a regex over a hand list of files
+    (test_one_definition's SHARED: agents, guardrails, domain_pack), so a reader anywhere else,
+    or split across lines, was never seen. Product is ledger's rule, .py only."""
+    from scripts.ledger import product
+    if files is None:
+        files = subprocess.run(["git", "ls-files", "*.py"], cwd=root, capture_output=True,
+                               text=True, check=True).stdout.split()
+        assert files, "git lists no files here: this guard can't run in mutmut's copy (SOURCE_GUARDS)"
+    found = set()
+    for rel in files:
+        if rel.startswith("tests/") or rel == SELF or not product(rel):
+            continue
+        src = (root / rel).read_text()
+        if field not in src:
+            continue
+
+        def visit(node, where):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                where = node.name
+            read_of = None
+            if isinstance(node, ast.Attribute) and node.attr == field and isinstance(node.ctx, ast.Load):
+                read_of = node.value
+            elif isinstance(node, ast.Subscript) and _key(node.slice) == field:
+                read_of = node.value
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "get" and node.args and _key(node.args[0]) == field):
+                read_of = node.func.value
+            elif (isinstance(node, ast.Compare) and _key(node.left) == field
+                  and isinstance(node.ops[0], (ast.In, ast.NotIn))):
+                read_of = node.comparators[0]
+            # `of` ends the owner's name, as the regex it replaced read (`pack_roles[...]`)
+            if read_of is not None and (of is None or (_owner(read_of) or "").endswith(of)):
+                found.add((rel, where or "<module>", node.lineno))
+            for child in ast.iter_child_nodes(node):
+                visit(child, where)
+        visit(ast.parse(src), None)
+    return found
+
+
 def missing_checks(refs: str) -> list[str]:
     """Each problem with a `; `-joined list of backticked checks (`path` or `path::name`): not
     backticked, no such file (a directory names no check), no such def in it. [] when every one
@@ -68,3 +124,19 @@ def missing_checks(refs: str) -> list[str]:
         elif name and not re.search(rf"\bdef {re.escape(name)}\b", (ROOT / path).read_text()):
             out.append(f"no {name} in {path}")
     return out
+
+
+if __name__ == "__main__":
+    # a fix commit's `Readers:` line, from the AST (D1-38):
+    #   uv run python scripts/references.py readers ended [--of roles]
+    import argparse
+    import sys
+    sys.path.insert(0, str(ROOT))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("command", choices=["readers"])
+    ap.add_argument("field")
+    ap.add_argument("--of", help="only reads from an object so named")
+    args = ap.parse_args()
+    got = sorted(readers(args.field, args.of))
+    print("Readers: " + ("; ".join(f"{f}::{fn}" for f, fn in dict.fromkeys((f, fn) for f, fn, _ in got))
+                         or "none"))

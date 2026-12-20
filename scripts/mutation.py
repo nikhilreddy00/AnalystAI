@@ -91,22 +91,25 @@ def whole_selection() -> list[str]:
     return [name for name in SELECTION_ENV if os.environ.pop(name, None) is not None]
 # grep the sources: mutmut rewrites them (and its copy is untracked: `git ls-files` lists nothing
 # there; r2a: the reader guards failed a record's stats run before any mutant)
-SOURCE_GUARDS = {"tests/test_one_definition.py", "tests/test_reader_guards.py",
-                 "tests/test_evidence_history.py",   # 1b-v-1: reads git history and clones the repo
-                 "tests/test_holdout.py",            # retro 1b-v-1: clones the repo
-                 # 1b-v-m m2 (found by mutmut_tree's preflight): reads .gitignore, the hooks, CI and
-                 # `git grep`; tests push_checks.py, which no run gates (callers by generic names)
-                 "tests/test_push_checks.py",
-                 "tests/test_shell_edit_hook.py",   # the same: the hooks read `git log` (stale_pyright)
-                 # m2 on AWS: its memory bounds are calibrated to the plain tree; mutmut's trampolines
-                 # make the reader child's start heavier, so a bound fails as the wrong error (the
-                 # stats run, 2 h in). Its own CI runs still check the reader's bounds
-                 "tests/test_parser_bounds.py",
-                 # 1b-v-2: compare docs with the sources (git ls-files; the handoff and CLAUDE.md)
-                 "tests/test_channels.py", "tests/test_prose_audit.py",
-                 # 1b-3b-2-3: list the repo's files through git (`git ls-files`); every such test
-                 # is here, by its text (test_mutation_script's guard)
-                 "tests/test_imports_resolve.py", "tests/test_mutation_script.py"}
+# Part 2-tools: measured, not guessed. Each file below failed (or, the two marked, passed only
+# vacuously) in mutmut's own copy, sources rewritten into trampolines, no mutant active
+# (docs/proof/2-tools/guards.txt has the run). mutmut's copy is no git repo: a test that lists,
+# greps or clones the repo finds nothing there. A file whose own text does that is here by
+# test_mutation_script's guard; one that reaches git through a script is here by the measurement,
+# and a missed one turns the record's preflight (in the same copy) red in minutes.
+SOURCE_GUARDS = {
+    # their own text runs `git ls-files`, `git grep` or `git clone` on the repo
+    "tests/test_evidence_history.py", "tests/test_imports_resolve.py", "tests/test_mutation_script.py",
+    "tests/test_one_definition.py", "tests/test_push_checks.py", "tests/test_reader_guards.py",
+    "tests/test_evals.py", "tests/test_public_http.py",   # pass vacuously there: grep finds nothing
+    # through a script: references.py lists the repo (channels, references_readers); holdout.py
+    # clones it; the hooks read `git log` (shell_edit_hook)
+    "tests/test_channels.py", "tests/test_references_readers.py", "tests/test_holdout.py",
+    "tests/test_shell_edit_hook.py",
+    # the one not about git (m2 on AWS): its memory bounds are calibrated to the plain tree, and
+    # the trampolines make the reader child's start heavier, so a bound fails as the wrong error
+    # in the stats run, 2 h in (green in the Mac's copy). Its own CI runs check the bounds
+    "tests/test_parser_bounds.py"}
 # Prose audit M6 (1b-3a): a narrow --tests run refuses them: the oracle is ~6 of the 8.5 min the
 # narrow files take, and a 4 h narrow run with it never finished (cut, its results were lost).
 # A --record (the callers' own tests) and a --plant keep them.
@@ -253,27 +256,67 @@ def _grep(pattern: str, *paths: str, root: Path = ROOT) -> list[str]:
     return got.stdout.split()
 
 
-def caller_tests(names: list[str], root: Path = ROOT) -> list[str]:
-    """The test files that name a function, and those that import a module calling it (retro
-    Domain 8: a hand-picked list missed one), so the gate's rerun runs as printed."""
-    # ponytail: module-level importers over-include (35 files for story's tie-break); narrow to the
-    # calling functions' names if a gate run gets slow
+def _named(name: str, root: Path) -> set[str]:
+    """The test files that name a function, and those that import a module naming it (retro
+    Domain 8: a hand-picked list missed one)."""
     tests: set[str] = set()
-    for name in {n.rsplit(".", 1)[-1] for n in names}:
-        for f in _grep(f"-w\0{name}", "*.py", root=root):
-            if f.startswith("tests/"):
-                tests.add(f)
-            else:
-                tests.update(_grep(f"-F\0{f[:-3].replace('/', '.')}", "tests/*.py", root=root))
-    return sorted(t for t in tests if t.startswith("tests/test_"))
+    for f in _grep(f"-w\0{name.rsplit('.', 1)[-1]}", "*.py", root=root):
+        if f.startswith("tests/"):
+            tests.add(f)
+        else:
+            tests.update(_grep(f"-F\0{f[:-3].replace('/', '.')}", "tests/*.py", root=root))
+    return {t for t in tests if t.startswith("tests/test_")}
 
 
-def record_tests(names: list[str], given: list[str] | None, root: Path = ROOT) -> list[str]:
+def homes(name: str, root: Path = ROOT) -> set[str]:
+    """The source_paths files that define a function (bare or `Class.meth`)."""
+    files = [g for p in source_paths(root) for g in ((root / p).rglob("*.py") if p.endswith("/")
+                                                     else [root / p])]
+    return {str(g.relative_to(root)) for g in files if g.is_file()
+            and any(n == name or n.rsplit(".", 1)[-1] == name
+                    for n, _ in _defs(g.read_text(), every=True))}
+
+
+def caller_tests(names: list[str], root: Path = ROOT,
+                 defined_in: dict[str, set[str]] | None = None) -> list[str]:
+    """The test files that name a function or import a module naming it, kept only when their
+    imports reach a file defining it (`defined_in`, else every source_paths file that does), so
+    the gate's rerun runs as printed. 1b-3c: `check`, a bare name, pulled 111 test files into a
+    record of scripts/evidence.py's `check` (~70 min of stats each time); one imports evidence.py.
+    Measured on that record's stats (857 functions): no test that reached a function is dropped.
+    A name no source_paths file defines keeps its named tests. ponytail: code built in a string
+    that names no module (a computed import) is unseen; such a test needs its import spelled."""
+    from scripts.push_checks import import_closure
+    files = subprocess.run(["git", "-C", str(root), "ls-files", "*.py"], capture_output=True,
+                           text=True, check=True).stdout.split()
+    reach = import_closure({f: (root / f).read_text() for f in files if (root / f).is_file()})
+    tests: set[str] = set()
+    for name in names:
+        where = (defined_in or {}).get(name) or homes(name, root)
+        tests |= {t for t in _named(name, root) if not where or reach.get(t, set()) & where}
+    return sorted(tests)
+
+
+def defining(names: list[str], ref: str) -> dict[str, set[str]]:
+    """Per named function, the files the diff ref...HEAD changes it in: the ones a --lines run
+    mutates (a bare `check` is evidence.py's when only evidence.py's changed)."""
+    out: dict[str, set[str]] = {}
+    for f, lines in changed_lines(ref).items():
+        for n in functions_touching((ROOT / f).read_text(), lines, every=True):
+            for name in names:
+                if name in (n, n.rsplit(".", 1)[-1]):
+                    out.setdefault(name, set()).add(f)
+    return out
+
+
+def record_tests(names: list[str], given: list[str] | None, root: Path = ROOT,
+                 ref: str | None = None) -> list[str]:
     """The tests a --record runs: every caller's test file (runnable under mutmut) and any extra
     given. A given list that leaves a caller's out is refused, naming it: a shorter list hides
     survivors the full one shows, so each hand-picked re-record found a different one (PR9-02
-    recurred twice: the hint printed the callers, main still took any --tests)."""
-    callers = runnable(caller_tests(names, root))
+    recurred twice: the hint printed the callers, main still took any --tests). `ref`: the
+    --lines REF, whose diff says which file each name is."""
+    callers = runnable(caller_tests(names, root, defining(names, ref) if ref else None))
     if given is None:
         return callers
     if missing := [t for t in callers if t not in given]:
@@ -470,17 +513,31 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     return run, killed
 
 
-def worktree_config(text: str, tests: list[str], debug: bool = False) -> str:
+def copied(wt: Path) -> list[str]:
+    """mutmut's `also_copy`: every top-level entry git tracks in the worktree (a fresh worktree
+    holds nothing else), but a whole `source_paths` entry, which mutmut copies and mutates itself.
+    Part 2-tools: a hand list here lost five records to a file a test read that it lacked
+    (P58-67: the Dockerfile, the README, `.gitignore`, test_read_gate's ignores, frontend's)."""
+    tracked = subprocess.run(["git", "-C", str(wt), "ls-files"], capture_output=True, text=True,
+                             check=True).stdout.splitlines()
+    tops = {f.split("/", 1)[0] + ("/" if "/" in f else "") for f in tracked}
+    return sorted(tops - set(source_paths(wt)))
+
+
+def worktree_config(text: str, tests: list[str], debug: bool = False,
+                    copy: list[str] | None = None) -> str:
     """The throwaway worktree's pyproject: mutmut's test selection; its constant covering a
     fork's cold start (its limit is (Σ calls + constant) × 15; at the default 1 a few fast tests
     gave under the cold import, so a hang read as a timeout); pytest-timeout timing the call
     only, the phase mutmut's stats measure (retro 5.8c Part 6b: a setup-timed bound failed every
     fork's cold first test). `debug`: mutmut prints pytest's own output (the stats phase only:
-    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a)."""
+    without it a failed stats run said "Failed to run pytest" and nothing of why, r2a). `copy`:
+    mutmut's `also_copy` (`copied()`), never a hand list in pyproject."""
     if "[tool.mutmut]\n" not in text or "[tool.pytest.ini_options]\n" not in text:
         raise SystemExit("pyproject.toml needs its [tool.mutmut] and [tool.pytest.ini_options] tables")
     return text.replace(
         "[tool.mutmut]\n", "[tool.mutmut]\n" + ("debug = true\n" if debug else "") +
+        (f"also_copy = {json.dumps(copy)}\n" if copy is not None else "") +
         f"pytest_add_cli_args_test_selection = {json.dumps(tests)}\n"
         f"timeout_constant = {COLD_START_S}\n"
         f"timeout_multiplier = {MUTMUT_MULTIPLIER}\n").replace(
@@ -859,7 +916,7 @@ def main() -> int:
         try:
             names = [*args.functions, *(changed_functions(args.changed_since)
                                         if args.changed_since else [])]
-            args.tests = record_tests(names, args.tests)
+            args.tests = record_tests(names, args.tests, ref=args.lines)
         except ValueError as e:
             ap.error(str(e))
         if split := record_split(check(args.lines), names, args.lines):
@@ -887,15 +944,15 @@ def main() -> int:
                                f"{args.changed_since}...HEAD"], capture_output=True, text=True,
                               check=True).stdout.split()
         if outside := outside_source_paths(diff, source_paths()):
-            print(f"NOT MUTATED, changed but outside [tool.mutmut] source_paths (move a file "
-                  f"there from also_copy to gate it): {' '.join(outside)}")
+            print(f"NOT MUTATED, changed but outside [tool.mutmut] source_paths (add a file "
+                  f"there to gate it): {' '.join(outside)}")
         if not args.functions:
             return 0
     if not args.functions:
         ap.error("name a function, or pass --changed-since")
     if missing := undefined(args.functions, source_paths()):
-        ap.error(f"no [tool.mutmut] source_paths file defines {' '.join(missing)} (move its file "
-                 f"there from also_copy)")
+        ap.error(f"no [tool.mutmut] source_paths file defines {' '.join(missing)} (add its file "
+                 f"there)")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
     if short := short_of_disk():
@@ -907,8 +964,8 @@ def main() -> int:
         globs = [f"*.x_{f}__mutmut_*" if "." not in f else
                  f"*.xǁ{f.replace('.', 'ǁ')}__mutmut_*" for f in args.functions]
         placed = {}
-        base = cfg.read_text()
-        cfg.write_text(worktree_config(base, tests, debug=True))
+        base, copy = cfg.read_text(), copied(wt)
+        cfg.write_text(worktree_config(base, tests, debug=True, copy=copy))
         cached, stats = cached_stats(tests), wt / "mutants" / "mutmut-stats.json"
         if not cached.is_file():   # kept stats: these tests already ran green here, serially
             with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
@@ -936,7 +993,7 @@ def main() -> int:
                                  env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
         gen.stdout, gen.stderr = progress.read_text(), ""
         note_stats_time(STATS_TIMES, reused, stats.is_file(), files, time.time() - began)
-        cfg.write_text(worktree_config(base, tests))   # the mutants' runs: quiet
+        cfg.write_text(worktree_config(base, tests, copy=copy))   # the mutants' runs: quiet
         measured = json.loads(stats.read_text()) if stats.is_file() else {}
         if stats.is_file():
             cached.parent.mkdir(parents=True, exist_ok=True)

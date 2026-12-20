@@ -1,0 +1,28 @@
+# uv run python scripts/mutation.py --plants docs/proof/2-tools/plants.py, at ddfd4bf3 (2026-12-19, Mac)
+i1a a relative import never read  CAUGHT  E       AssertionError: assert {'tests/test_...form.py', ...} == {'tests/test_...form.py', ...}
+i1b a path string never read as its module  CAUGHT  E       AssertionError: assert {'tests/test_...form.py', ...} == {'tests/test_...form.py', ...}
+i1c an import inside a string never read  CAUGHT  E       AssertionError: assert {'tests/test_...tive.py', ...} == {'tests/test_...form.py', ...}
+i1d the closure one level deep  CAUGHT  E       AssertionError: assert {'tests/test_...path.py', ...} == {'tests/test_...form.py', ...}
+i1e every named test kept  CAUGHT  E       AssertionError: assert {'tests/test_...ther.py', ...} == {'tests/test_...form.py', ...}
+i1f a method changed under its bare name missed  CAUGHT  E       AssertionError: assert {'P.kpi': {'a...ck': {'a.py'}} == {'P.kpi': {'a...pi': {'a.py'}}
+i1g a record's main never narrows by its ref  CAUGHT  E       AssertionError: assert {'ref': None} == {'ref': 'abc'}
+i1h a plain `import` inside a string never read  CAUGHT  E       AssertionError: assert {'tests/test_...path.py', ...} == {'tests/test_...form.py', ...}
+i1i an unreadable test dropped  CAUGHT  E       AssertionError: assert {'tests/test_...form.py', ...} == {'tests/test_...form.py', ...}
+i3 the source paths copied back over the mutants  CAUGHT  E       AssertionError: assert ['docs/', 'pk...py', 'tests/'] == ['docs/', 'py...ml', 'tests/']
+i4a a test that greps the repo left out of the guards  CAUGHT  E       AssertionError: assert {'tests/test_...blic_http.py'} == set()
+i4b-1 a store read as a read  CAUGHT  E       AssertionError: assert {('connectors....py', 'a', 3)} == {('connectors/x.py', 'a', 3)}
+i4b-2 a subscript read unseen  CAUGHT  E       AssertionError: assert {('agents/v.p....py', 'c', 3)} == {('agents/v.p....py', 'c', 3)}
+i4b-3 a .get read unseen  CAUGHT  E       AssertionError: assert {('agents/v.p....py', 'c', 3)} == {('agents/v.p....py', 'c', 3)}
+i4b-4 an `in` read unseen  CAUGHT  E       AssertionError: assert {('agents/v.p....py', 'c', 2)} == {('agents/v.p....py', 'c', 3)}
+i4b-5 any owner taken as `of`  CAUGHT  E       AssertionError: assert {('agents/v.p....py', 'd', 2)} == {('agents/v.p....py', 'c', 3)}
+i4b-6 only an owner named exactly `of`  CAUGHT  E       AssertionError: assert {('api/y.py',....py', 'c', 3)} == {('agents/v.p....py', 'c', 3)}
+i4b-7 `in x.keys()` read from no owner  CAUGHT  E       AssertionError: assert {('agents/v.p....py', 'c', 3)} == {('agents/v.p....py', 'c', 3)}
+i5e a cut shard read as finished  CAUGHT  E       AssertionError: assert [] == ['backend (1)']
+i5a a bound checked at 1x CI's call  CAUGHT  E       assert [] == ["a: 20 s is ... 2× CI's 1 s"]
+i5b a test's last call taken, not its longest  CAUGHT  E       AssertionError: assert {'tests/test_...:test_x': 4.0} == {'tests/test_...test_x': 12.5}
+i5c a test absent from the log taken as 0 s  CAUGHT  E       assert ["a: 20 s is ... CI's 12.5 s"] == ["a: 20 s is ... 2× CI's 1 s"]
+i5d a bound's literal drifts from its entry  CAUGHT  E       AssertionError: pyproject.toml says ['600'], the entry 900
+i6a one A sample taken as a control  CAUGHT  E       Failed: DID NOT RAISE <class 'ValueError'>
+i6b every B−A said as beyond noise  CAUGHT  E       AssertionError: assert ('B−A = -131 MiB' in 'worker RSS growth while a read waits: B−A = -131 MiB (A/A spread 304 MiB: beyond noise; A [304, 0], B [
+i6c a B−A at the spread said as beyond noise  CAUGHT  E       AssertionError: assert 'within noise' in 'at the edge: B−A = +10 s (A/A spread 10 s: beyond noise; A [10, 20], B [25])'
+26 of 26 caught

@@ -2258,3 +2258,77 @@ Retro:
 - the plan said no GATED function changed and only the pre-push gate said otherwise → P58-129 (new)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 2-tools (2026-12-19, `5.8c-2-tools`): the gates' hand lists derived; the reader's CPU measured
+
+Wall clock: 3.6 h (session start 2026-12-19 13:16 → last commit 2026-12-19 16:53)
+
+Estimate ~6 h, stop line 8 h. At the first step gate I said the projection was ~8.0 h, and the user
+chose the full plan. That figure read the scheduled wakeup times as the clock: the ledger's wall
+clock gave 1.1 h spent, so the projection was ~6.9 h. Plan:
+`~/.claude/plans/execute-part-2-tools-of-synthetic-pillow-of-2c3f0b9b-534a-4807-b8b9-0945c6443087.md`
+(S1–S11; two rounds of plan debate). Proof: `docs/proof/2-tools/`.
+
+Repeat risks (`ledger.py --files scripts/mutation.py pyproject.toml tests/test_mutation_script.py`,
+and the rows by meaning):
+- P58-67: mutmut's copy came from a hand list (`also_copy`); now derived from `git ls-files` (item 3)
+- P58-81: the source guards were a hand list; now derived (item 4a)
+- P58-125: a pyproject edit re-hashes the Linux image; one pyproject commit, rebuilt after it
+- P58-107: a bound sized in one environment; bounds now named by a measurement file (item 5)
+- P58-55: the reader's bounds, measured on CI before any change (item 2)
+- D1-38: readers found by AST, not kept in a hand list (item 4b)
+- P58-128: the plants baseline is green under `child_env()`'s variables first
+- P58-129: every "no record" claim cites `mutation.py --check main`
+
+Built (branch `5.8c-2-tools`):
+- Item 1, `caller_tests` narrowed: a test is kept only when its import closure reaches a file
+  defining the function (a `--record` takes those files from its diff). `push_checks._imported`
+  now reads relative imports, path strings and imports inside strings, and `import_closure`
+  follows them. On 1b-3c's own 111-file stats (857 functions), no test that reached a function is
+  dropped (one record's measurement; a test reaching the code only through a `conftest.py`
+  fixture is unmodelled); `check` goes 111 → 3 files, `findings` 78 → 1. Record 3's stats phase: 6 files, 322 s,
+  against 111 files, 4,290 s and 4,321 s (`callers.txt`, said through `ab()`).
+- Item 2, the measurement: the cell-bound workbook test raises the reader child's limits ×10 only
+  so that a slow read finishes, warns the child's own CPU (`cpu_s`), and asserts the product's
+  30 s. Mac 6.3 s, colima Linux 6.5 s, CI 16.4 s and 15.6 s; the 12-19 nightly past 30 s
+  (`read_cpu.txt`). The user chose 60 s; it lands with 1b-3d's record (csv_connector.py is GATED).
+- Item 3, mutmut's copy: `also_copy` deleted from pyproject.toml; mutation.py writes it from
+  `git ls-files` (every tracked top-level entry but the source paths).
+- Item 4a, `SOURCE_GUARDS`: what fails in mutmut's own trampolined copy, measured (`guards.txt`):
+  `test_references_readers` added (missed), `test_prose_audit` out (green there), `test_evals`
+  and `test_public_http` in (vacuous there). The text rule widens to `ls-files`, `grep`, `clone`.
+  Deviation: no static rule; a call-level scan can't tell the repo from a temp repo (it flagged
+  40+ files).
+- Item 4b, readers by AST (D1-38): `references.readers(field, of)`, product files only, used by
+  test_one_definition's `.ended` and pack-role checks in place of the regex over `SHARED`;
+  `references.py readers <field>` prints a fix commit's `Readers:` line.
+- Item 5, bounds: `docs/measurements/bounds.json` (pattern, count, value, measured, source, `by`),
+  checked offline by `tests/test_bounds.py` (2× headroom, literal, every `by` test exists); ci.yml
+  logs every call ≥ 1 s; `nightly.py` checks each bound against the last finished nightly's
+  durations at Step 0 (`--bounds <run>`), unchecked when a shard printed none. On PR CI's run
+  every bound held at 2×, except the reader's CPU (30 s against 16.4 s), which is pending the 60 s
+  change in 1b-3d and warned, not passed; until then a nightly can refuse it as on 12-19.
+- Item 6, `scripts/live_check/ab.py`: a B−A said only beside its A/A spread; first caller this
+  Part's item 1 proof.
+- Plants: 26 of 26 caught (`plants.txt`); red evidence per test in `red.txt`.
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; $0 model spend)
+- playwright specs: done (pre-push hook)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel: 3 majors after merging duplicates (R1 readers narrower than the regex it
+replaced, found by two; R2 a bound's absent test read as fast, found by two; R3 the record's
+narrowing untested), each fixed red first with a plant; minors taken: the newest finished nightly,
+`check=True` on `git ls-files`, an unreadable test kept, the plain `import` in a string, `ab()` at
+the spread, a pending bound warned. Security: no findings. Left: the owner match misses
+`getattr(x, "f")`; mutmut's mtime rule keeps a source file copied by `also_copy` mutated (as the
+hand list did), unpinned.
+
+Retro:
+- a guard that reaches git through a script was missing from SOURCE_GUARDS (test_references_readers, new this Part) → P58-81 (recurrence: the list was held to each test's own text; one reaching git through a script wasn't, so the copy measurement is now its source)
+- readers() read fewer forms than the regex it replaced → P58-130 (new)
+- a bound's test absent from CI's log passed as fast → P58-131 (new)
+- the record's narrowing by its diff had no test → P58-132 (new)

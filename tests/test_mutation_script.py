@@ -429,7 +429,7 @@ def test_a_record_naming_part_of_the_refused_functions_stops_in_main(monkeypatch
     refused = ["a.py::f: changed since abc with no clean mutation gate recorded",
                "a.py::P.k: changed since abc with no clean mutation gate recorded"]
     monkeypatch.setattr(m, "check", lambda ref, root=m.ROOT: refused if ref == "abc" else [])
-    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT: ["tests/test_x.py"])
+    monkeypatch.setattr(m, "record_tests", lambda names, given, root=m.ROOT, **k: ["tests/test_x.py"])
     monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
     with pytest.raises(SystemExit) as e:
         m.main()
@@ -485,6 +485,79 @@ def test_a_record_runs_every_callers_tests_never_a_hand_picked_few():
     with pytest.raises(ValueError, match="test_second_pack.py"):
         record_tests(["glossary_hits"], ["tests/test_unit_words.py"])
     assert record_tests(["glossary_hits"], [*callers, "tests/test_x.py"])[-1] == "tests/test_x.py"
+
+
+_CALLERS = {
+    "pyproject.toml": '[tool.mutmut]\nsource_paths = ["pkg/"]\n',
+    "pkg/__init__.py": "",
+    "pkg/m.py": "def lookup():\n    return 1\n",
+    "pkg/other.py": "def lookup():\n    return 2\n",
+    "pkg/caller.py": "from pkg.m import lookup\n\ndef g():\n    return lookup()\n",
+    "pkg/sub/__init__.py": "",
+    "pkg/sub/rel.py": "from ..m import lookup\n\ndef h():\n    return lookup()\n",
+    # must pick: each reaches pkg/m.py a different way
+    "tests/test_direct.py": "from pkg.m import lookup\n",
+    "tests/test_package_form.py": "from pkg import m\n\ndef test():\n    m.lookup()\n",
+    "tests/test_deep.py": "from pkg.caller import g\n",
+    "tests/test_relative.py": "from pkg.sub.rel import h\n",
+    "tests/test_late.py": "def test():\n    from pkg.m import lookup\n",
+    "tests/test_path.py": 'import subprocess\nsubprocess.run(["python", "pkg/m.py"])  # lookup\n',
+    "tests/test_child.py": 'n = 1\ncode = f"""from pkg.m import lookup\nprint(lookup() + {n})"""\n',
+    "tests/test_dash_c.py": 'cmd = ["python", "-c", "import pkg.m as m; print(m.lookup())"]\n',
+    "tests/test_unread.py": "def (:\n    lookup\n",   # won't parse: may reach anything, so kept
+    # must not pick: names it, imports only the other definition, or nothing of pkg
+    "tests/test_other.py": "from pkg.other import lookup\n",
+    "tests/test_unrelated.py": "def test():\n    lookup = 3\n    assert lookup\n",
+}
+_MUST_PICK = {"tests/test_direct.py", "tests/test_package_form.py", "tests/test_deep.py",
+              "tests/test_relative.py", "tests/test_late.py", "tests/test_path.py",
+              "tests/test_child.py", "tests/test_dash_c.py", "tests/test_unread.py"}
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="the caller search reads git")
+def test_a_record_picks_every_test_that_imports_the_function_never_one_that_only_names_it(tmp_path):
+    """Part 2-tools (1b-3c's largest time sink): a bare name picked every test file that spelled
+    it, so `check` (scripts/evidence.py's) pulled 111 test files into its record, ~70 min of
+    stats each of three times. A test is kept only when its imports reach the file defining the
+    function: each way of reaching it is a row here (a plant dropping one turns this red)."""
+    from scripts.mutation import caller_tests
+    for path, text in _CALLERS.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    for cmd in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@t"],
+                ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path), *cmd], check=True, capture_output=True)
+    picked = set(caller_tests(["lookup"], tmp_path, {"lookup": {"pkg/m.py"}}))
+    assert picked == _MUST_PICK
+    # with no diff to say which: every file defining the name, still never a name-only test
+    assert set(caller_tests(["lookup"], tmp_path)) == _MUST_PICK | {"tests/test_other.py"}
+
+
+def test_a_record_narrows_to_the_files_its_diff_changes_the_function_in(monkeypatch, tmp_path):
+    """Review (2-tools): the record's narrowing (`defining`, from the ref's changed lines) had no
+    test: a bare `check` or a `Class.meth` named by its method missed made the pick wrong."""
+    import scripts.mutation as m
+    (tmp_path / "a.py").write_text("def check():\n    return 1\n\nclass P:\n    def kpi(self):\n"
+                                   "        return 2\n")
+    (tmp_path / "b.py").write_text("def check():\n    return 3\n")
+    monkeypatch.setattr(m, "ROOT", tmp_path)
+    monkeypatch.setattr(m, "changed_lines", lambda ref: {"a.py": {2, 6}} if ref == "abc" else {})
+    assert m.defining(["check", "kpi", "P.kpi", "gone"], "abc") == {
+        "check": {"a.py"}, "kpi": {"a.py"}, "P.kpi": {"a.py"}}   # b.py's check is unchanged
+
+
+def test_a_records_main_narrows_by_its_lines_ref(monkeypatch):
+    import scripts.mutation as m
+    seen = {}
+
+    def record_tests(names, given, root=m.ROOT, ref=None):
+        seen["ref"] = ref
+        raise ValueError("stop here")
+    monkeypatch.setattr(m, "record_tests", record_tests)
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "abc", "--record"])
+    with pytest.raises(SystemExit):
+        m.main()
+    assert seen == {"ref": "abc"}
 
 
 def test_the_hooks_nightly_warning_names_the_failed_jobs_and_is_said_last():
@@ -660,44 +733,57 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     assert runnable(["tests/test_push_checks.py", "tests/test_evidence.py"]) == ["tests/test_evidence.py"]
 
 
-def test_every_test_that_lists_the_repos_files_through_git_is_a_source_guard():
+GIT_ON_REPO = r"""["'](?:ls-files|grep|clone)["']"""
+
+
+def test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard():
     """1b-3b-2-3: test_imports_resolve (PR #52) asked `git ls-files` for the repo's files; mutmut's
-    copy is no git repo, so it listed none and a record's preflight was red at its first run. A
-    test file that lists files through git can't run there: it is a source guard by its text."""
+    copy is no git repo, so it listed none and a record's preflight was red at its first run. Part
+    2-tools: `git grep` and `git clone` fail there the same way (measured: guards.txt). A test file
+    whose text runs one is a source guard by its text."""
     import re
     from scripts.mutation import SOURCE_GUARDS
-    lists = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py")
-             if re.search(r"""["']ls-files["']""", p.read_text())}
-    assert "tests/test_imports_resolve.py" in lists   # no vacuous pass
-    assert lists - SOURCE_GUARDS == set()
+    runs = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py")
+            if re.search(GIT_ON_REPO, p.read_text())}
+    assert {"tests/test_imports_resolve.py", "tests/test_evals.py",   # no vacuous pass: each verb
+            "tests/test_evidence_history.py"} <= runs
+    assert runs - SOURCE_GUARDS == set()
+    # and no stale entry: each guard file exists (a renamed test left its old name here)
+    assert {g for g in SOURCE_GUARDS if not (ROOT / g).is_file()} == set()
 
 
-def test_every_repo_file_a_test_names_is_in_mutmuts_copy():
-    """1b-3c (P58-67's class, fifth time: P58-81, the Dockerfile, the README, `.gitignore`, then
-    test_read_gate's `.dockerignore`s and frontend/Dockerfile): a test read a tracked file mutmut
-    doesn't copy, and the next record's preflight was red on AWS. `also_copy` is a hand list, so it
-    is checked when a test starts reading a file, by its text: each `ROOT / "..."` a test file
-    names that git tracks is copied, or the file is a source guard. A path built another way
-    (`Path(__file__).parents[1] / ...`, an f-string, a third part, a test under a subfolder of
-    tests/) is still the preflight's job."""
-    import re
+@pytest.mark.skipif(not shutil.which("git"), reason="the copy is what git tracks")
+def test_mutmuts_copy_is_every_tracked_file(tmp_path):
+    """Part 2-tools (P58-67's class, five times: P58-81, the Dockerfile, the README, `.gitignore`,
+    then test_read_gate's `.dockerignore`s and frontend/Dockerfile): `also_copy` was a hand list,
+    and each time a test read a tracked file it lacked, a record's preflight or stats phase died.
+    The copy is now every top-level entry git tracks (a fresh worktree holds nothing else), but a
+    whole source_paths entry, which mutmut copies and mutates itself. An untracked file is never
+    copied at the top; one inside a tracked folder would be, which a fresh worktree never holds."""
     import tomllib
-    from scripts.mutation import SOURCE_GUARDS
-    cfg = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]
-    copied = [*cfg["source_paths"], *cfg["also_copy"], "tests/", "pyproject.toml", "uv.lock"]
-    tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True,
-                                 text=True, check=True).stdout.splitlines())
-    named = re.compile(r"""ROOT\s*/\s*["']([^"']+)["'](?:\s*/\s*["']([^"']+)["'])?""")
-    missing = set()
-    for p in sorted((ROOT / "tests").glob("test_*.py")):
-        if f"tests/{p.name}" in SOURCE_GUARDS:
-            continue
-        for m in named.finditer(p.read_text()):
-            path = "/".join(filter(None, m.groups()))
-            if (path in tracked or any(t.startswith(path + "/") for t in tracked)) and not any(
-                    path == c.rstrip("/") or path.startswith(c.rstrip("/") + "/") for c in copied):
-                missing.add(f"tests/{p.name}: {path}")
-    assert missing == set(), f"add to [tool.mutmut] also_copy: {sorted(missing)}"
+
+    from scripts.mutation import copied, mutmut_tree, preflight, worktree_config
+    files = {"src.py": "X = 1\n", "docs/notes/x.md": "read by a test\n", "pkg/m.py": "Y = 2\n",
+             "pyproject.toml": '[tool.mutmut]\nsource_paths = ["src.py", "pkg/"]\n'
+                               "[tool.pytest.ini_options]\n",
+             "tests/test_reads.py": "from pathlib import Path\ndef test_reads():\n    assert (Path("
+                                    "__file__).resolve().parents[1] / 'docs/notes/x.md').exists()\n"}
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    for cmd in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@t"],
+                ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path), *cmd], check=True, capture_output=True)
+    (tmp_path / "scratch.txt").write_text("untracked\n")
+    copy = copied(tmp_path)
+    assert copy == ["docs/", "pyproject.toml", "tests/"]   # src.py and pkg/ are source paths
+    cfg = tmp_path / "pyproject.toml"
+    cfg.write_text(worktree_config(cfg.read_text(), ["tests/test_reads.py"], copy=copy))
+    with mutmut_tree(tmp_path) as tree:
+        assert (tree / "docs/notes/x.md").is_file() and not (tree / "scratch.txt").exists()
+        assert preflight(["tests/test_reads.py"], tree) is None
+    # the repo keeps no hand list: the derived one is the only copy
+    assert "also_copy" not in tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mutmut"]
 
 
 def test_a_mutant_that_loops_forever_fails_its_test_never_a_timeout_and_never_a_fake_kill():
@@ -947,7 +1033,7 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
     def past(*a, **k):
         raise _PastTheRefusal
     monkeypatch.setattr(mutation, "_refuse_uncommitted", past)
-    monkeypatch.setattr(mutation, "record_tests", lambda names, tests: ["tests/test_oracle.py"])
+    monkeypatch.setattr(mutation, "record_tests", lambda names, tests, **k: ["tests/test_oracle.py"])
     # nothing refused: a record's split check reads git refs CI's checkout lacks (1b-3b-2-3 retro)
     monkeypatch.setattr(mutation, "check", lambda ref, root=None: [])
     monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])

@@ -1,0 +1,48 @@
+Item 4a: SOURCE_GUARDS from a measurement (2026-12-19, Mac, at 22c56265).
+
+Method: a scratch script (the plan's S6 measurement) builds mutation.py's worktree, writes the
+derived also_copy, runs mutmut's own copy_src_dir + copy_also_copy_files + create_mutants (the
+sources rewritten into trampolines, as the stats phase runs them), then runs each candidate file
+in mutants/ with child_env() and no mutant active (`pytest -q -x -n 4`). Candidates: every file
+push_checks.git_readers matches, the old SOURCE_GUARDS, and the new readers test.
+
+Result (exit, first failure line):
+tests/test_channels.py            2  AssertionError: git lists no files here (references.py)
+tests/test_evals.py               0  (vacuous: its `git grep` finds nothing in the copy)
+tests/test_evidence.py            0
+tests/test_evidence_history.py    2  CalledProcessError: git clone
+tests/test_holdout.py             2  CalledProcessError: git clone (scripts/holdout.py)
+tests/test_imports_resolve.py     2  assert 0 > 200 (git ls-files lists none)
+tests/test_live_ab.py             0
+tests/test_mutation_script.py     2  'also_copy' in the copy's pyproject (and git ls-files at :458)
+tests/test_one_definition.py      2  git grep finds nothing, then a check fails on it
+tests/test_parser_bounds.py       0  (green in the Mac's copy; red on AWS in the stats run: kept, named)
+tests/test_plan_steps.py          0
+tests/test_prose_audit.py         0  -> left SOURCE_GUARDS: its tests now run under mutmut
+tests/test_public_http.py         0  (vacuous: its `git grep` finds nothing in the copy)
+tests/test_push_checks.py         2  CalledProcessError: git grep
+tests/test_reader_guards.py       2  AssertionError: git lists no files here
+tests/test_references_readers.py  2  CalledProcessError: scripts/references.py readers (git ls-files)
+tests/test_retro_ledger.py        0
+tests/test_shell_edit_hook.py     2  the hook reads `git log`
+tests/test_shell_writes.py        0
+tests/test_suite_script.py        0
+tests/test_wall_clock.py          0
+
+Old SOURCE_GUARDS (11): channels, evidence_history, holdout, imports_resolve, mutation_script,
+  one_definition, parser_bounds, prose_audit, push_checks, reader_guards, shell_edit_hook
+Red set (10): channels, evidence_history, holdout, imports_resolve, mutation_script,
+  one_definition, push_checks, reader_guards, references_readers, shell_edit_hook
+New SOURCE_GUARDS (13) = red set + parser_bounds (named) + evals, public_http (vacuous)
+  added: references_readers (a record of ledger.py would have picked it, red in the preflight),
+         evals, public_http; removed: prose_audit.
+
+Deviation from the plan: no static rule. A call-level scan of scripts/ (a function that runs
+ls-files/grep/clone, or calls one) taints 100 functions and flags 40+ test files: the source
+can't tell git on the repo from git on a temp repo (evidence, ledger, mutation all do both).
+So the measurement is the source, and two checks hold the list to it:
+- test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard: a test whose own text
+  runs ls-files, grep or clone is listed (8 files: all in the red/vacuous set); no entry is stale.
+  Red on the old list: test_evals and test_public_http run `"grep"` and weren't in it.
+- the record's preflight (mutmut_tree, the same copy) turns red in minutes on a missed one that
+  reaches git through a script: references.py's assert names SOURCE_GUARDS in its message.

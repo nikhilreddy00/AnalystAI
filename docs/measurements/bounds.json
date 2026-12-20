@@ -1,0 +1,37 @@
+{
+ "about": "Part 2-tools (P58-107, P58-55): each time or memory bound a test or the reader relies on, its literal where it sits (pattern, count: the matches it must have, value), and its measurement. tests/test_bounds.py checks value >= 2 x measured, offline; `scripts/nightly.py` (Step 0) and `--bounds <run>` check `by`'s tests against CI's recorded call durations (ci.yml: --durations=0 --durations-min=1.0). `pending`: a product bound whose change waits on the user's word.",
+ "bounds": [
+  {"name": "pytest's per-test bound", "file": "pyproject.toml", "pattern": "^timeout = (\\d+)$",
+   "count": 1, "value": 900, "unit": "s", "measured": 437.99,
+   "source": "CI run 50528686077 (main, push): the slowest call, test_dashboard_filters.py::test_every_filter_partitions_and_matches_the_group_answer[saas_subscriptions]",
+   "by": ["*"]},
+  {"name": "a purged upload's read, awaited", "file": "tests/test_read_queue.py",
+   "pattern": "await asyncio\\.wait_for\\(task, (30)\\)", "count": 1, "value": 30, "unit": "s",
+   "measured": 1.0, "source": "CI run 50547241071 (every call >= 1 s logged, no shard cut): absent, so under 1 s, counted as 1 s; Mac 2026-12-19 under 0.5 s",
+   "by": ["tests/test_read_queue.py::test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child"]},
+  {"name": "a request's read, awaited (the client tests)", "file": "tests/test_read_queue.py",
+   "pattern": "await asyncio\\.wait_for\\(_read\\(\"u[01]\", b\"a\"(?:, request=False)?\\), (10)\\)", "count": 6, "value": 10, "unit": "s",
+   "measured": 1.0, "source": "CI run 50547241071 (every call >= 1 s logged, no shard cut): all six absent, so under 1 s, counted as 1 s; Mac 2026-12-19 each under 0.5 s",
+   "by": ["tests/test_read_queue.py::test_a_request_whose_client_left_mid_read_kills_its_child",
+          "tests/test_read_queue.py::test_a_request_whose_client_stays_reads_and_stops_listening",
+          "tests/test_read_queue.py::test_a_background_read_never_listens_for_a_client",
+          "tests/test_read_queue.py::test_a_receive_that_fails_leaves_the_read_to_finish",
+          "tests/test_read_queue.py::test_a_message_other_than_the_disconnect_stops_listening_said",
+          "tests/test_read_queue.py::test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving"]},
+  {"name": "the next read after the host's lock frees, awaited", "file": "tests/test_read_gate.py",
+   "pattern": "await asyncio\\.wait_for\\((?:reading|nxt), (30)\\)", "count": 2, "value": 30, "unit": "s",
+   "measured": 1.11, "source": "CI run 50547241071: 1.06 s and under 1 s; Mac 2026-12-19: 1.11 s and 0.89 s",
+   "by": ["tests/test_read_gate.py::test_a_process_killed_holding_the_lock_lets_the_next_read_go",
+          "tests/test_read_gate.py::test_a_caller_that_leaves_while_waiting_for_the_host_frees_the_process"]},
+  {"name": "the reader child's CPU (RLIMIT_CPU)", "file": "connectors/csv_connector.py",
+   "pattern": "^_READ_CPU = (\\d+)", "count": 1, "value": 30, "unit": "s", "measured": 16.4,
+   "source": "the cell-bound workbook's child CPU (its test's warning): CI 16.4 s (run 50547241071) and 15.6 s (50539455419), Mac 6.3 s, colima 6.5 s; the 2026-12-19 nightly refused it past 30 s (50492010728): docs/proof/2-tools/read_cpu.txt",
+   "pending": "the user chose 60 s (2026-12-19); it lands with 1b-3d's record (csv_connector.py is GATED)"}
+ ],
+ "by_reference": [
+  {"name": "PROPERTY_CAP_S and the nightly's timeout-minutes", "measured_in": "docs/proof/nightly/nightly.txt", "checked_by": "tests/test_push_checks.py"},
+  {"name": "compose mem_limits (api, worker, frontend, qdrant, ollama)", "measured_in": "docs/proof/1b-3b-2-4/rss.txt", "checked_by": "tests/test_read_gate.py"},
+  {"name": "postgres mem_limit", "measured_in": "docker-compose.yml (a settings budget, not a measurement)", "checked_by": "tests/test_read_gate.py"}
+ ],
+ "not_bounds": "waits a test expects to fail (test_read_queue.py's 3 s and 5 s, and the 10 s around `task` in the mid-read kill, each inside pytest.raises) bound a refusal, not a success: no measurement fits them"
+}

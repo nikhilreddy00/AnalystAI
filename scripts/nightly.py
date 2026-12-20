@@ -126,6 +126,47 @@ def _print_rate() -> None:
             print(f"    {u}")
 
 
+BOUNDS = ROOT / "docs" / "measurements" / "bounds.json"
+_CALL = re.compile(r"(\d+(?:\.\d+)?)s call\s+(tests/\S+)")
+DURATIONS_MIN = 1.0   # ci.yml's --durations-min: a call not in the log took less
+
+
+def durations(log: str) -> dict[str, float]:
+    """Each test's longest call in a CI log (`--durations=0 --durations-min=1.0`), by node id."""
+    out: dict[str, float] = {}
+    for s, test in _CALL.findall(log):
+        out[test] = max(out.get(test, 0.0), float(s))
+    return out
+
+
+def unfinished(log: str) -> list[str]:
+    """The backend shards in a CI log that never printed pytest's durations (cut, or timed out):
+    their tests are absent, and an absent test reads as under DURATIONS_MIN."""
+    jobs, done = set(), set()
+    for line in log.splitlines():
+        job = line.split("\t", 1)[0]
+        if job.startswith("backend"):
+            jobs.add(job)
+            if "slowest durations" in line:
+                done.add(job)
+    return sorted(jobs - done)
+
+
+def over_bound(bounds: list[dict], calls: dict[str, float]) -> list[str]:
+    """Each bound under 2× the longest recorded call of the tests it bounds (`by`: node-id prefixes,
+    "*" every test; a test absent from the log took under DURATIONS_MIN). Part 2-tools (P58-107: a
+    bound sized in one environment, then too short in another): CI's own durations, every Step 0."""
+    out = []
+    for b in bounds:
+        if not (by := b.get("by")):
+            continue
+        took = [s for t, s in calls.items() if "*" in by or any(t.startswith(p) for p in by)]
+        worst = max(took, default=DURATIONS_MIN)
+        if b["value"] < 2 * worst:
+            out.append(f"{b['name']}: {b['value']} {b['unit']} is under 2× CI's {worst:g} s")
+    return out
+
+
 def _out(*cmd: str) -> str:
     return subprocess.run(cmd, capture_output=True, text=True, check=False).stdout
 
@@ -134,9 +175,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("n", nargs="?", type=int, default=5)
     ap.add_argument("--tests", metavar="RUN_ID", help="print one run's failed tests, space-joined")
+    ap.add_argument("--bounds", metavar="RUN_ID", help="check bounds.json against one run's durations")
     a = ap.parse_args()
     if a.tests:
         print(" ".join(failures(_out("gh", "run", "view", a.tests, "--log-failed"))[0]))
+        return
+    if a.bounds:
+        _print_bounds(a.bounds)
         return
     _out("git", "fetch", "-q", "origin", "main")
     runs = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "schedule", "--limit",
@@ -155,7 +200,23 @@ def main() -> None:
             print("  test:", t)
         for d in draws:
             print("  " + d.replace("\n", "\n  "))
+    if done := next((r for r in runs if r["conclusion"]), None):   # a running one has no log yet
+        _print_bounds(str(done["databaseId"]))
     _print_rate()
+
+
+def _print_bounds(rid: str) -> None:
+    log = _out("gh", "run", "view", rid, "--log")
+    if not (calls := durations(log)):
+        print(f"bounds: run {rid} printed no durations (an older ci.yml, or no log from gh): unchecked")
+        return
+    if cut := unfinished(log):
+        print(f"bounds: run {rid}: {', '.join(cut)} printed no durations (cut short): unchecked")
+        return
+    bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls)
+    print(f"bounds: run {rid}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
+    for line in bad:
+        print("  " + line)
 
 
 if __name__ == "__main__":

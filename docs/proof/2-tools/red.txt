@@ -1,0 +1,44 @@
+# Part 2-tools: each new test red before its change, green after (Mac, ENCRYPTION_KEY=x)
+
+## item 1: tests/test_mutation_script.py::test_a_record_picks_every_test_that_imports_the_function_never_one_that_only_names_it
+red on main (d7ff9243's mutation.py, a scratch worktree, the new test copied in):
+  E       TypeError: caller_tests() takes from 1 to 2 positional arguments but 3 were given
+main's behaviour on the same temp repo (main's caller_tests(["lookup"], repo)):
+  picked: test_child, test_deep, test_direct, test_late, test_other, test_package_form, test_path, test_relative, test_unrelated
+  extra (name only / other def): ['tests/test_other.py', 'tests/test_unrelated.py']
+  -> test_unrelated.py only names `lookup` (a local variable) and imports nothing of pkg: main picks it
+green on the branch (ce56f826): 13 passed (with the record/rerun tests beside it)
+
+## item 3: tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file
+red on main: `from scripts.mutation import copied` ImportError; pyproject.toml still holds `also_copy`
+green on the branch (3f72a4da): 2 passed (with the preflight-in-the-copy test)
+
+## item 6: tests/test_live_ab.py
+red on main: ModuleNotFoundError: No module named 'scripts.live_check.ab'
+green on the branch (89248016): 2 passed
+
+## item 4b: tests/test_references_readers.py
+red on main: ImportError: cannot import name 'readers' from 'scripts.references'
+the regex it replaces (`_hits` over SHARED) on the same planted reads: connectors/x.py and api/y.py
+are outside SHARED and api/y.py's read spans two lines: neither is found
+green on the branch: 93 passed (with test_one_definition, test_channels, test_reader_guards)
+
+## item 4a: tests/test_mutation_script.py::test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard
+red on the old SOURCE_GUARDS (main's list): test_evals.py and test_public_http.py run `git grep`
+on the repo and weren't listed -> `assert runs - SOURCE_GUARDS == set()` fails (plant i4a)
+green on the branch (c282dee3)
+
+## item 5: tests/test_bounds.py
+red on main: no docs/measurements/bounds.json, no scripts.nightly.durations/over_bound/unfinished
+(ImportError at collection); the first draft's count (7) was red against the file's 6 waits that
+should succeed, fixed to 6 before commit
+green on the branch (148ad159, then ddfd4bf3)
+
+## item 2: tests/test_big_uploads.py::test_a_workbook_at_its_cell_bound_reads_inside_the_readers_limits
+a measurement, not a fix: the 12-19 nightly red it records (run 50492010728, "read time") is the red
+
+## review (ddfd4bf3), red before the fix:
+- R1 test_references_readers: pack_roles["order_id"] and `in pack_roles.keys()` unseen -> FAILED
+- R2 test_bounds: `unfinished` absent -> ImportError (collection error)
+- R3 defining / main's ref, and the `-c` and unread rows: pin behaviour that already held; each is
+  shown red by its plant (i1f, i1g, i1h, i1i in plants.txt)
