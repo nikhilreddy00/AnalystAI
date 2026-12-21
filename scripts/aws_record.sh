@@ -15,10 +15,12 @@ out=${1:?usage: aws_record.sh <out-dir> <mutation.py args...>}; shift
 [ $# -gt 0 ] || { echo "usage: aws_record.sh <out-dir> <mutation.py args...>" >&2; exit 2; }
 r=us-east-2; key=~/.ssh/analystai-aws.pem; kind=${AWS_TYPE:-m6a.xlarge}
 wait_s=${AWS_WAIT_S:-10}; poll_s=${AWS_POLL_S:-60}; limit=600   # run.sh's minutes
+deadline_s=${AWS_DEADLINE_S:-$(( (limit + 20) * 60 ))}   # past it the host has terminated itself
 root=$(git rev-parse --show-toplevel); branch=$(git rev-parse --abbrev-ref HEAD)
-# before any money: a detached checkout has no branch to clone; uncommitted edits aren't shipped
+# before any money: a detached checkout has no branch to clone; uncommitted or untracked files
+# (a new test never added) aren't shipped
 [ "$branch" != HEAD ] || { echo "aws_record: a detached HEAD: check out a branch first" >&2; exit 2; }
-[ -z "$(git status --porcelain --untracked-files=no)" ] \
+[ -z "$(git status --porcelain)" ] \
   || { echo "aws_record: uncommitted edits would not reach the host: commit first" >&2; exit 2; }
 mkdir -p "$out"
 O=(-i "$key" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
@@ -26,11 +28,16 @@ sg=$(aws ec2 describe-security-groups --region $r --filters Name=group-name,Valu
   --query 'SecurityGroups[0].GroupId' --output text)
 [[ $sg == sg-* ]] || { echo "aws_record: no security group analystai-ssh in $r" >&2; exit 2; }
 ip=$(curl -fsS https://checkip.amazonaws.com)
-[[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "checkip gave no IPv4: '$ip'" >&2; exit 2; }
-tag="aai-record-$(date +%s)-$$"; id=""; added=""; host=""
+[[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "aws_record: checkip gave no IPv4: '$ip'" >&2; exit 2; }
+tag="aai-record-$(date +%s)-$$"; id=""; added=""; host=""; started=""
 cleanup() {
   local rc=$1
-  trap - EXIT INT TERM
+  trap - EXIT
+  trap '' INT TERM   # a second Ctrl-C can't cut the terminate short
+  # an abort keeps the log; ServerAlive ends a stalled copy in ~30 s
+  [ -n "$started" ] && { scp -q "${O[@]}" -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+    "ubuntu@$host:record.log" "$out/record.log" 2>/dev/null \
+    || echo "aws_record: the record's log could not be copied back" >&2; }
   # shellcheck disable=SC2088  # the host's ~, expanded there
   [ -n "$host" ] && { ssh "${O[@]}" "ubuntu@$host" '~/hours.sh' < /dev/null > "$out/hours.txt" 2>&1 \
     || echo "aws_record: the host's hours unread ($out/hours.txt)" >&2; }
@@ -71,7 +78,7 @@ host=$(aws ec2 describe-instances --region $r --instance-ids "$id" \
   --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
 up=""
 for _ in $(seq 60); do ssh "${O[@]}" "ubuntu@$host" true < /dev/null 2>/dev/null && { up=1; break; }; sleep "$wait_s"; done
-[ -n "$up" ] || { echo "aws_record: no ssh to $host (bash scripts/aws_ip.sh)" >&2; exit 1; }
+[ -n "$up" ] || { echo "aws_record: ssh never came up on $host (bash scripts/aws_ip.sh)" >&2; exit 1; }
 ssh "${O[@]}" "ubuntu@$host" 'cloud-init status --wait > /dev/null' < /dev/null
 git -C "$root" bundle create "$out/repo.bundle" "$branch" main
 scp -q "${O[@]}" "$out/repo.bundle" "ubuntu@$host:repo.bundle"
@@ -81,15 +88,23 @@ ssh "${O[@]}" "ubuntu@$host" "git clone -q -b $(printf %q "$branch") repo.bundle
                    echo "aws_record: the host's install failed ($out/sync.log)" >&2; exit 1; }
 ssh "${O[@]}" "ubuntu@$host" "cd repo && source ~/env.sh && ~/run.sh ~/record.log $limit uv run python \
   scripts/mutation.py $(printf '%q ' "$@")" < /dev/null
+started=1
 # bounded: past run.sh's limit the host has terminated itself; a run of failed ssh is said
-deadline=$(( $(date +%s) + (limit + 20) * 60 )); misses=0
+deadline=$(( $(date +%s) + deadline_s )); misses=0
 until ssh "${O[@]}" "ubuntu@$host" 'test -f ~/record.log.rc' < /dev/null 2>/dev/null; do
-  state=$(aws ec2 describe-instances --region $r --instance-ids "$id" \
-    --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo unknown)
-  [ "$state" = running ] || { echo "aws_record: the host is $state, no result" >&2; exit 1; }
+  # only a definite state stops the run: an API error or throttle (3 tries) reads unknown and the
+  # misses and the deadline bound it (post-green audit: one failed call ended an hours-long record)
+  state=unknown
+  for _ in 1 2 3; do
+    s=$(aws ec2 describe-instances --region $r --instance-ids "$id" \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null) && [ -n "$s" ] \
+      && { state=$s; break; }
+    sleep "$poll_s"
+  done
+  case $state in running|unknown) ;; *) echo "aws_record: the host is $state, no result" >&2; exit 1 ;; esac
   ssh "${O[@]}" "ubuntu@$host" true < /dev/null 2>/dev/null && misses=0 || misses=$((misses + 1))
-  [ "$misses" -lt 10 ] || { echo "aws_record: no ssh to $host for 10 polls (bash scripts/aws_ip.sh)" >&2; exit 1; }
-  [ "$(date +%s)" -lt "$deadline" ] || { echo "aws_record: past run.sh's $limit min" >&2; exit 1; }
+  [ "$misses" -lt 10 ] || { echo "aws_record: 10 polls without ssh to $host (bash scripts/aws_ip.sh)" >&2; exit 1; }
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "aws_record: past the deadline, $deadline_s s" >&2; exit 1; }
   sleep "$poll_s"
 done
 scp -q "${O[@]}" "ubuntu@$host:record.log" "$out/record.log"

@@ -91,9 +91,14 @@ def test_sync_gives_a_branch_clone_its_main(tmp_path):
     assert subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env).returncode == 3
 
 
-def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0", detach=False):
+def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0", detach=False,
+            dirty=None, sg="echo sg-1", ip="echo 198.51.100.4", launch="echo i-1",
+            state="echo running", tag="echo", revoke="exit 0", poll="exit 0", scp_fails="",
+            env=None):
     """aws_record.sh in a temp repo on a branch, against fake aws, ssh, scp and curl. `host` is a
-    case arm on ssh's last argument (the remote command); one log holds aws and ssh calls in order."""
+    case arm on ssh's last argument (the remote command), `poll` the answer to `test -f .rc`; once
+    run.sh has started, `$T/started` exists (the poll phase). One log holds aws, ssh and scp calls
+    in order; `$T/n` counts calls for a fake that answers differently over time."""
     import subprocess
 
     def git(*a):
@@ -105,32 +110,50 @@ def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0"
     git("checkout", "-q", "-b", "part")
     if detach:
         git("checkout", "-q", "--detach")
-    calls = tmp_path / "calls"
+    if dirty == "untracked":
+        (tmp_path / "r" / "new_test.py").write_text("")
+    elif dirty == "tracked":
+        (tmp_path / "r" / "a.txt").write_text("")
+        git("add", "a.txt")
+        git("commit", "-q", "-m", "b")
+        (tmp_path / "r" / "a.txt").write_text("edited")
+    T, calls = tmp_path, tmp_path / "calls"
     aws = f"""echo "aws $*" >> {calls}
 case "$1 $2" in
-  "ec2 describe-security-groups") echo sg-1 ;;
+  "ec2 describe-security-groups") {sg} ;;
   "ec2 authorize-security-group-ingress") {authorize} ;;
+  "ec2 revoke-security-group-ingress") {revoke} ;;
   "ec2 describe-images") echo ami-1 ;;
-  "ec2 run-instances") echo i-1 ;;
+  "ec2 run-instances") {launch} ;;
   "ec2 terminate-instances") {terminate} ;;
-  "ec2 describe-instances") case "$*" in *State.Name*) echo running ;; *tag:Name*) echo ;; *) echo 192.0.2.7 ;; esac ;;
+  "ec2 describe-instances") case "$*" in *State.Name*) {state} ;; *tag:Name*) {tag} ;; *) echo 192.0.2.7 ;; esac ;;
 esac"""
     ssh = f"""echo "ssh ${{@: -1}}" >> {calls}
 case "${{@: -1}}" in
   {host}
   '~/hours.sh') echo "0.10 h over 1 boots" ;;
-  'test -f ~/record.log.rc') exit 0 ;;
+  'test -f ~/record.log.rc') {poll} ;;
   'cat ~/record.log.rc') echo {rc} ;;
-  true|'cloud-init status --wait > /dev/null'|git*repo.bundle*|*run.sh*) exit 0 ;;
+  *run.sh*) touch {T}/started ;;
+  true|'cloud-init status --wait > /dev/null'|git*repo.bundle*) exit 0 ;;
   *) exit 1 ;;
 esac"""
-    scp = 'eval "t=\\${$#}"; echo copied > "$t"'
-    env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl="echo 198.51.100.4"),
-           "AWS_WAIT_S": "0", "AWS_POLL_S": "0"}
+    scp = f"""echo "scp $*" >> {calls}
+eval "t=\\${{$#}}"
+case "$*" in {scp_fails or "NEVER"}) exit 1 ;; esac
+echo copied > "$t" """
+    run_env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl=ip),
+               "AWS_WAIT_S": "0", "AWS_POLL_S": "0", **(env or {})}
     p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"),
-                        "f", "--lines", "a b", "--record"], cwd=tmp_path / "r", env=env,
+                        "f", "--lines", "a b", "--record"], cwd=tmp_path / "r", env=run_env,
                        capture_output=True, text=True, timeout=60)
     return p, (calls.read_text() if calls.exists() else "")
+
+
+def _count(tmp_path, name: str) -> str:
+    """A fake's shell: the call number (1, 2, ...) of `name`, from a file under tmp_path."""
+    f = tmp_path / f"n.{name}"
+    return f'n=$(( $(cat {f} 2>/dev/null || echo 0) + 1 )); echo $n > {f}'
 
 
 @pytest.mark.parametrize("ours", [True, False])
@@ -156,22 +179,113 @@ def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(
     assert p.returncode == int(rc), p.stderr
     assert "scripts/mutation.py f --lines a\\ b --record" in log   # each argument kept whole
     assert (tmp_path / "out" / "gate.json").exists() is (rc == "0")
+    assert ("aws_record: mutation.py exit 3;" in p.stderr) is (rc == "3")
     assert "aws ec2 terminate-instances" in log
 
 
-@pytest.mark.parametrize("case, kw, said", [
-    ("refused rule", {"authorize": "echo UnauthorizedOperation >&2; exit 254"}, "was refused"),
-    ("detached", {"detach": True}, "detached HEAD"),
+@pytest.mark.parametrize("case, kw, said, code", [
+    ("refused rule", {"authorize": "echo UnauthorizedOperation >&2; exit 254"},
+     "aws_record: the ssh rule for 198.51.100.4 was refused", 1),
+    ("detached", {"detach": True}, "aws_record: a detached HEAD: check out a branch first", 2),
+    ("edited file", {"dirty": "tracked"}, "aws_record: uncommitted edits would not reach the host: commit first", 2),
+    ("untracked file", {"dirty": "untracked"}, "aws_record: uncommitted edits would not reach the host", 2),
+    ("no group", {"sg": "echo None"}, "aws_record: no security group analystai-ssh in us-east-2", 2),
+    ("no IPv4", {"ip": "echo '<html>'"}, "aws_record: checkip gave no IPv4: '<html>'", 2),
 ])
-def test_a_record_that_cant_run_spends_nothing(tmp_path, case, kw, said):
+def test_a_record_that_cant_run_spends_nothing(tmp_path, case, kw, said, code):
+    """Post-green audit: the dirty-tree refusal let an untracked new test through, and with the
+    group, IPv4 and detached refusals was tested by nothing."""
     p, log = _record(tmp_path, **kw)
-    assert p.returncode in (1, 2) and said in p.stderr, (case, p.stderr)
-    assert "run-instances" not in log
+    assert p.returncode == code and said in p.stderr, (case, p.stderr)
+    assert "run-instances" not in log and "terminate" not in log
+
+
+# post-green audit: each way the poll ends early, and what an abort keeps (the log comes back)
+@pytest.mark.parametrize("case, kw, said", [
+    ("deadline", {"poll": "exit 1", "env": {"AWS_DEADLINE_S": "0"}}, "aws_record: past the deadline, 0 s"),
+    ("misses", {"poll": "exit 1", "host": f"true) [ -e {{T}}/started ] && exit 1 || exit 0 ;;"},
+     "aws_record: 10 polls without ssh to 192.0.2.7"),
+    ("stopped", {"poll": "exit 1", "state": "echo stopped"}, "aws_record: the host is stopped, no result"),
+])
+def test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host(tmp_path, case, kw, said):
+    if "{T}" in kw.get("host", ""):
+        kw = {**kw, "host": kw["host"].replace("{T}", str(tmp_path))}
+    p, log = _record(tmp_path, **kw)
+    assert p.returncode == 1 and said in p.stderr, (case, p.stderr)
+    assert (tmp_path / "out" / "record.log").read_text() == "copied\n"
+    lines = log.splitlines()
+    copy = next(i for i, ln in enumerate(lines) if ln.startswith("scp") and "record.log" in ln)
+    assert copy < lines.index("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text")
+
+
+def test_one_unread_state_is_no_stop(tmp_path):
+    """Post-green audit (major): one failed describe-instances (a throttle) read `unknown` and ended
+    an hours-long record. The state gets three tries; only a definite one stops the run."""
+    state = _count(tmp_path, "state") + '; [ "$n" -le 2 ] && exit 255; echo running'
+    poll = _count(tmp_path, "poll") + '; [ "$n" -ge 2 ]'
+    p, log = _record(tmp_path, state=state, poll=poll)
+    assert p.returncode == 0, p.stderr
+    assert log.count("State.Name") == 3
+
+
+def test_a_term_mid_run_still_ends_the_host(tmp_path):
+    """Post-green audit: the INT/TERM traps were tested by nothing. TERM, as a background launch
+    may ignore INT. Cleanup ignores a second signal, so terminate and revoke both run."""
+    p, log = _record(tmp_path, poll="kill -TERM $PPID; exit 1",   # and a second TERM in cleanup
+                     host="'~/hours.sh') kill -TERM $PPID; echo 0.10 h ;;")
+    assert p.returncode == 143, p.stderr
+    assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-1" in log
+    assert "revoke-security-group-ingress" in log
+    assert (tmp_path / "out" / "record.log").exists()
+
+
+@pytest.mark.parametrize("case, kw, said", [
+    ("no ssh", {"host": "true) exit 1 ;;"}, "aws_record: ssh never came up on 192.0.2.7"),
+    ("install", {"host": "git*repo.bundle*) exit 1 ;;"}, "aws_record: the host's install failed ("),
+    ("empty rc", {"rc": "''"}, "aws_record: the record wrote no exit code (''"),
+    ("hours", {"host": "'~/hours.sh') exit 1 ;;", "rc": "3"}, "aws_record: the host's hours unread ("),
+    ("log", {"poll": "exit 1", "state": "echo stopped", "scp_fails": "*record.log*"},
+     "aws_record: the record's log could not be copied back"),
+])
+def test_each_failure_on_the_host_is_said_and_the_host_ended(tmp_path, case, kw, said):
+    p, log = _record(tmp_path, **kw)
+    assert p.returncode != 0 and said in p.stderr, (case, p.stderr)
+    assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-1" in log
+    if case == "install":
+        assert (tmp_path / "out" / "sync.log").exists()
+
+
+def test_a_cut_launch_is_found_by_its_tag_and_ended(tmp_path):
+    p, log = _record(tmp_path, launch="exit 1", tag="echo i-9")
+    assert p.returncode != 0
+    assert "tag:Name,Values=aai-record-" in log
+    assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-9" in log
+
+
+def test_a_failed_revoke_is_said_and_fails_the_run(tmp_path):
+    p, _ = _record(tmp_path, revoke="exit 255")
+    assert p.returncode == 1 and "aws_record: REVOKE the ssh rule for 198.51.100.4 in sg-1 BY HAND" in p.stderr
+
+
+def test_every_way_aws_record_stops_is_a_test_here():
+    """Post-green audit of PR #70 (P58-136 recurring): the review round's minor fixes added guards
+    to aws_record.sh with no test, and 8 of 8 blind holdouts survived. Every message the script
+    says on stderr names its path; each one's opening words (up to the first variable) must be in
+    this file, so a new guard without a test fails here. A presence check: the tests that hold the
+    words are the ones that drive the path."""
+    import re
+    script = (ROOT / "scripts" / "aws_record.sh").read_text()
+    here = Path(__file__).read_text()
+    said = {m.group(1) for ln in script.splitlines() if ">&2" in ln
+            for m in re.finditer(r'"(aws_record: [^"$]*)', ln)}
+    assert len(said) >= 12, "no vacuous pass: the script's stderr messages are read"
+    assert all(s.startswith("aws_record: ") for s in said)
+    assert sorted(s for s in said if s.rstrip() not in here) == []
 
 
 def test_a_failed_terminate_is_said_and_fails_the_run(tmp_path):
     p, _ = _record(tmp_path, terminate="exit 255")
-    assert p.returncode == 1 and "TERMINATE i-1 BY HAND" in p.stderr
+    assert p.returncode == 1 and "aws_record: TERMINATE i-1 BY HAND" in p.stderr
 
 
 def test_the_host_runs_containers_that_survive_a_stop():

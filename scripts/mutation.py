@@ -726,27 +726,35 @@ def planted(text: str, old: str, new: str) -> str:
 
 
 LOCK = ".lock"   # held by a live run; the kernel frees it on any death, SIGKILL too
+LOCKLESS_S = 6 * 3600   # a folder with no lock: a run from code before the lock, alive up to this
 
 
 def sweep(root: Path) -> list[Path]:
     """Folders under `root` a killed run left (retro 1b-3d-1: 2.4 GB while a record was refused
-    for disk): those whose lock is free, and lockless ones past a minute (older than the lock,
-    or mid-creation). Removed, and git's record of their worktrees pruned; the list returned."""
+    for disk): those whose lock is free, past a minute (mid-creation it may not be taken yet), and
+    lockless ones past LOCKLESS_S (a run from code before the lock: main's pre-push, suite.py).
+    Removed, and git's record of their worktrees pruned; the list returned. A folder it can't read
+    is said and kept, never a crash of the worktree that swept."""
     import fcntl
     gone = []
     for d in root.glob(f"{PREFIX}*"):
         if not d.is_dir() or d.is_symlink():
             continue
+        age = 0.0
         try:
-            if time.time() - d.stat().st_mtime < 60:
-                continue   # mid-creation: its lock may not be taken yet (review)
+            age = time.time() - d.stat().st_mtime
+            if age < 60:
+                continue
             with open(d / LOCK) as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)   # released when f closes
         except FileNotFoundError:
-            if not d.exists():
-                continue   # its own run removed it meanwhile (review: a stat here crashed)
+            if not d.exists() or age < LOCKLESS_S:
+                continue   # its run removed it meanwhile (review), or a lockless run's, still young
         except BlockingIOError:
             continue   # a live run's
+        except OSError as e:   # a lock that is a folder, or unreadable (post-green audit)
+            print(f"mutation: {d} kept: its lock can't be read ({e})", file=sys.stderr)
+            continue
         shutil.rmtree(d, ignore_errors=True)
         if d.exists():
             print(f"mutation: {d} a killed run left could not be removed", file=sys.stderr)

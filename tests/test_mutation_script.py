@@ -1081,39 +1081,105 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
     """Retro 1b-3d-1: 2.4 GB of worktrees a killed run left (its `finally` never ran) sat in the
     temp dir while a record was refused for disk. A run holds its folder's lock while it lives
     (the kernel frees it on any death), so the next worktree sweeps every folder whose lock is
-    free, and a lockless one once it is a minute old (made before the lock, or mid-creation)."""
+    free past a minute (mid-creation it may not be taken yet), and a lockless one past
+    LOCKLESS_S: a run from code before the lock (main's pre-push) is kept that long (post-green
+    audit: at 60 s it would have been deleted mid-run)."""
     import fcntl
     import time
 
     from scripts import mutation
-    names = ("analystai-mutation-live", "analystai-mutation-dead",
-             "analystai-mutation-old", "analystai-mutation-new")
-    live, dead, old, new = (tmp_path / n for n in names)
-    for d in (live, dead, old, new):
+    names = ("analystai-mutation-live", "analystai-mutation-dead", "analystai-mutation-old",
+             "analystai-mutation-new", "analystai-mutation-unlocked-run")
+    live, dead, old, new, unlocked = (tmp_path / n for n in names)
+    for d in (live, dead, old, new, unlocked):
         d.mkdir()
     for d in (live, dead):
         (d / mutation.LOCK).touch()
     held = open(live / mutation.LOCK)
     fcntl.flock(held, fcntl.LOCK_EX)
-    then = time.time() - 120
-    for d in (live, dead, old):
-        os.utime(d, (then, then))
+    minutes, past = time.time() - 120, time.time() - mutation.LOCKLESS_S - 60
+    for d, t in ((live, minutes), (dead, minutes), (old, past), (unlocked, time.time() - 3600)):
+        os.utime(d, (t, t))
     (new / mutation.LOCK).touch()   # a fresh folder's lock not yet taken: kept (review)
     (tmp_path / "other-dir").mkdir()
     swept = mutation.sweep(tmp_path)
     held.close()
     assert sorted(p.name for p in swept) == ["analystai-mutation-dead", "analystai-mutation-old"]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
-        "analystai-mutation-live", "analystai-mutation-new", "other-dir"]
+        "analystai-mutation-live", "analystai-mutation-new", "analystai-mutation-unlocked-run",
+        "other-dir"]
+
+
+def test_a_sweep_with_nothing_to_remove_is_silent_and_prunes_nothing(tmp_path, monkeypatch, capsys):
+    """Post-green audit: an empty sweep that pruned and printed survived every test."""
+    from scripts import mutation
+    ran = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: ran.append(a))
+    assert mutation.sweep(tmp_path) == []
+    assert ran == [] and capsys.readouterr().err == ""
+
+
+def test_a_lock_that_cant_be_read_keeps_its_folder_and_says_so(tmp_path, capsys):
+    """Post-green audit: a `.lock` that is a folder raised out of sweep and broke every worktree
+    (suite.py, pre-push, plants, records)."""
+    import time
+
+    from scripts import mutation
+    d = tmp_path / "analystai-mutation-odd"
+    (d / mutation.LOCK).mkdir(parents=True)
+    t = time.time() - 120
+    os.utime(d, (t, t))
+    assert mutation.sweep(tmp_path) == []
+    assert d.is_dir() and "its lock can't be read" in capsys.readouterr().err
+
+
+def test_a_folder_that_wont_go_is_said_never_counted(tmp_path, monkeypatch, capsys):
+    import time
+
+    from scripts import mutation
+    d = tmp_path / "analystai-mutation-stuck"
+    d.mkdir()
+    (d / mutation.LOCK).touch()
+    t = time.time() - 120
+    os.utime(d, (t, t))
+    monkeypatch.setattr(mutation.shutil, "rmtree", lambda *a, **k: None)
+    assert mutation.sweep(tmp_path) == []
+    assert "could not be removed" in capsys.readouterr().err
+
+
+def test_status_reads_runs_and_removes_none(tmp_path, monkeypatch):
+    """Post-green audit (h8): `--status` deleting a run's folder survived every test. A guard:
+    status() never sweeps today, so this test was never red."""
+    import time
+
+    from scripts import mutation
+    monkeypatch.setattr(mutation.tempfile, "tempdir", str(tmp_path))
+    dead = tmp_path / "analystai-mutation-dead" / "mut" / "mutants"
+    dead.mkdir(parents=True)
+    (dead.parents[1] / mutation.LOCK).touch()
+    t = time.time() - mutation.LOCKLESS_S - 60
+    os.utime(dead.parents[1], (t, t))
+    assert mutation.status() == 0
+    assert dead.is_dir()
 
 
 def test_a_folder_gone_mid_sweep_is_skipped(tmp_path, monkeypatch):
     """Review: a run's own exit removed its folder between the glob and the stat; the sweep
-    crashed the next worktree."""
+    crashed the next worktree. Gone at the stat, and (an old lockless folder) gone at the lock's open:
+    neither is counted as swept."""
+    import time
+
     from scripts import mutation
     gone = tmp_path / "analystai-mutation-gone"
     monkeypatch.setattr(mutation.Path, "glob", lambda self, pat: iter([gone]))
     monkeypatch.setattr(mutation.Path, "is_dir", lambda self: True)   # there at the glob, gone at the stat
+    assert mutation.sweep(tmp_path) == []
+    monkeypatch.undo()
+    late = tmp_path / "analystai-mutation-late"
+    late.mkdir()
+    t = time.time() - mutation.LOCKLESS_S - 60
+    os.utime(late, (t, t))
+    monkeypatch.setattr(mutation.Path, "exists", lambda self: False)   # gone after the stat
     assert mutation.sweep(tmp_path) == []
 
 
