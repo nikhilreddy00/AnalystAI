@@ -725,10 +725,40 @@ def planted(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
+LOCK = ".lock"   # held by a live run; the kernel frees it on any death, SIGKILL too
+
+
+def sweep(root: Path) -> list[Path]:
+    """Folders under `root` a killed run left (retro 1b-3d-1: 2.4 GB while a record was refused
+    for disk): those whose lock is free, and lockless ones past a minute (older than the lock,
+    or mid-creation). Removed, and git's record of their worktrees pruned; the list returned."""
+    import fcntl
+    gone = []
+    for d in root.glob(f"{PREFIX}*"):
+        try:
+            with open(d / LOCK) as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)   # released when f closes
+        except FileNotFoundError:
+            if time.time() - d.stat().st_mtime < 60:
+                continue
+        except BlockingIOError:
+            continue   # a live run's
+        shutil.rmtree(d, ignore_errors=True)
+        gone.append(d)
+    if gone:
+        subprocess.run(["git", "-C", str(ROOT), "worktree", "prune"], check=False)
+        print(f"mutation: removed {len(gone)} worktree folder(s) a killed run left", file=sys.stderr)
+    return gone
+
+
 @contextmanager
 def worktree():
-    """A detached worktree of HEAD under the system temp dir, removed on exit."""
-    with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp:
+    """A detached worktree of HEAD under the system temp dir, removed on exit; the folders a
+    killed run left are swept first."""
+    import fcntl
+    sweep(Path(tempfile.gettempdir()))
+    with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp, open(Path(tmp) / LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         wt = Path(tmp) / "mut"
         subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), "HEAD"],
                        check=True, capture_output=True)

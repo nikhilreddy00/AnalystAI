@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from datetime import date, timedelta
@@ -206,6 +207,14 @@ def main() -> None:
                                "success", "--limit", "1", "--json", "databaseId") or "[]")
         _print_bounds(str(done["databaseId"]), str(push[0]["databaseId"]) if push else None)
     _print_rate()
+    print(disk_line(shutil.disk_usage(ROOT).free / 2**30))
+
+
+def disk_line(free_gb: float) -> str:
+    """Step 0's disk, against what a record needs (retro 1b-3d-1: found short only when one ran)."""
+    from scripts.mutation import MIN_FREE_GB
+    return (f"disk: {free_gb:.1f} GB free" + ("" if free_gb >= MIN_FREE_GB else
+            f": SHORT, a record placing mutants needs {MIN_FREE_GB} GB (scripts/mutation.py)"))
 
 
 def _calls(rid: str) -> dict[str, float] | None:

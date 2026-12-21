@@ -1075,3 +1075,40 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
     else:
         with pytest.raises(_PastTheRefusal):
             mutation.main()
+
+
+def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
+    """Retro 1b-3d-1: 2.4 GB of worktrees a killed run left (its `finally` never ran) sat in the
+    temp dir while a record was refused for disk. A run holds its folder's lock while it lives
+    (the kernel frees it on any death), so the next worktree sweeps every folder whose lock is
+    free, and a lockless one once it is a minute old (made before the lock, or mid-creation)."""
+    import fcntl
+    import time
+
+    from scripts import mutation
+    names = ("analystai-mutation-live", "analystai-mutation-dead",
+             "analystai-mutation-old", "analystai-mutation-new")
+    live, dead, old, new = (tmp_path / n for n in names)
+    for d in (live, dead, old, new):
+        d.mkdir()
+    for d in (live, dead):
+        (d / mutation.LOCK).touch()
+    held = open(live / mutation.LOCK)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    then = time.time() - 120
+    os.utime(old, (then, then))
+    (tmp_path / "other-dir").mkdir()
+    swept = mutation.sweep(tmp_path)
+    held.close()
+    assert sorted(p.name for p in swept) == ["analystai-mutation-dead", "analystai-mutation-old"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "analystai-mutation-live", "analystai-mutation-new", "other-dir"]
+
+
+def test_a_worktree_holds_its_lock_while_it_lives():
+    if not _IN_GIT:
+        pytest.skip("a worktree needs a checkout")
+    from scripts import mutation
+    with mutation.worktree() as wt:
+        assert wt.parent not in mutation.sweep(wt.parent.parent)
+        assert wt.is_dir()
