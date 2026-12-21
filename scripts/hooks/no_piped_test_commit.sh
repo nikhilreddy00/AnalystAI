@@ -17,7 +17,7 @@ cmd=$(jq -r '.tool_input.command // empty')
 nl=$'\n'
 cmd=${cmd//[0-9]>&[0-9]/}; cmd=${cmd//>&[0-9]/}                 # a redirect, not a pipe
 q_re="(\"[^\"]*\"|'[^']*')"                                     # leftmost quote first, across lines
-while [[ $cmd =~ $q_re ]]; do cmd=${cmd/"${BASH_REMATCH[0]}"/}; done
+while [[ $cmd =~ $q_re ]]; do cmd=${cmd/"${BASH_REMATCH[0]}"/Q}; done   # a word: `-C "$d"` keeps its argument
 
 deny() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
@@ -39,8 +39,8 @@ act_re="^(.*)${git_re}(commit|push)"                              # the last one
 if [[ $cmd =~ $act_re ]]; then
   act=${BASH_REMATCH[3]}
   before=${BASH_REMATCH[1]}
-  # a pipeline's first command is the gate (env assignments, `uv run`, `python -m` before it)
-  gate_re="(^|[;&|(${nl}])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^ ]* +)*(uv run( +--?[a-z-]+)* +)?(python3?( +-m)? +)?($GATES)([[:space:]][^;&|${nl}]*)?\|[^|]"
+  # a pipeline's first command is the gate (env assignments, `uv run`, `python -m`, `bash`/`sh` before it)
+  gate_re="(^|[;&|(${nl}])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^ ]* +)*(uv run( +--?[a-z-]+)* +)?(python3?( +-m)? +|(ba)?sh +)?($GATES)([[:space:]][^;&|${nl}]*)?\|[^|]"
   if [[ $before =~ $gate_re ]] && ! guarded "${BASH_REMATCH[0]}"; then
     deny "A piped gate returns its pipe's last status, so the $act after it runs on red (P58-32). Run the gate as its own step (or > log 2>&1; echo \$?), read the result, then $act."
   fi

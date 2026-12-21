@@ -174,6 +174,12 @@ def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
     ("deny", "echo \"can't\"; pytest | tail -1 && git commit -m \"it's ok\""),
     ("deny", "pytest >&2 | tail -1 && git commit -m x"),
     ("deny", "pytest -q | tail -1 && git -c core.hooksPath=/dev/null commit"),
+    # the post-green audit's cases: a quoted -C folder, a gate run through bash or sh
+    ("deny", 'git -C "$d" push | tail'),
+    ("deny", "git -C '/a b' push | tail"),
+    ("deny", "bash scripts/linux_tests.sh | tail && git commit -m x"),
+    ("deny", "sh .githooks/pre-push | tail && git push"),
+    ("allow", 'git -C "$d" push > log 2>&1; echo "exit $?"'),
     ("allow", "git diff scripts/push_checks.py | head -20; git commit -m x"),
     ("allow", "cat pytest.ini | head; git commit -am x"),
     ("allow", "pytest -q a.py\ngit log | head -1\ngit commit -m x"),
