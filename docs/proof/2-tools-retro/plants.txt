@@ -21,6 +21,12 @@ ci1 the pre-push drops the line-cap test  CAUGHT  E       AssertionError: uv run
 14 of 14 caught
 mutation: exit 0
 
+After the post-green audit, at 3a804ebe, with two plants added:
+a1 quoted text dropped, not a word  CAUGHT  E       AssertionError: git -C "$d" push | tail
+a2 a gate run through bash unread  CAUGHT  E       AssertionError: bash scripts/linux_tests.sh | tail && git commit -m x
+16 of 16 caught
+mutation: exit 0
+
 Before the review fixes (at 8a97007f) the first seven plants ran: 7 of 7 caught. The first rerun
 after them (4f5c383e) was 9 of 12: the clock test failed with no plant, because its new real-ledger
 row named two of ledger's reasons and a detached checkout gives a third ("no transcript line on

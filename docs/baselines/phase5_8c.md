@@ -2335,9 +2335,9 @@ Retro:
 
 ## Part 2-tools retro (2026-12-19, `5.8c-2-tools-retro`): three recurrences fixed at the reason the last fix didn't hold
 
-Wall clock: 39.7 h (session start 2026-12-19 18:50 → last commit 2026-12-21 10:30)
+Wall clock: 40.4 h (session start 2026-12-19 18:50 → last commit 2026-12-21 11:15)
 (the `/retro` report and the plan, with two debate rounds, ran on main after the merge; worked
-~1.2 h on 2026-12-19 to CI's red at 19:56, then ~0.1 h on 2026-12-21 from 10:28: the rest is the
+~1.1 h on 2026-12-19 to CI's red at 19:56, then ~0.8 h on 2026-12-21 from 10:28: the rest is the
 wait for the user's word on the red)
 
 No estimate set beyond the plan's ~1.2 h: a retro follow-up, on the user's word "fix them in the
@@ -2379,7 +2379,8 @@ Gates:
 - all-domain answer probe: not done (no product code; a $0 model spend)
 - playwright specs: done (pre-push hook)
 - mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Plants: 13
-  of 13 caught, 14 of 14 with the line-cap plant after CI's red (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
+  of 13 caught, 14 of 14 with the line-cap plant after CI's red, 16 of 16 with the
+  post-green audit's two (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
   and a detached checkout gives a third). Full suite: CI.
 
 Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (each given the diff
@@ -2397,7 +2398,7 @@ only, in parallel).
   - went silent without jq;
   - had no timeout (silent-failure-hunter, pr-test-analyzer: and no row ran the real ledger
     command).
-  All were fixed red-first, with 7 deny rows, 4 allow rows and 2 clock rows.
+  All were fixed red-first, with 8 deny rows, 4 allow rows and 2 clock rows.
 - Left: a pipefail set inside a subshell reads as set; `bash -c`/`eval` bodies are unread (both
   stated in the hook); a `[tool.uv]` setting that changes how uv installs would not re-key the
   image (a `ponytail:` comment).
@@ -2405,6 +2406,11 @@ only, in parallel).
 - CI on PR #68's first head (2c1533b7, run 50565305924): backend (3) red on
   `test_steering_files_stay_under_their_caps` (CODING_STANDARDS.md 130 of 120 lines); stopped and
   asked; the user chose both fixes above (2026-12-21).
+- Post-green audit (fresh agent, on c263c3f8, CI green): the hook let through a quoted `-C`
+  folder (`git -C "$d" push | tail`: quoted text was dropped, so `-C` took `push`) and a gate run
+  through `bash`/`sh`; both fixed red-first (quoted text is now a word; `bash`/`sh` may come
+  before a gate), 4 deny and 1 allow row, plants a1 and a2. Also fixed: stale counts in the PR
+  body and this note, CODING_STANDARDS.md's lost final newline, the handoff's done date.
 
 Retro:
 - a `[tool.mutmut]` edit rebuilt the Linux image and its sync failed on DNS 5 of 5 → P58-125 (recurrence: the retries made the rebuild survive DNS, but the key hashed all of pyproject.toml, which the frozen sync doesn't read)

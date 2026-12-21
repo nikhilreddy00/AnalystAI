@@ -386,7 +386,7 @@ Order:
         a first occurrence, no row); `mutation.py`'s 20 GB floor (`short_of_disk`) applies only
         when the run places mutants (a `--lines` run placing none, the stats phase alone, needs one
         copy: 2-tools timed it with a scratch driver).
-      - [x] **Part 2-tools retro** (done 2026-12-19, `docs/baselines/phase5_8c.md`): the image
+      - [x] **Part 2-tools retro** (done 2026-12-21, `docs/baselines/phase5_8c.md`): the image
         keyed by uv.lock and the recipe (P58-125), a piped gate or push refused (P58-32), every
         turn carries the clock (D1-59).
       - [x] **Part 2-tools** (done 2026-12-19, `docs/baselines/phase5_8c.md`; ~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
