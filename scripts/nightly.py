@@ -26,12 +26,11 @@ if str(ROOT) not in sys.path:   # run as a script
     sys.path.insert(0, str(ROOT))
 from scripts.ledger import MERGE_GITHUB as _GITHUB  # noqa: E402  (one rule: ledger's part_commits reads it too)
 from scripts.ledger import MERGE_LOCAL as _LOCAL  # noqa: E402
-from scripts.ledger import tables  # noqa: E402
+from scripts.ledger import follows_problems, follows_rows  # noqa: E402
 FOLLOWS = ROOT / "docs" / "follows.md"
 WINDOW = (7, 37)   # a feature PR's age in days: old enough for its follow-ups to have landed
 FOLLOW_DAYS = 7
 BACKFILLED = 47    # rows up to this PR were written from the merge history (docs/follows.md)
-KINDS = {"feature", "fix", "retro", "proof", "revert"}   # docs/follows.md's list
 
 _STAMP = re.compile(r"^[^\t]*\t[^\t]*\t\S+Z ?", re.M)   # gh's "job<TAB>step<TAB>timestamp " prefix
 _FAILED = re.compile(r"^FAILED (tests/\S+)", re.M)
@@ -71,17 +70,13 @@ def rate(follows: str, merged: list[dict], today: date) -> dict:
     """From docs/follows.md's text and main's merges: the feature branches merged 7–37 days ago,
     the fix and revert follow-ups each merged within 7 days of the one it follows, and the merges
     of the last 37 days no row names."""
-    table = next(t for t in tables(follows) if t[0] == ["branch", "follows", "kind"])[2:]
+    # a row this can't read is said, never left out of the counts (review: "feat" or "PR #45"
+    # read as a clean 0, a second row for a branch overwrote the first): ledger's rule, one copy
+    if bad := follows_problems(follows):
+        raise SystemExit("nightly: docs/follows.md rows the rate can't read: " + "; ".join(bad))
+    table = follows_rows(follows)
     names = [re.sub(r" \(#\d+\)$", "", b) for b, _, _ in table]
     rows = {n: (f, k) for n, (_, f, k) in zip(names, table)}
-    # a row this can't read is said, never left out of the counts (review: "feat" or "PR #45"
-    # read as a clean 0, a second row for a branch overwrote the first)
-    bad = [f"{b}: two rows" for b in sorted(set(names)) if names.count(b) > 1]
-    bad += [f"{b}: kind {k!r}" for b, (_, k) in rows.items() if k not in KINDS]
-    bad += [f"{b}: follows {f!r}, not #<PR>" for b, (f, k) in rows.items()
-            if k in ("fix", "revert") and not re.fullmatch(r"#\d+", f)]
-    if bad:
-        raise SystemExit("nightly: docs/follows.md rows the rate can't read: " + "; ".join(bad))
     by_branch = {m["branch"]: m for m in merged if m["branch"]}
     by_pr = {m["pr"]: m for m in merged if m["pr"]}
     lo, hi = today - timedelta(days=WINDOW[1]), today - timedelta(days=WINDOW[0])

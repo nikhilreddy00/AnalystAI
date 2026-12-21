@@ -28,6 +28,32 @@ def tables(text: str) -> list[list[list[str]]]:
     return out
 
 
+FOLLOWS_KINDS = ("feature", "fix", "retro", "proof", "revert")   # docs/follows.md's list
+
+
+def follows_rows(text: str) -> list[list[str]] | None:
+    """docs/follows.md's `| branch | follows | kind |` rows (header and separator out), or None."""
+    table = next((t for t in tables(text) if t[0] == ["branch", "follows", "kind"]), None)
+    return None if table is None else table[2:]
+
+
+def follows_problems(text: str) -> list[str]:
+    """THE follows-row rule (1b-3d-1, N2: the evidence gate took rows the rate refused): each row
+    three cells, one row per branch (a ` (#n)` suffix aside), a kind from the list, and a fix or
+    revert naming the `#<PR>` it follows. scripts/nightly.py's rate and tests/test_nightly.py read it."""
+    if (table := follows_rows(text)) is None:
+        return ["no `| branch | follows | kind |` table"]
+    if bad := [f"{r[0] if r else '?'}: {len(r)} cells, not 3" for r in table if len(r) != 3]:
+        return bad
+    names = [re.sub(r" \(#\d+\)$", "", b) for b, _, _ in table]
+    kinds = dict(zip(names, ((f, k) for _, f, k in table)))
+    bad = [f"{b}: two rows" for b in sorted(set(names)) if names.count(b) > 1]
+    bad += [f"{b}: kind {k!r}" for b, (_, k) in kinds.items() if k not in FOLLOWS_KINDS]
+    bad += [f"{b}: follows {f!r}, not #<PR>" for b, (f, k) in kinds.items()
+            if k in ("fix", "revert") and not re.fullmatch(r"#\d+", f)]
+    return bad
+
+
 def rows(text: str) -> list[dict]:
     found = [t for t in tables(text) if t[0] == COLUMNS]
     assert len(found) == 1, f"expected one table with columns {COLUMNS}"
