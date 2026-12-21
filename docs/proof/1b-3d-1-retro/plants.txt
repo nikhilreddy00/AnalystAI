@@ -1,17 +1,19 @@
-`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at 54566645)
-p1-p8: the retro's own (8 of 8 on the first run); r1-r10: the four reviewers' majors and minors.
-The run before this one was 16 of 18: r2's test never reached the race (is_dir skipped the folder
-first) and r9 put a terminate after the hours read; both fixed in the proof (54566645), no product change.
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at f3747ece)
+p1-p8: the retro's own; r1-r10: the four reviewers' majors and minors (18 of 18 at 54566645).
+a1-a8: the post-green audit's 8 blind holdouts, 0 of 8 caught before this round; n1-n12: this
+round's fixes, one each (n12: a new stderr message with no test fails the $0 check).
+The run before this one was 37 of 38: n1's throttle cleared inside the 3 tries, so `unknown`
+never reached the check; the test's failures now last a whole poll (f3747ece), no product change.
 
 p1 a live run's worktree swept  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
 p2 a lockless folder swept mid-creation  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
 p3 a dead run's folder kept  CAUGHT  E       AssertionError: assert [] == ['analystai-m...mutation-old']
-p4 the worktree holds no lock  CAUGHT  E           AssertionError: assert PosixPath('/private/var/folders/.../pytest-o...
+p4 the worktree holds no lock  CAUGHT  E           AssertionError: assert PosixPath('/private/var/folders/.../analystai-mutation-jfebk71w') not in [...]
 r1 worktree() sweeps nothing  CAUGHT  E           AssertionError: assert not True
-r2 a folder gone mid-sweep crashes it  CAUGHT  E       AssertionError: assert [PosixPath('/...tation-gone')] == []
+r2 a folder gone mid-sweep crashes it  CAUGHT  E       AssertionError: assert [PosixPath('/...tation-late')] == []
 r3 a fresh folder's free lock swept  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
 r4 sync passes a failed install  CAUGHT  E       AssertionError: assert 0 == 3
-r5 main made at HEAD  CAUGHT  E       AssertionError: assert 'c759b4482694...46c97710996\n' == '9dde3e8c9619...b91733cf5b2\n'
+r5 main made at HEAD  CAUGHT  E       AssertionError: assert '694828e4f3b6...9769cf6c70c\n' == 'df3fdf43bd39...3884edb202a\n'
 r6 a failed record exits 0  CAUGHT  E       AssertionError: aws_record: mutation.py exit 3; ...
 r7 a failed terminate exits with the record's code  CAUGHT  E       AssertionError: assert (0 == 1)
 r8 the host's timers stop it, never terminate  CAUGHT  E       AssertionError: assert '--instance-initiated-shutdown-behavior terminate' in 'aws ec2 d...
@@ -21,4 +23,24 @@ p5 Step 0 silent on a short disk  CAUGHT  E       AssertionError: assert 'SHORT'
 p6 a branch clone without main  CAUGHT  E               subprocess.CalledProcessError: Command '['git', 'merge-base', 'main', 'HEAD']' returned non-ze...
 p7 the host left running  CAUGHT  E       ValueError: 'aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text' is not in list
 p8 a rule it didn't add revoked  CAUGHT  E       AssertionError: assert (1 == False)
-18 of 18 caught
+a1 uncommitted edits launch a host  CAUGHT  E       AssertionError: ('edited file', '')
+a2 a TERM exits 0  CAUGHT  E       AssertionError:
+a3 the miss counter never trips  CAUGHT  E           subprocess.TimeoutExpired: Command '['bash', '.../aws_record.sh', ...]' timed out after 60 seconds
+a4 the deadline never trips  CAUGHT  E           subprocess.TimeoutExpired: Command '['bash', '.../aws_record.sh', ...]' timed out after 60 seconds
+a5 an empty exit code accepted  CAUGHT  E       AssertionError: ('empty rc', 'aws_record: mutation.py exit ; ... line 119: exit: : numeric argument required
+a6 a stopped host polled on  CAUGHT  E           subprocess.TimeoutExpired: Command '['bash', '.../aws_record.sh', ...]' timed out after 60 seconds
+a7 an empty sweep prunes and prints  CAUGHT  E       AssertionError: assert ([(['git', '-C...', 'prune'],)] == []
+a8 --status sweeps  CAUGHT  E       AssertionError: assert False
+n1 one unread state stops the run  CAUGHT  E       AssertionError: aws_record: the host is unknown, no result
+n2 the state read once  CAUGHT  E       AssertionError: assert 1 == 3
+n3 a second TERM cuts the cleanup  CAUGHT  E       AssertionError:
+n4 an abort loses the log  CAUGHT  E       FileNotFoundError: [Errno 2] No such file or directory: '.../out/record.log'
+n5 an untracked new file passes the check  CAUGHT  E       AssertionError: ('untracked file', '')
+n6 a lockless run swept at a minute  CAUGHT  E       AssertionError: assert ['analystai-m...unlocked-run'] == ['analystai-m...mutation-old']
+n7 an unreadable lock crashes the sweep  CAUGHT  E               IsADirectoryError: [Errno 21] Is a directory: '.../analystai-mutation-odd/.lock'
+n8 a folder that stayed counted as gone  CAUGHT  E       AssertionError: assert [PosixPath('/...ation-stuck')] == []
+n9 a failed revoke exits with the record's code  CAUGHT  E       AssertionError: assert (0 == 1)
+n10 a cut launch's host left running  CAUGHT  E       AssertionError: assert 'tag:Name,Values=aai-record-' in 'aws ec2 describe-security-groups ...'
+n11 a failed install's log not brought back  CAUGHT  E           AssertionError: assert False
+n12 a new guard with no test  CAUGHT  E       AssertionError: assert ['aws_record:...tested guard'] == []
+38 of 38 caught

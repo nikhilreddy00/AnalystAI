@@ -2589,13 +2589,40 @@ Minors fixed: the branch quoted; a detached HEAD, uncommitted edits and a refuse
 before launch; the tag; a failed revoke said; SIGINT/TERM; a fresh folder's free lock; a removal
 that failed is said; the disk measured on the temp volume.
 
-Left: a run from a checkout without this change makes lockless folders, and the sweep removes
-them once they are past a minute old. Only two checkouts of different ages running at once on
-one Mac can meet this.
+Post-green audit (a fresh agent with blind holdouts, after CI went green at fb5fb9a2): it caught
+**0 of 8** holdouts. This is P58-136 recurring in the PR that wrote it. The review round fixed its
+8 majors red-first, but the ~10 minors only in code, so none of aws_record.sh's guards had a test:
+- the dirty tree, the TERM/INT traps, the deadline, the 10 missed polls, the state check and an
+  empty exit code;
+- in the sweep: an empty sweep that still pruned, and `--status`.
+
+It also found:
+- one throttled `describe-instances` ended an hours-long record and lost its log;
+- an untracked new test passed the dirty check;
+- a `.lock` that was a folder crashed every worktree;
+- a lockless run of older code was swept at a minute.
+
+The stop rule applied: plan mode, then the user's approval. Two red-team rounds. Fixed (r8):
+- a $0 check that every aws_record.sh stderr message is in its test file;
+- a test per guard, each red first;
+- 3 tries for a state read, with only a definite state stopping the run;
+- `record.log` copied back before the terminate on every abort;
+- a second signal can no longer cut the cleanup;
+- untracked files count as uncommitted edits;
+- a `.lock` the sweep can't read is said and its folder kept;
+- lockless folders kept for 6 h.
+
+Plants: 38 of 38, the audit's a1–a8 among them (37 of 38 first: the n1 test fixed in the proof).
+
+Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
+for 6 h, so only a lockless run longer than that could be swept. INT's trap is not driven by a
+test, because a background launch may ignore INT; TERM's trap, the same cleanup with another code,
+is.
 
 Retro:
 - a record refused for disk while 2.4 GB of worktrees left by killed runs sat in the temp dir (P58-67's floor refuses, nothing freed) → P58-135 (new)
 - the AWS clone had no `main`, so the record's preflight was red → P58-101 (recurrence: the host was held to ci.yml, never to the git refs the tests read)
 - four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
+- the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
 
 **Spend:** $0 model spend, no AWS.

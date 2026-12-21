@@ -21,3 +21,22 @@ FAILED tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_run
 FAILED tests/test_mutation_script.py::test_a_folder_gone_mid_sweep_is_skipped
 Passing on the old scripts (they were right, only untested): the sweep inside worktree() and
 the success path with exit 0; plants r1 and r6 show the tests now catch them.
+
+Post-green audit round (r8), the new tests against the scripts at fb5fb9a2
+(`git stash` of scripts/aws_record.sh, then of scripts/mutation.py):
+FAILED tests/test_aws_host.py::test_every_way_aws_record_stops_is_a_test_here   (13 messages untested)
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[untracked file-...]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[no IPv4-...]
+FAILED tests/test_aws_host.py::test_each_failure_on_the_host_is_said_and_the_host_ended[no ssh-...]
+FAILED tests/test_aws_host.py::test_each_failure_on_the_host_is_said_and_the_host_ended[log-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[deadline-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[misses-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[stopped-...]
+FAILED tests/test_aws_host.py::test_one_unread_state_is_no_stop
+FAILED tests/test_aws_host.py::test_a_term_mid_run_still_ends_the_host
+FAILED tests/test_mutation_script.py::test_a_lock_that_cant_be_read_keeps_its_folder_and_says_so
+FAILED tests/test_mutation_script.py::test_status_reads_runs_and_removes_none   (only AttributeError: LOCKLESS_S; a guard, never red on behaviour; plant a8 shows it catches)
+FAILED tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept
+Passing on the old scripts (right, only untested): the dirty tracked file, no group, a failed
+install, the empty exit code, the hours, a cut launch, a failed revoke, an empty sweep, a folder
+that won't go; plants a1, a5, a7, n8-n11 show the tests now catch each.
