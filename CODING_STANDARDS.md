@@ -38,8 +38,8 @@ the interaction and asserts the visible result changed. A first render proves no
 
 A commit that changes what a shared rule accepts (a regex, a role list, a row filter, a
 threshold, a pack field's meaning, an error's reason) names in its message, one line each:
-- **Readers:** who else reads the rule or state (other domains, other answer paths: tiles,
-  by-group, time series, dashboard, quality checks, the refusals as well as the answers);
+- **Readers:** who else reads the rule or state (other domains, answer paths: tiles, by-group, time
+  series, dashboard, checks, refusals; a field's Python readers: `references.py readers <field>`);
 - **Producers:** every other place that makes the same state or failure (`git grep` the call, not
   the site the symptom named);
 - **Removers:** any step that can drop, overwrite or flatten it later (a cleaning gate, a public

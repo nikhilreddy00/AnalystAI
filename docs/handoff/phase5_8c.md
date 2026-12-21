@@ -375,6 +375,20 @@ Order:
           isn't an IngestionError: a 500 and an ERROR log); `check_upload_owner` before the read;
         - k reader slots' queue-wait test with a request's `receive` set (no plant fails it today:
           `_gate` says its own timeout).
+        Re-planned 2026-12-21 at ~28 h in four slices, one record at most each (plan:
+        `~/.claude/plans/execute-part-1b-3d-of-quiet-breeze-of-ac81dbc8-b9a8-494f-b157-947ba987b2d2.md`):
+        - [ ] **slice 1** (`5.8c-1b-3d-1`): `_READ_CPU` 60 s; Step 0's per-test bound read on a push
+          run; one follows-row rule; `short_of_disk` only once mutants are placed; `scripts/ci_run.py`
+          (run it after every `gh pr create` and push, every slice).
+        - [ ] slice 2: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
+          (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller.
+        - [ ] slice 3: hash-first refresh with a reader version; REST/`get_json` in the child.
+        - [ ] slice 4: the briefing as one map; the langgraph bump.
+        Already done, still listed below: delete takes the upload lock (94c0d794); the executor's
+        `except` narrowed to e2b's errors (19447122). Dropped (user, 2026-12-21, on slice 1's doubt
+        review): ledger.py checking a fix's `Readers:` line against `references.py readers`; an
+        opt-in line checked against the function that wrote it, unreplayable on history. The
+        Readers bullet in CODING_STANDARDS.md names the command instead.
       - From Part 2-tools, for 1b-3d: `_READ_CPU` 30 → 60 s (the user's decision, 2026-12-19, on
         `docs/proof/2-tools/read_cpu.txt`: CI reads the cell-bound workbook in ~16 s, 12-19 past
         30 s; `_READ_WALL` stays 120), with bounds.json's entry's `pending` removed in that commit; ledger.py checks a fix
@@ -430,9 +444,9 @@ Order:
         2-minute wait (1b-2 security review; per-IP ceilings and the request-only count narrow it);
       - the briefing as one map of column records, then reconsider the 2 Mi name bound;
       - a reader version per dataset version;
-      - delete takes the upload lock;
+      - delete takes the upload lock (done: 94c0d794, 1b-3b-1);
       - imports' hash-first refresh;
-      - narrow the executor's broad `except` to e2b's errors;
+      - narrow the executor's broad `except` to e2b's errors (done: 19447122, 1b-3b-1);
       - langgraph ≥ 1.2.25's resume break (pinned at 1.2.5);
       - r2b's 3 remaining minors (ExceptionGroup in `_said`, the guard's relative and star imports,
         `nested_pytest_env`'s `LC_ALL`).
