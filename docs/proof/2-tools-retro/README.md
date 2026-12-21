@@ -18,6 +18,7 @@ New tests, not listed here, are named in the table and red.txt: the image-key te
 `_image_key` helper, rows added to `test_a_piped_test_run_never_commits` (ten, then eleven from
 the review; every earlier row kept), and the clock test (five rows, one running the real ledger).
 
+- `tests/test_push_checks.py::<module>` (module changed): `TREE_GUARDS` adds `tests/test_steering_size.py`, so the pre-push test now also requires the line-cap test in the hook's always-run list (CI's red on PR #68: no test names CODING_STANDARDS.md, so the touched pick never ran its cap). Nothing it checked before is dropped.
 - `tests/test_shell_edit_hook.py::<module>` (module changed): imports `os` and `re`, and names `CLOCK`.
 
 No test was weakened or deleted.
