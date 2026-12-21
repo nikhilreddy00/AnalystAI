@@ -174,13 +174,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("n", nargs="?", type=int, default=5)
     ap.add_argument("--tests", metavar="RUN_ID", help="print one run's failed tests, space-joined")
-    ap.add_argument("--bounds", metavar="RUN_ID", help="check bounds.json against one run's durations")
+    ap.add_argument("--bounds", metavar="RUN_ID", help="check bounds.json's named bounds on one run")
+    ap.add_argument("--push", metavar="RUN_ID", help="with --bounds: the push run the per-test bound reads")
     a = ap.parse_args()
     if a.tests:
         print(" ".join(failures(_out("gh", "run", "view", a.tests, "--log-failed"))[0]))
         return
     if a.bounds:
-        _print_bounds(a.bounds, a.bounds)
+        _print_bounds(a.bounds, a.push)   # never the nightly's calls for the per-test bound
         return
     _out("git", "fetch", "-q", "origin", "main")
     runs = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "schedule", "--limit",
@@ -221,17 +222,21 @@ def _calls(rid: str) -> dict[str, float] | None:
 
 def _print_bounds(rid: str, push_rid: str | None) -> None:
     """The named bounds against run `rid`, the per-test ("*") bound against `push_rid` (`--bounds
-    RUN_ID` passes one run for both). Each pair is checked on its own: a run that can't be read
-    leaves only its own bounds unchecked, said (review: one cut push log hid the nightly's)."""
+    RUN_ID --push RUN_ID`). Each pair is checked on its own: a run that can't be read leaves only
+    its own bounds unchecked, said (review: one cut push log hid the nightly's). An empty group is
+    said too, never a vacuous "each at 2×" (post-green audit)."""
     bounds = json.loads(BOUNDS.read_text())["bounds"]
     star = [b for b in bounds if "*" in b.get("by", [])]
     if push_rid is None:
-        print("bounds: no successful push run on main: the per-test bound unchecked")
+        print("bounds: no successful push run on main (or no --push): the per-test bound unchecked")
     calls = _calls(rid)
     every = calls if push_rid == rid else _calls(push_rid) if push_rid else None
     for label, some, got in ((f"run {rid}", [b for b in bounds if b not in star], calls),
                              (f"push run {push_rid}, the per-test bound", star, every)):
-        if got is None or not some:
+        if got is None:
+            continue
+        if not some:
+            print(f"bounds: {label}: bounds.json names none to check")
             continue
         bad = over_bound(some, got, every=got)
         print(f"bounds: {label}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))

@@ -44,7 +44,7 @@ PLANTS = [
      "new": "(f\"push run {push_rid}, the per-test bound\", star, calls)",
      "tests": ["tests/test_bounds.py"]},
     {"name": "r1c one unread run hides both", "file": "scripts/nightly.py",
-     "old": "        if got is None or not some:\n            continue",
+     "old": "        if got is None:\n            continue",
      "new": "        if calls is None or every is None:\n            return",
      "tests": ["tests/test_bounds.py::test_a_push_run_unread_leaves_the_named_bounds_checked"]},
     {"name": "r2 the second ask refuses a run placing none", "file": "scripts/mutation.py",
@@ -60,4 +60,11 @@ PLANTS = [
     {"name": "r5 a closed PR reopened", "file": "scripts/ci_run.py",
      "old": "if view[\"state\"] != \"OPEN\":", "new": "if False:",
      "tests": ["tests/test_ci_run.py"]},
+    # the post-green audit's survivors (h3, h4)
+    {"name": "a1 --bounds reads the per-test bound on its own run", "file": "scripts/nightly.py",
+     "old": "_print_bounds(a.bounds, a.push)", "new": "_print_bounds(a.bounds, a.push or a.bounds)",
+     "tests": ["tests/test_bounds.py::test_bounds_on_one_run_never_reads_the_per_test_bound_on_it"]},
+    {"name": "a2 an empty group passes", "file": "scripts/nightly.py",
+     "old": "        if not some:\n            print", "new": "        if False:\n            print",
+     "tests": ["tests/test_bounds.py::test_an_empty_bound_group_is_said_never_passed"]},
 ]

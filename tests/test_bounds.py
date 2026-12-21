@@ -134,8 +134,31 @@ def test_no_push_run_leaves_the_per_test_bound_unchecked_never_read_on_the_night
     nightly, _ = _fake_gh(monkeypatch, tmp_path, {"1": _log(4442.8)}, "[]")
     nightly.main()
     out = capsys.readouterr().out
-    assert "no successful push run on main: the per-test bound unchecked" in out
+    assert "no successful push run on main (or no --push): the per-test bound unchecked" in out
     assert "per-test: 900 s" not in out and "named: 30 s is under" in out
+
+
+def test_bounds_on_one_run_never_reads_the_per_test_bound_on_it(monkeypatch, tmp_path, capsys):
+    """Post-green audit: `--bounds <nightly>` passed the nightly as the push run too, so the 900 s
+    false alarm came back by hand; the per-test bound reads only a `--push` run."""
+    nightly, _ = _fake_gh(monkeypatch, tmp_path, {"1": _log(4442.8), "2": _log(10.0)}, "[]")
+    monkeypatch.setattr(nightly.sys, "argv", ["nightly.py", "--bounds", "1"])
+    nightly.main()
+    out = capsys.readouterr().out
+    assert "per-test: 900 s" not in out and "the per-test bound unchecked" in out
+    monkeypatch.setattr(nightly.sys, "argv", ["nightly.py", "--bounds", "1", "--push", "2"])
+    nightly.main()
+    assert "bounds: push run 2, the per-test bound: each at 2× CI's durations" in capsys.readouterr().out
+
+
+def test_an_empty_bound_group_is_said_never_passed(monkeypatch, tmp_path, capsys):
+    nightly, _ = _fake_gh(monkeypatch, tmp_path, {"1": _log(4442.8), "2": _log(10.0)}, "[]")
+    nightly.BOUNDS.write_text('{"bounds": [{"name": "named", "value": 30, "unit": "s", "by": ["tests/test_p.py::t"]}]}')
+    monkeypatch.setattr(nightly.sys, "argv", ["nightly.py", "--bounds", "1", "--push", "2"])
+    nightly.main()
+    out = capsys.readouterr().out
+    assert "bounds: push run 2, the per-test bound: bounds.json names none to check" in out
+    assert "each at 2×" not in out
 
 
 def test_a_shard_that_printed_no_durations_is_said_unchecked():
