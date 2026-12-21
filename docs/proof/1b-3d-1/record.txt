@@ -1,0 +1,28 @@
+The mutation record for ledger.py's changed functions (2026-12-21).
+
+1. Mac, at de4edffc: `mutation.py follows_rows follows_problems --lines f0545afa --record`
+   stats phase: 5 test files, ~3 min; free disk 15 → 12 GB during it (the stats phase's 3 GB:
+   STATS_FREE_GB 5 → 6)
+   65 mutants on lines changed since f0545afa
+   12.0 GB free, a run placing mutants needs 20 GB: free space first   (exit 2: S5's second ask)
+
+2. AWS m6a.xlarge (60 GB gp3, the user's choice), at b73b613: preflight red,
+   tests/test_wall_clock.py: `git merge-base main HEAD` exit 128 (the host's clone had only the
+   branch; `git branch main origin/main` on the host, then rerun).
+
+3. AWS, at b73b613:
+   follows_rows      1.0     killed=17 survived=0
+   follows_problems  0.9733  killed=73 survived=2   (scripts/ledger.py:51, the '?' label of a
+                     row with no cells: `r[0] if (r) or True else '?'`, `'XX?XX'`)
+   → test_a_follows_table_the_rate_cant_parse_is_said gains a bare `|` row (83c8912).
+
+4. AWS, at 83c8912:
+   survivors on lines changed since f0545afa: 0
+   recorded in docs/mutation/gate.json: scripts/ledger.py::follows_rows scripts/ledger.py::follows_problems
+   follows_rows      1.0  killed=17 survived=0 no_tests=0 timeout=0
+   follows_problems  1.0  killed=75 survived=0 no_tests=0 timeout=0
+   tests: tests/test_bounds.py tests/test_nightly.py tests/test_plan_steps.py tests/test_prose_audit.py tests/test_wall_clock.py
+   The host's gate.json and the committed one: sha256 4ba04eb7… both (byte for byte).
+
+Host: `~/hours.sh` → 0.51 h over 1 boots, ~$0.09 at m6a.xlarge's $0.1728/h. Terminated; its
+port-22 rule revoked; no instance or volume left in us-east-2.
