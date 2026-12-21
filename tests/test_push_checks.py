@@ -776,8 +776,11 @@ def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_fo
     assert int(count.read_text()) == (fails + 1 if ok else 5)   # bounded: 5 tries, never forever
 
 
+# test_steering_size: retro 2-tools, a CODING_STANDARDS.md edit met its line cap first in CI (no
+# test names the file, so the touched-tests pick never ran it)
 TREE_GUARDS = ["tests/test_reader_guards.py", "tests/test_prose_audit.py", "tests/test_retro_ledger.py",
-               "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"]
+               "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file",
+               "tests/test_steering_size.py"]
 
 
 def _always_run(hook: str) -> str:

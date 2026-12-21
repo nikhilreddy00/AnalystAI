@@ -21,11 +21,11 @@ them rather than getting a per-harness test (D3-10 recurred six times that way).
 
 A guard against a recurring bug class checks the behaviour (any numeric reduction without a row
 rule; every function that writes a ranking sentence) with a reasoned allowlist, and proves itself
-on a planted violation.
+on a planted violation and, when it replaces a check, on the old check's cases.
 
 **Why:** the rows_for guard matched only `aggregate(` and the highest/lowest guard only the text
 `} highest (`; the class came back through `.quantile()`, `np.histogram()` and two unguarded
-sentence builders.
+sentence builders. An AST scan missed `pack_roles[...]`, which its old regex caught (P58-130).
 
 ## A user interaction is tested by doing it
 
@@ -118,13 +118,3 @@ A shared cap, semaphore, queue, pool or lock states what one user, and a few tog
 everyone else and for how long; a test pins it (fair, or an open ledger row the user chose).
 
 **Why:** 1b-3b-1's refresh cap passed two plan debates, yet two accounts held all slots (P58-105).
-
-## A check that replaces another catches what the old one caught
-
-A new check standing in for an old one (an AST scan for a regex, a derived list for a hand one)
-is run on the old one's cases too: each case the old one flagged, the new one flags, or the
-commit names the case it drops and why. Its own planted cases prove only what it adds.
-
-**Why:** Part 2-tools' `readers()` scanned every product file where the regex read a hand list,
-yet read only an owner named exactly `roles`; the regex also caught `pack_roles[...]` and
-`in roles.keys()`. Its tests and plants were written against the new code, so all passed (P58-130).
