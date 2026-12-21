@@ -941,6 +941,11 @@ def test_a_lines_run_reaches_its_stats_below_the_mutant_floor(monkeypatch, capsy
     from scripts import mutation as m
     monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 10 * 2**30))
     assert m.short_of_disk(placing=False) is None and "10.0 GB free" in m.short_of_disk()
+    assert m.short_once_placed({}) is None   # placed none: 2-tools' refusal at 10.1 GB, gone
+    assert "needs 20 GB" in m.short_once_placed({"ledger.x_f__mutmut_1": ("f", 3)})
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 5 * 2**30))
+    assert "needs 6 GB" in m.short_of_disk(placing=False)   # the stats floor is a floor
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 10 * 2**30))
     monkeypatch.setattr(m, "_refuse_uncommitted", lambda paths: None)
     monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(_Reached()))
     monkeypatch.setattr(sys, "argv", ["mutation.py", "follows_problems", "--tests",

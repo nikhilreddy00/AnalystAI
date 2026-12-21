@@ -665,9 +665,9 @@ def stats_estimate(runs: list[dict], host: str, files: int) -> str:
 
 
 MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
-# the stats phase alone writes one copy of the tracked tree (~0.9 GB, 2026-12-21): 2-tools ran it
-# with 10.1 GB free (docs/proof/2-tools/callers.txt); 5 GB leaves the copy ~5× room
-STATS_FREE_GB = 5
+# the stats phase alone (the tree copy, mutmut's mutants/ and caches) took 3 GB on 1b-3d-1's record
+# (15 → 12 GB free, 2026-12-21; 2-tools ran one at 10.1 GB free): 2× that
+STATS_FREE_GB = 6
 
 
 def short_of_disk(placing: bool = True) -> str | None:
@@ -680,6 +680,11 @@ def short_of_disk(placing: bool = True) -> str | None:
     return None if free >= need else (
         f"{free:.1f} GB free, a run {'placing mutants ' if placing else ''}needs {need} GB: "
         f"free space first")
+
+
+def short_once_placed(placed: dict) -> str | None:
+    """A --lines run's second ask, after the stats phase: the mutant floor, only when it placed any."""
+    return short_of_disk() if placed else None
 
 
 def unreached(stats: dict, functions: list[str]) -> list[str]:
@@ -1027,7 +1032,7 @@ def main() -> int:
                                if m[0] in lines and _function(k) in args.functions}
             globs = sorted(placed) or ["no_such_mutant"]
             print(f"{len(placed)} mutants on lines changed since {args.lines}")
-            if placed and (short := short_of_disk()):   # the stats are kept: a retry skips them
+            if short := short_once_placed(placed):   # the stats are kept: a retry skips them
                 print(short, file=sys.stderr)
                 return 2
             (wt / TOTAL).write_text(str(len(placed)))   # --status: done N of this

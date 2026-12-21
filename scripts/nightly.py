@@ -180,7 +180,7 @@ def main() -> None:
         print(" ".join(failures(_out("gh", "run", "view", a.tests, "--log-failed"))[0]))
         return
     if a.bounds:
-        _print_bounds(a.bounds)
+        _print_bounds(a.bounds, a.bounds)
         return
     _out("git", "fetch", "-q", "origin", "main")
     runs = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "schedule", "--limit",
@@ -203,8 +203,6 @@ def main() -> None:
         # a merge's push cancels the push run before it (ci.yml's concurrency): a successful one
         push = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "push", "--status",
                                "success", "--limit", "1", "--json", "databaseId") or "[]")
-        if not push:
-            print("bounds: no successful push run on main: the per-test bound reads the nightly")
         _print_bounds(str(done["databaseId"]), str(push[0]["databaseId"]) if push else None)
     _print_rate()
 
@@ -221,17 +219,24 @@ def _calls(rid: str) -> dict[str, float] | None:
     return calls
 
 
-def _print_bounds(rid: str, push_rid: str | None = None) -> None:
-    """The named bounds against run `rid`; the per-test ("*") bound against `push_rid` (the same
-    run when none is given: `--bounds RUN_ID`)."""
-    push_rid = push_rid or rid
-    if (calls := _calls(rid)) is None or (every := calls if push_rid == rid else _calls(push_rid)) is None:
-        return
-    bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls, every=every)
-    print(f"bounds: run {rid}, per-test bound on push run {push_rid}: "
-          + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
-    for line in bad:
-        print("  " + line)
+def _print_bounds(rid: str, push_rid: str | None) -> None:
+    """The named bounds against run `rid`, the per-test ("*") bound against `push_rid` (`--bounds
+    RUN_ID` passes one run for both). Each pair is checked on its own: a run that can't be read
+    leaves only its own bounds unchecked, said (review: one cut push log hid the nightly's)."""
+    bounds = json.loads(BOUNDS.read_text())["bounds"]
+    star = [b for b in bounds if "*" in b.get("by", [])]
+    if push_rid is None:
+        print("bounds: no successful push run on main: the per-test bound unchecked")
+    calls = _calls(rid)
+    every = calls if push_rid == rid else _calls(push_rid) if push_rid else None
+    for label, some, got in ((f"run {rid}", [b for b in bounds if b not in star], calls),
+                             (f"push run {push_rid}, the per-test bound", star, every)):
+        if got is None or not some:
+            continue
+        bad = over_bound(some, got, every=got)
+        print(f"bounds: {label}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
+        for line in bad:
+            print("  " + line)
 
 
 if __name__ == "__main__":
