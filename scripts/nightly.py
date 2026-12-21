@@ -152,15 +152,19 @@ def unfinished(log: str) -> list[str]:
     return sorted(jobs - done)
 
 
-def over_bound(bounds: list[dict], calls: dict[str, float]) -> list[str]:
+def over_bound(bounds: list[dict], calls: dict[str, float], *, every: dict[str, float]) -> list[str]:
     """Each bound under 2× the longest recorded call of the tests it bounds (`by`: node-id prefixes,
     "*" every test; a test absent from the log took under DURATIONS_MIN). Part 2-tools (P58-107: a
-    bound sized in one environment, then too short in another): CI's own durations, every Step 0."""
+    bound sized in one environment, then too short in another): CI's own durations, every Step 0.
+    `calls` is the nightly's (the other environment, for the named tests); a "*" bound reads
+    `every`, a push run's: the nightly's property tests run under conftest's own scaled bound, so
+    pytest's per-test one never applies to them there (1b-3d-1: 900 s "under" 4442.8 s)."""
     out = []
     for b in bounds:
         if not (by := b.get("by")):
             continue
-        took = [s for t, s in calls.items() if "*" in by or any(t.startswith(p) for p in by)]
+        took = [s for t, s in (every if "*" in by else calls).items()
+                if "*" in by or any(t.startswith(p) for p in by)]
         worst = max(took, default=DURATIONS_MIN)
         if b["value"] < 2 * worst:
             out.append(f"{b['name']}: {b['value']} {b['unit']} is under 2× CI's {worst:g} s")
@@ -201,20 +205,36 @@ def main() -> None:
         for d in draws:
             print("  " + d.replace("\n", "\n  "))
     if done := next((r for r in runs if r["conclusion"]), None):   # a running one has no log yet
-        _print_bounds(str(done["databaseId"]))
+        # a merge's push cancels the push run before it (ci.yml's concurrency): a successful one
+        push = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "push", "--status",
+                               "success", "--limit", "1", "--json", "databaseId") or "[]")
+        if not push:
+            print("bounds: no successful push run on main: the per-test bound reads the nightly")
+        _print_bounds(str(done["databaseId"]), str(push[0]["databaseId"]) if push else None)
     _print_rate()
 
 
-def _print_bounds(rid: str) -> None:
+def _calls(rid: str) -> dict[str, float] | None:
+    """A run's call durations, or None after saying why they can't be read."""
     log = _out("gh", "run", "view", rid, "--log")
     if not (calls := durations(log)):
         print(f"bounds: run {rid} printed no durations (an older ci.yml, or no log from gh): unchecked")
-        return
+        return None
     if cut := unfinished(log):
         print(f"bounds: run {rid}: {', '.join(cut)} printed no durations (cut short): unchecked")
+        return None
+    return calls
+
+
+def _print_bounds(rid: str, push_rid: str | None = None) -> None:
+    """The named bounds against run `rid`; the per-test ("*") bound against `push_rid` (the same
+    run when none is given: `--bounds RUN_ID`)."""
+    push_rid = push_rid or rid
+    if (calls := _calls(rid)) is None or (every := calls if push_rid == rid else _calls(push_rid)) is None:
         return
-    bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls)
-    print(f"bounds: run {rid}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
+    bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls, every=every)
+    print(f"bounds: run {rid}, per-test bound on push run {push_rid}: "
+          + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
     for line in bad:
         print("  " + line)
 

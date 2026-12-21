@@ -60,8 +60,20 @@ def test_a_bound_under_twice_cis_recorded_call_is_named():
               {"name": "c", "value": 1.5, "unit": "s", "by": ["tests/test_b.py"]},   # absent: < 1 s
               {"name": "d", "value": 900, "unit": "s", "by": ["*"]},
               {"name": "e", "value": 30, "unit": "s"}]                              # no `by`
-    assert over_bound(bounds, calls) == ["a: 20 s is under 2× CI's 12.5 s",
-                                         "c: 1.5 s is under 2× CI's 1 s"]
+    assert over_bound(bounds, calls, every=calls) == ["a: 20 s is under 2× CI's 12.5 s",
+                                                      "c: 1.5 s is under 2× CI's 1 s"]
+
+
+def test_the_per_test_bound_reads_a_push_run_and_the_named_bounds_the_nightly():
+    """1b-3d-1: Step 0 said pytest's 900 s was "under 2× CI's 4442.8 s", read off the nightly,
+    whose property tests run under conftest's scaled bound. The "*" bound reads a push run's
+    calls; a named bound still reads the nightly's (P58-107: the other environment)."""
+    nightly = {"tests/test_properties.py::test_p3": 4442.8, "tests/test_a.py::test_x": 25.0}
+    push = {"tests/test_properties.py::test_p3": 300.0, "tests/test_a.py::test_x": 5.0}
+    bounds = [{"name": "per-test", "value": 900, "unit": "s", "by": ["*"]},
+              {"name": "named", "value": 30, "unit": "s", "by": ["tests/test_a.py::test_x"]}]
+    assert over_bound(bounds, nightly, every=push) == ["named: 30 s is under 2× CI's 25 s"]
+    assert over_bound(bounds, push, every=nightly) == ["per-test: 900 s is under 2× CI's 4442.8 s"]
 
 
 def test_a_shard_that_printed_no_durations_is_said_unchecked():
