@@ -14,7 +14,7 @@ PLANTS = [
     {"name": "s3a a fix following no PR accepted", "file": "scripts/ledger.py",
      "old": "if k in (\"fix\", \"revert\") and not re.fullmatch(r\"#\\d+\", f)]",
      "new": "if k == \"revert\" and not re.fullmatch(r\"#\\d+\", f)]",
-     "tests": ["tests/test_nightly.py"]},
+     "tests": ["tests/test_nightly.py::test_a_follows_table_the_rate_cant_parse_is_said"]},
     {"name": "s3b a short row read as whole", "file": "scripts/ledger.py",
      "old": "for r in table if len(r) != 3]:", "new": "for r in table if len(r) > 3]:",
      "tests": ["tests/test_nightly.py::test_a_follows_table_the_rate_cant_parse_is_said"]},

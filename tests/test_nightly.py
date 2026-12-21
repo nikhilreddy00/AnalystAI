@@ -116,6 +116,7 @@ def test_the_committed_follows_table_is_one_the_rate_can_read():
 @pytest.mark.parametrize("table, said", [
     ("| branch | follows | kind |\n|---|---|---|\n| a | — |\n", "a: 2 cells, not 3"),
     ("no table here\n", "no `| branch | follows | kind |` table"),
+    ("| branch | follows | kind |\n|---|---|---|\n| a | — | fix |\n", "a: follows '—', not #<PR>"),
 ])
 def test_a_follows_table_the_rate_cant_parse_is_said(table, said):
     from scripts.ledger import follows_problems
