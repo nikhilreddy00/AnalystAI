@@ -35,3 +35,6 @@ Review fixes (each test against the code before its fix):
     reopened; a failed reopen a traceback; gh's failure read as an exception).
   Follows table minors: 2 FAILED on the previous ledger.py ('no rows', 'no |---| row').
   R2 and R3's sleeps pass on the previous code (it was right, only untested): plants r2 and r3.
+
+Post-green audit (holdouts h3, h4 survived): tests/test_bounds.py, 3 FAILED on the previous
+nightly.py: `--bounds 1` read the 900 s bound on run 1; an empty group passed; the no-push message.

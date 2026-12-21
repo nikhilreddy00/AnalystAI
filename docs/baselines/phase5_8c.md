@@ -2511,6 +2511,16 @@ Left:
   the stats);
 - a push during ci_run's wait checks the older SHA.
 
+Post-green audit (a fresh agent; claim → artifact, `--check main`, the four test files, live
+`nightly.py`, 8 blind holdouts in a scratch worktree): no major. 6 of 8 holdouts caught. The 2
+survivors were fixed red-first (plants a1, a2):
+- h3: `--bounds <run>` read the per-test bound on that same run, so the 900 s false alarm came back
+  by hand. It now reads only a `--push` run.
+- h4: an empty bound group would print "each at 2×". It is now said.
+
+A seventh, `>=` to `>` on the disk floor, is equivalent in practice. bounds.txt's After line
+quoted S2's first, one-line form; the split form is now added. 19 of 19 plants caught.
+
 Retro:
 - Step 0 read pytest's per-test bound on the nightly, whose property tests run under conftest's scaled bound → P58-131 (recurrence: 2-tools checked every bound against one run; the per-test bound was measured on a push run)
 - the evidence gate took follows rows the rate refused, so the rate stopped printing → P58-133 (new)
