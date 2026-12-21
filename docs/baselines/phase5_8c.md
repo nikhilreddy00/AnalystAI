@@ -2451,7 +2451,34 @@ docs/measurements/bounds.json scripts/live_check/ab.py`, and by meaning):
 - D1-59: hours from each turn's "Now:" line
 
 Built (branch `5.8c-1b-3d-1`):
-- (in progress)
+- S1: `_READ_CPU` 30 → 60 s, bounds.json's `pending` removed. test_bounds was red at 30
+  (30 < 2 × 16.4). `--check main` exits 0: M1, no record possible.
+- S2: `nightly.over_bound(..., every=)`. The per-test (`"*"`) bound reads the newest successful
+  push run on main, and the named bounds read the nightly. Each run is checked apart, so an
+  unread one leaves only its own bounds unchecked. With no push run, the per-test bound is said
+  unchecked. Live: "per-test bound on push run 50864463796: each at 2×" (bounds.txt).
+- S3: `ledger.follows_problems`, one rule that `nightly.rate` calls: three cells, a `|---|` row,
+  rows present, one row per branch, a known kind, and a fix or revert naming `#<PR>`. A $0 test
+  reads the committed table. Data from `git log --merges --first-parent main`:
+  - 5.8c-nightly → `#54`. "Merge pull request #54 from …/5.8c-1b-3b-1" set the 900 s bound its
+    Part note names as cause 1.
+  - 5.8c-1b-3c → `feature`: the handoff's planned 1b-3c list.
+- S4 dropped (the user, 2026-12-21). The doubt review of the `Field:` convention found an opt-in
+  line checked against the function that wrote it, which can't be replayed on history. The
+  CODING_STANDARDS Readers bullet names `references.py readers <field>` instead.
+- S5: `short_of_disk(placing=)`. A `--lines` run starts under `STATS_FREE_GB`, and
+  `short_once_placed` asks for 20 GB only once it places mutants. This slice's record measured the
+  stats phase at 3 GB (15 → 12 GB free), so the floor is 6 GB, not the planned 5.
+- S6: `scripts/ci_run.py <pr>`. It runs live on this PR.
+- S7: the handoff's 1b-3d entry holds the four slices and ticks the two items done in 1b-3b-1.
+- Skills, in order: Explore ×3, research (web: addyosmani/agent-skills, trailofbits/skills),
+  the debate ×2, domain-modeling, doubt-driven-development, tdd, the plants, the four
+  reviewers, then pr.
+  - domain-modeling found no new GLOSSARY term: "follows row" is defined in docs/follows.md, and
+    a second definition would be a second rule.
+  - doubt-driven-development produced S4's drop. Cross-model was offered; the user skipped it.
+- Record: the Mac had 12 GB after its stats phase (65 mutants placed, the 20 GB floor refused).
+  It went to AWS (an m6a.xlarge, the user's choice) (record.txt).
 
 Gates:
 - live browser at 1440 px: not done (no UI code)
@@ -2460,6 +2487,31 @@ Gates:
 - playwright specs: done (pre-push hook)
 
 Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
-diff only, in parallel (pending).
+diff only, in parallel. After merging duplicates: 5 majors (under the stop line of 10), each
+fixed red-first with a plant (r1a-r5):
+- R1: nightly's wiring was untested, and one unread run hid the other's bounds (three reviewers).
+- R2: the second disk ask was untested.
+- R3: ci_run's sleeps were untested.
+- R4: a failed reopen left the PR closed behind a traceback.
+- R5: a PR closed on purpose would have been reopened.
 
-Retro: at the merge.
+Minors taken:
+- only `pull_request` runs count;
+- the PR argument is a number;
+- gh's failure is said with exit 2;
+- the follows table needs a separator row and rows;
+- the stats floor is tested at its edge.
+
+Security: no medium or higher. The 60 s CPU bound lets one read hold the single reader slot about
+twice as long; the wall bound stays 120 s. That is noted for slice 2's sizing call.
+
+Left:
+- main's call of `short_once_placed` is reached by no test;
+- the floor after placement counts the stats phase's ~3 GB again (a safe refusal; a retry skips
+  the stats);
+- a push during ci_run's wait checks the older SHA.
+
+Retro:
+- Step 0 read pytest's per-test bound on the nightly, whose property tests run under conftest's scaled bound → P58-131 (recurrence: 2-tools checked every bound against one run; the per-test bound was measured on a push run)
+- the evidence gate took follows rows the rate refused, so the rate stopped printing → P58-133 (new)
+- a PR's dropped `opened` event left it with no CI, unseen → P58-134 (new)

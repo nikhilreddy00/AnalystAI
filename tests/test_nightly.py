@@ -119,6 +119,7 @@ def test_the_committed_follows_table_is_one_the_rate_can_read():
     ("| branch | follows | kind |\n|---|---|---|\n| a | — | fix |\n", "a: follows '—', not #<PR>"),
     ("| branch | follows | kind |\n| a | #1 | fix |\n", "no |---| row under the header"),
     ("| branch | follows | kind |\n|---|---|---|\n", "no rows"),   # never a clean zero
+    ("| branch | follows | kind |\n|---|---|---|\n|\n", "?: 0 cells, not 3"),   # a bare `|` line
 ])
 def test_a_follows_table_the_rate_cant_parse_is_said(table, said):
     from scripts.ledger import follows_problems

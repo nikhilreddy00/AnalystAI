@@ -26,3 +26,12 @@ S5, the disk floor asked when mutants are placed (the tests on main's mutation.p
   FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines0-True]
   FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines1-False]
   (main's single floor refused a --lines run at 10 GB before its worktree: 2-tools' callers.txt)
+
+Review fixes (each test against the code before its fix):
+  R1 nightly's wiring: tests/test_bounds.py, 3 new tests, all FAILED on the previous nightly.py:
+    the cut push log hid the named bounds ('...printed no durations (cut short): unchecked\n' only);
+    no push run read the per-test bound on the nightly ("per-test: 900 s is under 2× CI's 4442.8 s").
+  R3-R5 ci_run: tests/test_ci_run.py, 5 of 7 FAILED on the previous ci_run.py (a non-open PR
+    reopened; a failed reopen a traceback; gh's failure read as an exception).
+  Follows table minors: 2 FAILED on the previous ledger.py ('no rows', 'no |---| row').
+  R2 and R3's sleeps pass on the previous code (it was right, only untested): plants r2 and r3.
