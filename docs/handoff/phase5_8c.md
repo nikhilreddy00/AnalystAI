@@ -377,11 +377,15 @@ Order:
           `_gate` says its own timeout).
         Re-planned 2026-12-21 at ~28 h in four slices, one record at most each (plan:
         `~/.claude/plans/execute-part-1b-3d-of-quiet-breeze-of-ac81dbc8-b9a8-494f-b157-947ba987b2d2.md`):
-        - [ ] **slice 1** (`5.8c-1b-3d-1`): `_READ_CPU` 60 s; Step 0's per-test bound read on a push
-          run; one follows-row rule; `short_of_disk` only once mutants are placed; `scripts/ci_run.py`
-          (run it after every `gh pr create` and push, every slice).
+        - [x] **slice 1** (`5.8c-1b-3d-1`, PR #69, merged 2026-12-21 1fcf39c1, 2.4 h of a 7.2 h
+          estimate): `_READ_CPU` 60 s; Step 0's per-test bound read on a push run; one follows-row
+          rule; `short_of_disk` only once mutants are placed; `scripts/ci_run.py` (run it after every
+          `gh pr create` and push, every slice). Its retro (`5.8c-1b-3d-1-retro`): stale worktrees
+          swept, Step 0's disk line, `scripts/aws_record.sh` (a whole AWS record in one call).
         - [ ] slice 2: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
-          (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller.
+          (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller;
+          `sql_connector._ca_file_for`'s `analystai-ca-*.pem` removed at exit (GATED, so it rides
+          slice 2's record; retro 1b-3d-1 found 40 left by test runs).
         - [ ] slice 3: hash-first refresh with a reader version; REST/`get_json` in the child.
         - [ ] slice 4: the briefing as one map; the langgraph bump.
         Already done, still listed below: delete takes the upload lock (94c0d794); the executor's

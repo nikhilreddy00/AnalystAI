@@ -735,16 +735,23 @@ def sweep(root: Path) -> list[Path]:
     import fcntl
     gone = []
     for d in root.glob(f"{PREFIX}*"):
+        if not d.is_dir() or d.is_symlink():
+            continue
         try:
+            if time.time() - d.stat().st_mtime < 60:
+                continue   # mid-creation: its lock may not be taken yet (review)
             with open(d / LOCK) as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)   # released when f closes
         except FileNotFoundError:
-            if time.time() - d.stat().st_mtime < 60:
-                continue
+            if not d.exists():
+                continue   # its own run removed it meanwhile (review: a stat here crashed)
         except BlockingIOError:
             continue   # a live run's
         shutil.rmtree(d, ignore_errors=True)
-        gone.append(d)
+        if d.exists():
+            print(f"mutation: {d} a killed run left could not be removed", file=sys.stderr)
+        else:
+            gone.append(d)
     if gone:
         subprocess.run(["git", "-C", str(ROOT), "worktree", "prune"], check=False)
         print(f"mutation: removed {len(gone)} worktree folder(s) a killed run left", file=sys.stderr)

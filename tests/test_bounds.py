@@ -156,8 +156,12 @@ def test_step_0_says_the_disk_short_of_a_record(monkeypatch, tmp_path, capsys):
     nightly, _ = _fake_gh(monkeypatch, tmp_path, {"1": _log(4442.8)}, "[]")
     assert nightly.disk_line(MIN_FREE_GB) == f"disk: {MIN_FREE_GB:.1f} GB free"
     assert "SHORT" in nightly.disk_line(MIN_FREE_GB - 0.1)
+    asked = []
+    monkeypatch.setattr(nightly.shutil, "disk_usage",
+                        lambda p: asked.append(p) or type("U", (), {"free": 12.5 * 2**30})())
     nightly.main()
-    assert "\ndisk: " in capsys.readouterr().out
+    assert "\ndisk: 12.5 GB free: SHORT" in capsys.readouterr().out
+    assert asked == [nightly.tempfile.gettempdir()]   # the volume mutation.py asks of
 
 
 def test_an_empty_bound_group_is_said_never_passed(monkeypatch, tmp_path, capsys):

@@ -1096,7 +1096,9 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
     held = open(live / mutation.LOCK)
     fcntl.flock(held, fcntl.LOCK_EX)
     then = time.time() - 120
-    os.utime(old, (then, then))
+    for d in (live, dead, old):
+        os.utime(d, (then, then))
+    (new / mutation.LOCK).touch()   # a fresh folder's lock not yet taken: kept (review)
     (tmp_path / "other-dir").mkdir()
     swept = mutation.sweep(tmp_path)
     held.close()
@@ -1105,10 +1107,30 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
         "analystai-mutation-live", "analystai-mutation-new", "other-dir"]
 
 
-def test_a_worktree_holds_its_lock_while_it_lives():
+def test_a_folder_gone_mid_sweep_is_skipped(tmp_path, monkeypatch):
+    """Review: a run's own exit removed its folder between the glob and the stat; the sweep
+    crashed the next worktree."""
+    from scripts import mutation
+    gone = tmp_path / "analystai-mutation-gone"
+    monkeypatch.setattr(mutation.Path, "glob", lambda self, pat: iter([gone]))
+    assert mutation.sweep(tmp_path) == []
+
+
+def test_a_worktree_sweeps_first_and_holds_its_lock_while_it_lives(tmp_path, monkeypatch):
+    """Review: no test reached the sweep inside worktree(), the retro's fix itself."""
+    import time
+
     if not _IN_GIT:
         pytest.skip("a worktree needs a checkout")
     from scripts import mutation
+    monkeypatch.setattr(mutation.tempfile, "tempdir", str(tmp_path))
+    dead = tmp_path / "analystai-mutation-dead"
+    dead.mkdir()
+    (dead / mutation.LOCK).touch()
+    then = time.time() - 120
+    os.utime(dead, (then, then))
     with mutation.worktree() as wt:
-        assert wt.parent not in mutation.sweep(wt.parent.parent)
+        assert not dead.exists()
+        os.utime(wt.parent, (then, then))   # past the minute: only its lock keeps it
+        assert wt.parent not in mutation.sweep(tmp_path)
         assert wt.is_dir()

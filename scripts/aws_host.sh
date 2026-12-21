@@ -37,6 +37,7 @@ export TEST_MSSQL_READER_URL='mssql://aai_reader:$PW@127.0.0.1:1433/analystai_ev
 export TEST_MSSQL_WRITER_URL='mssql://aai_writer:$PW@127.0.0.1:1433/analystai_eval?TrustServerCertificate=yes'
 EOF
 cat > /home/ubuntu/sync.sh <<'EOF'
+set -e   # a failed install fails the sync, never a record in a broken env (review)
 source ~/env.sh
 uv sync --frozen --extra dev
 # a clone of the branch has no local main: test_wall_clock's merge-base needs it (retro 1b-3d-1)

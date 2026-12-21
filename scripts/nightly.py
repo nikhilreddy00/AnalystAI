@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -207,7 +208,7 @@ def main() -> None:
                                "success", "--limit", "1", "--json", "databaseId") or "[]")
         _print_bounds(str(done["databaseId"]), str(push[0]["databaseId"]) if push else None)
     _print_rate()
-    print(disk_line(shutil.disk_usage(ROOT).free / 2**30))
+    print(disk_line(shutil.disk_usage(tempfile.gettempdir()).free / 2**30))   # where mutation.py asks
 
 
 def disk_line(free_gb: float) -> str:

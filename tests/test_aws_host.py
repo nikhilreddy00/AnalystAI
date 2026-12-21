@@ -71,41 +71,107 @@ def test_sync_gives_a_branch_clone_its_main(tmp_path):
     git("init", "-q", "-b", "main", "src")
     git("commit", "-q", "--allow-empty", "-m", "a", cwd=tmp_path / "src")
     git("checkout", "-q", "-b", "part", cwd=tmp_path / "src")
-    git("clone", "-q", "-b", "part", "src", "repo")
+    git("commit", "-q", "--allow-empty", "-m", "b", cwd=tmp_path / "src")   # main is not HEAD
+    (tmp_path / "repo").mkdir()   # the host's clone of the branch, made by fetch (a temp repo only)
+    for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "src")),
+                 ("fetch", "-q", "origin"), ("checkout", "-q", "-b", "part", "origin/part")):
+        git(*step, cwd=tmp_path / "repo")
+    main_sha = subprocess.run(["git", "rev-parse", "main"], cwd=tmp_path / "src",
+                              capture_output=True, text=True).stdout
     (tmp_path / "env.sh").write_text("")
     sync = tmp_path / "sync.sh"
     sync.write_text(_written("sync.sh"))
     env = {**_stubs(tmp_path, uv="true"), "HOME": str(tmp_path)}
     for _ in range(2):   # a second sync finds main there and keeps it
         subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env, check=True)
-    subprocess.run(["git", "merge-base", "main", "HEAD"], cwd=tmp_path / "repo", check=True,
-                   capture_output=True)
+    base = subprocess.run(["git", "merge-base", "main", "HEAD"], cwd=tmp_path / "repo", check=True,
+                          capture_output=True, text=True).stdout
+    assert base == main_sha
+    env = {**_stubs(tmp_path / "failing", uv="exit 3"), "HOME": str(tmp_path)}
+    assert subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env).returncode == 3
+
+
+def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0", detach=False):
+    """aws_record.sh in a temp repo on a branch, against fake aws, ssh, scp and curl. `host` is a
+    case arm on ssh's last argument (the remote command); one log holds aws and ssh calls in order."""
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=tmp_path / "r",
+                       check=True, capture_output=True)
+    (tmp_path / "r").mkdir()
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "a")
+    git("checkout", "-q", "-b", "part")
+    if detach:
+        git("checkout", "-q", "--detach")
+    calls = tmp_path / "calls"
+    aws = f"""echo "aws $*" >> {calls}
+case "$1 $2" in
+  "ec2 describe-security-groups") echo sg-1 ;;
+  "ec2 authorize-security-group-ingress") {authorize} ;;
+  "ec2 describe-images") echo ami-1 ;;
+  "ec2 run-instances") echo i-1 ;;
+  "ec2 terminate-instances") {terminate} ;;
+  "ec2 describe-instances") case "$*" in *State.Name*) echo running ;; *tag:Name*) echo ;; *) echo 192.0.2.7 ;; esac ;;
+esac"""
+    ssh = f"""echo "ssh ${{@: -1}}" >> {calls}
+case "${{@: -1}}" in
+  {host}
+  '~/hours.sh') echo "0.10 h over 1 boots" ;;
+  'test -f ~/record.log.rc') exit 0 ;;
+  'cat ~/record.log.rc') echo {rc} ;;
+  true|'cloud-init status --wait > /dev/null'|git*repo.bundle*|*run.sh*) exit 0 ;;
+  *) exit 1 ;;
+esac"""
+    scp = 'eval "t=\\${$#}"; echo copied > "$t"'
+    env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl="echo 198.51.100.4"),
+           "AWS_WAIT_S": "0", "AWS_POLL_S": "0"}
+    p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"),
+                        "f", "--lines", "a b", "--record"], cwd=tmp_path / "r", env=env,
+                       capture_output=True, text=True, timeout=60)
+    return p, (calls.read_text() if calls.exists() else "")
 
 
 @pytest.mark.parametrize("ours", [True, False])
 def test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule(tmp_path, ours):
     """Retro 1b-3d-1: aws_record.sh does the record's ~12 steps; whatever fails after the launch,
-    the host is terminated (its hours kept first) and the ssh rule is revoked only if it added it."""
-    import subprocess
-    calls = tmp_path / "aws.calls"
-    aws = f"""echo "$*" >> {calls}
-case "$1 $2" in
-  "ec2 describe-security-groups") echo sg-1 ;;
-  "ec2 authorize-security-group-ingress") exit {0 if ours else 254} ;;
-  "ec2 describe-images") echo ami-1 ;;
-  "ec2 run-instances") echo i-1 ;;
-  "ec2 describe-instances") echo 192.0.2.7 ;;
-esac"""
-    ssh = """case "${@: -1}" in true) exit 0 ;; '~/hours.sh') echo "0.10 h over 1 boots" ;; *) exit 1 ;; esac"""
-    env = {**_stubs(tmp_path, aws=aws, ssh=ssh, curl="echo 198.51.100.4"), "AWS_WAIT_S": "0"}
-    p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"), "--check",
-                        "main"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
-    assert p.returncode != 0, p.stdout
-    log = calls.read_text()
-    assert "ec2 terminate-instances --region us-east-2 --instance-ids i-1" in log
-    assert ("revoke-security-group-ingress" in log) is ours
-    assert "--cidr 198.51.100.4/32" in log
+    the host's hours are kept, then it is terminated, and the ssh rule is revoked only if it added it."""
+    p, log = _record(tmp_path, host="'cloud-init status --wait > /dev/null') exit 1 ;;",
+                     authorize="exit 0" if ours else "echo InvalidPermission.Duplicate >&2; exit 254")
+    assert p.returncode == 1, p.stderr
+    lines = log.splitlines()
+    term = lines.index("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text")
+    assert lines.index("ssh ~/hours.sh") < term   # the hours before the host is gone
+    revoke = [ln for ln in lines if "revoke-security-group-ingress" in ln]
+    assert len(revoke) == ours and all("--cidr 198.51.100.4/32" in ln for ln in revoke)
+    assert "--instance-initiated-shutdown-behavior terminate" in log   # its own timers end it too
     assert (tmp_path / "out" / "hours.txt").read_text().startswith("0.10 h")
+
+
+@pytest.mark.parametrize("rc", ["0", "3"])
+def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(tmp_path, rc):
+    """Review: only the failure path ran; a failed record could exit 0 and hand back main's gate."""
+    p, log = _record(tmp_path, rc=rc)
+    assert p.returncode == int(rc), p.stderr
+    assert "scripts/mutation.py f --lines a\\ b --record" in log   # each argument kept whole
+    assert (tmp_path / "out" / "gate.json").exists() is (rc == "0")
+    assert "aws ec2 terminate-instances" in log
+
+
+@pytest.mark.parametrize("case, kw, said", [
+    ("refused rule", {"authorize": "echo UnauthorizedOperation >&2; exit 254"}, "was refused"),
+    ("detached", {"detach": True}, "detached HEAD"),
+])
+def test_a_record_that_cant_run_spends_nothing(tmp_path, case, kw, said):
+    p, log = _record(tmp_path, **kw)
+    assert p.returncode in (1, 2) and said in p.stderr, (case, p.stderr)
+    assert "run-instances" not in log
+
+
+def test_a_failed_terminate_is_said_and_fails_the_run(tmp_path):
+    p, _ = _record(tmp_path, terminate="exit 255")
+    assert p.returncode == 1 and "TERMINATE i-1 BY HAND" in p.stderr
 
 
 def test_the_host_runs_containers_that_survive_a_stop():
