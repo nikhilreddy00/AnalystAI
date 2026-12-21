@@ -1113,6 +1113,7 @@ def test_a_folder_gone_mid_sweep_is_skipped(tmp_path, monkeypatch):
     from scripts import mutation
     gone = tmp_path / "analystai-mutation-gone"
     monkeypatch.setattr(mutation.Path, "glob", lambda self, pat: iter([gone]))
+    monkeypatch.setattr(mutation.Path, "is_dir", lambda self: True)   # there at the glob, gone at the stat
     assert mutation.sweep(tmp_path) == []
 
 
