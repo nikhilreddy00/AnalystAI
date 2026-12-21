@@ -2421,7 +2421,7 @@ Retro:
 
 ## Part 1b-3d-1 (2026-12-21, `5.8c-1b-3d-1`): the reader's CPU at 60 s; the bounds and follows checks read what they mean
 
-Wall clock: 0.7 h (session start 2026-12-21 12:01 → last commit 2026-12-21 12:42)
+Wall clock: 1.5 h (session start 2026-12-21 12:01 → last commit 2026-12-21 13:32)
 
 1b-3d (~10 h+ in the handoff) was re-planned at its start: ~28 h in four slices, one record at
 most each; this is slice 1. Estimate ~7.2 h, stop at 1.2× (8.6 h). Plan:
