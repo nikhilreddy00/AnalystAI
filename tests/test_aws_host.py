@@ -221,7 +221,7 @@ def test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host(tmp_path, case, 
 def test_one_unread_state_is_no_stop(tmp_path):
     """Post-green audit (major): one failed describe-instances (a throttle) read `unknown` and ended
     an hours-long record. The state gets three tries; only a definite one stops the run."""
-    state = _count(tmp_path, "state") + '; [ "$n" -le 2 ] && exit 255; echo running'
+    state = _count(tmp_path, "state") + '; [ "$n" -le 3 ] && exit 255; echo running'   # one poll's 3 tries
     poll = _count(tmp_path, "poll") + '; [ "$n" -ge 2 ]'
     p, log = _record(tmp_path, state=state, poll=poll)
     assert p.returncode == 0, p.stderr
