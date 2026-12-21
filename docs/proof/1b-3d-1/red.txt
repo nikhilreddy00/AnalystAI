@@ -1,0 +1,7 @@
+Part 1b-3d-1: each new or changed check, red before its fix (2026-12-21, Mac).
+
+S1, `_READ_CPU` (bounds.json's `pending` removed, the value still 30):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_bounds.py
+  E       assert 30 >= (2 * 16.4)
+  FAILED tests/test_bounds.py::test_each_bound_is_its_literal_and_twice_its_measurement[the reader child's CPU (RLIMIT_CPU)]
+  1 failed, 8 passed

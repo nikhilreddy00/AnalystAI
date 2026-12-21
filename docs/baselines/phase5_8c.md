@@ -2418,3 +2418,48 @@ Retro:
 - the step-gate hours were read off wakeup replies an hour ahead of the clock → D1-59 (recurrence: every fix made the recorded line true; the hours said mid-session came from the agent's own sense of time)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 1b-3d-1 (2026-12-21, `5.8c-1b-3d-1`): the reader's CPU at 60 s; the bounds and follows checks read what they mean
+
+Wall clock: pending the first commit (session start 2026-12-21 12:08)
+
+1b-3d (~10 h+ in the handoff) was re-planned at its start: ~28 h in four slices, one record at
+most each; this is slice 1. Estimate ~7.2 h, stop at 1.2× (8.6 h). Plan:
+`~/.claude/plans/execute-part-1b-3d-of-quiet-breeze-of-ac81dbc8-b9a8-494f-b157-947ba987b2d2.md`
+(Step 0, two debate rounds, the skills table). Proof: `docs/proof/1b-3d-1/`.
+
+Step 0 found:
+- N1: Step 0's bounds line "900 s is under 2× CI's 4442.8 s" read the nightly, whose property
+  tests run under conftest's scaled bound.
+- N2: `nightly.rate()` refused two `docs/follows.md` rows that the evidence gate accepted, so the
+  rate stopped printing.
+- M1: `_READ_CPU` is a module constant, and `mutation.py --check` hashes functions. The 30 → 60
+  change needs no record, and a record could not see it.
+- K1: k reader slots don't fit api's 4608m as sized (slice 2 asks).
+
+Repeat risks (`ledger.py --files connectors/csv_connector.py scripts/ledger.py scripts/nightly.py
+docs/measurements/bounds.json scripts/live_check/ab.py`, and by meaning):
+- P58-67: a record dies in mutmut's copy; the new ledger tests call no repo git (the readers are injected)
+- P58-81: no new guard reads the sources; scratch plants run before the record
+- P58-128: the plants baseline is green under `child_env()`'s variables first
+- P58-129: every "no record" claim cites `mutation.py --check main`
+- P58-130: the Readers check catches what the prose rule asked, never less
+- P58-131: a bound checked against the wrong run (N1)
+- P58-107: the nightly stays the other environment for the named bounds
+- P58-32: no gate read through a pipe
+- D1-38: readers found by AST, not by hand
+- D1-59: hours from each turn's "Now:" line
+
+Built (branch `5.8c-1b-3d-1`):
+- (in progress)
+
+Gates:
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no analysis code; a reader bound only)
+- all-domain answer probe: not done ($0 model spend; no prompt or analysis code)
+- playwright specs: done (pre-push hook)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel (pending).
+
+Retro: at the merge.
