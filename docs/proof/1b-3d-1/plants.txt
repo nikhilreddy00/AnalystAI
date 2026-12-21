@@ -1,0 +1,18 @@
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1/plants.py` (2026-12-21, at 1b4c1bd5's tree)
+The new tests first ran green once in a `--detach` worktree under the same variables (30 passed).
+
+s1 the reader's CPU back at 30 s  CAUGHT  E       AssertionError: connectors/csv_connector.py says ['30'], the entry 60
+s2 the per-test bound read on the nightly  CAUGHT  E       assert ["per-test: 9...2× CI's 25 s"] == ["named: 30 s...2× CI's 25 s"]
+s2b the named bounds read on the push run  CAUGHT  E       assert [] == ["named: 30 s...2× CI's 25 s"]
+s3a a fix following no PR accepted  CAUGHT  E       assert [] == ["a: follows '—', not #<PR>"]
+s3b a short row read as whole  CAUGHT  E   ValueError: not enough values to unpack (expected 3, got 2)
+s3c the rate reads the table without the rule  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
+s5a a --lines run asked the mutant floor first  CAUGHT  E           Failed: DID NOT RAISE <class 'tests.test_mutation_script._Reached'>
+s5b the stats floor is the mutant floor  CAUGHT  E       AssertionError: assert ('10.0 GB free, a run needs 20 GB: free space first' is None)
+s6a no reopen when no run came  CAUGHT  E       AssertionError: assert [] == [('pr', 'clos...r', 'reopen')]
+s6b no run read as a run  CAUGHT  E       AssertionError: assert ('api', 'repos/{owner}/{repo}/actions/runs?head_sha=abc123') in [('pr', 'view', '68', '--json', 'headRefOid')]
+10 of 10 caught
+
+The first run caught s3a only through rate()'s int() on 'R #10' (a crash, not the rule); a direct
+case was added to test_a_follows_table_the_rate_cant_parse_is_said and the plant points at it.
+s3b is caught by follows_problems' own unpack of the short row: a loud failure, not a pass.
