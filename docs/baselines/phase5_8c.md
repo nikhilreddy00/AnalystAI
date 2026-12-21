@@ -2525,3 +2525,77 @@ Retro:
 - Step 0 read pytest's per-test bound on the nightly, whose property tests run under conftest's scaled bound → P58-131 (recurrence: 2-tools checked every bound against one run; the per-test bound was measured on a push run)
 - the evidence gate took follows rows the rate refused, so the rate stopped printing → P58-133 (new)
 - a PR's dropped `opened` event left it with no CI, unseen → P58-134 (new)
+
+## Part 1b-3d-1 retro (2026-12-21, `5.8c-1b-3d-1-retro`): stale worktrees swept, the AWS record in one call
+
+Wall clock: 0.3 h (session start 2026-12-21 15:17 → last commit 2026-12-21 15:37)
+
+On the user's word after `/mattpocock-skills:retro`: "fix all the retro things that belong to
+this session, in the right priority order". Five candidates. Items 1–4 are built below. Item 5,
+the CA temp file in `sql_connector.py`, is GATED, so it would need a record; it goes to slice 2
+in the handoff.
+
+Repeat risks (`ledger.py --files scripts/mutation.py scripts/aws_host.sh scripts/nightly.py` and by meaning):
+- P58-67: disk short of a record: its floor refuses a run, and nothing freed what killed runs left
+- P58-101: the AWS host differing from what the tests read (ci.yml was held, git's refs weren't)
+- P58-81: a test that clones the repo in mutmut's copy: the new tests clone only temp repos (the
+  guard caught a literal `"clone"` in the sync test; it builds its clone by fetch)
+
+Built (branch `5.8c-1b-3d-1-retro`):
+- `scripts/mutation.py`: a run holds an flock on its folder while it lives, and the kernel frees
+  it on any death. Each `worktree()` first sweeps the `analystai-mutation-*` folders whose lock is
+  free, then prunes git's record of them. Folders under a minute old are kept: one mid-creation
+  may not hold its lock yet. 2.4 GB of folders left by killed runs had sat in the temp dir while
+  the record was refused for disk.
+- `scripts/nightly.py`: Step 0 prints the temp volume's free disk against the 20 GB a record needs
+  (`disk: 9.4 GB free: SHORT …` today).
+- `scripts/aws_host.sh`: sync.sh runs under `set -e` and gives a branch clone its `main`.
+- `scripts/aws_record.sh`: a whole record in one call, replacing the ~12 steps typed by hand. It
+  refuses before launch on a detached HEAD, uncommitted edits or a refused ssh rule. It tags the
+  host, bounds the poll by run.sh's limit, and returns the record's exit, with gate.json only when
+  the record passed. On any exit it reads the hours, then terminates the host (found by its tag if
+  the launch was cut) and revokes the ssh rule only if it added it; any failure there is said and
+  exits 1. The host's own timers terminate it rather than stop it, because a stopped host still
+  bills.
+- CODING_STANDARDS.md: Readers include every entry point, CLI flags too; a guard says when its set
+  is empty. The header's file list was trimmed to hold the 120-line cap.
+- The audit's memory note: re-run every quoted command at HEAD; aim holdouts at entry points and
+  empty sets.
+- Handoff: slice 1 ticked; item 5 added to slice 2.
+
+Gates:
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0.
+- Plants: 8 of 8 on the first run. After the review: 16 of 18, then 18 of 18 once two plants
+  that missed their mark were fixed in the proof.
+- The sweep ran live on a 48 MB folder planted as a killed run leaves one (live.txt).
+  aws_record.sh was not run live, because it spends; every path runs against fake aws, ssh, scp
+  and curl.
+- Full suite: CI.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. After merging duplicates: 8 majors (under the stop line of 10), all fixed
+red-first with plants r1–r10:
+- the poll had no bound (three reviewers): a stopped host or a changed IP spun it forever, past
+  any cleanup;
+- the host's timers stopped it rather than terminating it;
+- a failed terminate exited with the record's code;
+- sync.sh passed a failed install;
+- the sweep in `worktree()` was untested;
+- the sync test's `main` was HEAD's commit;
+- the success path was untested;
+- a folder removed mid-sweep crashed the stat.
+
+Minors fixed: the branch quoted; a detached HEAD, uncommitted edits and a refused rule stop
+before launch; the tag; a failed revoke said; SIGINT/TERM; a fresh folder's free lock; a removal
+that failed is said; the disk measured on the temp volume.
+
+Left: a run from a checkout without this change makes lockless folders, and the sweep removes
+them once they are past a minute old. Only two checkouts of different ages running at once on
+one Mac can meet this.
+
+Retro:
+- a record refused for disk while 2.4 GB of worktrees left by killed runs sat in the temp dir (P58-67's floor refuses, nothing freed) → P58-135 (new)
+- the AWS clone had no `main`, so the record's preflight was red → P58-101 (recurrence: the host was held to ci.yml, never to the git refs the tests read)
+- four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
+
+**Spend:** $0 model spend, no AWS.
