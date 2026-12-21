@@ -9,7 +9,8 @@ Three recurrences, each fixed at the reason the last fix didn't hold (`docs/base
 | P58-32 | `scripts/hooks/no_piped_test_commit.sh` refuses a piped push and a piped gate before a commit or push | red.txt (6 rows red on main), plants.txt r2a–r2d |
 | D1-59 | `scripts/hooks/turn_clock.sh` gives every turn the machine's clock and the wall-clock line | red.txt, plants.txt r3a–r3b, clock.txt (live, on a turn the user didn't type) |
 
-Plants: 13 of 13 caught (plants.txt, at 5a23eed5, after the review's fixes).
+Plants: 13 of 13 caught (plants.txt, at 5a23eed5, after the review's fixes); 14 of 14 at 57a91b21
+with the pre-push line-cap plant (after CI's red).
 
 ## Tests changed
 

@@ -16,6 +16,11 @@ r3b an empty ledger line said as nothing  CAUGHT  E       assert 'printed nothin
 13 of 13 caught
 mutation: exit 0
 
+After CI's red (the line cap), at 57a91b21, with one plant added:
+ci1 the pre-push drops the line-cap test  CAUGHT  E       AssertionError: uv run pytest -q -n 8 -rf $touched $importers tests/test_one_definition.py ...
+14 of 14 caught
+mutation: exit 0
+
 Before the review fixes (at 8a97007f) the first seven plants ran: 7 of 7 caught. The first rerun
 after them (4f5c383e) was 9 of 12: the clock test failed with no plant, because its new real-ledger
 row named two of ledger's reasons and a detached checkout gives a third ("no transcript line on

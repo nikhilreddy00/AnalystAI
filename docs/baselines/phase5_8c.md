@@ -2335,8 +2335,10 @@ Retro:
 
 ## Part 2-tools retro (2026-12-19, `5.8c-2-tools-retro`): three recurrences fixed at the reason the last fix didn't hold
 
-Wall clock: 0.3 h (session start 2026-12-19 18:50 → last commit 2026-12-19 19:11)
-(the `/retro` report and the plan, with two debate rounds, ran on main after the merge)
+Wall clock: 39.7 h (session start 2026-12-19 18:50 → last commit 2026-12-21 10:30)
+(the `/retro` report and the plan, with two debate rounds, ran on main after the merge; worked
+~1.2 h on 2026-12-19 to CI's red at 19:56, then ~0.1 h on 2026-12-21 from 10:28: the rest is the
+wait for the user's word on the red)
 
 No estimate set beyond the plan's ~1.2 h: a retro follow-up, on the user's word "fix them in the
 right priority order; what belongs to the next phase, note it; a repeat goes to plan mode". The
@@ -2364,7 +2366,11 @@ Built (branch `5.8c-2-tools-retro`):
   D1-59 fix made the recorded line true; the hours said mid-session still came from the agent,
   which read them off ScheduleWakeup's replies (an hour ahead: "20:04 (in 122s)" at 19:02). One
   source fixed, not the class.
-- `CODING_STANDARDS.md`: a check that replaces another catches what the old one caught (P58-130).
+- `CODING_STANDARDS.md`: a check that replaces another catches what the old one caught (P58-130),
+  folded into "Guards match the behaviour" (as its own section it took the file to 130 lines, over
+  its 120 cap: CI red on PR #68, below).
+- `.githooks/pre-push`: `tests/test_steering_size.py` joins the always-run tree guards. No test
+  names CODING_STANDARDS.md, so the touched-tests pick never ran its cap; CI was the first to.
 - Proof: `docs/proof/2-tools-retro/` (README, red.txt, clock.txt, plants.txt).
 
 Gates:
@@ -2373,7 +2379,7 @@ Gates:
 - all-domain answer probe: not done (no product code; a $0 model spend)
 - playwright specs: done (pre-push hook)
 - mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Plants: 13
-  of 13 caught (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
+  of 13 caught, 14 of 14 with the line-cap plant after CI's red (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
   and a detached checkout gives a third). Full suite: CI.
 
 Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (each given the diff
@@ -2396,6 +2402,9 @@ only, in parallel).
   stated in the hook); a `[tool.uv]` setting that changes how uv installs would not re-key the
   image (a `ponytail:` comment).
 - security-review: no findings.
+- CI on PR #68's first head (2c1533b7, run 50565305924): backend (3) red on
+  `test_steering_files_stay_under_their_caps` (CODING_STANDARDS.md 130 of 120 lines); stopped and
+  asked; the user chose both fixes above (2026-12-21).
 
 Retro:
 - a `[tool.mutmut]` edit rebuilt the Linux image and its sync failed on DNS 5 of 5 → P58-125 (recurrence: the retries made the rebuild survive DNS, but the key hashed all of pyproject.toml, which the frozen sync doesn't read)
