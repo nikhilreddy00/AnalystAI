@@ -1,0 +1,17 @@
+S2 (N1): Step 0's bounds check, before and after (2026-12-21, `uv run python scripts/nightly.py`).
+
+Before (main f0545afa), the last finished nightly 50631030391:
+  bounds: run 50631030391: UNDER 2×:
+    pytest's per-test bound: 900 s is under 2× CI's 4442.8 s
+The 4442.8 s is no call pytest's 900 s ever bounded: the nightly's property tests run under
+conftest's `_property_bound` (examples-scaled, up to PROPERTY_CAP_S 9300 s); e.g.
+test_p3_money_in_another_scale_scales_money_kpis_only[subscription_list] took 3246.19 s there.
+
+After (5.8c-1b-3d-1): the named bounds still read the nightly (the other environment, P58-107);
+the "*" bound reads the newest successful push run on main:
+  bounds: run 50631030391, per-test bound on push run 50864463796: each at 2× CI's durations
+(that was S2's first, one-line form). The review split it, one line a run; at the PR's last
+commit, the newest finished nightly then being 50851422722:
+  bounds: run 50851422722: each at 2× CI's durations
+  bounds: push run 50864463796, the per-test bound: each at 2× CI's durations
+`--bounds RUN_ID` checks the named bounds only; `--push RUN_ID` gives the per-test bound its run.

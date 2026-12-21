@@ -68,9 +68,10 @@ Rows up to #47 are backfilled from the merge history (each branch's first and la
 | 5.8c-1b-3b-2-3b | — | feature |
 | 5.8c-1b-3b-2-4 | — | feature |
 | 5.8c-1b-3b-2-3b-retro | #60 | retro |
-| 5.8c-nightly | — | fix |
+| 5.8c-nightly | #54 | fix |
 | 5.8c-1b-3b-2-4-retro | #63 | retro |
-| 5.8c-1b-3c | — | fix |
+| 5.8c-1b-3c | — | feature |
 | 5.8c-1b-3c-retro | #65 | retro |
 | 5.8c-2-tools | #65 | retro |
 | 5.8c-2-tools-retro | #67 | retro |
+| 5.8c-1b-3d-1 | — | feature |

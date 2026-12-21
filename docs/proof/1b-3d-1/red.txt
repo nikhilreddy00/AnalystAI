@@ -1,0 +1,40 @@
+Part 1b-3d-1: each new or changed check, red before its fix (2026-12-21, Mac).
+
+S1, `_READ_CPU` (bounds.json's `pending` removed, the value still 30):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_bounds.py
+  E       assert 30 >= (2 * 16.4)
+  FAILED tests/test_bounds.py::test_each_bound_is_its_literal_and_twice_its_measurement[the reader child's CPU (RLIMIT_CPU)]
+  1 failed, 8 passed
+
+S2, the per-test bound read against a push run (the tests on main's nightly.py):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_bounds.py
+  E       TypeError: over_bound() got an unexpected keyword argument 'every'
+  FAILED tests/test_bounds.py::test_the_per_test_bound_reads_a_push_run_and_the_named_bounds_the_nightly
+  (main's over_bound read one run for every bound: its second assert's output, the nightly's
+  4442.8 s against 900 s, is the live line in bounds.txt)
+
+S3, one follows-row rule (ledger.follows_problems written, docs/follows.md not yet fixed):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_nightly.py tests/test_bounds.py tests/test_retro_ledger.py
+  E         Left contains 2 more items, first extra item: "5.8c-nightly: follows '—', not #<PR>"
+  FAILED tests/test_nightly.py::test_the_committed_follows_table_is_one_the_rate_can_read
+  (before the function existed, all three new tests: ImportError)
+  After the two rows: `nightly.py` prints the rate again (19 features, 7 fixes, 0 reverts).
+
+S5, the disk floor asked when mutants are placed (the tests on main's mutation.py):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_mutation_script.py -k "disk or floor"
+  E       TypeError: short_of_disk() got an unexpected keyword argument 'placing'
+  FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines0-True]
+  FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines1-False]
+  (main's single floor refused a --lines run at 10 GB before its worktree: 2-tools' callers.txt)
+
+Review fixes (each test against the code before its fix):
+  R1 nightly's wiring: tests/test_bounds.py, 3 new tests, all FAILED on the previous nightly.py:
+    the cut push log hid the named bounds ('...printed no durations (cut short): unchecked\n' only);
+    no push run read the per-test bound on the nightly ("per-test: 900 s is under 2× CI's 4442.8 s").
+  R3-R5 ci_run: tests/test_ci_run.py, 5 of 7 FAILED on the previous ci_run.py (a non-open PR
+    reopened; a failed reopen a traceback; gh's failure read as an exception).
+  Follows table minors: 2 FAILED on the previous ledger.py ('no rows', 'no |---| row').
+  R2 and R3's sleeps pass on the previous code (it was right, only untested): plants r2 and r3.
+
+Post-green audit (holdouts h3, h4 survived): tests/test_bounds.py, 3 FAILED on the previous
+nightly.py: `--bounds 1` read the 900 s bound on run 1; an empty group passed; the no-push message.

@@ -2418,3 +2418,110 @@ Retro:
 - the step-gate hours were read off wakeup replies an hour ahead of the clock → D1-59 (recurrence: every fix made the recorded line true; the hours said mid-session came from the agent's own sense of time)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 1b-3d-1 (2026-12-21, `5.8c-1b-3d-1`): the reader's CPU at 60 s; the bounds and follows checks read what they mean
+
+Wall clock: 2.4 h (session start 2026-12-21 12:01 → last commit 2026-12-21 14:23)
+
+1b-3d (~10 h+ in the handoff) was re-planned at its start: ~28 h in four slices, one record at
+most each; this is slice 1. Estimate ~7.2 h, stop at 1.2× (8.6 h). Plan:
+`~/.claude/plans/execute-part-1b-3d-of-quiet-breeze-of-ac81dbc8-b9a8-494f-b157-947ba987b2d2.md`
+(Step 0, two debate rounds, the skills table). Proof: `docs/proof/1b-3d-1/`.
+
+Step 0 found:
+- N1: Step 0's bounds line "900 s is under 2× CI's 4442.8 s" read the nightly, whose property
+  tests run under conftest's scaled bound.
+- N2: `nightly.rate()` refused two `docs/follows.md` rows that the evidence gate accepted, so the
+  rate stopped printing.
+- M1: `_READ_CPU` is a module constant, and `mutation.py --check` hashes functions. The 30 → 60
+  change needs no record, and a record could not see it.
+- K1: k reader slots don't fit api's 4608m as sized (slice 2 asks).
+
+Repeat risks (`ledger.py --files connectors/csv_connector.py scripts/ledger.py scripts/nightly.py
+docs/measurements/bounds.json scripts/live_check/ab.py`, and by meaning):
+- P58-67: a record dies in mutmut's copy; the new ledger tests call no repo git (the readers are injected)
+- P58-81: no new guard reads the sources; scratch plants run before the record
+- P58-128: the plants baseline is green under `child_env()`'s variables first
+- P58-129: every "no record" claim cites `mutation.py --check main`
+- P58-130: the Readers check catches what the prose rule asked, never less
+- P58-131: a bound checked against the wrong run (N1)
+- P58-107: the nightly stays the other environment for the named bounds
+- P58-32: no gate read through a pipe
+- D1-38: readers found by AST, not by hand
+- D1-59: hours from each turn's "Now:" line
+
+Built (branch `5.8c-1b-3d-1`):
+- S1: `_READ_CPU` 30 → 60 s, bounds.json's `pending` removed. test_bounds was red at 30
+  (30 < 2 × 16.4). `--check main` exits 0: M1, no record possible.
+- S2: `nightly.over_bound(..., every=)`. The per-test (`"*"`) bound reads the newest successful
+  push run on main, and the named bounds read the nightly. Each run is checked apart, so an
+  unread one leaves only its own bounds unchecked. With no push run, the per-test bound is said
+  unchecked. Live: "per-test bound on push run 50864463796: each at 2×" (bounds.txt).
+- S3: `ledger.follows_problems`, one rule that `nightly.rate` calls: three cells, a `|---|` row,
+  rows present, one row per branch, a known kind, and a fix or revert naming `#<PR>`. A $0 test
+  reads the committed table. Data from `git log --merges --first-parent main`:
+  - 5.8c-nightly → `#54`. "Merge pull request #54 from …/5.8c-1b-3b-1" set the 900 s bound its
+    Part note names as cause 1.
+  - 5.8c-1b-3c → `feature`: the handoff's planned 1b-3c list.
+- S4 dropped (the user, 2026-12-21). The doubt review of the `Field:` convention found an opt-in
+  line checked against the function that wrote it, which can't be replayed on history. The
+  CODING_STANDARDS Readers bullet names `references.py readers <field>` instead.
+- S5: `short_of_disk(placing=)`. A `--lines` run starts under `STATS_FREE_GB`, and
+  `short_once_placed` asks for 20 GB only once it places mutants. This slice's record measured the
+  stats phase at 3 GB (15 → 12 GB free), so the floor is 6 GB, not the planned 5.
+- S6: `scripts/ci_run.py <pr>`. It runs live on this PR.
+- S7: the handoff's 1b-3d entry holds the four slices and ticks the two items done in 1b-3b-1.
+- Skills, in order: Explore ×3, research (web: addyosmani/agent-skills, trailofbits/skills),
+  the debate ×2, domain-modeling, doubt-driven-development, tdd, the plants, the four
+  reviewers, then pr.
+  - domain-modeling found no new GLOSSARY term: "follows row" is defined in docs/follows.md, and
+    a second definition would be a second rule.
+  - doubt-driven-development produced S4's drop. Cross-model was offered; the user skipped it.
+- Record: the Mac had 12 GB after its stats phase (65 mutants placed, the 20 GB floor refused).
+  It went to AWS (an m6a.xlarge, the user's choice) (record.txt).
+
+Gates:
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no analysis code; a reader bound only)
+- all-domain answer probe: not done ($0 model spend; no prompt or analysis code)
+- playwright specs: done (pre-push hook)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. After merging duplicates: 5 majors (under the stop line of 10), each
+fixed red-first with a plant (r1a-r5):
+- R1: nightly's wiring was untested, and one unread run hid the other's bounds (three reviewers).
+- R2: the second disk ask was untested.
+- R3: ci_run's sleeps were untested.
+- R4: a failed reopen left the PR closed behind a traceback.
+- R5: a PR closed on purpose would have been reopened.
+
+Minors taken:
+- only `pull_request` runs count;
+- the PR argument is a number;
+- gh's failure is said with exit 2;
+- the follows table needs a separator row and rows;
+- the stats floor is tested at its edge.
+
+Security: no medium or higher. The 60 s CPU bound lets one read hold the single reader slot about
+twice as long; the wall bound stays 120 s. That is noted for slice 2's sizing call.
+
+Left:
+- main's call of `short_once_placed` is reached by no test;
+- the floor after placement counts the stats phase's ~3 GB again (a safe refusal; a retry skips
+  the stats);
+- a push during ci_run's wait checks the older SHA.
+
+Post-green audit (a fresh agent; claim → artifact, `--check main`, the four test files, live
+`nightly.py`, 8 blind holdouts in a scratch worktree): no major. 6 of 8 holdouts caught. The 2
+survivors were fixed red-first (plants a1, a2):
+- h3: `--bounds <run>` read the per-test bound on that same run, so the 900 s false alarm came back
+  by hand. It now reads only a `--push` run.
+- h4: an empty bound group would print "each at 2×". It is now said.
+
+A seventh, `>=` to `>` on the disk floor, is equivalent in practice. bounds.txt's After line
+quoted S2's first, one-line form; the split form is now added. 19 of 19 plants caught.
+
+Retro:
+- Step 0 read pytest's per-test bound on the nightly, whose property tests run under conftest's scaled bound → P58-131 (recurrence: 2-tools checked every bound against one run; the per-test bound was measured on a push run)
+- the evidence gate took follows rows the rate refused, so the rate stopped printing → P58-133 (new)
+- a PR's dropped `opened` event left it with no CI, unseen → P58-134 (new)

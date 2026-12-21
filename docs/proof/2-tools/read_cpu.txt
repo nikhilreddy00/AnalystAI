@@ -21,3 +21,8 @@ run logging every call >= 1 s) -> "bounds: run 50547241071: each at 2× CI's dur
 Proposal (the user's call; csv_connector.py is GATED, it lands with 1b-3d's record):
 _READ_CPU = 60 (>= 2x the refused read's >= 30 s; ~3.7x CI's usual 16 s). _READ_WALL stays 120
 (2x the new CPU bound). docs/measurements/bounds.json carries the entry as pending until then.
+
+Follow-up (1b-3d-1, 2026-12-21): landed at 60 s with `pending` removed. No record: a module
+constant changes no function's hash, so `mutation.py --check` can't see it (its docstring's
+stated limit). Its checks are tests/test_bounds.py (60 >= 2 x 16.4) and the workbook test, which
+reads `_READ_CPU` itself.

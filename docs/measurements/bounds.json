@@ -24,9 +24,8 @@
    "by": ["tests/test_read_gate.py::test_a_process_killed_holding_the_lock_lets_the_next_read_go",
           "tests/test_read_gate.py::test_a_caller_that_leaves_while_waiting_for_the_host_frees_the_process"]},
   {"name": "the reader child's CPU (RLIMIT_CPU)", "file": "connectors/csv_connector.py",
-   "pattern": "^_READ_CPU = (\\d+)", "count": 1, "value": 30, "unit": "s", "measured": 16.4,
-   "source": "the cell-bound workbook's child CPU (its test's warning): CI 16.4 s (run 50547241071) and 15.6 s (50539455419), Mac 6.3 s, colima 6.5 s; the 2026-12-19 nightly refused it past 30 s (50492010728): docs/proof/2-tools/read_cpu.txt",
-   "pending": "the user chose 60 s (2026-12-19); it lands with 1b-3d's record (csv_connector.py is GATED)"}
+   "pattern": "^_READ_CPU = (\\d+)", "count": 1, "value": 60, "unit": "s", "measured": 16.4,
+   "source": "the cell-bound workbook's child CPU (its test's warning): CI 16.4 s (run 50547241071) and 15.6 s (50539455419), Mac 6.3 s, colima 6.5 s; the 2026-12-19 nightly refused it past 30 s (50492010728): docs/proof/2-tools/read_cpu.txt"}
  ],
  "by_reference": [
   {"name": "PROPERTY_CAP_S and the nightly's timeout-minutes", "measured_in": "docs/proof/nightly/nightly.txt", "checked_by": "tests/test_push_checks.py"},

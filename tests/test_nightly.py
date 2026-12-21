@@ -105,6 +105,27 @@ def test_a_row_the_rate_cant_read_stops_it_never_reads_as_zero(row, said):
         rate(TABLE + row + "\n", MERGES, TODAY)
 
 
+def test_the_committed_follows_table_is_one_the_rate_can_read():
+    """1b-3d-1 (N2): the evidence gate took a `fix` row following `—` that the rate refused, so the
+    rate stopped printing at Step 0. The rule is ledger.follows_problems, read here on the table
+    itself, so the PR that adds a row the rate can't read fails CI."""
+    from scripts.ledger import ROOT, follows_problems
+    assert follows_problems((ROOT / "docs" / "follows.md").read_text()) == []
+
+
+@pytest.mark.parametrize("table, said", [
+    ("| branch | follows | kind |\n|---|---|---|\n| a | — |\n", "a: 2 cells, not 3"),
+    ("no table here\n", "no `| branch | follows | kind |` table"),
+    ("| branch | follows | kind |\n|---|---|---|\n| a | — | fix |\n", "a: follows '—', not #<PR>"),
+    ("| branch | follows | kind |\n| a | #1 | fix |\n", "no |---| row under the header"),
+    ("| branch | follows | kind |\n|---|---|---|\n", "no rows"),   # never a clean zero
+    ("| branch | follows | kind |\n|---|---|---|\n|\n", "?: 0 cells, not 3"),   # a bare `|` line
+])
+def test_a_follows_table_the_rate_cant_parse_is_said(table, said):
+    from scripts.ledger import follows_problems
+    assert follows_problems(table) == [said]
+
+
 def test_a_github_merge_with_no_body_has_an_empty_title():
     got = merges(_log(("2026-12-09T14:08:22-05:00", "Merge pull request #48 from o/b", "")))
     assert got == [{"date": date(2026, 12, 9), "branch": "b", "pr": 48, "title": ""}]

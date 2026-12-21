@@ -725,9 +725,11 @@ def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
 # Linux only (CI, Docker): macOS enforces neither limit (Darwin 25, measured).
 # Measured at the cap, each in a fresh child (2026-12-04, Linux): ordinary high-cardinality text
 # needs up to ~1.8 GiB of data (a 16-column CSV of short codes crashed pandas' C tokenizer at 1.5);
-# the slowest ordinary read is 16 s of CPU (2 M xlsx text cells).
+# the slowest ordinary read is 16 s of CPU (2 M xlsx text cells). CI's runner read that workbook in
+# ~16 s and once past 30 s (the 2026-12-19 nightly): the CPU bound is 60 s, the user's call on
+# docs/proof/2-tools/read_cpu.txt (docs/measurements/bounds.json checks it at 2×).
 _READ_DATA = int(2.5 * 2**30)   # RLIMIT_DATA, bytes
-_READ_CPU = 30                  # RLIMIT_CPU soft, seconds (SIGXCPU ends the child; hard +5)
+_READ_CPU = 60                  # RLIMIT_CPU soft, seconds (SIGXCPU ends the child; hard +5)
 _READ_WALL = 120                # seconds from the child's start: a child stuck off the CPU
 _MAX_RESULT = 512 * 2**20       # the pickled result (frames at the cap measured 52-239 MB)
 _MEMORY_SHARE = 0.8             # a refusal this close to the limit is said as memory (lxml says

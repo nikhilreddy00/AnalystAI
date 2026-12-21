@@ -26,12 +26,11 @@ if str(ROOT) not in sys.path:   # run as a script
     sys.path.insert(0, str(ROOT))
 from scripts.ledger import MERGE_GITHUB as _GITHUB  # noqa: E402  (one rule: ledger's part_commits reads it too)
 from scripts.ledger import MERGE_LOCAL as _LOCAL  # noqa: E402
-from scripts.ledger import tables  # noqa: E402
+from scripts.ledger import follows_problems, follows_rows  # noqa: E402
 FOLLOWS = ROOT / "docs" / "follows.md"
 WINDOW = (7, 37)   # a feature PR's age in days: old enough for its follow-ups to have landed
 FOLLOW_DAYS = 7
 BACKFILLED = 47    # rows up to this PR were written from the merge history (docs/follows.md)
-KINDS = {"feature", "fix", "retro", "proof", "revert"}   # docs/follows.md's list
 
 _STAMP = re.compile(r"^[^\t]*\t[^\t]*\t\S+Z ?", re.M)   # gh's "job<TAB>step<TAB>timestamp " prefix
 _FAILED = re.compile(r"^FAILED (tests/\S+)", re.M)
@@ -71,17 +70,13 @@ def rate(follows: str, merged: list[dict], today: date) -> dict:
     """From docs/follows.md's text and main's merges: the feature branches merged 7–37 days ago,
     the fix and revert follow-ups each merged within 7 days of the one it follows, and the merges
     of the last 37 days no row names."""
-    table = next(t for t in tables(follows) if t[0] == ["branch", "follows", "kind"])[2:]
+    # a row this can't read is said, never left out of the counts (review: "feat" or "PR #45"
+    # read as a clean 0, a second row for a branch overwrote the first): ledger's rule, one copy
+    if bad := follows_problems(follows):
+        raise SystemExit("nightly: docs/follows.md rows the rate can't read: " + "; ".join(bad))
+    table = follows_rows(follows)
     names = [re.sub(r" \(#\d+\)$", "", b) for b, _, _ in table]
     rows = {n: (f, k) for n, (_, f, k) in zip(names, table)}
-    # a row this can't read is said, never left out of the counts (review: "feat" or "PR #45"
-    # read as a clean 0, a second row for a branch overwrote the first)
-    bad = [f"{b}: two rows" for b in sorted(set(names)) if names.count(b) > 1]
-    bad += [f"{b}: kind {k!r}" for b, (_, k) in rows.items() if k not in KINDS]
-    bad += [f"{b}: follows {f!r}, not #<PR>" for b, (f, k) in rows.items()
-            if k in ("fix", "revert") and not re.fullmatch(r"#\d+", f)]
-    if bad:
-        raise SystemExit("nightly: docs/follows.md rows the rate can't read: " + "; ".join(bad))
     by_branch = {m["branch"]: m for m in merged if m["branch"]}
     by_pr = {m["pr"]: m for m in merged if m["pr"]}
     lo, hi = today - timedelta(days=WINDOW[1]), today - timedelta(days=WINDOW[0])
@@ -152,15 +147,19 @@ def unfinished(log: str) -> list[str]:
     return sorted(jobs - done)
 
 
-def over_bound(bounds: list[dict], calls: dict[str, float]) -> list[str]:
+def over_bound(bounds: list[dict], calls: dict[str, float], *, every: dict[str, float]) -> list[str]:
     """Each bound under 2× the longest recorded call of the tests it bounds (`by`: node-id prefixes,
     "*" every test; a test absent from the log took under DURATIONS_MIN). Part 2-tools (P58-107: a
-    bound sized in one environment, then too short in another): CI's own durations, every Step 0."""
+    bound sized in one environment, then too short in another): CI's own durations, every Step 0.
+    `calls` is the nightly's (the other environment, for the named tests); a "*" bound reads
+    `every`, a push run's: the nightly's property tests run under conftest's own scaled bound, so
+    pytest's per-test one never applies to them there (1b-3d-1: 900 s "under" 4442.8 s)."""
     out = []
     for b in bounds:
         if not (by := b.get("by")):
             continue
-        took = [s for t, s in calls.items() if "*" in by or any(t.startswith(p) for p in by)]
+        took = [s for t, s in (every if "*" in by else calls).items()
+                if "*" in by or any(t.startswith(p) for p in by)]
         worst = max(took, default=DURATIONS_MIN)
         if b["value"] < 2 * worst:
             out.append(f"{b['name']}: {b['value']} {b['unit']} is under 2× CI's {worst:g} s")
@@ -175,13 +174,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("n", nargs="?", type=int, default=5)
     ap.add_argument("--tests", metavar="RUN_ID", help="print one run's failed tests, space-joined")
-    ap.add_argument("--bounds", metavar="RUN_ID", help="check bounds.json against one run's durations")
+    ap.add_argument("--bounds", metavar="RUN_ID", help="check bounds.json's named bounds on one run")
+    ap.add_argument("--push", metavar="RUN_ID", help="with --bounds: the push run the per-test bound reads")
     a = ap.parse_args()
     if a.tests:
         print(" ".join(failures(_out("gh", "run", "view", a.tests, "--log-failed"))[0]))
         return
     if a.bounds:
-        _print_bounds(a.bounds)
+        _print_bounds(a.bounds, a.push)   # never the nightly's calls for the per-test bound
         return
     _out("git", "fetch", "-q", "origin", "main")
     runs = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "schedule", "--limit",
@@ -201,22 +201,47 @@ def main() -> None:
         for d in draws:
             print("  " + d.replace("\n", "\n  "))
     if done := next((r for r in runs if r["conclusion"]), None):   # a running one has no log yet
-        _print_bounds(str(done["databaseId"]))
+        # a merge's push cancels the push run before it (ci.yml's concurrency): a successful one
+        push = json.loads(_out("gh", "run", "list", "--branch", "main", "--event", "push", "--status",
+                               "success", "--limit", "1", "--json", "databaseId") or "[]")
+        _print_bounds(str(done["databaseId"]), str(push[0]["databaseId"]) if push else None)
     _print_rate()
 
 
-def _print_bounds(rid: str) -> None:
+def _calls(rid: str) -> dict[str, float] | None:
+    """A run's call durations, or None after saying why they can't be read."""
     log = _out("gh", "run", "view", rid, "--log")
     if not (calls := durations(log)):
         print(f"bounds: run {rid} printed no durations (an older ci.yml, or no log from gh): unchecked")
-        return
+        return None
     if cut := unfinished(log):
         print(f"bounds: run {rid}: {', '.join(cut)} printed no durations (cut short): unchecked")
-        return
-    bad = over_bound(json.loads(BOUNDS.read_text())["bounds"], calls)
-    print(f"bounds: run {rid}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
-    for line in bad:
-        print("  " + line)
+        return None
+    return calls
+
+
+def _print_bounds(rid: str, push_rid: str | None) -> None:
+    """The named bounds against run `rid`, the per-test ("*") bound against `push_rid` (`--bounds
+    RUN_ID --push RUN_ID`). Each pair is checked on its own: a run that can't be read leaves only
+    its own bounds unchecked, said (review: one cut push log hid the nightly's). An empty group is
+    said too, never a vacuous "each at 2×" (post-green audit)."""
+    bounds = json.loads(BOUNDS.read_text())["bounds"]
+    star = [b for b in bounds if "*" in b.get("by", [])]
+    if push_rid is None:
+        print("bounds: no successful push run on main (or no --push): the per-test bound unchecked")
+    calls = _calls(rid)
+    every = calls if push_rid == rid else _calls(push_rid) if push_rid else None
+    for label, some, got in ((f"run {rid}", [b for b in bounds if b not in star], calls),
+                             (f"push run {push_rid}, the per-test bound", star, every)):
+        if got is None:
+            continue
+        if not some:
+            print(f"bounds: {label}: bounds.json names none to check")
+            continue
+        bad = over_bound(some, got, every=got)
+        print(f"bounds: {label}: " + ("each at 2× CI's durations" if not bad else "UNDER 2×:"))
+        for line in bad:
+            print("  " + line)
 
 
 if __name__ == "__main__":

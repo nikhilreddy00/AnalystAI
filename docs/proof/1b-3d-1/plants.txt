@@ -1,0 +1,34 @@
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1/plants.py` (2026-12-21, Mac, at b73b613's tree)
+The first new tests ran green once in a `--detach` worktree under the same variables (30 passed).
+s1-s6b: the slice's own; r1a-r5: the four reviewers' 5 majors; a1-a2: the post-green audit's.
+
+s1 the reader's CPU back at 30 s  CAUGHT  E       AssertionError: connectors/csv_connector.py says ['30'], the entry 60
+s2 the per-test bound read on the nightly  CAUGHT  E       assert ["per-test: 9...2× CI's 25 s"] == ["named: 30 s...2× CI's 25 s"]
+s2b the named bounds read on the push run  CAUGHT  E       assert [] == ["named: 30 s...2× CI's 25 s"]
+s3a a fix following no PR accepted  CAUGHT  E       assert [] == ["a: follows '—', not #<PR>"]
+s3b a short row read as whole  CAUGHT  E   ValueError: not enough values to unpack (expected 3, got 2)
+s3c the rate reads the table without the rule  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
+s5a a --lines run asked the mutant floor first  CAUGHT  E           Failed: DID NOT RAISE <class 'tests.test_mutation_script._Reached'>
+s5b the stats floor is the mutant floor  CAUGHT  E       AssertionError: assert ('10.0 GB free, a run needs 20 GB: free space first' is None)
+s6a no reopen when no run came  CAUGHT  E       AssertionError: assert [] == [('pr', 'clos...r', 'reopen')]
+s6b no run read as a run  CAUGHT  E       AssertionError: assert ('api', 'repos/{owner}/{repo}/actions/runs?head_sha=abc123&event=pull_request') in [('pr', 'view', '68', '--json', 'headRefOid,state')]
+r1a any push run, a cancelled one too  CAUGHT  E       assert False
+r1b the per-test bound read on the nightly again  CAUGHT  E       assert "bounds: push run 2, the per-test bound: each at 2× CI's durations" in "...bounds: push run 2, the per-test bound: UNDER 2×:\n  per-test: 900 s is under 2× CI's 4442.8 s\n"
+r1c one unread run hides both  CAUGHT  E       assert ("named: 30 s is under 2× CI's 4442.8 s" in '...bounds: run 2: backend (1) printed no durations (cut short): unchecked\n')
+r2 the second ask refuses a run placing none  CAUGHT  E       AssertionError: assert '10.0 GB free, a run placing mutants needs 20 GB: free space first' is None
+r3 the wait never sleeps  CAUGHT  E       assert [] == [15, 15, 15, 15, 15, 15, ...]
+r4 a failed reopen left behind a traceback  CAUGHT  E       assert ('PR #68 is CLOSED and its reopen failed: reopen it by hand' in "ci_run: can't ask GitHub: gh pr reopen: HTTP 403\n")
+r5 a closed PR reopened  CAUGHT  E       AssertionError: assert 1 == 2
+a1 --bounds reads the per-test bound on its own run  CAUGHT  E       assert ('per-test: 900 s' not in "bounds: ...")
+a2 an empty group passes  CAUGHT  E       assert 'bounds: push run 2, the per-test bound: bounds.json names none to check' in ...
+19 of 19 caught
+
+(Rerun after the post-green audit's fix, at that commit's tree, same command and variables:
+a1, a2 are its survivors h3, h4; r1c's old text follows the split guard.)
+
+Notes:
+- The first run (10 plants) caught s3a only through rate()'s int() on 'R #10' (a crash, not the
+  rule); a direct case was added and the plant points at it.
+- s3b is caught by follows_problems' own unpack of the short row: a loud failure, not a pass.
+- Known limit: main's call of `short_once_placed` (mutation.py, after the stats phase) is reached by
+  no test (driving main through mutmut's stats phase is the cost); the helper is tested (r2).
