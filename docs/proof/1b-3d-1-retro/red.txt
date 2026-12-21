@@ -1,0 +1,23 @@
+Each new test against the code before its fix (2026-12-21).
+
+Retro fixes (r1-r3 commits), each test written first:
+  test_a_killed_runs_worktree_is_swept_a_running_one_kept, test_a_worktree_holds_its_lock...:
+    AttributeError: module 'scripts.mutation' has no attribute 'LOCK' / 'sweep'
+  test_sync_gives_a_branch_clone_its_main:
+    CalledProcessError: ['git', 'merge-base', 'main', 'HEAD'] (the clone had no main)
+  test_step_0_says_the_disk_short_of_a_record, the aws_record.sh test: no such function / file.
+
+Review fixes (the four reviewers' 8 majors), the tests against the scripts before them
+(`git stash` of scripts/{aws_host.sh,aws_record.sh,mutation.py,nightly.py}):
+FAILED tests/test_bounds.py::test_step_0_says_the_disk_short_of_a_record
+FAILED tests/test_aws_host.py::test_sync_gives_a_branch_clone_its_main
+FAILED tests/test_aws_host.py::test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule[True]
+FAILED tests/test_aws_host.py::test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule[False]
+FAILED tests/test_aws_host.py::test_a_failed_terminate_is_said_and_fails_the_run
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[3]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[refused rule-kw0-was refused]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[detached-kw1-detached HEAD]
+FAILED tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept
+FAILED tests/test_mutation_script.py::test_a_folder_gone_mid_sweep_is_skipped
+Passing on the old scripts (they were right, only untested): the sweep inside worktree() and
+the success path with exit 0; plants r1 and r6 show the tests now catch them.

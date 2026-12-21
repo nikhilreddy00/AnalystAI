@@ -1,0 +1,24 @@
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at 54566645)
+p1-p8: the retro's own (8 of 8 on the first run); r1-r10: the four reviewers' majors and minors.
+The run before this one was 16 of 18: r2's test never reached the race (is_dir skipped the folder
+first) and r9 put a terminate after the hours read; both fixed in the proof (54566645), no product change.
+
+p1 a live run's worktree swept  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
+p2 a lockless folder swept mid-creation  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
+p3 a dead run's folder kept  CAUGHT  E       AssertionError: assert [] == ['analystai-m...mutation-old']
+p4 the worktree holds no lock  CAUGHT  E           AssertionError: assert PosixPath('/private/var/folders/.../pytest-o...
+r1 worktree() sweeps nothing  CAUGHT  E           AssertionError: assert not True
+r2 a folder gone mid-sweep crashes it  CAUGHT  E       AssertionError: assert [PosixPath('/...tation-gone')] == []
+r3 a fresh folder's free lock swept  CAUGHT  E       AssertionError: assert ['analystai-m...mutation-old'] == ['analystai-m...mutation-old']
+r4 sync passes a failed install  CAUGHT  E       AssertionError: assert 0 == 3
+r5 main made at HEAD  CAUGHT  E       AssertionError: assert 'c759b4482694...46c97710996\n' == '9dde3e8c9619...b91733cf5b2\n'
+r6 a failed record exits 0  CAUGHT  E       AssertionError: aws_record: mutation.py exit 3; ...
+r7 a failed terminate exits with the record's code  CAUGHT  E       AssertionError: assert (0 == 1)
+r8 the host's timers stop it, never terminate  CAUGHT  E       AssertionError: assert '--instance-initiated-shutdown-behavior terminate' in 'aws ec2 d...
+r9 the hours read after the host is gone  CAUGHT  E       AssertionError: assert 9 < 8
+r10 a detached HEAD launches a host  CAUGHT  E       AssertionError: ('detached', '')
+p5 Step 0 silent on a short disk  CAUGHT  E       AssertionError: assert 'SHORT' in 'disk: 19.9 GB free'
+p6 a branch clone without main  CAUGHT  E               subprocess.CalledProcessError: Command '['git', 'merge-base', 'main', 'HEAD']' returned non-ze...
+p7 the host left running  CAUGHT  E       ValueError: 'aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text' is not in list
+p8 a rule it didn't add revoked  CAUGHT  E       AssertionError: assert (1 == False)
+18 of 18 caught
