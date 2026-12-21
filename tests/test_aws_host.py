@@ -60,6 +60,54 @@ def _stubs(tmp_path, **scripts: str) -> dict:
     return {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
 
 
+def test_sync_gives_a_branch_clone_its_main(tmp_path):
+    """Retro 1b-3d-1: a clone of the branch from the bundle had no local `main`, so the record's
+    preflight went red on test_wall_clock's `git merge-base main HEAD` (one AWS cycle lost)."""
+    import subprocess
+
+    def git(*a, cwd=tmp_path):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
+                       check=True, capture_output=True)
+    git("init", "-q", "-b", "main", "src")
+    git("commit", "-q", "--allow-empty", "-m", "a", cwd=tmp_path / "src")
+    git("checkout", "-q", "-b", "part", cwd=tmp_path / "src")
+    git("clone", "-q", "-b", "part", "src", "repo")
+    (tmp_path / "env.sh").write_text("")
+    sync = tmp_path / "sync.sh"
+    sync.write_text(_written("sync.sh"))
+    env = {**_stubs(tmp_path, uv="true"), "HOME": str(tmp_path)}
+    for _ in range(2):   # a second sync finds main there and keeps it
+        subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env, check=True)
+    subprocess.run(["git", "merge-base", "main", "HEAD"], cwd=tmp_path / "repo", check=True,
+                   capture_output=True)
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule(tmp_path, ours):
+    """Retro 1b-3d-1: aws_record.sh does the record's ~12 steps; whatever fails after the launch,
+    the host is terminated (its hours kept first) and the ssh rule is revoked only if it added it."""
+    import subprocess
+    calls = tmp_path / "aws.calls"
+    aws = f"""echo "$*" >> {calls}
+case "$1 $2" in
+  "ec2 describe-security-groups") echo sg-1 ;;
+  "ec2 authorize-security-group-ingress") exit {0 if ours else 254} ;;
+  "ec2 describe-images") echo ami-1 ;;
+  "ec2 run-instances") echo i-1 ;;
+  "ec2 describe-instances") echo 192.0.2.7 ;;
+esac"""
+    ssh = """case "${@: -1}" in true) exit 0 ;; '~/hours.sh') echo "0.10 h over 1 boots" ;; *) exit 1 ;; esac"""
+    env = {**_stubs(tmp_path, aws=aws, ssh=ssh, curl="echo 198.51.100.4"), "AWS_WAIT_S": "0"}
+    p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"), "--check",
+                        "main"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode != 0, p.stdout
+    log = calls.read_text()
+    assert "ec2 terminate-instances --region us-east-2 --instance-ids i-1" in log
+    assert ("revoke-security-group-ingress" in log) is ours
+    assert "--cidr 198.51.100.4/32" in log
+    assert (tmp_path / "out" / "hours.txt").read_text().startswith("0.10 h")
+
+
 def test_the_host_runs_containers_that_survive_a_stop():
     runs = [ln for ln in HOST.splitlines() if ln.startswith("docker run")]
     assert len(runs) == 4 and all("--restart unless-stopped" in r for r in runs)
