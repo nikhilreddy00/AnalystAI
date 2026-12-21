@@ -1,8 +1,6 @@
 # Coding standards (read by the reviewer, not at implementation)
 
-Judgement calls a check can't make. Mechanical rules live in tests and linters
-(`tests/test_one_definition.py`, `frontend/eslint.config.mjs`, `tests/test_frontend_tokens.py`):
-never restate them here.
+Judgement calls a check can't make; mechanical rules live in tests and linters (never restated).
 
 ## Test and eval adapters take the production path
 
@@ -20,8 +18,9 @@ them rather than getting a per-harness test (D3-10 recurred six times that way).
 ## Guards match the behaviour, not one spelling
 
 A guard against a recurring bug class checks the behaviour (any numeric reduction without a row
-rule; every function that writes a ranking sentence) with a reasoned allowlist, and proves itself
-on a planted violation and, when it replaces a check, on the old check's cases.
+rule; every function that writes a ranking sentence) with a reasoned allowlist, says so when the
+set it checks is empty (never a vacuous pass), and proves itself on a planted violation and, when
+it replaces a check, on the old check's cases.
 
 **Why:** the rows_for guard matched only `aggregate(` and the highest/lowest guard only the text
 `} highest (`; the class came back through `.quantile()`, `np.histogram()` and two unguarded
@@ -39,7 +38,8 @@ the interaction and asserts the visible result changed. A first render proves no
 A commit that changes what a shared rule accepts (a regex, a role list, a row filter, a
 threshold, a pack field's meaning, an error's reason) names in its message, one line each:
 - **Readers:** who else reads the rule or state (other domains, answer paths: tiles, by-group, time
-  series, dashboard, checks, refusals; a field's Python readers: `references.py readers <field>`);
+  series, dashboard, checks, refusals; every entry point, CLI flags too; a field's Python readers:
+  `references.py readers <field>`; 1b-3d-1's `--bounds` kept the old run, found only post-green);
 - **Producers:** every other place that makes the same state or failure (`git grep` the call, not
   the site the symptom named);
 - **Removers:** any step that can drop, overwrite or flatten it later (a cleaning gate, a public
