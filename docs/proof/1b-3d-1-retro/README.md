@@ -13,3 +13,8 @@ folder; the sweep keeps one for 6 h, so only a lockless run longer than that cou
 
 No GATED function changed (`mutation.py --check main` exit 0). Item 5 of the retro (the CA temp
 file in `sql_connector.py`, GATED) rides slice 2's record (the handoff).
+
+## Tests changed
+
+- `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (body changed): the job runs 8 s, not 2, so a launch that waits is told from one that doesn't by 4 s, not 0.5 s; pre-push's load pushed an honest launch past 1.5 s three times this session
+- `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (check changed): the bound is 4 s, not 1.5, against an 8 s job; not weaker: plant t1 (the launch made to wait) is still caught (plants.txt)
