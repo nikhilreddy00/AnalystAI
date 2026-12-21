@@ -203,7 +203,7 @@ def test_a_record_that_cant_run_spends_nothing(tmp_path, case, kw, said, code):
 # post-green audit: each way the poll ends early, and what an abort keeps (the log comes back)
 @pytest.mark.parametrize("case, kw, said", [
     ("deadline", {"poll": "exit 1", "env": {"AWS_DEADLINE_S": "0"}}, "aws_record: past the deadline, 0 s"),
-    ("misses", {"poll": "exit 1", "host": f"true) [ -e {{T}}/started ] && exit 1 || exit 0 ;;"},
+    ("misses", {"poll": "exit 1", "host": "true) [ -e {T}/started ] && exit 1 || exit 0 ;;"},
      "aws_record: 10 polls without ssh to 192.0.2.7"),
     ("stopped", {"poll": "exit 1", "state": "echo stopped"}, "aws_record: the host is stopped, no result"),
 ])
