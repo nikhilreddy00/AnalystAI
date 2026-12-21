@@ -2332,3 +2332,89 @@ Retro:
 - readers() read fewer forms than the regex it replaced → P58-130 (new)
 - a bound's test absent from CI's log passed as fast → P58-131 (new)
 - the record's narrowing by its diff had no test → P58-132 (new)
+
+## Part 2-tools retro (2026-12-19, `5.8c-2-tools-retro`): three recurrences fixed at the reason the last fix didn't hold
+
+Wall clock: 40.4 h (session start 2026-12-19 18:50 → last commit 2026-12-21 11:15)
+(the `/retro` report and the plan, with two debate rounds, ran on main after the merge; worked
+~1.1 h on 2026-12-19 to CI's red at 19:56, then ~0.8 h on 2026-12-21 from 10:28: the rest is the
+wait for the user's word on the red)
+
+No estimate set beyond the plan's ~1.2 h: a retro follow-up, on the user's word "fix them in the
+right priority order; what belongs to the next phase, note it; a repeat goes to plan mode". The
+six candidates: three recurrences (built, below), the reviewer rule (built), and two first
+occurrences carried to 1b-3d in the handoff (a PR with no CI run; the disk floor on a run placing
+no mutants).
+
+Repeat risks (`ledger.py --files scripts/linux_tests.sh scripts/hooks/no_piped_test_commit.sh` and by meaning):
+- P58-125: the image rebuilt by an edit outside its dependencies: the key is the lock and the recipe
+- P58-32: a gate's verdict read through a pipe: the hook reads it by meaning
+- D1-59: the hours said mid-session: each turn carries the machine's clock
+
+Built (branch `5.8c-2-tools-retro`):
+- `scripts/linux_tests.sh`: the image key is `uv.lock` and the recipe (`uv sync --frozen` installs
+  only the lock); 1b-3c's retries made the rebuild survive DNS, but the key, hashing all of
+  pyproject.toml, still rebuilt it on a `[tool.mutmut]` edit. The image b8c7c51c8de8 holds main's
+  uv.lock byte for byte (9f7cee600da4 both) and is tagged with the new key (b9d48aae2c3a).
+- `scripts/hooks/no_piped_test_commit.sh`: a piped `git push` (and `git -C x push`, a subshell's)
+  and any piped gate (pytest, ruff, suite.py, push_checks.py, mutation.py, pre-push) before a
+  commit or push are refused unless `set -o pipefail` comes first; quoted text is dropped before
+  matching, so a `-m` or `--body` quoting a command is no command. 1b-3c's hook named one pair,
+  `pytest | … && git commit`; push 1 of 2-tools read "exit 0" over a red pre-push.
+- `scripts/hooks/turn_clock.sh` (UserPromptSubmit, wired in the untracked settings.local.json):
+  every turn carries `date` and `ledger.py --wall-clock main`'s line, or ledger's own error. Every
+  D1-59 fix made the recorded line true; the hours said mid-session still came from the agent,
+  which read them off ScheduleWakeup's replies (an hour ahead: "20:04 (in 122s)" at 19:02). One
+  source fixed, not the class.
+- `CODING_STANDARDS.md`: a check that replaces another catches what the old one caught (P58-130),
+  folded into "Guards match the behaviour" (as its own section it took the file to 130 lines, over
+  its 120 cap: CI red on PR #68, below).
+- `.githooks/pre-push`: `tests/test_steering_size.py` joins the always-run tree guards. No test
+  names CODING_STANDARDS.md, so the touched-tests pick never ran its cap; CI was the first to.
+- Proof: `docs/proof/2-tools-retro/` (README, red.txt, clock.txt, plants.txt).
+
+Gates:
+- live browser at 1440 px: not done (no product or UI code: a script, two hooks, tests, docs)
+- finished domains' filter reads: not done (no product code)
+- all-domain answer probe: not done (no product code; a $0 model spend)
+- playwright specs: done (pre-push hook)
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0. Plants: 13
+  of 13 caught, 14 of 14 with the line-cap plant after CI's red, 16 of 16 with the
+  post-green audit's two (the first rerun was 9 of 12: the new real-ledger row named two of ledger's reasons,
+  and a detached checkout gives a third). Full suite: CI.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review (each given the diff
+only, in parallel).
+- Fixed: the piped hook allowed
+  - `git -C x commit` and `git -c k=v push`;
+  - an apostrophe inside a double-quoted message (single quotes were stripped first, hiding the
+    pipe and the commit);
+  - a `set +o pipefail` after a `set -o`;
+  - a `>&2` before the pipe;
+  - everything without jq (all three reviewers). It also refused a gate's name in a path and a
+    newline-separated command (code-review, pr-test-analyzer).
+  The clock hook
+  - kept a late stderr line over the wall clock;
+  - went silent without jq;
+  - had no timeout (silent-failure-hunter, pr-test-analyzer: and no row ran the real ledger
+    command).
+  All were fixed red-first, with 8 deny rows, 4 allow rows and 2 clock rows.
+- Left: a pipefail set inside a subshell reads as set; `bash -c`/`eval` bodies are unread (both
+  stated in the hook); a `[tool.uv]` setting that changes how uv installs would not re-key the
+  image (a `ponytail:` comment).
+- security-review: no findings.
+- CI on PR #68's first head (2c1533b7, run 50565305924): backend (3) red on
+  `test_steering_files_stay_under_their_caps` (CODING_STANDARDS.md 130 of 120 lines); stopped and
+  asked; the user chose both fixes above (2026-12-21).
+- Post-green audit (fresh agent, on c263c3f8, CI green): the hook let through a quoted `-C`
+  folder (`git -C "$d" push | tail`: quoted text was dropped, so `-C` took `push`) and a gate run
+  through `bash`/`sh`; both fixed red-first (quoted text is now a word; `bash`/`sh` may come
+  before a gate), 4 deny and 1 allow row, plants a1 and a2. Also fixed: stale counts in the PR
+  body and this note, CODING_STANDARDS.md's lost final newline, the handoff's done date.
+
+Retro:
+- a `[tool.mutmut]` edit rebuilt the Linux image and its sync failed on DNS 5 of 5 → P58-125 (recurrence: the retries made the rebuild survive DNS, but the key hashed all of pyproject.toml, which the frozen sync doesn't read)
+- `git push … | tail` read exit 0 over a red pre-push → P58-32 (recurrence: the hook named one pair, pytest piped before a commit; the class is any gate's verdict read through a pipe)
+- the step-gate hours were read off wakeup replies an hour ahead of the clock → D1-59 (recurrence: every fix made the recorded line true; the hours said mid-session came from the agent's own sense of time)
+
+**Spend:** $0 model spend, no AWS.

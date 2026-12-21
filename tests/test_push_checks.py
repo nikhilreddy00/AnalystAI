@@ -724,6 +724,33 @@ def test_the_hook_runs_the_changed_modules_importers():
     assert "scripts/push_checks.py importers" in hook and "$importers" in hook
 
 
+def _image_key(tmp_path, pyproject: str, lock: str, script: str | None = None) -> str:
+    """The key linux_tests.sh tags its image with: its own recipe block and `h=` line, run in a
+    directory holding these files (the `h=` line alone sees no recipe)."""
+    script = script or (ROOT / "scripts" / "linux_tests.sh").read_text()
+    block = script[script.index("dockerfile='"):]
+    block = block[:block.index("\n", block.index("\nh=") + 1)]
+    (tmp_path / "pyproject.toml").write_text(pyproject)
+    (tmp_path / "uv.lock").write_text(lock)
+    return subprocess.run(["bash", "-c", block + '\nprintf %s "$h"'], cwd=tmp_path,
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_the_linux_image_is_keyed_by_the_lock_and_the_recipe_never_a_tool_setting(tmp_path):
+    """Retro 2-tools (P58-125 recurred): deleting `[tool.mutmut]`'s also_copy re-keyed the image,
+    and its rebuild's sync failed on DNS 5 of 5. The image's `uv sync --frozen` installs only what
+    uv.lock lists (requires-python, dependencies, extras, groups), so the key is the lock and the
+    recipe: an edit elsewhere in pyproject.toml rebuilds nothing."""
+    base = '[project]\nname = "x"\n\n[tool.mutmut]\nalso_copy = ["a"]\n'
+    key = _image_key(tmp_path, base, "version = 1\n")
+    assert len(key) == 12
+    assert _image_key(tmp_path, base.replace('["a"]', '["b"]'), "version = 1\n") == key
+    assert _image_key(tmp_path, base, "version = 2\n") != key
+    script = (ROOT / "scripts" / "linux_tests.sh").read_text()
+    assert _image_key(tmp_path, base, "version = 1\n",
+                      script.replace("libodbc2 git", "libodbc2 git curl", 1)) != key
+
+
 @pytest.mark.parametrize("fails, ok", [(0, True), (2, True), (5, False)])
 def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_for_good(
         tmp_path, fails, ok):
@@ -749,8 +776,11 @@ def test_the_linux_images_dependency_sync_outlasts_a_dns_drop_and_still_fails_fo
     assert int(count.read_text()) == (fails + 1 if ok else 5)   # bounded: 5 tries, never forever
 
 
+# test_steering_size: retro 2-tools, a CODING_STANDARDS.md edit met its line cap first in CI (no
+# test names the file, so the touched-tests pick never ran it)
 TREE_GUARDS = ["tests/test_reader_guards.py", "tests/test_prose_audit.py", "tests/test_retro_ledger.py",
-               "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"]
+               "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file",
+               "tests/test_steering_size.py"]
 
 
 def _always_run(hook: str) -> str:

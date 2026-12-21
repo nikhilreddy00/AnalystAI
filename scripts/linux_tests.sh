@@ -35,8 +35,12 @@ ENV UV_PROJECT_ENVIRONMENT=/venv PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
 RUN for try in 1 2 3 4 5; do UV_CONCURRENT_DOWNLOADS=4 uv sync --frozen --extra dev --no-install-project && exit 0; echo "uv sync failed (try $try of 5)"; sleep 15; done; exit 1'
-# tagged by what decides it (never stale); the one before is removed (they are 1.3 GB each)
-h=$( (cat pyproject.toml uv.lock; printf '%s' "$dockerfile") | shasum | cut -c1-12)
+# tagged by what decides it (never stale); the one before is removed (they are 1.3 GB each).
+# `uv sync --frozen` installs only what uv.lock lists, so the key is the lock and the recipe:
+# a pyproject.toml edit outside the dependencies rebuilds nothing (retro 2-tools, P58-125: a
+# [tool.mutmut] edit rebuilt it, and the sync failed on DNS 5 of 5). ponytail: a [tool.uv] setting
+# that changes how uv installs (none today) belongs in the recipe, or it won't re-key the image
+h=$( (cat uv.lock; printf '%s' "$dockerfile") | shasum | cut -c1-12)
 if ! docker image inspect "aai-linux:$h" >/dev/null 2>&1; then
   ctx=$(mktemp -d)   # the dependency files only: .live/ (the test databases) isn't in .dockerignore
   cp pyproject.toml uv.lock "$ctx"

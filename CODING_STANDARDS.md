@@ -21,11 +21,11 @@ them rather than getting a per-harness test (D3-10 recurred six times that way).
 
 A guard against a recurring bug class checks the behaviour (any numeric reduction without a row
 rule; every function that writes a ranking sentence) with a reasoned allowlist, and proves itself
-on a planted violation.
+on a planted violation and, when it replaces a check, on the old check's cases.
 
 **Why:** the rows_for guard matched only `aggregate(` and the highest/lowest guard only the text
 `} highest (`; the class came back through `.quantile()`, `np.histogram()` and two unguarded
-sentence builders.
+sentence builders. An AST scan missed `pack_roles[...]`, which its old regex caught (P58-130).
 
 ## A user interaction is tested by doing it
 

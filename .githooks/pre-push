@@ -116,6 +116,7 @@ else
     tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
     tests/test_wall_clock.py tests/test_plan_steps.py \
     tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py \
+    tests/test_steering_size.py \
     "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"
   # ^ the guards that read the whole tree, whatever changed: a docs or harness file imports
   # nothing, so the importer pick never ran them (1b-3c: a tracked harness .py turned the reader

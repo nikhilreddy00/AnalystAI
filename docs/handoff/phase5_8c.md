@@ -380,6 +380,15 @@ Order:
         30 s; `_READ_WALL` stays 120), with bounds.json's entry's `pending` removed in that commit; ledger.py checks a fix
         commit's `Readers:` line against `references.py readers <field>` (GATED); 1b-3d's live
         proof is `ab()`'s first live caller (`scripts/live_check/ab.py`).
+      - From the Part 2-tools retro, for 1b-3d: after `gh pr create`, check that a run exists for
+        the head SHA (`gh api repos/<owner>/<repo>/actions/runs?head_sha=<sha>`); none after ~3 min
+        → close and reopen the PR (PR #67: GitHub dropped the `opened` event, no CI for ~40 min;
+        a first occurrence, no row); `mutation.py`'s 20 GB floor (`short_of_disk`) applies only
+        when the run places mutants (a `--lines` run placing none, the stats phase alone, needs one
+        copy: 2-tools timed it with a scratch driver).
+      - [x] **Part 2-tools retro** (done 2026-12-21, `docs/baselines/phase5_8c.md`): the image
+        keyed by uv.lock and the recipe (P58-125), a piped gate or push refused (P58-32), every
+        turn carries the clock (D1-59).
       - [x] **Part 2-tools** (done 2026-12-19, `docs/baselines/phase5_8c.md`; ~6 h, before 1b-3d's record; from 1b-3c's root-cause audit: 44 of 125
         fix commits since 2026-12-04 fixed the gates, not the product). First (1b-3c retro: the
         largest time sink, ~7 h of its 17.1 h in three records): `caller_tests` narrowed to the
