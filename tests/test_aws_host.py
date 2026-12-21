@@ -307,17 +307,19 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     calls = tmp_path / "shutdown.calls"
     env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
     log = tmp_path / "job.log"
-    probe = ("import os,sys,time; time.sleep(2); "
+    # the job runs 8 s and a launch must return under 4: a launch that waits takes 8+, and the
+    # 4 s room holds under pre-push's load (a 2 s job against 1.5 s flaked there, 1b-3d-1 retro)
+    probe = ("import os,sys,time; time.sleep(8); "
              "print('stdin is /dev/null:', os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev); "
              f"sys.exit({code})")
     t0 = time.monotonic()
     # stdin held open, as ssh's channel is: the launch must not wait on it
     p = subprocess.Popen(["bash", str(run), str(log), "60", sys.executable, "-c", probe],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    out, _ = p.communicate(timeout=10)   # both pipes: a job holding either holds ssh
-    assert time.monotonic() - t0 < 1.5, "the launch waited for the job"
+    out, _ = p.communicate(timeout=20)   # both pipes: a job holding either holds ssh
+    assert time.monotonic() - t0 < 4, "the launch waited for the job"
     rc = log.with_name(log.name + ".rc")
-    for _ in range(100):
+    for _ in range(200):
         if rc.exists() and rc.read_text().strip():
             break
         time.sleep(0.1)
