@@ -2612,7 +2612,12 @@ The stop rule applied: plan mode, then the user's approval. Two red-team rounds.
 - a `.lock` the sweep can't read is said and its folder kept;
 - lockless folders kept for 6 h.
 
-Plants: 38 of 38, the audit's a1–a8 among them (37 of 38 first: the n1 test fixed in the proof).
+Plants: 39 of 39, the audit's a1–a8 among them (37 of 38 first: the n1 test fixed in the proof).
+Pre-push then failed twice, for causes outside the code:
+- The disk filled. 6.8 GB of this project's old pytest temp folders were removed.
+- The existing timing test in `test_aws_host.py` flaked under load: a 2 s job against a 1.5 s
+  bound. It now uses an 8 s job and a 4 s bound, and plant t1 shows it still catches a launch
+  that waits.
 
 Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
 for 6 h, so only a lockless run longer than that could be swept. INT's trap is not driven by a

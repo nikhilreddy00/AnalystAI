@@ -1,4 +1,4 @@
-`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at e8c0d536; 38 of 38 at f3747ece too, before a lint-only test edit)
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at 12abb978; 38 of 38 at f3747ece and e8c0d536 before t1 was added)
 p1-p8: the retro's own; r1-r10: the four reviewers' majors and minors (18 of 18 at 54566645).
 a1-a8: the post-green audit's 8 blind holdouts, 0 of 8 caught before this round; n1-n12: this
 round's fixes, one each (n12: a new stderr message with no test fails the $0 check).
@@ -42,5 +42,6 @@ n8 a folder that stayed counted as gone  CAUGHT  E       AssertionError: assert 
 n9 a failed revoke exits with the record's code  CAUGHT  E       AssertionError: assert (0 == 1)
 n10 a cut launch's host left running  CAUGHT  E       AssertionError: assert 'tag:Name,Values=aai-record-' in 'aws ec2 describe-security-groups ...'
 n11 a failed install's log not brought back  CAUGHT  E           AssertionError: assert False
+t1 run.sh's launch waits for the job (the timing test's wider room still catches it)  CAUGHT  E       AssertionError: the launch waited for the job
 n12 a new guard with no test  CAUGHT  E       AssertionError: assert ['aws_record:...tested guard'] == []
-38 of 38 caught
+39 of 39 caught
