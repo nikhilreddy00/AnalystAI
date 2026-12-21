@@ -12,3 +12,17 @@ S2, the per-test bound read against a push run (the tests on main's nightly.py):
   FAILED tests/test_bounds.py::test_the_per_test_bound_reads_a_push_run_and_the_named_bounds_the_nightly
   (main's over_bound read one run for every bound: its second assert's output, the nightly's
   4442.8 s against 900 s, is the live line in bounds.txt)
+
+S3, one follows-row rule (ledger.follows_problems written, docs/follows.md not yet fixed):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_nightly.py tests/test_bounds.py tests/test_retro_ledger.py
+  E         Left contains 2 more items, first extra item: "5.8c-nightly: follows '—', not #<PR>"
+  FAILED tests/test_nightly.py::test_the_committed_follows_table_is_one_the_rate_can_read
+  (before the function existed, all three new tests: ImportError)
+  After the two rows: `nightly.py` prints the rate again (19 features, 7 fixes, 0 reverts).
+
+S5, the disk floor asked when mutants are placed (the tests on main's mutation.py):
+  ENCRYPTION_KEY=x uv run pytest -n 8 tests/test_mutation_script.py -k "disk or floor"
+  E       TypeError: short_of_disk() got an unexpected keyword argument 'placing'
+  FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines0-True]
+  FAILED tests/test_mutation_script.py::test_a_lines_run_reaches_its_stats_below_the_mutant_floor[lines1-False]
+  (main's single floor refused a --lines run at 10 GB before its worktree: 2-tools' callers.txt)

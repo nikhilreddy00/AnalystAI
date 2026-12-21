@@ -928,6 +928,30 @@ def test_a_run_short_of_disk_stops_before_it_starts(monkeypatch):
     assert mutation.short_of_disk() is None
 
 
+class _Reached(Exception):
+    pass
+
+
+@pytest.mark.parametrize("lines, reaches", [(["--lines", "abc"], True), ([], False)])
+def test_a_lines_run_reaches_its_stats_below_the_mutant_floor(monkeypatch, capsys, lines, reaches):
+    """2-tools retro (1b-3d-1): the 20 GB floor refused a --lines run at 10.1 GB that placed no
+    mutants (its stats phase writes one copy). A --lines run starts under the stats floor and is
+    asked the mutant floor once it places any; a run of every mutant is asked it first."""
+    import shutil
+    from scripts import mutation as m
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(0, 0, 10 * 2**30))
+    assert m.short_of_disk(placing=False) is None and "10.0 GB free" in m.short_of_disk()
+    monkeypatch.setattr(m, "_refuse_uncommitted", lambda paths: None)
+    monkeypatch.setattr(m, "worktree", lambda: (_ for _ in ()).throw(_Reached()))
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "follows_problems", "--tests",
+                                      "tests/test_nightly.py", *lines])
+    if reaches:
+        with pytest.raises(_Reached):
+            m.main()
+    else:
+        assert m.main() == 2 and "placing mutants needs 20 GB" in capsys.readouterr().err
+
+
 def _docker_says(monkeypatch, oom_names: str, pytest_rc: int = 1):
     """docker events answers `oom_names`; pytest (the preflight) exits `pytest_rc`."""
     from scripts import mutation

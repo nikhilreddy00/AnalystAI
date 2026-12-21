@@ -665,14 +665,21 @@ def stats_estimate(runs: list[dict], host: str, files: int) -> str:
 
 
 MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants and caches
+# the stats phase alone writes one copy of the tracked tree (~0.9 GB, 2026-12-21): 2-tools ran it
+# with 10.1 GB free (docs/proof/2-tools/callers.txt); 5 GB leaves the copy ~5× room
+STATS_FREE_GB = 5
 
 
-def short_of_disk() -> str | None:
+def short_of_disk(placing: bool = True) -> str | None:
     """The refusal when the disk can't hold a run (5.8c retro: one died at 'No space left on
-    device' after its hour). None when it can."""
+    device' after its hour). None when it can. A run placing mutants needs MIN_FREE_GB; a --lines
+    run is asked again only once it knows it places any (2-tools: one placing none, or a stats
+    phase alone, was refused at 10.1 GB free and ran fine)."""
+    need = MIN_FREE_GB if placing else STATS_FREE_GB
     free = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
-    return None if free >= MIN_FREE_GB else (
-        f"{free:.1f} GB free, a run needs {MIN_FREE_GB} GB: free space first")
+    return None if free >= need else (
+        f"{free:.1f} GB free, a run {'placing mutants ' if placing else ''}needs {need} GB: "
+        f"free space first")
 
 
 def unreached(stats: dict, functions: list[str]) -> list[str]:
@@ -955,7 +962,7 @@ def main() -> int:
                  f"there)")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
-    if short := short_of_disk():
+    if short := short_of_disk(placing=not args.lines):   # --lines: asked again once placed
         print(short, file=sys.stderr)
         return 2
     with worktree() as wt:
@@ -1020,6 +1027,9 @@ def main() -> int:
                                if m[0] in lines and _function(k) in args.functions}
             globs = sorted(placed) or ["no_such_mutant"]
             print(f"{len(placed)} mutants on lines changed since {args.lines}")
+            if placed and (short := short_of_disk()):   # the stats are kept: a retry skips them
+                print(short, file=sys.stderr)
+                return 2
             (wt / TOTAL).write_text(str(len(placed)))   # --status: done N of this
         # into a log file, mutmut's spinner frames ('\r') are megabytes: keep its other lines
         log = not sys.stdout.isatty()
