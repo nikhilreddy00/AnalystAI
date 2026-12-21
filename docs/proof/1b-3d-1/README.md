@@ -14,6 +14,5 @@ Slice 1 of 1b-3d: the reader's CPU bound at 60 s, and Step 0's checks reading wh
 
 ## Tests changed
 
-- `tests/test_bounds.py::test_a_bound_under_twice_cis_recorded_call_is_named` (body changed): `over_bound` takes the push run's calls as `every=` (keyword only). The test passes the same calls as both, so its two expected lines are unchanged. The split is pinned by the new tests beside it.
-- `tests/test_mutation_script.py::<module>` (module changed): adds `_Reached`, the sentinel the new disk test raises from a stubbed `worktree` to show main got past the first floor.
-- `tests/test_nightly.py::<module>` (module changed): nothing removed. The new tests import `ledger.follows_problems` inside their bodies.
+- `tests/test_bounds.py::test_a_bound_under_twice_cis_recorded_call_is_named` (check changed): `over_bound` now takes the push run's calls as `every=` (keyword only). This test passes the same calls as both, so its two expected lines are unchanged. Nothing it checked is dropped. The split itself is pinned by the new tests beside it.
+- `tests/test_bounds.py::<module>` (module changed): adds `_DONE`, `_log` and `_fake_gh`, the fake `gh` (run list, each run's log) for the new wiring tests. Nothing removed.
