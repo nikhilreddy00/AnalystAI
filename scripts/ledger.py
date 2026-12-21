@@ -43,6 +43,11 @@ def follows_problems(text: str) -> list[str]:
     revert naming the `#<PR>` it follows. scripts/nightly.py's rate and tests/test_nightly.py read it."""
     if (table := follows_rows(text)) is None:
         return ["no `| branch | follows | kind |` table"]
+    head = next(t for t in tables(text) if t[0] == ["branch", "follows", "kind"])
+    if len(head) < 2 or not all(re.fullmatch(r":?-+:?", c) for c in head[1]):
+        return ["no |---| row under the header"]   # else the first row is read as the separator
+    if not table:
+        return ["no rows"]
     if bad := [f"{r[0] if r else '?'}: {len(r)} cells, not 3" for r in table if len(r) != 3]:
         return bad
     names = [re.sub(r" \(#\d+\)$", "", b) for b, _, _ in table]
