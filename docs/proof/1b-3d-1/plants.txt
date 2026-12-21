@@ -1,4 +1,4 @@
-`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1/plants.py` (2026-12-21, at 1b4c1bd5's tree)
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1/plants.py` (2026-12-21, at fd961b1d's tree)
 The new tests first ran green once in a `--detach` worktree under the same variables (30 passed).
 
 s1 the reader's CPU back at 30 s  CAUGHT  E       AssertionError: connectors/csv_connector.py says ['30'], the entry 60
