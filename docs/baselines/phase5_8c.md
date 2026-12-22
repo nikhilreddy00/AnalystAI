@@ -2528,7 +2528,7 @@ Retro:
 
 ## Part 1b-3d-1 retro (2026-12-21, `5.8c-1b-3d-1-retro`): stale worktrees swept, the AWS record in one call
 
-Wall clock: 7.3 h (session start 2026-12-21 15:17 → last commit 2026-12-21 22:36; ~4 h of it idle between the user's turns)
+Wall clock: 7.4 h (session start 2026-12-21 15:17 → last commit 2026-12-21 22:39)
 
 On the user's word after `/mattpocock-skills:retro`: "fix all the retro things that belong to
 this session, in the right priority order". Five candidates. Items 1–4 are built below. Item 5,
