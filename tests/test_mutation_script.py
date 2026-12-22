@@ -1102,6 +1102,10 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path, monkeypatc
     for d, t in ((live, minutes), (dead, minutes), (old, past), (unlocked, time.time() - 5.9 * 3600)):
         os.utime(d, (t, t))
     (new / mutation.LOCK).touch()   # a fresh folder's lock not yet taken: kept (review)
+    young = tmp_path / "analystai-mutation-young"   # audit 3: a free lock at 30 s is still kept
+    young.mkdir()
+    (young / mutation.LOCK).touch()
+    os.utime(young, (time.time() - 30, time.time() - 30))
     (tmp_path / "other-dir").mkdir()
     target = tmp_path / "other-dir" / "kept"   # round 2: a symlinked folder is never followed
     target.mkdir()
@@ -1110,13 +1114,14 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path, monkeypatc
     (tmp_path / "analystai-mutation-link").symlink_to(target)
     ran = []
     real_run = mutation.subprocess.run
-    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: ran.append(a[0]) or real_run(["true"]))
+    # audit 3: a prune that fails is no crash of the worktree that swept
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: ran.append(a[0]) or real_run(["false"], **k))
     swept = mutation.sweep(tmp_path)
     held.close()
     assert sorted(p.name for p in swept) == ["analystai-mutation-dead", "analystai-mutation-old"]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "analystai-mutation-link", "analystai-mutation-live", "analystai-mutation-new",
-        "analystai-mutation-unlocked-run", "other-dir"]
+        "analystai-mutation-unlocked-run", "analystai-mutation-young", "other-dir"]
     assert target.is_dir() and "could not be removed" not in capsys.readouterr().err
     assert ran == [["git", "-C", str(mutation.ROOT), "worktree", "prune"]]   # round 2: was untested
 

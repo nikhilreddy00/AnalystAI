@@ -11,6 +11,7 @@
 # launch was cut) and revokes the ssh rule it added; any of those failing is said and exits 1.
 # The host's own timers terminate it too (shutdown behaviour terminate: a stopped one still bills).
 set -euo pipefail
+trap '' PIPE   # a dead `| tee` fails a write (set -e, then cleanup), never kills the script outright
 out=${1:?usage: aws_record.sh <out-dir> <mutation.py args...>}; shift
 [ $# -gt 0 ] || { echo "usage: aws_record.sh <out-dir> <mutation.py args...>" >&2; exit 2; }
 r=us-east-2; key=~/.ssh/analystai-aws.pem; kind=${AWS_TYPE:-m6a.xlarge}
@@ -32,6 +33,7 @@ ip=$(curl -fsS https://checkip.amazonaws.com)
 tag="aai-record-$(date +%s)-$$"; id=""; added=""; host=""; started=""
 cleanup() {
   local rc=$1
+  set +e   # a failed write (a dead pipe, a closed terminal) can't end the cleanup (audit 3)
   trap - EXIT
   trap '' INT TERM HUP   # a second signal (Ctrl-C, then the terminal closed) can't cut the terminate short
   # an abort keeps the log; ServerAlive ends a stalled copy in ~30 s
@@ -73,7 +75,7 @@ id=$(aws ec2 run-instances --region $r --image-id "$ami" --instance-type "$kind"
   --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$tag}]" \
   --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=60,VolumeType=gp3,DeleteOnTermination=true}' \
   --user-data "file://$root/scripts/aws_host.sh" --query 'Instances[0].InstanceId' --output text)
-echo "aws_record: launched $id ($kind, $tag)"
+echo "aws_record: launched $id ($kind, $tag); run.sh limit $limit min, deadline $deadline_s s"
 aws ec2 wait instance-running --region $r --instance-ids "$id"
 host=$(aws ec2 describe-instances --region $r --instance-ids "$id" \
   --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
@@ -98,7 +100,7 @@ until ssh "${O[@]}" "ubuntu@$host" 'test -f ~/record.log.rc' < /dev/null 2>/dev/
   state=unknown
   for _ in 1 2 3; do
     s=$(aws ec2 describe-instances --region $r --instance-ids "$id" \
-      --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null) && [ -n "$s" ] \
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null) && [ -n "$s" ] && [ "$s" != None ] \
       && { state=$s; break; }
     sleep "$poll_s"
   done

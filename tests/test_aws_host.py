@@ -95,7 +95,7 @@ def test_sync_gives_a_branch_clone_its_main(tmp_path):
 def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0", detach=False,
             dirty=None, sg="echo sg-1", ip="echo 198.51.100.4", launch="echo i-1",
             state="echo running", tag="echo", revoke="exit 0", poll="exit 0", scp_fails="",
-            env=None):
+            env=None, dead_out=None):
     """aws_record.sh in a temp repo on a branch, against fake aws, ssh, scp and curl. `host` is a
     case arm on ssh's last argument (the remote command), `poll` the answer to `test -f .rc`; once
     run.sh has started, `$T/started` exists (the poll phase). One log holds aws, ssh and scp calls
@@ -145,9 +145,21 @@ case "$*" in {scp_fails or "NEVER"}) exit 1 ;; esac
 echo copied > "$t" """
     run_env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl=ip),
                "AWS_WAIT_S": "0", "AWS_POLL_S": "0", **(env or {})}
-    p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"),
-                        "f", "--lines", "a b", "--record"], cwd=tmp_path / "r", env=run_env,
-                       capture_output=True, text=True, timeout=60)
+    cmd = ["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"),
+           "f", "--lines", "a b", "--record"]
+    if dead_out == "closed":   # stdout and stderr closed: each write fails
+        cmd = ["bash", "-c", 'exec 1>&- 2>&-; exec "$@"', "_", *cmd]
+    if dead_out == "pipe":   # both into a pipe whose reader is gone (a `| tee` killed by Ctrl-C)
+        import os
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            p = subprocess.run(cmd, cwd=tmp_path / "r", env=run_env, stdout=w, stderr=w, timeout=60)
+        finally:
+            os.close(w)
+    else:
+        p = subprocess.run(cmd, cwd=tmp_path / "r", env=run_env, capture_output=True, text=True,
+                           timeout=60)
     return p, (calls.read_text() if calls.exists() else "")
 
 
@@ -179,6 +191,9 @@ def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(
     p, log = _record(tmp_path, rc=rc)
     assert p.returncode == int(rc), p.stderr
     assert "scripts/mutation.py f --lines a\\ b --record" in log   # each argument kept whole
+    # audit 3: run.sh's 600 min and the 620 min deadline (in seconds) were held by nothing
+    assert "~/run.sh ~/record.log 600 uv run" in log
+    assert "run.sh limit 600 min, deadline 37200 s" in p.stdout
     assert (tmp_path / "out" / "gate.json").exists() is (rc == "0")
     assert ("aws_record: mutation.py exit 3;" in p.stderr) is (rc == "3")
     assert "aws ec2 terminate-instances" in log
@@ -218,14 +233,19 @@ def test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host(tmp_path, case, 
     assert p.returncode == 1 and said in p.stderr, (case, p.stderr)
     assert (tmp_path / "out" / "record.log").read_text() == "copied\n"
     lines = log.splitlines()
+    if case == "misses":   # audit 3: 10 in a row, not 11
+        started = next(i for i, ln in enumerate(lines) if "run.sh" in ln)
+        assert lines[started:].count("ssh true") == 10
     copy = next(i for i, ln in enumerate(lines) if ln.startswith("scp") and "record.log" in ln)
     assert copy < lines.index("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text")
 
 
-def test_one_unread_state_is_no_stop(tmp_path):
+@pytest.mark.parametrize("unread", ["exit 255", "exit 0", "echo None; exit 0"])
+def test_one_unread_state_is_no_stop(tmp_path, unread):
     """Post-green audit (major): one failed describe-instances (a throttle) read `unknown` and ended
-    an hours-long record. The state gets three tries; only a definite one stops the run."""
-    state = _count(tmp_path, "state") + '; [ "$n" -le 3 ] && exit 255; echo running'   # one poll's 3 tries
+    an hours-long record. The state gets three tries; only a definite one stops the run. Audit 3:
+    an empty answer, or aws's `None`, is no state either."""
+    state = _count(tmp_path, "state") + f'; [ "$n" -le 3 ] && {{ {unread}; }}; echo running'   # one poll's 3 tries
     poll = _count(tmp_path, "poll") + '; [ "$n" -ge 2 ]'
     p, log = _record(tmp_path, state=state, poll=poll)
     assert p.returncode == 0, p.stderr
@@ -233,7 +253,8 @@ def test_one_unread_state_is_no_stop(tmp_path):
 
 
 @pytest.mark.parametrize("first, second, code", [("TERM", "TERM", 143), ("TERM", "HUP", 143),
-                                                 ("HUP", "TERM", 129)])
+                                                 ("HUP", "TERM", 129), ("TERM", "INT", 143),
+                                                 ("INT", "TERM", 130)])
 def test_a_signal_mid_run_still_ends_the_host_once(tmp_path, first, second, code):
     """Post-green audit: the INT/TERM traps were tested by nothing. TERM, as a background launch
     may ignore INT. Cleanup ignores a second signal, so terminate and revoke both run. Round 2
@@ -288,6 +309,23 @@ def test_a_cut_launch_is_found_by_its_tag_and_ended(tmp_path):
     assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-9" in log
 
 
+def test_a_cut_launch_the_tag_cant_find_terminates_nothing(tmp_path):
+    """Audit 3: the tag lookup's `None` (aws text for no match) was never driven."""
+    p, log = _record(tmp_path, launch="exit 1", tag="echo None")
+    assert p.returncode == 1 and "terminate-instances" not in log and "BY HAND" not in p.stderr
+
+
+@pytest.mark.parametrize("dead_out", ["pipe", "closed"])
+def test_a_dead_output_still_ends_the_host_and_its_rule(tmp_path, dead_out):
+    """Audit 3 (major): cleanup ran under `set -e` with SIGPIPE at its default, so one message to a
+    dead `| tee` (killed by the same Ctrl-C) or a closed terminal ended it before the terminate or
+    the revoke: the host billed on, the ssh rule stayed open. Every write here fails."""
+    p, log = _record(tmp_path, dead_out=dead_out)
+    assert p.returncode != 0
+    assert log.count("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1") == 1
+    assert log.count("revoke-security-group-ingress") == 1
+
+
 def test_a_failed_revoke_is_said_and_fails_the_run(tmp_path):
     p, _ = _record(tmp_path, revoke="exit 255")
     assert p.returncode == 1 and "aws_record: REVOKE the ssh rule for 198.51.100.4 in sg-1 BY HAND" in p.stderr
@@ -334,18 +372,26 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     calls = tmp_path / "shutdown.calls"
     env = _stubs(tmp_path, shutdown=f'echo "$*" >> {calls}')
     log = tmp_path / "job.log"
-    # the job runs 8 s and a launch must return under 4: a launch that waits takes 8+, and the
-    # 4 s room holds under pre-push's load (a 2 s job against 1.5 s flaked there, 1b-3d-1 retro)
-    probe = ("import os,sys,time; time.sleep(8); "
-             "print('stdin is /dev/null:', os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev); "
+    # the job ends only once the launch has returned (the test then releases it): a launch that
+    # waits for the job never returns. Order, not a time bound: 1.5 s and then 4 s bounds both
+    # flaked under load (1b-3d-1 retro, its third audit)
+    release = tmp_path / "release"
+    probe = (f"import os,sys,time\nfor _ in range(600):\n    if os.path.exists({str(release)!r}): break\n"
+             "    time.sleep(0.05)\n"
+             "print('stdin is /dev/null:', os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev)\n"
              f"sys.exit({code})")
-    t0 = time.monotonic()
     # stdin held open, as ssh's channel is: the launch must not wait on it
     p = subprocess.Popen(["bash", str(run), str(log), "60", sys.executable, "-c", probe],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    out, _ = p.communicate(timeout=20)   # both pipes: a job holding either holds ssh
-    assert time.monotonic() - t0 < 4, "the launch waited for the job"
+    try:
+        out, _ = p.communicate(timeout=20)   # both pipes: a job holding either holds ssh
+    except subprocess.TimeoutExpired:
+        release.touch()
+        p.kill()
+        raise AssertionError("the launch waited for the job") from None
     rc = log.with_name(log.name + ".rc")
+    assert not rc.exists(), "the job ended before its release"
+    release.touch()
     for _ in range(200):
         if rc.exists() and rc.read_text().strip():
             break
