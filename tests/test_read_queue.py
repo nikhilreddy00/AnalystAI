@@ -150,11 +150,18 @@ async def test_a_users_sixth_read_at_once_is_refused_another_users_first_isnt(he
         await _end(tasks)
 
 
-async def test_a_request_read_that_waits_past_its_bound_is_refused(held, monkeypatch):
+@pytest.mark.parametrize("listening", [False, True])
+async def test_a_request_read_that_waits_past_its_bound_is_refused(held, monkeypatch, listening):
+    """1b-3c follow-up: every real request has its `receive` set, and then the read runs under the
+    watcher's own timeout; its expiry must still say "queue wait", never "caller left" (the
+    client is still there), and free the same way."""
     monkeypatch.setattr(cc, "_QUEUE_WAIT", 0.5)
+    client = _Client()   # stays: never says it left
+    cc.request_receive.set(client.receive if listening else None)
     with pytest.raises(cc.ReaderBusy) as e:
         await _read("u1", b"x")
     assert e.value.detail == "queue wait"
+    assert not [t for t in asyncio.all_tasks() if "_watch" in repr(t.get_coro())]
     turns = cc._turns()
     assert turns.reads == 0 and not turns.busy and not turns.waiting
 
@@ -415,6 +422,49 @@ async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_i
         assert r.json()["detail"] == cc._BUSY and reads == []
     finally:
         await _end(tasks)
+
+
+async def test_an_upload_whose_client_leaves_while_it_waits_frees_its_place_through_the_app(
+        held, monkeypatch):
+    """1b-3c follow-up: the disconnect tests set `request_receive` by hand; through the app the
+    watcher listens on what BodyLimit's `counted` wraps (ReadsForRequests sets the outer one), so
+    a wrapper that ate or hid the disconnect passed them. The whole stack: the body delivered,
+    then the client leaves while the upload waits its turn: its place freed, nothing stored."""
+    from api.rate_limit import limiter
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _app
+    limiter.reset()
+    deps = in_memory_deps()
+    boundary = "b0undary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n"
+            f"Content-Type: text/csv\r\n\r\na\n1\n\r\n--{boundary}--\r\n").encode()
+    gone, sent, asked = asyncio.Event(), [], []
+
+    async def receive():
+        asked.append(1)
+        if len(asked) == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/connectors/upload", "raw_path": b"/connectors/upload",
+             "query_string": b"", "root_path": "", "server": ("t", 80), "client": ("127.0.0.1", 1),
+             "headers": [(b"host", b"t"), (b"content-length", str(len(body)).encode()),
+                         (b"content-type", f"multipart/form-data; boundary={boundary}".encode())]}
+    task = asyncio.ensure_future(_app(deps, "u1")(scope, receive, send))
+    for _ in range(100):   # the upload is waiting its turn (the lock is held)
+        if cc._turns().reads == 1:
+            break
+        await asyncio.sleep(0.05)
+    assert cc._turns().reads == 1
+    gone.set()
+    await asyncio.wait_for(task, 10)
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503]
+    assert b"caller left" not in b"".join(m.get("body", b"") for m in sent)   # said in words
+    await _end([])   # its place freed: no read, no bytes, no user left in the queue
 
 
 async def test_a_link_the_queue_cant_take_is_a_503_never_a_400(held, monkeypatch):
