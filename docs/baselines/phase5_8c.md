@@ -2661,3 +2661,43 @@ Retro:
 - the fourth audit named 8 more untested lines (the ssh rule's CIDR and port, the disk) and the INT tests hung in a background suite → P58-136 (recurrence: the same class, each audit reaching lines the last one didn't; and a test that assumed a foreground launch)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 1b-3d-2 (2026-12-22, `5.8c-1b-3d-2`): one reader child per container; 1b-3c's gated follow-ups
+
+Wall clock: 0.5 h (session start 2026-12-22 12:02 → last commit 2026-12-22 12:45)
+
+Slice 2 of 1b-3d. Estimate 11.6 h; stop and ask at 13.9 h. Plan:
+`~/.claude/plans/execute-part-1b-3d-slice-serene-fox-of-2fb6ae39-fd1f-438d-9c6f-eacea1f41269.md`
+(the software factory table, two debate rounds).
+
+**K1, the user's call (2026-12-22):** one reader child per container. Each of compose's api and
+worker gets its own lock file (`READER_LOCK_PATH=/tmp/reader.lock`). Every limit was already sized
+for one child each (1b-3b-2-4). A bare host keeps the shared default, so one child there. The
+per-user share of the wait is `_Turns`' round-robin, which already exists. The residual: N accounts
+× a 60 s read can still push another user past the 120 s wait.
+
+**The bar** (constraint-driven-development):
+- every fix, minors too: a red test first and a plant row;
+- the plants all CAUGHT, and a clean record for the GATED functions;
+- the live proof's B−A said beside its A/A control;
+- no test weakened without its line under Tests changed;
+- one post-green audit (PR #70 took 4).
+
+Repeat risks (`ledger.py --files connectors/csv_connector.py connectors/sql_connector.py api/routes/chat.py docker-compose.yml scripts/live_check/ab.py` and by meaning):
+- P58-38: the shell-edit hook: repo files change through Edit/Write only
+- P58-55: the refresh cap: untouched, the per-container lock leaves refreshes on the api's one child
+- P58-67: a record dies in mutmut's copy or for disk: plants first, the disk floor read before
+- P58-128: a test red under `child_env`: each new test once in a `--detach` worktree
+- P58-136: every review fix, minors too, a red test and a plant
+
+Built (branch `5.8c-1b-3d-2`): (filled as built)
+
+Gates:
+- playwright specs: not done (filled as run)
+- live browser at 1440 px: not done (filled as run)
+- finished domains' filter reads: not done (filled as run)
+- all-domain answer probe: not done (filled as run)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review: filled after review.
+
+Retro:
