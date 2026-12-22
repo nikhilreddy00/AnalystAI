@@ -2,6 +2,7 @@
 their URLs and the install step are read from ci.yml, so a CI change the host lacks fails here,
 not three hours into a run (m2: the MySQL collation; 1b-v-2: `uv sync` without `--extra dev`)."""
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -181,6 +182,9 @@ def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(
     assert (tmp_path / "out" / "gate.json").exists() is (rc == "0")
     assert ("aws_record: mutation.py exit 3;" in p.stderr) is (rc == "3")
     assert "aws ec2 terminate-instances" in log
+    heads = subprocess.run(["git", "bundle", "list-heads", str(tmp_path / "out" / "repo.bundle")],
+                           capture_output=True, text=True, check=True).stdout
+    assert "refs/heads/main" in heads and "refs/heads/part" in heads   # round 2: main was untested
 
 
 @pytest.mark.parametrize("case, kw, said, code", [
@@ -228,15 +232,37 @@ def test_one_unread_state_is_no_stop(tmp_path):
     assert log.count("State.Name") == 3
 
 
-def test_a_term_mid_run_still_ends_the_host(tmp_path):
+@pytest.mark.parametrize("first, second, code", [("TERM", "TERM", 143), ("TERM", "HUP", 143),
+                                                 ("HUP", "TERM", 129)])
+def test_a_signal_mid_run_still_ends_the_host_once(tmp_path, first, second, code):
     """Post-green audit: the INT/TERM traps were tested by nothing. TERM, as a background launch
-    may ignore INT. Cleanup ignores a second signal, so terminate and revoke both run."""
-    p, log = _record(tmp_path, poll="kill -TERM $PPID; exit 1",   # and a second TERM in cleanup
-                     host="'~/hours.sh') kill -TERM $PPID; echo 0.10 h ;;")
-    assert p.returncode == 143, p.stderr
-    assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-1" in log
-    assert "revoke-security-group-ingress" in log
+    may ignore INT. Cleanup ignores a second signal, so terminate and revoke both run. Round 2
+    (major): HUP had no trap and wasn't ignored in cleanup, so Ctrl-C then closing the terminal
+    left the host billing; and cleanup runs once (its exit re-entered it without `trap - EXIT`)."""
+    p, log = _record(tmp_path, poll=f"kill -{first} $PPID; exit 1",   # and a second in cleanup
+                     host=f"'~/hours.sh') kill -{second} $PPID; echo 0.10 h ;;")
+    assert p.returncode == code, p.stderr
+    assert log.count("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1") == 1
+    assert log.count("revoke-security-group-ingress") == 1
     assert (tmp_path / "out" / "record.log").exists()
+
+
+def test_a_record_without_mutation_args_is_refused(tmp_path):
+    """Post-green audit round 2: the usage guard survived every test."""
+    env = _stubs(tmp_path, aws=f"echo aws >> {tmp_path}/calls")
+    p = subprocess.run(["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out")],
+                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 2 and "usage: aws_record.sh <out-dir> <mutation.py args...>" in p.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+def test_a_good_poll_resets_the_missed_ones(tmp_path):
+    """Post-green audit round 2: misses that never reset (10 in all, not in a row, ended the run)
+    survived every test. Here ssh fails 9 polls in 10 and the record still ends on its result."""
+    up = _count(tmp_path, "up") + '; [ $((n % 10)) -eq 0 ]'
+    p, _ = _record(tmp_path, poll=_count(tmp_path, "poll") + '; [ "$n" -ge 25 ]',
+                   host=f"true) [ -e {tmp_path}/started ] || exit 0; {up} ;;")
+    assert p.returncode == 0, p.stderr
 
 
 @pytest.mark.parametrize("case, kw, said", [
@@ -267,19 +293,20 @@ def test_a_failed_revoke_is_said_and_fails_the_run(tmp_path):
     assert p.returncode == 1 and "aws_record: REVOKE the ssh rule for 198.51.100.4 in sg-1 BY HAND" in p.stderr
 
 
-def test_every_way_aws_record_stops_is_a_test_here():
+def test_every_message_aws_record_says_is_a_test_here():
     """Post-green audit of PR #70 (P58-136 recurring): the review round's minor fixes added guards
     to aws_record.sh with no test, and 8 of 8 blind holdouts survived. Every message the script
     says on stderr names its path; each one's opening words (up to the first variable) must be in
-    this file, so a new guard without a test fails here. A presence check: the tests that hold the
-    words are the ones that drive the path."""
+    this file, so a new guard that says something and has no test fails here. It reads messages
+    only: a silent guard (a trap, a counter, an argument) needs its own test (round 2: 7 of 8
+    holdouts were silent ones). A presence check: the tests that hold the words drive the path."""
     import re
     script = (ROOT / "scripts" / "aws_record.sh").read_text()
     here = Path(__file__).read_text()
     said = {m.group(1) for ln in script.splitlines() if ">&2" in ln
-            for m in re.finditer(r'"(aws_record: [^"$]*)', ln)}
-    assert len(said) >= 12, "no vacuous pass: the script's stderr messages are read"
-    assert all(s.startswith("aws_record: ") for s in said)
+            for m in re.finditer(r'"((?:aws_record|usage): [^"$]*)', ln)}
+    assert len(said) >= 13, "no vacuous pass: the script's stderr messages are read"
+    assert any(s.startswith("usage: ") for s in said)
     assert sorted(s for s in said if s.rstrip() not in here) == []
 
 

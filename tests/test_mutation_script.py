@@ -1077,7 +1077,7 @@ def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys,
             mutation.main()
 
 
-def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
+def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path, monkeypatch, capsys):
     """Retro 1b-3d-1: 2.4 GB of worktrees a killed run left (its `finally` never ran) sat in the
     temp dir while a record was refused for disk. A run holds its folder's lock while it lives
     (the kernel frees it on any death), so the next worktree sweeps every folder whose lock is
@@ -1097,17 +1097,28 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path):
         (d / mutation.LOCK).touch()
     held = open(live / mutation.LOCK)
     fcntl.flock(held, fcntl.LOCK_EX)
-    minutes, past = time.time() - 120, time.time() - mutation.LOCKLESS_S - 60
-    for d, t in ((live, minutes), (dead, minutes), (old, past), (unlocked, time.time() - 3600)):
+    # round 2: the 6 h is held from both sides (2 h, or 12 h, failed no test before)
+    minutes, past = time.time() - 120, time.time() - 6 * 3600 - 60
+    for d, t in ((live, minutes), (dead, minutes), (old, past), (unlocked, time.time() - 5.9 * 3600)):
         os.utime(d, (t, t))
     (new / mutation.LOCK).touch()   # a fresh folder's lock not yet taken: kept (review)
     (tmp_path / "other-dir").mkdir()
+    target = tmp_path / "other-dir" / "kept"   # round 2: a symlinked folder is never followed
+    target.mkdir()
+    (target / mutation.LOCK).touch()
+    os.utime(target, (past, past))
+    (tmp_path / "analystai-mutation-link").symlink_to(target)
+    ran = []
+    real_run = mutation.subprocess.run
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: ran.append(a[0]) or real_run(["true"]))
     swept = mutation.sweep(tmp_path)
     held.close()
     assert sorted(p.name for p in swept) == ["analystai-mutation-dead", "analystai-mutation-old"]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
-        "analystai-mutation-live", "analystai-mutation-new", "analystai-mutation-unlocked-run",
-        "other-dir"]
+        "analystai-mutation-link", "analystai-mutation-live", "analystai-mutation-new",
+        "analystai-mutation-unlocked-run", "other-dir"]
+    assert target.is_dir() and "could not be removed" not in capsys.readouterr().err
+    assert ran == [["git", "-C", str(mutation.ROOT), "worktree", "prune"]]   # round 2: was untested
 
 
 def test_a_sweep_with_nothing_to_remove_is_silent_and_prunes_nothing(tmp_path, monkeypatch, capsys):

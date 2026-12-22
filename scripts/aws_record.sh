@@ -33,7 +33,7 @@ tag="aai-record-$(date +%s)-$$"; id=""; added=""; host=""; started=""
 cleanup() {
   local rc=$1
   trap - EXIT
-  trap '' INT TERM   # a second Ctrl-C can't cut the terminate short
+  trap '' INT TERM HUP   # a second signal (Ctrl-C, then the terminal closed) can't cut the terminate short
   # an abort keeps the log; ServerAlive ends a stalled copy in ~30 s
   [ -n "$started" ] && { scp -q "${O[@]}" -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
     "ubuntu@$host:record.log" "$out/record.log" 2>/dev/null \
@@ -59,6 +59,7 @@ cleanup() {
 trap 'cleanup $?' EXIT
 trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
+trap 'cleanup 129' HUP
 if err=$(aws ec2 authorize-security-group-ingress --region $r --group-id "$sg" --protocol tcp \
            --port 22 --cidr "$ip/32" 2>&1 > /dev/null); then added=1
 elif [[ $err != *InvalidPermission.Duplicate* ]]; then
