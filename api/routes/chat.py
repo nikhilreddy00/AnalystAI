@@ -169,9 +169,13 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
             except ReaderBusy:   # the queue full: a 503, try again
                 raise
             except Exception as exc:   # the source's own outage (down, a dropped table, a revoked
-                # key: no connector types them all; review 1b-3d-2), its trace kept for a bug
-                log.warning("dataset switch: the earlier source didn't read (%s)",
-                            type(exc).__name__, exc_info=True)
+                # key: no connector types them all; review 1b-3d-2). Its frames kept for a bug of
+                # ours, never its text: a driver's can quote a row no guard value covers yet
+                import traceback
+                log.warning("dataset switch: the earlier source didn't read (%s) at %s",
+                            type(exc).__name__, ", ".join(
+                                f"{f.filename}:{f.lineno} in {f.name}"
+                                for f in traceback.extract_tb(exc.__traceback__)))
                 raise unreadable from exc
         # the stored path is the session's own upload, checked before any read (1b-3c audit); not
         # it is the thread's stored data gone wrong, never the request: said as unreadable

@@ -799,8 +799,8 @@ def test_a_live_sources_failed_reread_keeps_its_409_never_our_500(tmp_path, monk
 
     import api.routes.chat as chat
 
-    async def down(_session):
-        raise ValueError("Table 'encounters' does not exist")
+    async def down(_session):   # a driver's text can quote a row: a name no guard knows yet
+        raise ValueError("Table 'encounters' does not exist near 'Alma Quintero'")
     monkeypatch.setattr(chat, "_reread_source_pii", down)
     s = _switch_session(tmp_path, monkeypatch)   # a patient session, its source a database
     s.connector_config = ConnectorConfig(type=ConnectorType.SQL, connection_string="sqlite://",
@@ -811,7 +811,10 @@ def test_a_live_sources_failed_reread_keeps_its_409_never_our_500(tmp_path, monk
     assert err.value.status_code == 409 and "Start a new analysis" in err.value.detail
     said = [(r.levelno, r.getMessage()) for r in caplog.records]
     assert len(said) == 1 and said[0][0] == logging.WARNING and "upload" not in said[0][1]
-    assert caplog.records[0].exc_info   # a bug of ours behind it stays traceable
+    # a bug of ours behind it stays traceable by its frames, never its message (commit security
+    # review: a patient source's traceback text can quote a row the guard has no value for)
+    assert "in down" in said[0][1] and "Quintero" not in caplog.text
+    assert not caplog.records[0].exc_info
 
 
 def test_a_gone_upload_root_in_a_switch_is_one_error(tmp_path, monkeypatch, caplog):
