@@ -89,9 +89,9 @@ ssh "${O[@]}" "ubuntu@$host" "git clone -q -b $(printf %q "$branch") repo.bundle
   && git config user.name aws && git config user.email aws@localhost && bash ~/sync.sh > ~/sync.log 2>&1" \
   < /dev/null || { scp -q "${O[@]}" "ubuntu@$host:sync.log" "$out/sync.log" || true
                    echo "aws_record: the host's install failed ($out/sync.log)" >&2; exit 1; }
+started=1   # before the launch: an ssh cut after run.sh began still brings record.log back (audit 4)
 ssh "${O[@]}" "ubuntu@$host" "cd repo && source ~/env.sh && ~/run.sh ~/record.log $limit uv run python \
   scripts/mutation.py $(printf '%q ' "$@")" < /dev/null
-started=1
 # bounded: past run.sh's limit the host has terminated itself; a run of failed ssh is said
 deadline=$(( $(date +%s) + deadline_s )); misses=0
 until ssh "${O[@]}" "ubuntu@$host" 'test -f ~/record.log.rc' < /dev/null 2>/dev/null; do

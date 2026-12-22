@@ -2639,10 +2639,15 @@ the timing test checks order, not a time bound (it flaked once more under load).
 covered only the last audit's lines; the structural fix, generated plants for every shell-script
 line, is left to the handoff.
 
+Fourth audit (at 34cac974): its own plants run was refused by permissions, so its 0 of 8 is a
+reading; each named line (the ssh rule's CIDR and port, the disk, the tag, ssh's boot retries,
+the poll wait, the sweep's prefix, the lock's name) now has a test and a plant (d1-d9), run by the
+plants check here. Its major, reproduced: the INT tests hung in a suite started in the background
+(SIGINT inherited ignored); the script under test now starts with INT at default (r11).
+
 Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
-for 6 h, so only a lockless run longer than that could be swept. INT's trap is not driven by a
-test, because a background launch may ignore INT; TERM's trap, the same cleanup with another code,
-is. The second audit's minors, for the handoff: `<log>.rc` written in place (a poll can read it
+for 6 h, so only a lockless run longer than that could be swept. A background launch inherits INT
+ignored (bash can't trap it): stop a background record with TERM. The second audit's minors, for the handoff: `<log>.rc` written in place (a poll can read it
 empty for an instant); a TERM waits for the foreground ssh; two records from one IP share one ssh
 rule; a launch cut within seconds may miss the tag lookup (the host's own timer ends it).
 
@@ -2653,5 +2658,6 @@ Retro:
 - the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
 - the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence: the message check reads messages only, so silent guards went untested; a claim names what its check reads)
 - the third audit's 8 of 8 holdouts survived (boundaries, constants) and its major left the ssh rule open on a dead `| tee` → P58-136 (recurrence: hand-picked plants cover only the last audit's lines; generated per-line plants for shell scripts go to the handoff)
+- the fourth audit named 8 more untested lines (the ssh rule's CIDR and port, the disk) and the INT tests hung in a background suite → P58-136 (recurrence: the same class, each audit reaching lines the last one didn't; and a test that assumed a foreground launch)
 
 **Spend:** $0 model spend, no AWS.

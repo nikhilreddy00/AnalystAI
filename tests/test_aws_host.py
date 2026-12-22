@@ -143,23 +143,32 @@ esac"""
 eval "t=\\${{$#}}"
 case "$*" in {scp_fails or "NEVER"}) exit 1 ;; esac
 echo copied > "$t" """
-    run_env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl=ip),
+    sleep = f'echo "sleep $*" >> {calls}'   # logged, never waited: the poll's waits are seen
+    run_env = {**_stubs(tmp_path, aws=aws, ssh=ssh, scp=scp, curl=ip, sleep=sleep),
                "AWS_WAIT_S": "0", "AWS_POLL_S": "0", **(env or {})}
     cmd = ["bash", str(ROOT / "scripts" / "aws_record.sh"), str(tmp_path / "out"),
            "f", "--lines", "a b", "--record"]
     if dead_out == "closed":   # stdout and stderr closed: each write fails
         cmd = ["bash", "-c", 'exec 1>&- 2>&-; exec "$@"', "_", *cmd]
+    import signal
+
+    def default_int():
+        # audit 4: a suite started in the background (suite.py, a backgrounded push) hands its
+        # children SIGINT ignored, and bash can't trap a signal ignored on entry: the INT cases
+        # hung. The script under test starts as a foreground run of it would.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
     if dead_out == "pipe":   # both into a pipe whose reader is gone (a `| tee` killed by Ctrl-C)
         import os
         r, w = os.pipe()
         os.close(r)
         try:
-            p = subprocess.run(cmd, cwd=tmp_path / "r", env=run_env, stdout=w, stderr=w, timeout=60)
+            p = subprocess.run(cmd, cwd=tmp_path / "r", env=run_env, stdout=w, stderr=w, timeout=60,
+                               preexec_fn=default_int)
         finally:
             os.close(w)
     else:
         p = subprocess.run(cmd, cwd=tmp_path / "r", env=run_env, capture_output=True, text=True,
-                           timeout=60)
+                           timeout=60, preexec_fn=default_int)
     return p, (calls.read_text() if calls.exists() else "")
 
 
@@ -179,9 +188,15 @@ def test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_
     lines = log.splitlines()
     term = lines.index("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text")
     assert lines.index("ssh ~/hours.sh") < term   # the hours before the host is gone
+    # audit 4: the rule opened and the rule revoked are this IP's port 22 only
+    rule = "--protocol tcp --port 22 --cidr 198.51.100.4/32"
+    assert [ln for ln in lines if "authorize-security-group-ingress" in ln][0].endswith(rule)
     revoke = [ln for ln in lines if "revoke-security-group-ingress" in ln]
-    assert len(revoke) == ours and all("--cidr 198.51.100.4/32" in ln for ln in revoke)
+    assert len(revoke) == ours and all(ln.endswith(rule) for ln in revoke)
     assert "--instance-initiated-shutdown-behavior terminate" in log   # its own timers end it too
+    assert "DeleteOnTermination=true" in log   # the disk goes with the host (audit 4)
+    # one tag per record (time and pid): a cut launch's lookup finds no other record's host
+    assert re.search(r"Value=aai-record-\d{9,}-\d+\}", log)
     assert (tmp_path / "out" / "hours.txt").read_text().startswith("0.10 h")
 
 
@@ -233,9 +248,10 @@ def test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host(tmp_path, case, 
     assert p.returncode == 1 and said in p.stderr, (case, p.stderr)
     assert (tmp_path / "out" / "record.log").read_text() == "copied\n"
     lines = log.splitlines()
-    if case == "misses":   # audit 3: 10 in a row, not 11
+    if case == "misses":   # audit 3: 10 in a row, not 11; audit 4: a poll's wait between each
         started = next(i for i, ln in enumerate(lines) if "run.sh" in ln)
         assert lines[started:].count("ssh true") == 10
+        assert lines[started:].count("sleep 0") == 9
     copy = next(i for i, ln in enumerate(lines) if ln.startswith("scp") and "record.log" in ln)
     assert copy < lines.index("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1 --output text")
 
@@ -307,6 +323,21 @@ def test_a_cut_launch_is_found_by_its_tag_and_ended(tmp_path):
     assert p.returncode != 0
     assert "tag:Name,Values=aai-record-" in log
     assert "aws ec2 terminate-instances --region us-east-2 --instance-ids i-9" in log
+
+
+def test_a_host_still_booting_is_waited_for(tmp_path):
+    """Audit 4: ssh's 60 tries while the host boots were held by nothing (one try passed)."""
+    up = _count(tmp_path, "up") + '; [ "$n" -ge 5 ]'
+    p, _ = _record(tmp_path, host=f"true) [ -e {tmp_path}/started ] && exit 0; {up} ;;")
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_launch_ssh_that_fails_still_brings_the_log_back(tmp_path):
+    """Audit 4: `started` was set only after run.sh's ssh returned 0, so a run.sh launched but its
+    ssh cut lost record.log on the abort."""
+    p, _ = _record(tmp_path, host=f"*run.sh*) touch {tmp_path}/started; exit 255 ;;")
+    assert p.returncode != 0
+    assert (tmp_path / "out" / "record.log").read_text() == "copied\n"
 
 
 def test_a_cut_launch_the_tag_cant_find_terminates_nothing(tmp_path):
