@@ -25,6 +25,8 @@ missed by the tag lookup (eventually consistent): the host's own 10 h timer ends
 ## Tests changed
 
 - `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer`: order replaces the time bound. The job ends only when the test releases it after the launch returned, so a launch that waits never returns (a 20 s timeout fails it). The 4 s bound still flaked under load in the third audit. Not weaker: plant t1 is still caught (plants.txt)
+- `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (check removed): the `< 4` s assert is gone, replaced by the order check above (the job is released only after the launch returned; `.rc` absent until then). A waiting launch fails by the 20 s timeout instead; plant t1 caught
+- `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (early exit): the `raise AssertionError` in the timeout branch is the failure itself (a launch that waited), after releasing and killing the job so nothing is left running; not a skip
 - `tests/test_aws_host.py::test_one_unread_state_is_no_stop`: parametrized over a failed, an empty and a `None` reply; stronger (plants c5, c5')
 - `tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once`: INT pairs added; stronger (plant c4)
 - `tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host`: the misses case counts exactly 10 ssh checks; stronger (plant c1)
