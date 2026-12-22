@@ -24,7 +24,7 @@ missed by the tag lookup (eventually consistent): the host's own 10 h timer ends
 
 ## Tests changed
 
-- `tests/test_aws_host.py::_record` (fourth audit): the script under test starts with SIGINT at default (`preexec_fn`), and `sleep` is a logging fake. A suite run in the background handed it INT ignored, and the INT cases hung to the 60 s timeout. Not weaker: the INT cases still fail on c4, and the poll's waits are now asserted (d6)
+- `tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once` (fourth audit): its helper `_record` now starts the script with SIGINT at default (`preexec_fn`), and `sleep` is a logging fake. A suite run in the background handed it INT ignored, and the INT cases hung to the 60 s timeout. Not weaker: the INT cases still fail on c4, and the poll's waits are now asserted (d6)
 - `tests/test_aws_host.py::test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule`: asserts the rule opened and revoked (port 22, this IP), `DeleteOnTermination=true` and a per-record tag; stronger (d1-d4)
 - `tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept`: `other-dir` is old with a free lock, so only the prefix keeps it; stronger (d7)
 - `tests/test_mutation_script.py::test_a_worktree_sweeps_first_and_holds_its_lock_while_it_lives`: asserts the lock's name; stronger (d8)
