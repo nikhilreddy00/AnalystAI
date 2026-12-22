@@ -211,8 +211,12 @@ def _existing_unlocked(live: "list[Dataset]", dataset_id: str | None,
 def _delete_upload(path: str | None, user_id: str) -> None:
     """Remove an upload file, only if it is inside this user's upload folder."""
     from connectors.csv_connector import check_upload_owner
-    if path and check_upload_owner(path, user_id) is None:
-        Path(path).unlink(missing_ok=True)
+    if not path:
+        return
+    if reason := check_upload_owner(path, user_id):   # kept, said (review 1b-3d-2: no trace)
+        logging.getLogger(__name__).warning("upload not deleted: %s", reason)
+        return
+    Path(path).unlink(missing_ok=True)
 
 
 @dataclass

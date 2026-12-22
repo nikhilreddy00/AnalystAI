@@ -242,8 +242,9 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
         with caplog.at_level("INFO", logger=cc.logger.name), pytest.raises(IngestionError) as e:
             await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
         assert e.value.detail == "missing upload"
-        # 1b-3d-2: the log names the suffix, never the stored path (a gone root is its own error)
-        assert "stored upload missing (.csv)" in caplog.text and str(tmp_path) not in caplog.text
+        # 1b-3d-2: the log names it under the root, never the server's path (a gone root is its
+        # own error)
+        assert "stored upload missing (gone.csv)" in caplog.text and str(tmp_path) not in caplog.text
     finally:
         await _end([task])
 
@@ -464,6 +465,7 @@ async def test_an_upload_whose_client_leaves_while_it_waits_frees_its_place_thro
     await asyncio.wait_for(task, 10)
     assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503]
     assert b"caller left" not in b"".join(m.get("body", b"") for m in sent)   # said in words
+    assert await deps.session_store.list_datasets("u1") == []   # nothing stored for no one
     await _end([])   # its place freed: no read, no bytes, no user left in the queue
 
 
@@ -487,7 +489,9 @@ async def test_a_link_the_queue_cant_take_is_a_503_never_a_400(held, monkeypatch
 
 
 async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_over(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, caplog):
+    """Review 1b-3d-2: and logs no ERROR: a full queue is no bug of ours (a ReaderBusy dropped
+    from chat's re-raise was logged as one, the 503 unchanged)."""
     from agents.ingestion_agent import build_contract, prepare_frame
     from api.routes.chat import _last_turn_pii
     from evals import datagen
@@ -505,14 +509,17 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
     async def busy(*_a, **_k):
         raise cc.ReaderBusy("queue full (reads)")
     monkeypatch.setattr(cc, "read_untrusted", busy)
-    with pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
+    with caplog.at_level("INFO", logger="api.routes.chat"), \
+            pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
         await _last_turn_pii(s)
+    assert not [r for r in caplog.records if r.name == "api.routes.chat"]
     # a live source (a Sheet): read again through ingestion, the same refusal reaches the route
     import agents.ingestion_agent as ingestion
     monkeypatch.setattr(ingestion, "seed_phi_guard", busy)
     s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
-    with pytest.raises(cc.ReaderBusy):
+    with caplog.at_level("INFO", logger="api.routes.chat"), pytest.raises(cc.ReaderBusy):
         await _last_turn_pii(s)
+    assert not [r for r in caplog.records if r.name == "api.routes.chat"]
 
 
 async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes(
@@ -535,7 +542,6 @@ async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_byte
         given.append(source)
         raise cc.ReaderBusy("stop here")
     monkeypatch.setattr(cc, "read_untrusted", spy)
-    monkeypatch.setattr(cc, "_validate_upload_path", lambda p: path)   # tmp_path isn't uploads/
     config = ConnectorConfig(type=ConnectorType.CSV, file_path=str(path))
     with pytest.raises(cc.ReaderBusy):   # a run's read (the ingestion connector)
         await cc.CSVConnector(config)._read()

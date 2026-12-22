@@ -702,9 +702,9 @@ def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_pa
         raise IngestionError("read memory", "This file needs more memory to read.")
     monkeypatch.setattr("connectors.csv_connector.read_untrusted", ran_out)
     caplog.clear()
-    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException):
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
         asyncio.run(_last_turn_pii(s))
-    assert "didn't read (read memory)" in caplog.text
+    assert e.value.status_code == 409 and "didn't read (read memory)" in caplog.text
 
 
 def test_a_switch_parses_the_cached_frame_off_the_event_loop(monkeypatch):

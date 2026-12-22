@@ -6,6 +6,8 @@ import errno
 import logging
 import os
 import signal
+import sys
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -172,11 +174,108 @@ async def test_a_symlink_loop_is_said_as_a_link_never_missing_or_a_crash(tmp_pat
 async def test_a_gone_upload_root_is_our_error_said_once_never_a_missing_upload(tmp_path,
                                                                                monkeypatch, caplog):
     """1b-3c follow-up: a volume gone read as every upload "missing: upload it again"; it is the
-    server's to fix: an error (a 500) and one ERROR line."""
+    server's to fix: an error (a 500) naming the root, logged once by its caller (a run's _fail,
+    chat's switch): its own ERROR line made two (review, 1b-3d-2)."""
     monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve() / "gone")
-    with caplog.at_level(logging.INFO, logger=cc.__name__), pytest.raises(RuntimeError):
+    with caplog.at_level(logging.INFO, logger=cc.__name__), \
+            pytest.raises(RuntimeError, match="upload root .*/gone is gone"):
         await cc.read_untrusted(tmp_path.resolve() / "gone" / "u1" / "x.csv", ".csv")
-    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert caplog.records == []
+
+
+async def test_a_missing_upload_is_a_warning_naming_it_under_the_root(tmp_path, monkeypatch,
+                                                                     caplog):
+    """Review 1b-3d-2: logged as its suffix at INFO, a volume mounted empty (every upload
+    missing) was untraceable; its path under the root says whose and which, never the server's."""
+    root = _uploads(tmp_path, monkeypatch)
+    with caplog.at_level(logging.INFO, logger=cc.__name__), pytest.raises(IngestionError):
+        await cc.read_untrusted(root / "u1" / "gone.csv", ".csv")
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.WARNING, "file read refused: stored upload missing (u1/gone.csv)")]
+
+
+async def test_a_relative_stored_path_is_the_file_it_was_checked_as(tmp_path, monkeypatch):
+    """Review 1b-3d-2: a relative path was checked against the API's directory and opened against
+    the reader's (its forkserver's, started earlier): a chdir between made them two files."""
+    root = _uploads(tmp_path, monkeypatch)
+    (root / "u1" / "x.csv").write_bytes(b"a\n1\n")
+    cc.start_reader()
+    monkeypatch.chdir(tmp_path)
+    cc.reading_for.set(("u1", False))
+    df, _ = await cc.read_untrusted(Path("uploads/u1/x.csv"), ".csv")
+    assert list(df["a"]) == [1]
+
+
+def _table_full_in_pandas(content, suffix):   # a parser's own error over the host's full table
+    try:
+        raise OSError(errno.ENFILE, "Too many open files in system")
+    except OSError as exc:
+        raise ValueError("pandas could not open its temp file") from exc
+
+
+class _NoDescriptor:
+    def __reduce__(self):   # the result's write finds the host's file table full
+        raise OSError(errno.ENFILE, "Too many open files in system")
+
+
+def _table_full_at_write(content, suffix):
+    return _NoDescriptor(), {}
+
+
+@pytest.mark.parametrize("target", [_table_full_in_pandas, _table_full_at_write])
+async def test_a_full_file_table_anywhere_in_the_read_is_try_again(target):
+    """Review 1b-3d-2: only an ENFILE raised as itself was "try again"; one under a parser's
+    error, or at the result's write, was our bug (a 500)."""
+    cc.reading_for.set(("u1", False))
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"a\n1\n", ".csv", _target=target)
+    assert e.value.detail == "read descriptors" and e.value.retryable
+
+
+async def test_a_csv_sources_test_names_no_server_path_and_says_a_loop(tmp_path, monkeypatch):
+    """Review 1b-3d-2: "File not found: /app/uploads/..." told the user the server's layout, and
+    a looped link escaped `test_connection` as a 500."""
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    root = _uploads(tmp_path, monkeypatch)
+    loop = root / "u1" / "loop.csv"
+    loop.symlink_to(loop)
+    said = [await cc.CSVConnector(ConnectorConfig(type=ConnectorType.CSV, file_path=str(p)))
+            .test_connection() for p in (root / "u1" / "gone.csv", loop)]
+    assert said == [(False, "File not found."), (False, cc._link_refused().user_message)]
+
+
+def test_an_upload_a_delete_refuses_is_said(tmp_path, monkeypatch, caplog):
+    """Review 1b-3d-2: a looped or foreign path left the file and no trace."""
+    from memory.session_store import _delete_upload
+    root = _uploads(tmp_path, monkeypatch)
+    loop = root / "u1" / "loop.csv"
+    loop.symlink_to(loop)
+    with caplog.at_level(logging.WARNING, logger="memory.session_store"):
+        _delete_upload(str(loop), "u1")
+    assert "upload not deleted" in caplog.text and "a link" in caplog.text
+
+
+def test_the_oom_probe_writes_back_the_score_it_read(tmp_path, monkeypatch):
+    """Review 1b-3d-2, on any host: a probe opening read-only (every Linux host warned) or writing
+    another value (1000: the API the OOM killer's first pick) passed the failure-only test."""
+    import builtins
+    real, adj = builtins.open, tmp_path / "oom_score_adj"
+    adj.write_text("-17\n")
+    monkeypatch.setattr(builtins, "open", lambda p, *a, **k: real(
+        adj if str(p) == "/proc/self/oom_score_adj" else p, *a, **k))
+    assert cc._oom_steerable() is True
+    assert adj.read_text() == "-17\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's /proc")
+def test_a_reader_that_can_steer_the_oom_killer_starts_silent_its_own_score_unchanged(caplog):
+    """Review 1b-3d-2: only the probe's failure was tested: a probe writing another value (1000:
+    the API the OOM killer's first pick) or opening read-only (every host warned) passed."""
+    before = Path("/proc/self/oom_score_adj").read_text()
+    with caplog.at_level(logging.WARNING, logger=cc.__name__):
+        cc.start_reader()
+    assert Path("/proc/self/oom_score_adj").read_text() == before
+    assert "OOM killer" not in caplog.text
 
 
 def test_a_reader_that_cant_steer_the_oom_killer_is_said_once_at_start(monkeypatch, caplog):

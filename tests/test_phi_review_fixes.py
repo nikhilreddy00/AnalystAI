@@ -772,7 +772,7 @@ def _switch_session(tmp_path, monkeypatch, owner: str = "u1", user: str = "u1"):
                            connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
 
 
-def test_a_switch_never_reads_another_users_upload(tmp_path, monkeypatch):
+def test_a_switch_never_reads_another_users_upload(tmp_path, monkeypatch, caplog):
     """1b-3c pre-merge audit: the switch read the stored path without checking its owner."""
     from fastapi import HTTPException
 
@@ -783,7 +783,48 @@ def test_a_switch_never_reads_another_users_upload(tmp_path, monkeypatch):
     monkeypatch.setattr(csvc, "read_untrusted", lambda *a, **k: read.append(a) or real(*a, **k))
     with pytest.raises(HTTPException) as err:
         asyncio.run(_last_turn_pii(_switch_session(tmp_path, monkeypatch, owner="u2")))
-    assert err.value.status_code == 403 and read == []
+    # the thread's own stored data is wrong, not the request: a 409 the user can act on (review
+    # 1b-3d-2: a bare 403 on their own conversation), one ERROR for us, never "read failed"
+    assert err.value.status_code == 409 and "Start a new analysis" in err.value.detail
+    assert read == []
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "isn't the session's" in errors[0]
+
+
+def test_a_live_sources_failed_reread_keeps_its_409_never_our_500(tmp_path, monkeypatch, caplog):
+    """Review 1b-3d-2: narrowing the switch's except to the reader's refusal also caught a
+    database or API source's own outage (a dropped table, the server down, a revoked key: no
+    connector types them all): a 500 logged as "the earlier upload's read failed"."""
+    from fastapi import HTTPException
+
+    import api.routes.chat as chat
+
+    async def down(_session):
+        raise ValueError("Table 'encounters' does not exist")
+    monkeypatch.setattr(chat, "_reread_source_pii", down)
+    s = _switch_session(tmp_path, monkeypatch)   # a patient session, its source a database
+    s.connector_config = ConnectorConfig(type=ConnectorType.SQL, connection_string="sqlite://",
+                                         table_name="encounters")
+    with caplog.at_level(logging.INFO, logger="api.routes.chat"), \
+            pytest.raises(HTTPException) as err:
+        asyncio.run(chat._last_turn_pii(s))
+    assert err.value.status_code == 409 and "Start a new analysis" in err.value.detail
+    said = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert len(said) == 1 and said[0][0] == logging.WARNING and "upload" not in said[0][1]
+    assert caplog.records[0].exc_info   # a bug of ours behind it stays traceable
+
+
+def test_a_gone_upload_root_in_a_switch_is_one_error(tmp_path, monkeypatch, caplog):
+    """Review 1b-3d-2: the read's own ERROR and the switch's made two lines for one cause."""
+    import shutil
+
+    import connectors.csv_connector as csvc
+    from api.routes.chat import _last_turn_pii
+    s = _switch_session(tmp_path, monkeypatch)
+    shutil.rmtree(csvc._UPLOADS_DIR)
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="upload root"):
+        asyncio.run(_last_turn_pii(s))
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
 
 
 def test_our_own_bug_in_a_switch_is_a_500_and_an_error_never_start_again(tmp_path, monkeypatch, caplog):

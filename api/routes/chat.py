@@ -160,21 +160,31 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
 
         from connectors.csv_connector import ReaderBusy, read_untrusted
         path = session.connector_config.file_path if session.connector_config else None
-        try:   # a purged file is as unreadable as a corrupt one
-            if not path:   # a database or API: read again, as a follow-up's guard does
+        unreadable = HTTPException(status_code=409, detail="The earlier version of this dataset "
+                                   "can't be read, so this conversation can't switch to a new "
+                                   "one. Start a new analysis instead.")
+        if not path:   # a database or API: read again, as a follow-up's guard does
+            try:
                 return await _reread_source_pii(session)
-            # the stored path is the session's own upload, checked before any read (1b-3c audit)
-            if reason := check_upload_owner(path, session.user_id):
-                log.error("dataset switch: the stored upload isn't the session's (%s)", reason)
-                raise HTTPException(status_code=403, detail=reason)
+            except ReaderBusy:   # the queue full: a 503, try again
+                raise
+            except Exception as exc:   # the source's own outage (down, a dropped table, a revoked
+                # key: no connector types them all; review 1b-3d-2), its trace kept for a bug
+                log.warning("dataset switch: the earlier source didn't read (%s)",
+                            type(exc).__name__, exc_info=True)
+                raise unreadable from exc
+        # the stored path is the session's own upload, checked before any read (1b-3c audit); not
+        # it is the thread's stored data gone wrong, never the request: said as unreadable
+        if reason := check_upload_owner(path, session.user_id):
+            log.error("dataset switch: the stored upload isn't the session's (%s)", reason)
+            raise unreadable
+        try:   # a purged file is as unreadable as a corrupt one
             raw, _ = await read_untrusted(Path(path), Path(path).suffix.lower())   # opened in the
             # child (1b-3c): the API holds no bytes while the read waits
         except IngestionError as exc:   # its patient names can't be guarded: don't switch blind
             log.warning("dataset switch: the earlier upload didn't read (%s)", exc.detail)
-            raise HTTPException(status_code=409, detail="The earlier version of this dataset "
-                                "can't be read, so this conversation can't switch to a new one. "
-                                "Start a new analysis instead.") from exc
-        except (ReaderBusy, HTTPException):   # the queue full (503, try again) or refused above
+            raise unreadable from exc
+        except ReaderBusy:   # the queue full: a 503, try again
             raise
         except Exception:   # our bug, never the file's: a 500, logged with its trace (1b-3c
             log.exception("dataset switch: the earlier upload's read failed")   # audit: it was

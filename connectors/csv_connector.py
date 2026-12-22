@@ -936,19 +936,21 @@ def _said(exc: BaseException) -> tuple:
     # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
     # wins over a later error: running out is the cause the user can act on. A group's members
     # too (1b-3c): `subgroup` would miss a member's own chain.
-    seen, links = set(), [exc]
+    seen, links, table_full = set(), [exc], False
     while links:
         link = links.pop()
         if link is None or id(link) in seen:   # a cycle ends
             continue
         if isinstance(link, MemoryError):
             return ("memory", None, None)
+        # the host's file table full: freed as other processes close, so try again (1b-3c
+        # follow-up), under a parser's own error too (review 1b-3d-2). Not EMFILE (a fresh child's
+        # own limit: a host misconfigured) nor ESTALE (Linux retried it)
+        table_full |= isinstance(link, OSError) and link.errno == errno.ENFILE
         seen.add(id(link))
         links += [link.__cause__, link.__context__,
                   *(link.exceptions if isinstance(link, BaseExceptionGroup) else ())]
-    # the host's file table full: freed as other processes close, so try again (1b-3c follow-up).
-    # Not EMFILE (a fresh child's own limit: a host misconfigured) nor ESTALE (Linux retried it)
-    if isinstance(exc, OSError) and exc.errno == errno.ENFILE:
+    if table_full:
         return ("retry", "read descriptors", _BUSY_SERVER)
     if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
         return ("refused", exc.detail, exc.user_message)
@@ -1038,17 +1040,19 @@ def _child(out_path: str, source: bytes | Path, suffix: str, data: int, cpu: int
                 pickle.dump((*_shape_of(out, size, result), peak, cpu_s), f)
         said = None
     except MemoryError:
-        said = "memory"
+        said = ("memory", None, None)
     except OSError as exc:
-        if exc.errno not in (errno.EFBIG, errno.ENOSPC):
+        # past its own cap; the server's disk or file table full (ours to fix or wait out, never
+        # the file's: the table's too here, review 1b-3d-2)
+        said = {errno.EFBIG: ("too large", None, None), errno.ENOSPC: (
+            "retry", "read disk full", _DISK_FULL), errno.ENFILE: (
+            "retry", "read descriptors", _BUSY_SERVER)}.get(exc.errno)
+        if not said:
             raise
-        # past its own cap, or the server's disk full (said as ours to fix, never the file's)
-        said = "too large" if exc.errno == errno.EFBIG else "disk"
     if said:
         out = None
         with open(out_path, "wb") as f:   # truncated: the words fit under the cap
-            pickle.dump(("retry", "read disk full", _DISK_FULL, peak, None) if said == "disk"
-                        else (said, None, None, peak, None), f)
+            pickle.dump((*said, peak, None), f)
     os._exit(0)
 
 
@@ -1322,12 +1326,12 @@ def _stored_upload(source: Path) -> None:
     opens `source` unresolved, so its O_NOFOLLOW still refuses a planted last-component link (the
     resolved path would follow it). ponytail: a directory swapped for a link during the wait is
     followed; only this app writes under the root (a check of the opened fd's own path if not)."""
-    if not _UPLOADS_DIR.is_dir():
-        logger.error("file read refused: the upload root is gone: %s", _UPLOADS_DIR)
-        raise RuntimeError("the upload root is gone (an unmounted uploads volume?)")
-    _validate_upload_path(str(source))
-    if not source.is_file():
-        logger.info("file read refused: stored upload missing (%s)", source.suffix or "no suffix")
+    if not _UPLOADS_DIR.is_dir():   # logged once, with its trace, by the caller (_fail, chat)
+        raise RuntimeError(f"the upload root {_UPLOADS_DIR} is gone (an unmounted uploads volume?)")
+    inside = _validate_upload_path(str(source))
+    if not source.is_file():   # under the root: whose and which, never the server's path; many
+        logger.warning("file read refused: stored upload missing (%s)",   # at once: a volume
+                       inside.relative_to(_UPLOADS_DIR))                  # mounted empty
         raise _missing_upload()
 
 
@@ -1394,6 +1398,8 @@ class CSVConnector(DataConnector):
             path = _validate_upload_path(raw_path)
         except ValueError as exc:
             return False, str(exc)
-        if not path.exists():
-            return False, f"File not found: {path}"
+        except IngestionError as exc:   # a looped link (review 1b-3d-2: a 500)
+            return False, exc.user_message
+        if not path.exists():   # never the server's path (review 1b-3d-2)
+            return False, "File not found."
         return True, "File accessible"
