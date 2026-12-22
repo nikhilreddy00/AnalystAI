@@ -38,4 +38,3 @@ missed by the tag lookup (eventually consistent): the host's own 10 h timer ends
 - `tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept`: times are absolute (6 h ± a margin, not LOCKLESS_S-relative), and it adds a symlinked folder and the prune call; stronger (plants b1, b2, b2', b5)
 
 - `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (body changed): the job runs 8 s, not 2, so a launch that waits is told from one that doesn't by 4 s, not 0.5 s; pre-push's load pushed an honest launch past 1.5 s three times this session
-- `tests/test_aws_host.py::test_a_remote_run_returns_at_once_and_arms_the_stop_timer` (check changed): the bound is 4 s, not 1.5, against an 8 s job; not weaker: plant t1 (the launch made to wait) is still caught (plants.txt)
