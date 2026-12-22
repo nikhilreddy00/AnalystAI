@@ -2769,11 +2769,20 @@ Built (branch `5.8c-1b-3d-2`):
   was not run.
 
 Gates:
-- playwright specs: not done (filled as run)
-- live browser at 1440 px: not done (filled as run)
-- finished domains' filter reads: not done (filled as run)
-- all-domain answer probe: not done (filled as run)
+- playwright specs: done (pre-push hook, with the Linux-only tests in colima)
+- live browser at 1440 px: not done (no UI code; the live proof drove the API: `docs/proof/1b-3d-2/live.txt`)
+- finished domains' filter reads: not done (no analysis code; the reader and the switch only)
+- all-domain answer probe: not done ($0 model spend; no prompt or analysis code)
 
-Audit: code-review, silent-failure-hunter, pr-test-analyzer, security-review: filled after review.
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. Majors: the live-source 409 regression (mine, P58-138) and two test gaps
+(a run's read of a link, the OOM probe's success path); 0 security majors. Every fix and minor was
+red first with a plant (v1-v16). The commit security hook then found a driver's text in the
+switch's log: it now logs type and frames only (v3, v3b). Kept: F3 (a gone root in a run says our
+generic "try again"; the operator gets the ERROR) and S2 (`absolute()`, pinned by the chdir test).
+Post-green audit: filled after CI.
 
 Retro:
+- the record died after its 55 min stats in mutmut's clean run: a reader child re-ran mutmut's script from a test's chdir'd cwd → P58-67 (recurrence: the preflight copies mutmut's files but runs under pytest's main, which a reader child re-runs)
+- 7 `_said` mutants survived though plants on the same lines were caught: child-only code never runs a mutant → P58-137 (new)
+- narrowing the switch's except for uploads made a live source's outage a 500 → P58-138 (new)
