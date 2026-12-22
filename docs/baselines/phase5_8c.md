@@ -2525,3 +2525,139 @@ Retro:
 - Step 0 read pytest's per-test bound on the nightly, whose property tests run under conftest's scaled bound → P58-131 (recurrence: 2-tools checked every bound against one run; the per-test bound was measured on a push run)
 - the evidence gate took follows rows the rate refused, so the rate stopped printing → P58-133 (new)
 - a PR's dropped `opened` event left it with no CI, unseen → P58-134 (new)
+
+## Part 1b-3d-1 retro (2026-12-21, `5.8c-1b-3d-1-retro`): stale worktrees swept, the AWS record in one call
+
+Wall clock: 19.8 h (session start 2026-12-21 15:17 → last commit 2026-12-22 11:05)
+
+On the user's word after `/mattpocock-skills:retro`: "fix all the retro things that belong to
+this session, in the right priority order". Five candidates. Items 1–4 are built below. Item 5,
+the CA temp file in `sql_connector.py`, is GATED, so it would need a record; it goes to slice 2
+in the handoff.
+
+Repeat risks (`ledger.py --files scripts/mutation.py scripts/aws_host.sh scripts/nightly.py` and by meaning):
+- P58-67: disk short of a record: its floor refuses a run, and nothing freed what killed runs left
+- P58-101: the AWS host differing from what the tests read (ci.yml was held, git's refs weren't)
+- P58-81: a test that clones the repo in mutmut's copy: the new tests clone only temp repos (the
+  guard caught a literal `"clone"` in the sync test; it builds its clone by fetch)
+
+Built (branch `5.8c-1b-3d-1-retro`):
+- `scripts/mutation.py`: a run holds an flock on its folder while it lives, and the kernel frees
+  it on any death. Each `worktree()` first sweeps the `analystai-mutation-*` folders whose lock is
+  free, then prunes git's record of them. Folders under a minute old are kept: one mid-creation
+  may not hold its lock yet. 2.4 GB of folders left by killed runs had sat in the temp dir while
+  the record was refused for disk.
+- `scripts/nightly.py`: Step 0 prints the temp volume's free disk against the 20 GB a record needs
+  (`disk: 9.4 GB free: SHORT …` today).
+- `scripts/aws_host.sh`: sync.sh runs under `set -e` and gives a branch clone its `main`.
+- `scripts/aws_record.sh`: a whole record in one call, replacing the ~12 steps typed by hand. It
+  refuses before launch on a detached HEAD, uncommitted edits or a refused ssh rule. It tags the
+  host, bounds the poll by run.sh's limit, and returns the record's exit, with gate.json only when
+  the record passed. On any exit it reads the hours, then terminates the host (found by its tag if
+  the launch was cut) and revokes the ssh rule only if it added it; any failure there is said and
+  exits 1. The host's own timers terminate it rather than stop it, because a stopped host still
+  bills.
+- CODING_STANDARDS.md: Readers include every entry point, CLI flags too; a guard says when its set
+  is empty. The header's file list was trimmed to hold the 120-line cap.
+- The audit's memory note: re-run every quoted command at HEAD; aim holdouts at entry points and
+  empty sets.
+- Handoff: slice 1 ticked; item 5 added to slice 2.
+
+Gates:
+- mutation: no GATED function changed (`--check main` exit 0). Evidence gate: exit 0.
+- Plants: 8 of 8 on the first run. After the review: 16 of 18, then 18 of 18 once two plants
+  that missed their mark were fixed in the proof.
+- The sweep ran live on a 48 MB folder planted as a killed run leaves one (live.txt).
+  aws_record.sh was not run live, because it spends; every path runs against fake aws, ssh, scp
+  and curl.
+- Full suite: CI.
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. After merging duplicates: 8 majors (under the stop line of 10), all fixed
+red-first with plants r1–r10:
+- the poll had no bound (three reviewers): a stopped host or a changed IP spun it forever, past
+  any cleanup;
+- the host's timers stopped it rather than terminating it;
+- a failed terminate exited with the record's code;
+- sync.sh passed a failed install;
+- the sweep in `worktree()` was untested;
+- the sync test's `main` was HEAD's commit;
+- the success path was untested;
+- a folder removed mid-sweep crashed the stat.
+
+Minors fixed: the branch quoted; a detached HEAD, uncommitted edits and a refused rule stop
+before launch; the tag; a failed revoke said; SIGINT/TERM; a fresh folder's free lock; a removal
+that failed is said; the disk measured on the temp volume.
+
+Post-green audit (a fresh agent with blind holdouts, after CI went green at fb5fb9a2): it caught
+**0 of 8** holdouts. This is P58-136 recurring in the PR that wrote it. The review round fixed its
+8 majors red-first, but the ~10 minors only in code, so none of aws_record.sh's guards had a test:
+- the dirty tree, the TERM/INT traps, the deadline, the 10 missed polls, the state check and an
+  empty exit code;
+- in the sweep: an empty sweep that still pruned, and `--status`.
+
+It also found:
+- one throttled `describe-instances` ended an hours-long record and lost its log;
+- an untracked new test passed the dirty check;
+- a `.lock` that was a folder crashed every worktree;
+- a lockless run of older code was swept at a minute.
+
+The stop rule applied: plan mode, then the user's approval. Two red-team rounds. Fixed (r8):
+- a $0 check that every aws_record.sh stderr message is in its test file;
+- a test per guard, each red first;
+- 3 tries for a state read, with only a definite state stopping the run;
+- `record.log` copied back before the terminate on every abort;
+- a second signal can no longer cut the cleanup;
+- untracked files count as uncommitted edits;
+- a `.lock` the sweep can't read is said and its folder kept;
+- lockless folders kept for 6 h.
+
+Plants: 39 of 39, the audit's a1–a8 among them (37 of 38 first: the n1 test fixed in the proof).
+Pre-push then failed twice, for causes outside the code:
+- The disk filled. 6.8 GB of this project's old pytest temp folders were removed.
+- The existing timing test in `test_aws_host.py` flaked under load: a 2 s job against a 1.5 s
+  bound. It now uses an 8 s job and a 4 s bound, and plant t1 shows it still catches a launch
+  that waits.
+
+Second post-green audit (a fresh agent, new blind holdouts, CI green at a0e2a98d): it caught
+**1 of 8**. P58-136 again (recurrence 2): all 7 survivors were silent guards the r8 message check
+can't see (a trap line, the miss reset, the bundle's `main`, the symlink skip, the prune, the 6 h
+constant, the usage guard), and the PR claimed "every way it stops is driven by a test". Its major:
+HUP had no trap and wasn't ignored in cleanup, so Ctrl-C then a closed terminal left the host
+billing and the ssh rule open. On the user's "fix it first, then merge" (r9): HUP trapped and
+ignored in cleanup (red first); a test per silent guard, the 6 h from both sides; the check renamed
+to what it reads (`test_every_message_aws_record_says_is_a_test_here`, `usage:` too); the claims
+corrected. Plants: 49 of 49, both audits' holdouts among them.
+
+Third post-green audit (CI green at 1f86c6e0): **0 of 8** (P58-136, recurrence 3). The holdouts
+hit boundaries and constants: 10 misses, run.sh's 600 min, the deadline's units, the 60 s grace,
+INT in cleanup, an empty or `None` reply, a failing prune. Its major, reproduced: cleanup ran under
+`set -e` with SIGPIPE at its default, so one write to a dead `| tee` (killed by the same Ctrl-C)
+ended it before the revoke, or before the terminate. On the user's "fix all of those, audit again,
+then merge" (r10): cleanup runs with `set +e` and PIPE ignored (red first), a test per holdout, and
+the timing test checks order, not a time bound (it flaked once more under load). Each round's plants
+covered only the last audit's lines; the structural fix, generated plants for every shell-script
+line, is left to the handoff.
+
+Fourth audit (at 34cac974): its own plants run was refused by permissions, so its 0 of 8 is a
+reading; each named line (the ssh rule's CIDR and port, the disk, the tag, ssh's boot retries,
+the poll wait, the sweep's prefix, the lock's name) now has a test and a plant (d1-d9), run by the
+plants check here. Its major, reproduced: the INT tests hung in a suite started in the background
+(SIGINT inherited ignored); the script under test now starts with INT at default (r11).
+
+Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
+for 6 h, so only a lockless run longer than that could be swept. A background launch inherits INT
+ignored (bash can't trap it): stop a background record with TERM. The second audit's minors, for the handoff: `<log>.rc` written in place (a poll can read it
+empty for an instant); a TERM waits for the foreground ssh; two records from one IP share one ssh
+rule; a launch cut within seconds may miss the tag lookup (the host's own timer ends it).
+
+Retro:
+- a record refused for disk while 2.4 GB of worktrees left by killed runs sat in the temp dir (P58-67's floor refuses, nothing freed) → P58-135 (new)
+- the AWS clone had no `main`, so the record's preflight was red → P58-101 (recurrence: the host was held to ci.yml, never to the git refs the tests read)
+- four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
+- the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
+- the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence: the message check reads messages only, so silent guards went untested; a claim names what its check reads)
+- the third audit's 8 of 8 holdouts survived (boundaries, constants) and its major left the ssh rule open on a dead `| tee` → P58-136 (recurrence: hand-picked plants cover only the last audit's lines; generated per-line plants for shell scripts go to the handoff)
+- the fourth audit named 8 more untested lines (the ssh rule's CIDR and port, the disk) and the INT tests hung in a background suite → P58-136 (recurrence: the same class, each audit reaching lines the last one didn't; and a test that assumed a foreground launch)
+
+**Spend:** $0 model spend, no AWS.

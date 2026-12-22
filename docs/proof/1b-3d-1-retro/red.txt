@@ -1,0 +1,66 @@
+Each new test against the code before its fix (2026-12-21).
+
+Retro fixes (r1-r3 commits), each test written first:
+  test_a_killed_runs_worktree_is_swept_a_running_one_kept, test_a_worktree_holds_its_lock...:
+    AttributeError: module 'scripts.mutation' has no attribute 'LOCK' / 'sweep'
+  test_sync_gives_a_branch_clone_its_main:
+    CalledProcessError: ['git', 'merge-base', 'main', 'HEAD'] (the clone had no main)
+  test_step_0_says_the_disk_short_of_a_record, the aws_record.sh test: no such function / file.
+
+Review fixes (the four reviewers' 8 majors), the tests against the scripts before them
+(`git stash` of scripts/{aws_host.sh,aws_record.sh,mutation.py,nightly.py}):
+FAILED tests/test_bounds.py::test_step_0_says_the_disk_short_of_a_record
+FAILED tests/test_aws_host.py::test_sync_gives_a_branch_clone_its_main
+FAILED tests/test_aws_host.py::test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule[True]
+FAILED tests/test_aws_host.py::test_a_record_that_fails_on_the_host_terminates_it_and_revokes_only_its_own_rule[False]
+FAILED tests/test_aws_host.py::test_a_failed_terminate_is_said_and_fails_the_run
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[3]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[refused rule-kw0-was refused]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[detached-kw1-detached HEAD]
+FAILED tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept
+FAILED tests/test_mutation_script.py::test_a_folder_gone_mid_sweep_is_skipped
+Passing on the old scripts (they were right, only untested): the sweep inside worktree() and
+the success path with exit 0; plants r1 and r6 show the tests now catch them.
+
+Post-green audit round (r8), the new tests against the scripts at fb5fb9a2
+(`git stash` of scripts/aws_record.sh, then of scripts/mutation.py):
+FAILED tests/test_aws_host.py::test_every_way_aws_record_stops_is_a_test_here   (13 messages untested)
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[untracked file-...]
+FAILED tests/test_aws_host.py::test_a_record_that_cant_run_spends_nothing[no IPv4-...]
+FAILED tests/test_aws_host.py::test_each_failure_on_the_host_is_said_and_the_host_ended[no ssh-...]
+FAILED tests/test_aws_host.py::test_each_failure_on_the_host_is_said_and_the_host_ended[log-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[deadline-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[misses-...]
+FAILED tests/test_aws_host.py::test_a_poll_that_ends_early_keeps_the_log_and_ends_the_host[stopped-...]
+FAILED tests/test_aws_host.py::test_one_unread_state_is_no_stop
+FAILED tests/test_aws_host.py::test_a_term_mid_run_still_ends_the_host
+FAILED tests/test_mutation_script.py::test_a_lock_that_cant_be_read_keeps_its_folder_and_says_so
+FAILED tests/test_mutation_script.py::test_status_reads_runs_and_removes_none   (only AttributeError: LOCKLESS_S; a guard, never red on behaviour; plant a8 shows it catches)
+FAILED tests/test_mutation_script.py::test_a_killed_runs_worktree_is_swept_a_running_one_kept
+Passing on the old scripts (right, only untested): the dirty tracked file, no group, a failed
+install, the empty exit code, the hours, a cut launch, a failed revoke, an empty sweep, a folder
+that won't go; plants a1, a5, a7, n8-n11 show the tests now catch each.
+
+Second post-green audit round (r9), the new tests against aws_record.sh at a0e2a98d (before the
+HUP trap):
+FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[TERM-HUP-143]   (returncode -1: the HUP killed cleanup)
+FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[HUP-TERM-129]
+The other new checks (usage, cleanup once, miss reset, bundle main, symlink, prune, 6 h from both
+sides) pass on the scripts, which were right, only untested; plants b1-b7 show each now caught.
+
+Third post-green audit round (r10), the new tests against aws_record.sh at 1f86c6e0:
+FAILED tests/test_aws_host.py::test_a_dead_output_still_ends_the_host_and_its_rule[pipe]   (the major: SIGPIPE killed cleanup)
+FAILED tests/test_aws_host.py::test_a_dead_output_still_ends_the_host_and_its_rule[closed]   (set -e ended cleanup on a failed write)
+FAILED tests/test_aws_host.py::test_one_unread_state_is_no_stop[echo None; exit 0]
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[0]   (the limit line is new output)
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[3]
+The audit's own repro (`| tee` closed, then INT): terminate 1, revoke 0 before; 1 and 1 after.
+The other new checks (10 misses exactly, INT in cleanup, an empty state, a tag's None, the 30 s
+grace, a failing prune) pass on the scripts, right but untested; plants c1-c8 show each caught.
+
+Fourth audit round (r11), at 34cac974, the INT test run as a background job
+(`( uv run pytest ...signal_mid_run... ) & wait`):
+FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[INT-TERM-130]   (60 s timeout: INT inherited ignored)
+After the fix (SIGINT reset for the script under test), the same background run: 5 passed.
+The other new checks (rule, disk, tag, boot retries, poll wait, prefix, lock name, a cut launch
+ssh) were right but untested, except the cut launch ssh (`started` moved before it); plants d1-d9.

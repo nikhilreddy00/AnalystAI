@@ -725,10 +725,55 @@ def planted(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
+LOCK = ".lock"   # held by a live run; the kernel frees it on any death, SIGKILL too
+LOCKLESS_S = 6 * 3600   # a folder with no lock: a run from code before the lock, alive up to this
+
+
+def sweep(root: Path) -> list[Path]:
+    """Folders under `root` a killed run left (retro 1b-3d-1: 2.4 GB while a record was refused
+    for disk): those whose lock is free, past a minute (mid-creation it may not be taken yet), and
+    lockless ones past LOCKLESS_S (a run from code before the lock: main's pre-push, suite.py).
+    Removed, and git's record of their worktrees pruned; the list returned. A folder it can't read
+    is said and kept, never a crash of the worktree that swept."""
+    import fcntl
+    gone = []
+    for d in root.glob(f"{PREFIX}*"):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        age = 0.0
+        try:
+            age = time.time() - d.stat().st_mtime
+            if age < 60:
+                continue
+            with open(d / LOCK) as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)   # released when f closes
+        except FileNotFoundError:
+            if not d.exists() or age < LOCKLESS_S:
+                continue   # its run removed it meanwhile (review), or a lockless run's, still young
+        except BlockingIOError:
+            continue   # a live run's
+        except OSError as e:   # a lock that is a folder, or unreadable (post-green audit)
+            print(f"mutation: {d} kept: its lock can't be read ({e})", file=sys.stderr)
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        if d.exists():
+            print(f"mutation: {d} a killed run left could not be removed", file=sys.stderr)
+        else:
+            gone.append(d)
+    if gone:
+        subprocess.run(["git", "-C", str(ROOT), "worktree", "prune"], check=False)
+        print(f"mutation: removed {len(gone)} worktree folder(s) a killed run left", file=sys.stderr)
+    return gone
+
+
 @contextmanager
 def worktree():
-    """A detached worktree of HEAD under the system temp dir, removed on exit."""
-    with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp:
+    """A detached worktree of HEAD under the system temp dir, removed on exit; the folders a
+    killed run left are swept first."""
+    import fcntl
+    sweep(Path(tempfile.gettempdir()))
+    with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp, open(Path(tmp) / LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         wt = Path(tmp) / "mut"
         subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), "HEAD"],
                        check=True, capture_output=True)

@@ -1,0 +1,18 @@
+The sweep and Step 0's disk line on the Mac (2026-12-21, at 54566645, $0).
+
+A folder made as a killed run leaves one (a worktree's lock file, no holder, 48 MB, mtime 14:00),
+then one worktree() opened:
+
+before:  48M in /var/folders/7l/4ss500gx59g5p50h0syfvg_w0000gn/T//analystai-mutation-killedrun
+mutation: removed 1 worktree folder(s) a killed run left
+worktree made: mut
+after: gone
+/Users/uvnikhil/Projects/AnalystAI 54566645 [5.8c-1b-3d-1-retro]      (git worktree list: no stale entry)
+
+`uv run python scripts/nightly.py`, its last line:
+disk: 9.4 GB free: SHORT, a record placing mutants needs 20 GB (scripts/mutation.py)
+
+scripts/aws_record.sh was not run live: it launches a paid host. Its every path runs against fake
+aws, ssh, scp and curl in tests/test_aws_host.py (failure, refusal, detached HEAD, success with
+exit 0 and 3, a failed terminate); the steps it runs are the ones this Part's record ran by hand
+on AWS (1b-3d-1's record.txt), plus `main` for the clone.

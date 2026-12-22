@@ -10,6 +10,7 @@
 #   ssh host 'cd repo && ~/run.sh ~/suite.log 120 uv run pytest ...'   # returns at once; wait on ~/suite.log.rc
 #   ssh host '~/hours.sh'   # before terminating: the host's running hours, from its boots
 #   bash scripts/aws_ip.sh  # (on the Mac) an ssh that times out: is this IP the one allowed?
+#   bash scripts/aws_record.sh <out> <mutation.py args>   # a whole record: launch to terminate
 # Never copy .env here: the tests need only ENCRYPTION_KEY=x (set in env.sh).
 shutdown -h +600   # the first boot's safety net; each run.sh re-arms its own
 # every later boot too: a scheduled stop lives in /run and dies with the host, user-data runs once
@@ -36,8 +37,11 @@ export TEST_MSSQL_READER_URL='mssql://aai_reader:$PW@127.0.0.1:1433/analystai_ev
 export TEST_MSSQL_WRITER_URL='mssql://aai_writer:$PW@127.0.0.1:1433/analystai_eval?TrustServerCertificate=yes'
 EOF
 cat > /home/ubuntu/sync.sh <<'EOF'
+set -e   # a failed install fails the sync, never a record in a broken env (review)
 source ~/env.sh
 uv sync --frozen --extra dev
+# a clone of the branch has no local main: test_wall_clock's merge-base needs it (retro 1b-3d-1)
+git rev-parse -q --verify refs/heads/main > /dev/null || git branch -q main origin/main
 EOF
 cat > /home/ubuntu/run.sh <<'EOF'
 #!/bin/bash
