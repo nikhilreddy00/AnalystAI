@@ -2641,6 +2641,6 @@ Retro:
 - the AWS clone had no `main`, so the record's preflight was red → P58-101 (recurrence: the host was held to ci.yml, never to the git refs the tests read)
 - four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
 - the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
-- the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence 2: the message check reads messages only; a claim names what its check reads)
+- the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence: the message check reads messages only, so silent guards went untested; a claim names what its check reads)
 
 **Spend:** $0 model spend, no AWS.
