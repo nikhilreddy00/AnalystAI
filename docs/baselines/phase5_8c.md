@@ -2619,15 +2619,28 @@ Pre-push then failed twice, for causes outside the code:
   bound. It now uses an 8 s job and a 4 s bound, and plant t1 shows it still catches a launch
   that waits.
 
+Second post-green audit (a fresh agent, new blind holdouts, CI green at a0e2a98d): it caught
+**1 of 8**. P58-136 again (recurrence 2): all 7 survivors were silent guards the r8 message check
+can't see (a trap line, the miss reset, the bundle's `main`, the symlink skip, the prune, the 6 h
+constant, the usage guard), and the PR claimed "every way it stops is driven by a test". Its major:
+HUP had no trap and wasn't ignored in cleanup, so Ctrl-C then a closed terminal left the host
+billing and the ssh rule open. On the user's "fix it first, then merge" (r9): HUP trapped and
+ignored in cleanup (red first); a test per silent guard, the 6 h from both sides; the check renamed
+to what it reads (`test_every_message_aws_record_says_is_a_test_here`, `usage:` too); the claims
+corrected. Plants: 49 of 49, both audits' holdouts among them.
+
 Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
 for 6 h, so only a lockless run longer than that could be swept. INT's trap is not driven by a
 test, because a background launch may ignore INT; TERM's trap, the same cleanup with another code,
-is.
+is. The second audit's minors, for the handoff: `<log>.rc` written in place (a poll can read it
+empty for an instant); a TERM waits for the foreground ssh; two records from one IP share one ssh
+rule; a launch cut within seconds may miss the tag lookup (the host's own timer ends it).
 
 Retro:
 - a record refused for disk while 2.4 GB of worktrees left by killed runs sat in the temp dir (P58-67's floor refuses, nothing freed) → P58-135 (new)
 - the AWS clone had no `main`, so the record's preflight was red → P58-101 (recurrence: the host was held to ci.yml, never to the git refs the tests read)
 - four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
 - the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
+- the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence 2: the message check reads messages only; a claim names what its check reads)
 
 **Spend:** $0 model spend, no AWS.
