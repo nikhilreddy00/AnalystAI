@@ -1108,7 +1108,8 @@ def test_a_killed_runs_worktree_is_swept_a_running_one_kept(tmp_path, monkeypatc
     os.utime(young, (time.time() - 30, time.time() - 30))
     (tmp_path / "other-dir").mkdir()
     (tmp_path / "other-dir" / mutation.LOCK).touch()   # audit 4: an old folder not ours, its lock free:
-    target = tmp_path / "other-dir" / "kept"           # only the prefix keeps the sweep off it   # round 2: a symlinked folder is never followed
+    target = tmp_path / "other-dir" / "kept"           # only the prefix keeps the sweep off it
+    # round 2: a symlinked folder is never followed (the link below points at `target`)
     target.mkdir()
     (target / mutation.LOCK).touch()
     os.utime(target, (past, past))
