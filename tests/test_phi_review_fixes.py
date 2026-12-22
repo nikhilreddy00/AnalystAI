@@ -222,12 +222,8 @@ async def test_a_phi_follow_up_seeds_the_guard_from_the_source_before_sql(monkey
 
 def test_a_version_switch_keeps_guarding_the_old_patient_names(tmp_path, monkeypatch):
     from api.routes.chat import _last_turn_pii
-    df, _ = datagen.make("encounters", 1)
-    path = tmp_path / "enc.csv"
-    path.write_text(df.to_csv(index=False))
-    _, c = prepare_frame(df, _contract(df), ConnectorType.CSV)
-    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
-                        connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
+    s = _switch_session(tmp_path, monkeypatch)
+    df = pd.read_csv(s.connector_config.file_path)
     assert df["patient_name"].iloc[0] in asyncio.run(_last_turn_pii(s))
 
 
@@ -750,17 +746,59 @@ def test_a_repeated_patient_number_under_a_common_header_is_pseudonymised(header
     assert str(ids[0]) not in pd.read_parquet(io.BytesIO(up))[header].astype(str).tolist()
 
 
-def test_a_missing_earlier_patient_file_refuses_the_switch(tmp_path):
+def test_a_missing_earlier_patient_file_refuses_the_switch(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from fastapi import HTTPException
 
     from api.routes.chat import _last_turn_pii
-    df, _ = datagen.make("encounters", 1)
-    _, c = prepare_frame(df, _contract(df), ConnectorType.CSV)
-    s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c, connector_config=ConnectorConfig(
-        type=ConnectorType.CSV, file_path=str(tmp_path / "purged.csv")))
+    s = _switch_session(tmp_path, monkeypatch)
+    Path(s.connector_config.file_path).unlink()   # purged, in the session's own folder
     with pytest.raises(HTTPException) as err:
         asyncio.run(_last_turn_pii(s))
     assert err.value.status_code == 409
+
+
+def _switch_session(tmp_path, monkeypatch, owner: str = "u1", user: str = "u1"):
+    """A patient session whose earlier upload sits in `owner`'s folder, the session `user`'s."""
+    import connectors.csv_connector as csvc
+    monkeypatch.setattr(csvc, "_UPLOADS_DIR", tmp_path.resolve())
+    df, _ = datagen.make("encounters", 1)
+    path = csvc.user_upload_dir(owner) / "enc.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text(df.to_csv(index=False))
+    _, c = prepare_frame(df, _contract(df), ConnectorType.CSV)
+    return AnalysisSession(session_id="s", user_id=user, cleaned_data_path="x", data_contract=c,
+                           connector_config=ConnectorConfig(type=ConnectorType.CSV, file_path=str(path)))
+
+
+def test_a_switch_never_reads_another_users_upload(tmp_path, monkeypatch):
+    """1b-3c pre-merge audit: the switch read the stored path without checking its owner."""
+    from fastapi import HTTPException
+
+    import connectors.csv_connector as csvc
+    from api.routes.chat import _last_turn_pii
+    read = []
+    real = csvc.read_untrusted
+    monkeypatch.setattr(csvc, "read_untrusted", lambda *a, **k: read.append(a) or real(*a, **k))
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(_last_turn_pii(_switch_session(tmp_path, monkeypatch, owner="u2")))
+    assert err.value.status_code == 403 and read == []
+
+
+def test_our_own_bug_in_a_switch_is_a_500_and_an_error_never_start_again(tmp_path, monkeypatch, caplog):
+    """1b-3c pre-merge audit: any exception was said as the 409 "start a new analysis"; only a
+    file the reader refused is that. Our bug goes up as a 500, logged at ERROR with its trace."""
+    import connectors.csv_connector as csvc
+    from api.routes.chat import _last_turn_pii
+
+    async def broken(*a, **k):
+        raise KeyError("ours")
+    monkeypatch.setattr(csvc, "read_untrusted", broken)
+    with pytest.raises(KeyError):
+        asyncio.run(_last_turn_pii(_switch_session(tmp_path, monkeypatch)))
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and errors[0].exc_info
 
 
 def test_a_year_on_a_line_naming_the_id_column_is_kept():

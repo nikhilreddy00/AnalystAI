@@ -437,7 +437,9 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
     from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
     df, _ = datagen.make("encounters", 1)
     _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
-    path = tmp_path / "old.csv"
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    path = cc.user_upload_dir("default") / "old.csv"   # the session's own upload
+    path.parent.mkdir(parents=True)
     path.write_bytes(df.to_csv(index=False).encode())
     s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
                         connector_config=ConnectorConfig(type=ConnectorType.CSV,
@@ -466,7 +468,9 @@ async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_byte
     from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
     df, _ = datagen.make("encounters", 1)   # patient columns: the switch reads its earlier file
     _, contract = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
-    path = tmp_path / "old.csv"
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    path = cc.user_upload_dir("default") / "old.csv"   # the session's own upload
+    path.parent.mkdir(parents=True)
     path.write_bytes(df.to_csv(index=False).encode())
     given = []
 

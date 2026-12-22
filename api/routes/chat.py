@@ -163,19 +163,22 @@ async def _last_turn_pii(session: AnalysisSession) -> set[str]:
         try:   # a purged file is as unreadable as a corrupt one
             if not path:   # a database or API: read again, as a follow-up's guard does
                 return await _reread_source_pii(session)
+            # the stored path is the session's own upload, checked before any read (1b-3c audit)
+            if reason := check_upload_owner(path, session.user_id):
+                log.error("dataset switch: the stored upload isn't the session's (%s)", reason)
+                raise HTTPException(status_code=403, detail=reason)
             raw, _ = await read_untrusted(Path(path), Path(path).suffix.lower())   # opened in the
             # child (1b-3c): the API holds no bytes while the read waits
-        except ReaderBusy:   # the reader's queue is full: said as 503, try again (never "can't
-            raise            # be read", which tells the user to start over)
-        except Exception as exc:   # its patient names can't be guarded: don't switch blind
-            # said to the user as one refusal; logged as what it was (silent-failure review: a
-            # MemoryError or a bug left no trace; r2a: the reader's reason, never only its class)
-            log.warning("dataset switch: the earlier upload didn't read (%s)",
-                        exc.detail if isinstance(exc, IngestionError) else type(exc).__name__,
-                        exc_info=not isinstance(exc, IngestionError))
+        except IngestionError as exc:   # its patient names can't be guarded: don't switch blind
+            log.warning("dataset switch: the earlier upload didn't read (%s)", exc.detail)
             raise HTTPException(status_code=409, detail="The earlier version of this dataset "
                                 "can't be read, so this conversation can't switch to a new one. "
                                 "Start a new analysis instead.") from exc
+        except (ReaderBusy, HTTPException):   # the queue full (503, try again) or refused above
+            raise
+        except Exception:   # our bug, never the file's: a 500, logged with its trace (1b-3c
+            log.exception("dataset switch: the earlier upload's read failed")   # audit: it was
+            raise                                                    # said as "start again")
         contract_type = session.connector_config.type
         return await asyncio.to_thread(
             lambda: known_pii_values(raw, build_contract(raw, contract_type, {})))
