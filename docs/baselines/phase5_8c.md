@@ -2664,7 +2664,7 @@ Retro:
 
 ## Part 1b-3d-2 (2026-12-22, `5.8c-1b-3d-2`): one reader child per container; 1b-3c's gated follow-ups
 
-Wall clock: 0.5 h (session start 2026-12-22 12:02 → last commit 2026-12-22 12:45)
+Wall clock: 4.6 h (session start 2026-12-22 12:41 → last commit 2026-12-22 17:16)
 
 Slice 2 of 1b-3d. Estimate 11.6 h; stop and ask at 13.9 h. Plan:
 `~/.claude/plans/execute-part-1b-3d-slice-serene-fox-of-2fb6ae39-fd1f-438d-9c6f-eacea1f41269.md`

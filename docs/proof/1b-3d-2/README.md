@@ -5,7 +5,7 @@ on the reader, the ungated batch, and PR #70's leftovers.
 
 | item | claim | proof |
 |---|---|---|
-| K1 | under compose the API and the worker each read under their own lock (`/tmp/reader.lock`), so an upload never waits behind a run's read: live, a 3-row upload during a run's 95 MiB read took 5.85 / 5.70 s on one lock and 0.06 / 0.06 s on two (B−A −5.7 s, A/A spread 0.15 s) | [live.txt](live.txt), [live_proof.py](live_proof.py); `tests/test_read_gate.py::test_each_container_reads_under_its_own_lock` |
+| K1 | under compose the API and the worker each read under their own lock (`/tmp/reader.lock`), so an upload never waits behind a run's read: live, a 3-row upload during a run's 95 MiB read took 5.85 / 5.70 s on one lock and 0.06 / 0.06 s on two (B−A −5.7 s, A/A spread 0.15 s) | [live.txt](live.txt), [live_proof.py.txt](live_proof.py.txt) (the harness, kept as text: the reader guards scan every `.py`); `tests/test_read_gate.py::test_each_container_reads_under_its_own_lock` |
 | root | a gone upload root is our bug: one ERROR naming it, never "missing upload"; live, in a run | [live.txt](live.txt); `tests/test_read_minors.py` |
 | paths | every stored Path is checked under the root before the read, the child gets it unresolved (its O_NOFOLLOW still refuses a link, a run's read too), a loop is said, never a 500 | plants c1-c8, v1, v12-v13 in [plants.txt](plants.txt) |
 | retry | a full host file table (ENFILE) anywhere in the chain, or at the result's write, is "try again" (503), a full disk too | plants e1-e3, v10-v11, r1-r5 |
