@@ -2629,6 +2629,16 @@ ignored in cleanup (red first); a test per silent guard, the 6 h from both sides
 to what it reads (`test_every_message_aws_record_says_is_a_test_here`, `usage:` too); the claims
 corrected. Plants: 49 of 49, both audits' holdouts among them.
 
+Third post-green audit (CI green at 1f86c6e0): **0 of 8** (P58-136, recurrence 3). The holdouts
+hit boundaries and constants: 10 misses, run.sh's 600 min, the deadline's units, the 60 s grace,
+INT in cleanup, an empty or `None` reply, a failing prune. Its major, reproduced: cleanup ran under
+`set -e` with SIGPIPE at its default, so one write to a dead `| tee` (killed by the same Ctrl-C)
+ended it before the revoke, or before the terminate. On the user's "fix all of those, audit again,
+then merge" (r10): cleanup runs with `set +e` and PIPE ignored (red first), a test per holdout, and
+the timing test checks order, not a time bound (it flaked once more under load). Each round's plants
+covered only the last audit's lines; the structural fix, generated plants for every shell-script
+line, is left to the handoff.
+
 Left: until this merges, a run from code without the lock (main's pre-push, `suite.py`) is kept
 for 6 h, so only a lockless run longer than that could be swept. INT's trap is not driven by a
 test, because a background launch may ignore INT; TERM's trap, the same cleanup with another code,
@@ -2642,5 +2652,6 @@ Retro:
 - four reviewers missed an entry point and an empty set that the post-green audit's holdouts caught → P58-136 (new)
 - the review round's minor fixes landed with no test or plant, and the audit's 8 of 8 holdouts survived → P58-136 (recurrence: red-first was applied by severity, so a minor fix's branch went untested)
 - the second audit's 7 of 8 holdouts survived, all silent guards, and the PR claimed every exit tested → P58-136 (recurrence: the message check reads messages only, so silent guards went untested; a claim names what its check reads)
+- the third audit's 8 of 8 holdouts survived (boundaries, constants) and its major left the ssh rule open on a dead `| tee` → P58-136 (recurrence: hand-picked plants cover only the last audit's lines; generated per-line plants for shell scripts go to the handoff)
 
 **Spend:** $0 model spend, no AWS.

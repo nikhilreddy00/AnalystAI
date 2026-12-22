@@ -1,4 +1,8 @@
-`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-21, Mac, at 16e301f8; 39 of 39 at 12abb978 before b1-b10)
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-22, Mac, at 30dd8986: 60 of 60; 49 of 49 at 16e301f8 before c1-c10; 39 of 39 at 12abb978 before b1-b10)
+c1-c8: the third post-green audit's 8 holdouts (0 of 8 caught before round 3), c5' its `None`
+twin; c9-c10: its major (a failed write, a dead pipe, ending the cleanup). Rows p1-b10 below
+are shown from the 16e301f8 run; at 30dd8986 each was caught again, the messages differing only
+in temp paths and, for p2 and r3, the new `young` folder (the full run's log was read, not kept).
 p1-p8: the retro's own; r1-r10: the four reviewers' majors and minors (18 of 18 at 54566645).
 a1-a8: the post-green audit's 8 blind holdouts, 0 of 8 caught before that round; n1-n12: that
 round's fixes, one each (n12: a new stderr message with no test fails the $0 check).
@@ -56,4 +60,15 @@ b6 missed polls never reset  CAUGHT  E       AssertionError: aws_record: 10 poll
 b7 the bundle ships no main  CAUGHT  E       AssertionError: assert ('refs/heads/main' in '387d57c013743343e3c5e2095842d0be0e0c0542 refs/heads/part\n')
 b9 a HUP cuts the cleanup  CAUGHT  E       AssertionError:
 b10 a HUP has no trap  CAUGHT  E       AssertionError:
-49 of 49 caught
+c1 misses trip at 11  CAUGHT  E           AssertionError: assert 11 == 10
+c2 run.sh limit 60 min  CAUGHT  E       AssertionError: assert '~/run.sh ~/record.log 600 uv run' in 'aws ec2 describe-security-groups --region us-east-2 ...
+c3 the default deadline in minutes read as seconds  CAUGHT  E       AssertionError: assert 'run.sh limit 600 min, deadline 37200 s' in 'aws_record: launched i-1 (m6a.xlarge, aai-record-...); run.sh limit 600 ...
+c4 a second Ctrl-C cuts the cleanup  CAUGHT  E       AssertionError:
+c5 an empty state read stops the run  CAUGHT  E       AssertionError: aws_record: the host is , no result
+c5' aws's None read as a state  CAUGHT  E       AssertionError: aws_record: the host is None, no result
+c6 a tag lookup's None terminated  CAUGHT  E       AssertionError: assert (1 == 1 and 'terminate-instances' not in 'aws ec2 des...1.100.4/32\n'
+c7 a free lock swept at 1 s  CAUGHT  E       AssertionError: assert ['analystai-m...tation-young'] == ['analystai-m...mutation-old']
+c8 a failing prune crashes the worktree  CAUGHT  E               subprocess.CalledProcessError: Command '['false']' returned non-zero exit status 1.
+c9 a failed write ends the cleanup  CAUGHT  E       AssertionError: assert 0 == 1
+c10 a dead pipe kills the script outright  CAUGHT  E       AssertionError: assert 0 == 1
+60 of 60 caught

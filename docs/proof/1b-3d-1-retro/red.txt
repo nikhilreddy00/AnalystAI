@@ -47,3 +47,13 @@ FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[TE
 FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[HUP-TERM-129]
 The other new checks (usage, cleanup once, miss reset, bundle main, symlink, prune, 6 h from both
 sides) pass on the scripts, which were right, only untested; plants b1-b7 show each now caught.
+
+Third post-green audit round (r10), the new tests against aws_record.sh at 1f86c6e0:
+FAILED tests/test_aws_host.py::test_a_dead_output_still_ends_the_host_and_its_rule[pipe]   (the major: SIGPIPE killed cleanup)
+FAILED tests/test_aws_host.py::test_a_dead_output_still_ends_the_host_and_its_rule[closed]   (set -e ended cleanup on a failed write)
+FAILED tests/test_aws_host.py::test_one_unread_state_is_no_stop[echo None; exit 0]
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[0]   (the limit line is new output)
+FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed[3]
+The audit's own repro (`| tee` closed, then INT): terminate 1, revoke 0 before; 1 and 1 after.
+The other new checks (10 misses exactly, INT in cleanup, an empty state, a tag's None, the 30 s
+grace, a failing prune) pass on the scripts, right but untested; plants c1-c8 show each caught.
