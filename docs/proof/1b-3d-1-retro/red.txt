@@ -57,3 +57,10 @@ FAILED tests/test_aws_host.py::test_a_record_returns_its_exit_and_brings_the_gat
 The audit's own repro (`| tee` closed, then INT): terminate 1, revoke 0 before; 1 and 1 after.
 The other new checks (10 misses exactly, INT in cleanup, an empty state, a tag's None, the 30 s
 grace, a failing prune) pass on the scripts, right but untested; plants c1-c8 show each caught.
+
+Fourth audit round (r11), at 34cac974, the INT test run as a background job
+(`( uv run pytest ...signal_mid_run... ) & wait`):
+FAILED tests/test_aws_host.py::test_a_signal_mid_run_still_ends_the_host_once[INT-TERM-130]   (60 s timeout: INT inherited ignored)
+After the fix (SIGINT reset for the script under test), the same background run: 5 passed.
+The other new checks (rule, disk, tag, boot retries, poll wait, prefix, lock name, a cut launch
+ssh) were right but untested, except the cut launch ssh (`started` moved before it); plants d1-d9.

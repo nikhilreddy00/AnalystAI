@@ -1,4 +1,5 @@
-`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-22, Mac, at 30dd8986: 60 of 60; 49 of 49 at 16e301f8 before c1-c10; 39 of 39 at 12abb978 before b1-b10)
+`ENCRYPTION_KEY=x ANALYSTAI_TODAY=2026-11-01 HYPOTHESIS_PROFILE=mutation PYTEST_TIMEOUT=0 uv run python scripts/mutation.py --plants docs/proof/1b-3d-1-retro/plants.py` (2026-12-22, Mac, at 3a5ab8fb: 69 of 69; 60 of 60 at 30dd8986 before d1-d9; 49 of 49 at 16e301f8 before c1-c10; 39 of 39 at 12abb978 before b1-b10)
+d1-d8: the fourth audit's named lines (its own run was refused, so read, not run); d9: its minor.
 c1-c8: the third post-green audit's 8 holdouts (0 of 8 caught before round 3), c5' its `None`
 twin; c9-c10: its major (a failed write, a dead pipe, ending the cleanup). Rows p1-b10 below
 are shown from the 16e301f8 run; at 30dd8986 each was caught again, the messages differing only
@@ -71,4 +72,13 @@ c7 a free lock swept at 1 s  CAUGHT  E       AssertionError: assert ['analystai-
 c8 a failing prune crashes the worktree  CAUGHT  E               subprocess.CalledProcessError: Command '['false']' returned non-zero exit status 1.
 c9 a failed write ends the cleanup  CAUGHT  E       AssertionError: assert 0 == 1
 c10 a dead pipe kills the script outright  CAUGHT  E       AssertionError: assert 0 == 1
-60 of 60 caught
+d1 the ssh rule opened to the world  CAUGHT  E       AssertionError: assert False
+d2 the revoke on the wrong port  CAUGHT  E       AssertionError: assert (1 == True and False)
+d3 the disk outlives the host  CAUGHT  E       AssertionError: assert 'DeleteOnTermination=true' in 'aws ec2 describe-security-groups --region us-east-2 ...
+d4 one tag for every record  CAUGHT  E       AssertionError: assert None
+d5 one ssh try while the host boots  CAUGHT  E       AssertionError: aws_record: ssh never came up on 192.0.2.7 (bash scripts/aws_ip.sh)
+d6 no wait between polls  CAUGHT  E           AssertionError: assert 0 == 9
+d7 the sweep reads every temp folder  CAUGHT  E       AssertionError: assert ['analystai-m..., 'other-dir'] == ['analystai-m...mutation-old']
+d8 the run's lock misnamed (its folder reads lockless)  CAUGHT  E           AssertionError: assert False
+d9 a launch ssh cut loses the log  CAUGHT  E       FileNotFoundError: [Errno 2] No such file or directory: '$TMP/pytest-of-$USER/pytest-1402/test_a_launch_ssh_that_fails_s0/out/record.log'
+69 of 69 caught
