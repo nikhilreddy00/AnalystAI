@@ -1221,3 +1221,17 @@ def test_a_worktree_sweeps_first_and_holds_its_lock_while_it_lives(tmp_path, mon
         os.utime(wt.parent, (then, then))   # past the minute: only its lock keeps it
         assert wt.parent not in mutation.sweep(tmp_path)
         assert wt.is_dir()
+
+
+@pytest.mark.parametrize("argv0, kept", [("/repo/.venv/bin/mutmut", False),
+                                         ("/repo/.venv/bin/pytest", True), ("-c", True)])
+def test_a_reader_child_never_reruns_mutmuts_script(argv0, kept):
+    """1b-3d-2's record died in mutmut's clean run: a reader child re-ran `__main__.__file__`
+    (mutmut's script) from a test's chdir'd cwd, where mutmut found no config. Only mutmut's is
+    dropped: pytest's own main and an xdist worker's keep theirs."""
+    from types import SimpleNamespace
+
+    from tests.conftest import _without_launcher_main
+    main = SimpleNamespace(__file__=argv0)
+    _without_launcher_main(argv0, main)
+    assert hasattr(main, "__file__") is kept
