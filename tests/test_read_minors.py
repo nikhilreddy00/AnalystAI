@@ -232,6 +232,27 @@ async def test_a_full_file_table_anywhere_in_the_read_is_try_again(target):
     assert e.value.detail == "read descriptors" and e.value.retryable
 
 
+def _chain(cause: BaseException, context: BaseException) -> ValueError:
+    err = ValueError("a parser's error")
+    err.__cause__, err.__context__ = cause, context
+    return err
+
+
+@pytest.mark.parametrize("exc", [
+    OSError(errno.ENFILE, "table full"),
+    _chain(OSError(errno.EIO, "io"), OSError(errno.ENFILE, "table full")),   # ENFILE walked first
+], ids=["itself", "before_another_oserror"])
+def test_a_full_file_table_is_said_as_try_again_wherever_the_chain_holds_it(exc):
+    """1b-3d-2's record: `_said` runs in the reader child, whose forkserver mutmut started in its
+    stats phase, so the child-side tests above never ran a mutant of it (7 survived). Called here,
+    in the test's own process."""
+    assert cc._said(exc) == ("retry", "read descriptors", cc._BUSY_SERVER)
+
+
+def test_a_chain_with_no_full_file_table_is_never_try_again():
+    assert cc._said(_chain(OSError(errno.EIO, "io"), OSError(errno.EMFILE, "own limit")))[0] != "retry"
+
+
 async def test_a_csv_sources_test_names_no_server_path_and_says_a_loop(tmp_path, monkeypatch):
     """Review 1b-3d-2: "File not found: /app/uploads/..." told the user the server's layout, and
     a looped link escaped `test_connection` as a 500."""
