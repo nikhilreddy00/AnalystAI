@@ -112,6 +112,91 @@ def test_a_hosts_hard_cpu_limit_leaves_a_second_for_sigxcpu(monkeypatch):
     assert cc._limits()[1] == 19
 
 
+# ── 1b-3d-2: 1b-3c's gated follow-ups ────────────────────────────────────────────────────────
+
+def _no_descriptors(content, suffix):   # the host's file table full (ENFILE), mid-read
+    raise OSError(errno.ENFILE, "Too many open files in system")
+
+
+def _stale(content, suffix):   # a stale NFS handle: the kernel retried once, still stale
+    raise OSError(errno.ESTALE, "Stale file handle")
+
+
+async def test_a_full_file_table_is_try_again_and_a_stale_handle_stays_our_bug():
+    """1b-3c follow-up: ENFILE (the host's table full, freed as other processes close) said as a
+    bug; now a request's 503 and a run's retryable refusal. ESTALE stays ours: Linux already
+    retries the lookup once, so one that reaches us lasts (doubt review, 1b-3d-2)."""
+    cc.reading_for.set(("u1", True))
+    with pytest.raises(cc.ReaderBusy) as e:
+        await cc.read_untrusted(b"a\n1\n", ".csv", _target=_no_descriptors)
+    assert e.value.detail == "read descriptors" and "Try again" in e.value.user_message
+    cc.reading_for.set(("u1", False))
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(b"a\n1\n", ".csv", _target=_no_descriptors)
+    assert e.value.retryable
+    with pytest.raises(RuntimeError, match="Stale file handle"):
+        await cc.read_untrusted(b"a\n1\n", ".csv", _target=_stale)
+
+
+def _uploads(tmp_path, monkeypatch):
+    root = tmp_path.resolve() / "uploads"
+    (root / "u1").mkdir(parents=True)
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", root)
+    return root
+
+
+async def test_a_stored_path_outside_the_upload_root_is_never_read(tmp_path, monkeypatch):
+    """1b-3c follow-up: chat's switch read a stored path no one had checked; `read_untrusted`
+    checks every Path it is given. The refusal names no server path (doubt review)."""
+    root = _uploads(tmp_path, monkeypatch)
+    outside = tmp_path / "other.csv"
+    outside.write_bytes(b"a\n1\n")
+    for path in (outside, root / "u1" / ".." / ".." / "other.csv"):
+        with pytest.raises(ValueError, match="inside the uploads directory") as e:
+            await cc.read_untrusted(path, ".csv")
+        assert str(tmp_path) not in str(e.value)
+
+
+async def test_a_symlink_loop_is_said_as_a_link_never_missing_or_a_crash(tmp_path, monkeypatch):
+    """1b-3c follow-up: `is_file` swallows ELOOP (said "missing upload"), and on 3.11
+    `resolve()` raises RuntimeError on a loop (a 500 in the owner check)."""
+    root = _uploads(tmp_path, monkeypatch)
+    loop = root / "u1" / "loop.csv"
+    loop.symlink_to(loop)
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(loop, ".csv")
+    assert e.value.detail == "upload unreadable (a link)"
+    assert cc.check_upload_owner(str(loop), "u1") == "the upload can't be opened (a link)"
+
+
+async def test_a_gone_upload_root_is_our_error_said_once_never_a_missing_upload(tmp_path,
+                                                                               monkeypatch, caplog):
+    """1b-3c follow-up: a volume gone read as every upload "missing: upload it again"; it is the
+    server's to fix: an error (a 500) and one ERROR line."""
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve() / "gone")
+    with caplog.at_level(logging.INFO, logger=cc.__name__), pytest.raises(RuntimeError):
+        await cc.read_untrusted(tmp_path.resolve() / "gone" / "u1" / "x.csv", ".csv")
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+def test_a_reader_that_cant_steer_the_oom_killer_is_said_once_at_start(monkeypatch, caplog):
+    """1b-3c follow-up: the child's `oom_score_adj` write failing on Linux passed in silence. The
+    start probes it once, writing the process's own value back."""
+    import builtins
+    real = builtins.open
+
+    def no_proc(path, *a, **k):
+        if str(path) == "/proc/self/oom_score_adj":
+            raise PermissionError(13, "Permission denied")
+        return real(path, *a, **k)
+    monkeypatch.setattr(builtins, "open", no_proc)
+    monkeypatch.setattr(cc.sys, "platform", "linux")
+    monkeypatch.setattr(cc, "_limits", lambda: (cc._READ_DATA, cc._READ_CPU))
+    with caplog.at_level(logging.WARNING, logger=cc.__name__):
+        cc.start_reader()
+    assert caplog.text.count("OOM killer") == 1
+
+
 def test_a_hosts_hard_file_size_limit_clamps_the_result_and_is_said_at_start(monkeypatch, caplog):
     """The child's FSIZE soft limit above a lower hard one failed setrlimit: no bound at all."""
     _hard(monkeypatch, "RLIMIT_FSIZE", 100 * 2**20)

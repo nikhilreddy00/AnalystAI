@@ -33,7 +33,7 @@ _PARSING_MODULES = {"pandas", "pyarrow", "json", "openpyxl", "zipfile", "xml", "
 # ponytail: judged by module; numpy's file readers are named one by one in _PARSING_ORIGINS, and
 # a client that parses its own replies (gspread, e2b, httpx, qdrant) is out of sight (see above)
 _NON_PARSING_MODULES = {
-    "__future__", "abc", "asyncio", "base64", "collections", "concurrent", "contextlib",
+    "__future__", "abc", "asyncio", "atexit", "base64", "collections", "concurrent", "contextlib",
     "contextvars", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "fcntl",
     "functools",
     "hashlib", "hmac", "inspect", "io", "ipaddress", "itertools", "logging", "math",

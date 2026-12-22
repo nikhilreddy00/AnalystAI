@@ -37,8 +37,9 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"   # comma-separated
     session_data_dir: str = "./session_data"
-    # 6c-fixes-1b-2: the host's one-reader lock (an flock); empty = <session_data_dir>/reader.lock,
-    # on the volume the API and the worker share
+    # 6c-fixes-1b-2: the one-reader lock (an flock): one reader child among the processes sharing
+    # it. Empty = <session_data_dir>/reader.lock, the volume a bare host's API and worker share;
+    # compose sets each container its own in /tmp (1b-3d-2, K1)
     reader_lock_path: str = ""
     # Phase 5.6b: threads idle (and datasets unused) this many days are deleted, every store
     # included. 0 keeps everything forever.

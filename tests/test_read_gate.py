@@ -1,6 +1,7 @@
-"""The read gate (6c-fixes-1b-2, U7): one reader child a host, fair across users. In a process, reads
-take turns FIFO per user and round-robin between users; across processes (the API and the worker
-share `session_data`), an flock on one file. Each test here was red on 4c1c766 (one read at a time an
+"""The read gate (6c-fixes-1b-2, U7): one reader child per lock file, fair across users. In a process,
+reads take turns FIFO per user and round-robin between users; across the processes sharing the lock
+(a bare host's API and worker, on `session_data`; under compose, each container its own: 1b-3d-2),
+an flock on one file. Each test here was red on 4c1c766 (one read at a time an
 event loop, FIFO across users, no host lock)."""
 from __future__ import annotations
 
@@ -154,7 +155,9 @@ async def test_a_caller_that_leaves_while_waiting_for_the_host_frees_the_process
     assert len(df) == 1
 
 
-def test_the_lock_is_on_the_volume_the_api_and_the_worker_share(monkeypatch):
+def test_a_bare_hosts_lock_is_on_the_volume_the_api_and_the_worker_share(monkeypatch):
+    """Unset, the lock is on session_data: on a bare host (the api and the worker as plain
+    processes) one child runs a host. 1b-3d-2: compose sets each container its own (below)."""
     from api.config import settings
     monkeypatch.setattr(settings, "reader_lock_path", "")
     monkeypatch.setattr(settings, "session_data_dir", "/data/session")
@@ -162,6 +165,19 @@ def test_the_lock_is_on_the_volume_the_api_and_the_worker_share(monkeypatch):
     services = _compose()["services"]
     assert [s for s, v in services.items()
             if "./session_data:/app/session_data" in v.get("volumes", [])] == ["api", "worker"]
+
+
+@pytest.mark.parametrize("service", ["api", "worker"])
+def test_each_container_reads_under_its_own_lock(service):
+    """K1 (the user, 2026-12-22): one reader child per container, the unit each mem_limit is
+    sized for (1b-3b-2-4), so an upload never waits behind a run's read. The lock is in the
+    container's own /tmp, on no volume another container mounts."""
+    spec = _compose()["services"][service]
+    env = dict(e.split("=", 1) for e in spec["environment"])
+    lock = env.get("READER_LOCK_PATH", "")
+    assert lock == "/tmp/reader.lock", f"{service} reads under {lock or 'the shared default'}"
+    targets = [v.split(":")[1] for v in spec.get("volumes", [])]
+    assert not any(lock.startswith(t.rstrip("/") + "/") for t in targets), targets
 
 
 def _compose() -> dict:

@@ -1906,6 +1906,25 @@ def test_in_production_a_dual_stack_host_is_reached_at_its_ipv4_address(monkeypa
     assert sc._checked_address(sc.make_url("postgresql://u:p@db.example/x")) == "2606:4700::6810:84e5"
 
 
+def test_every_ca_file_a_process_built_is_gone_when_it_exits(tmp_path):
+    """Retro 1b-3d-1: 40 `analystai-ca-*.pem` files sat in the temp dir, one per test process.
+    Each file a process builds (the first, and one rebuilt after `cache_clear`) goes at exit."""
+    import subprocess
+    import sys
+    code = ("from connectors.sql_connector import _ca_file_for as f\n"
+            "a = f(None); f.cache_clear(); b = f(None)\n"
+            "assert a != b\nprint(a); print(b)\n")
+    from pathlib import Path
+    env = {**__import__("os").environ, "TMPDIR": str(tmp_path), "ENCRYPTION_KEY": "x"}
+    root = Path(__file__).resolve().parent.parent
+    p = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    made = p.stdout.split()
+    assert len(made) == 2 and all(m.startswith(str(tmp_path)) for m in made), made
+    assert list(tmp_path.glob("analystai-ca-*.pem")) == []
+
+
 def test_the_ca_file_is_rebuilt_when_it_goes_and_a_bad_bundle_is_said(monkeypatch, tmp_path):
     """Silent-failure hunter, test analyst: the cached temp file, once a cleaner took it, failed
     every verified session until a restart; a bundle that isn't PEM was libpq's opaque word."""

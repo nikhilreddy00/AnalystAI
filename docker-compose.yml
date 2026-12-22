@@ -102,6 +102,10 @@ services:
       # on X-Forwarded-For's client; uvicorn's own default (loopback) when unset. Never `*` or a
       # network: any client could then name its own address and take a fresh bucket.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # one reader child per container (K1, 1b-3d-2): the lock in this container's own /tmp, so
+      # an upload never waits behind the worker's read; mem_limit below holds exactly one child.
+      # Unset, the api and the worker would share one on session_data (one child for the host).
+      - READER_LOCK_PATH=/tmp/reader.lock
     # the API's memory, sized in api/routes/imports.py (measured: the idle API,
     # 8 users' uploads at once, MAX_REFRESHES refreshes at their share), swap equal so it never runs
     # past it; for APP_ENV=production (development also runs the worker inside the API)
@@ -151,6 +155,7 @@ services:
       - APP_ENV=${APP_ENV:-development}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
       - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-2}   # its limit is measured at 2 (below)
+      - READER_LOCK_PATH=/tmp/reader.lock   # its own reader child (K1; the api's comment)
       - RETENTION_DAYS=${RETENTION_DAYS:-0}
     depends_on:
       postgres:

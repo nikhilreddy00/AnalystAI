@@ -218,11 +218,13 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
 
 
 async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path,
-                                                                                    caplog):
+                                                                                    caplog,
+                                                                                    monkeypatch):
     """1b-3c: a run's or a switch's read of a stored upload holds nothing while it waits (the child
     opens the path), so it counts no bytes against a request's room; a purged upload is said at
     once, never after its turn."""
     from agents.errors import IngestionError
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())   # 1b-3d-2: every Path is checked
     path = tmp_path / "x.csv"
     path.write_bytes(b"x" * MB)
     cc.reading_for.set(("u0", True))
@@ -233,17 +235,19 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
         with caplog.at_level("INFO", logger=cc.logger.name), pytest.raises(IngestionError) as e:
             await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
         assert e.value.detail == "missing upload"
-        # said in the log with its path: an unmounted volume shows as every upload missing
-        assert f"stored upload missing: {tmp_path / 'gone.csv'}" in caplog.text
+        # 1b-3d-2: the log names the suffix, never the stored path (a gone root is its own error)
+        assert "stored upload missing (.csv)" in caplog.text and str(tmp_path) not in caplog.text
     finally:
         await _end([task])
 
 
 async def test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child(reader_lock,
-                                                                                  tmp_path):
+                                                                                  tmp_path,
+                                                                                  monkeypatch):
     """Pre-merge audit: the parent's `is_file` passed, then the file went before the child's turn.
     The child's own open says it in the same words (never "our bug")."""
     from agents.errors import IngestionError
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())   # 1b-3d-2: every Path is checked
     path = tmp_path / "x.csv"
     path.write_bytes(b"a\n1\n")
     fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
@@ -355,7 +359,10 @@ async def test_a_message_other_than_the_disconnect_stops_listening_said(reader_l
         return {"type": "http.request", "body": b"x", "more_body": True}
     cc.request_receive.set(body)
     df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
-    assert len(df) == 1 and seen == [1] and "file read: its request's body was not read" in caplog.text
+    assert len(df) == 1 and seen == [1]
+    # 1b-3c audit: a route that broke "body read first" is our bug, said at ERROR
+    assert [r.levelname for r in caplog.records
+            if "its request's body was not read" in r.getMessage()] == ["ERROR"]
 
 
 async def test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving(reader_lock,

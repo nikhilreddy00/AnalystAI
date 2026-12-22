@@ -14,6 +14,7 @@ An engine without a row in DIALECTS gets none of this, so it is refused (fail cl
 from __future__ import annotations
 
 import asyncio
+import atexit
 import datetime
 import decimal
 import functools
@@ -175,6 +176,9 @@ def _ca_file_for(extra_ca_bundle: str | None) -> str:
     with tempfile.NamedTemporaryFile("wb", suffix=".pem", prefix="analystai-ca-",
                                      delete=False) as f:
         f.write(b"\n".join(pems))
+    # each file this process built goes at its exit, a rebuilt one too (retro 1b-3d-1: 40 left by
+    # test runs). ponytail: a SIGKILLed process leaves its file; the temp dir's cleaner takes it
+    atexit.register(Path(f.name).unlink, missing_ok=True)
     return f.name
 
 

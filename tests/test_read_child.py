@@ -566,6 +566,7 @@ async def test_a_stored_upload_is_read_by_its_path_in_the_child_never_in_the_api
                                                                                  monkeypatch):
     """A run's or a switch's read held the file's bytes in the API while it waited (up to the
     100 MB cap), then pickled them to the child: the child opens the path itself."""
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())   # 1b-3d-2: every Path is checked
     path = tmp_path / "x.csv"
     path.write_bytes(b"a,b\n1,2\n3,4\n")
     opened = []
@@ -609,11 +610,14 @@ def test_a_stored_upload_the_child_cant_open_is_refused_in_words(tmp_path, monke
         monkeypatch.undo()
 
 
-async def test_a_link_reaches_the_child_and_is_refused_there_in_words(tmp_path):
+async def test_a_link_reaches_the_child_and_is_refused_there_in_words(tmp_path, monkeypatch):
     """Pre-merge audit: every missing case stopped at the parent's `is_file`, so no test saw the
     child's own `_bytes_of` (it must stay inside the child's `try`, or a link is "our bug"). A
     symlink passes `is_file` (it follows) and is refused by the child's O_NOFOLLOW. (A relative
-    path needs no test: a forkserver child starts in its parent's working directory, measured.)"""
+    path needs no test: a forkserver child starts in its parent's working directory, measured.)
+    1b-3d-2: the parent's check resolves the link (inside the root, so it passes) and hands the
+    child the path unresolved: the child's refusal is this test's guard."""
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
     (tmp_path / "x.csv").write_bytes(b"a\n1\n")
     (tmp_path / "link.csv").symlink_to(tmp_path / "x.csv")
     with pytest.raises(IngestionError) as e:
