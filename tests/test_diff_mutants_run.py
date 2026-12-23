@@ -149,10 +149,14 @@ def test_the_added_lines_skip_a_deletion_only_file_and_one_gone_from_the_work_tr
     (tmp_path / "scripts/b.py").write_text("x = 1\ny = 2\nz = 3\n")
     (tmp_path / "scripts/c.py").unlink()                        # deleted in git
     (tmp_path / "scripts/d.py").write_text("q = 1\n")
+    (tmp_path / ".githooks").mkdir()
+    (tmp_path / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n")   # the hooks: in scope
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/x.py").write_text("q = 1\n")                         # out of scope
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-qm", "work")
     (tmp_path / "scripts/d.py").unlink()                        # gone from the work tree only
-    assert dm.added_lines(base, tmp_path) == {"scripts/b.py": {3}}
+    assert dm.added_lines(base, tmp_path) == {"scripts/b.py": {3}, ".githooks/pre-push": {1, 2}}
     assert dm.in_scope("scripts/d.py", tmp_path) is False
 
 
@@ -171,6 +175,7 @@ def test_the_picker_takes_named_importers_a_shells_readers_and_its_own_test(monk
     dm.tests_for.cache_clear()
     assert dm.tests_for("scripts/m.py", tmp_path, 6) == ["tests/test_m.py", "tests/test_a.py"]
     assert dm.tests_for("scripts/m.py", tmp_path, 2) == ["tests/test_m.py", "tests/test_b.py"]
+    assert dm.tests_for("scripts/m.py", tmp_path, 5) == ["tests/test_m.py", "tests/test_a.py"]
     assert dm.tests_for("scripts/m.py", tmp_path) == ["tests/test_m.py", "tests/test_a.py",
                                                        "tests/test_b.py"]   # no line: all
     assert dm.tests_for("scripts/run.sh", tmp_path, 2) == ["tests/test_sh.py"]   # never parsed
@@ -226,7 +231,7 @@ def test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope(tmp_path
     (tmp_path / "tests").mkdir()
     (tmp_path / ".githooks").mkdir()
     (tmp_path / "scripts/m.py").write_text("A = 1\n")
-    (tmp_path / "tests/test_m_script.py").write_text("RUN = 'scripts/m.py'\n")   # no import
+    (tmp_path / "tests/test_m_script.py").write_text("X = 1\n")   # by its name alone
     (tmp_path / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n")
     dm._tests.cache_clear()
     dm.tests_for.cache_clear()
