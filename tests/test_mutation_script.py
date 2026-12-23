@@ -273,6 +273,21 @@ def test_the_gate_refuses_a_recorded_function_mutmut_no_longer_mutates(tmp_path)
         "delete its key"]
 
 
+def test_a_key_recorded_for_a_function_mutmut_skips_is_refused_when_only_the_gate_changed(tmp_path):
+    """Review (1b-3d-2 env, silent-failure): the refusal ran only for a changed source file, so
+    a key added later for a function decorated earlier passed: main held one (`_gate`, an
+    @asynccontextmanager). A file whose own keys changed on the branch is asked too."""
+    commit = _repo(tmp_path)
+    decorated = "def _runs_in_child(fn):\n    return fn\n\n\n" + BASE.replace(
+        "def f(a):", "@_runs_in_child\ndef f(a):")
+    base = commit({SPELL: decorated})
+    commit(_gate({f"{SPELL}::f": {"hash": function_hashes(decorated, every=True)["f"],
+                                  "equivalents": []}}))
+    assert [p for p in check(base, tmp_path) if "mutmut no longer mutates" in p] == [
+        f"{SPELL}::f: in docs/mutation/gate.json, but mutmut no longer mutates it (decorated?): "
+        "delete its key"]
+
+
 def test_a_file_outside_the_gate_holds_named_equivalents_but_no_orphan(tmp_path):
     """Retro 5.7b-2c: an equivalent in an agent file lived in prose only, so the --lines run
     failed on it. gate.json may name it; its function must still exist."""

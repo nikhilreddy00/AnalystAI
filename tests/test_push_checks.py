@@ -650,6 +650,49 @@ def test_a_passed_review_day_stops_the_audit_before_it_runs(monkeypatch, capsys)
     assert "CVE-1 (pkg 1.0) passed its review 2000-01-01" in capsys.readouterr().out
 
 
+def test_the_audit_passes_its_own_exit_and_every_review_day_is_a_date(monkeypatch):
+    """Review (1b-3d-2 env): the CLI's exit was never pinned (a `return 0` would pass a real
+    advisory), and a day typed "2027-1-6" compared as a string stretched its expiry a year."""
+    from datetime import date
+
+    import scripts.push_checks as pc
+    for _, _, review in pc.AUDIT_IGNORES.values():
+        assert date.fromisoformat(review).isoformat() == review, review
+    monkeypatch.setattr(pc, "AUDIT_IGNORES", {"CVE-1": ("pkg 1.0", "why", "9999-01-01")})
+    seen = []
+    monkeypatch.setattr(pc.subprocess, "run", lambda cmd, **k: (
+        seen.append(cmd), subprocess.CompletedProcess(cmd, 3))[1])
+    assert pc.main(["pip-audit", "r.txt"]) == 3 and seen == [pc.audit_command("r.txt")]
+    monkeypatch.setattr(pc, "AUDIT_IGNORES", {"CVE-1": ("pkg 1.0", "why", "2027-1-6")})
+    with pytest.raises(ValueError, match="Invalid isoformat string: '2027-1-6'"):
+        pc.audit_expired(date(2027, 2, 1))   # a malformed day is refused, never read as a string
+
+
+def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch, capsys):
+    """Review (1b-3d-2 env, the class P58-33): only `doc_readers` was tested; a broken `-z` split
+    or a mis-keyed test path printed nothing, exit 0, and the hook dropped the doc pick unseen."""
+    import scripts.push_checks as pc
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0"))
+    assert pc.main(["readers", "origin/main"]) == 0
+    words = capsys.readouterr().out.split()
+    assert "tests/test_steering_size.py" in words, words
+    assert all(pc.TEST_FILE.fullmatch(w) for w in words), words
+    assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
+
+
+def test_push_checks_imports_only_the_standard_library_at_its_top():
+    """CI's security job runs it with `uv run --no-project` (no project env): a third-party
+    import at its top would break the audit step (review, 1b-3d-2 env)."""
+    import ast
+    import sys
+    tree = ast.parse((ROOT / "scripts/push_checks.py").read_text())
+    tops = {(a.name if isinstance(n, ast.Import) else n.module).split(".")[0]
+            for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
+            for a in (n.names if isinstance(n, ast.Import) else [n])}
+    assert tops - set(sys.stdlib_module_names) == set(), tops
+
+
 def test_a_changed_doc_runs_the_tests_that_name_it_by_path_name_or_folder():
     """Retro 1b-3d-2 (P58-127, P58-33 recurrences): a doc edit imports nothing, so the importer
     pick never ran its guard, and the guards' hand list missed the next one. A changed file that
@@ -897,4 +940,6 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
         assert at < hook.index(slow), slow
     long = _always_run(hook)
     assert all(g in long for g in [*CONTRACT_GATES, "$readers"]), long
-    assert "conftest changed" in hook   # its cost said before it starts
+    # its cost said before the long call starts, by a test pipefail can't skip (review)
+    assert 'grep -qx tests/conftest.py <<< "$changed"' in hook
+    assert hook.index("conftest changed") < hook.index("uv run pytest -q -n 8 -rf $touched")

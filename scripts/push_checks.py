@@ -53,11 +53,13 @@ def audit_command(req: str) -> list[str]:
 
 
 def audit_expired(today) -> list[str]:
-    """One line per ignore whose review day has passed (on the day itself: still due)."""
+    """One line per ignore whose review day has passed (on the day itself: still due). A day is
+    a date (`fromisoformat` raises on "2027-1-6", which as a string sorted a year late)."""
+    from datetime import date
     return [f"pip-audit: {v} ({pkg}) passed its review {review}: check PyPI and OSV for a fix, then "
             f"bump it and drop the ignore, or move the date in AUDIT_IGNORES "
             f"(scripts/push_checks.py) with what you checked"
-            for v, (pkg, _, review) in AUDIT_IGNORES.items() if today.isoformat() > review]
+            for v, (pkg, _, review) in AUDIT_IGNORES.items() if today > date.fromisoformat(review)]
 
 
 # Every CI step, by its whole `run:` or `uses:` text: the text the pre-push hook runs it with,
@@ -299,7 +301,8 @@ def doc_readers(paths: list[str], tests: dict[str, str]) -> list[str]:
     its folder as a quoted path part (`ROOT / "docs" / "baselines"`). Retro 1b-3d-2 (P58-127):
     a doc imports nothing, so the importer pick never ran its guard; a hand list of guards
     missed the next one. ponytail: "docs" alone names every doc, so a doc at the top of docs/
-    is found by its name only."""
+    is found by its name only; a test reaching its doc by a glob or an f-string isn't picked
+    (the note guards run anyway, first, in the hook's fixed list)."""
     words = set()
     for p in paths:
         if p.endswith(".py"):
@@ -440,6 +443,9 @@ def main(argv: list[str]) -> int:
             return 1
         return subprocess.run(audit_command(arg)).returncode
     if cmd == "readers":   # push_checks.py readers <base>: the tests naming a changed doc
+        if arg.startswith("-"):   # a base is a commit, never one of git's options (review)
+            print(f"readers: {arg!r} is not a base")
+            return 2
         root = Path(__file__).resolve().parents[1]
         out = subprocess.run(["git", "diff", "--name-only", "-z", arg, "HEAD"], cwd=root,
                              capture_output=True, text=True, check=True).stdout

@@ -7,8 +7,9 @@ cd "$(git rev-parse --show-toplevel)"
 # the main checkout only, as suite.py (PR26-02): from a linked worktree :54329 is main's Postgres,
 # and env.sh would make a new key against its data (6b L1's bug; retro 1b-3d-2). Absolute by
 # cd + pwd -P (git's --path-format needs 2.31)
-git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P)
-common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+gd=$(git rev-parse --git-dir) && gc=$(git rev-parse --git-common-dir) || exit 1   # never cd ""
+git_dir=$(cd "$gd" && pwd -P)
+common=$(cd "$gc" && pwd -P)
 if [ "$git_dir" != "$common" ]; then
   echo "up.sh: a linked worktree; run it from the main checkout, $(dirname "$common")" >&2
   exit 1

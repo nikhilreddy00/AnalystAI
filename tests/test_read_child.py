@@ -754,18 +754,26 @@ def test_child_only_code_is_decorated_or_called_in_the_test_process():
     undecorated) had 7 false survivors and cost a second record. Each child-only function is
     decorated (mutmut skips it; evidence asks a plant) or some test calls it by name in its own
     process (mutmut measures it there, as `_said` scored 10/10)."""
-    import re
+    import ast
     only = _child_only(Path(cc.__file__).read_text())
     assert {"_said", "_shape_of", "_bytes_of"} <= set(only), only   # the walk finds today's
-    tests = "\n".join(p.read_text() for p in Path(__file__).parent.glob("test_*.py"))
-    bare = sorted(k for k in only if not re.search(rf"\b{k}\(", tests))
+    # a real call only (`cc._said(...)` or `_said(...)`), never a comment or a string (review)
+    called = {getattr(c.func, "attr", None) or getattr(c.func, "id", None)
+              for p in Path(__file__).parent.glob("test_*.py")
+              for c in ast.walk(ast.parse(p.read_text())) if isinstance(c, ast.Call)}
+    bare = sorted(k for k in only if k not in called)
     assert bare == [], (f"child-only, never called in a test's process: {bare}; call each from a "
                         "test, or decorate it @_runs_in_child and delete its gate.json key")
 
 
 def test_the_child_walk_follows_calls_only_and_drops_what_the_parent_calls():
     src = ("def _runs_in_child(f):\n    return f\n\n\n@_runs_in_child\ndef _child():\n"
-           "    (target or _parse)()\n    _a()\n    _both()\n\n\ndef _a():\n    _b()\n\n\n"
-           "def _b():\n    pass\n\n\ndef _both():\n    pass\n\n\ndef _parse():\n    pass\n\n\n"
-           "def read():\n    _both()\n")
-    assert _child_only(src) == {"_a": {"_child"}, "_b": {"_a"}}
+           "    (target or _parse)()\n    _a()\n    _both()\n    _e()\n\n    def inner():\n"
+           "        _f()\n\n\ndef _a():\n    _b()\n    _c()\n\n\n"
+           "def _b():\n    pass\n\n\nasync def _c():\n    await _d()\n\n\nasync def _d():\n"
+           "    pass\n\n\n@_runs_in_child\ndef _e():\n    _a()\n\n\ndef _f():\n    pass\n\n\n"
+           "def _both():\n    pass\n\n\ndef _parse():\n    pass\n\n\ndef read():\n    _both()\n")
+    # async defs are followed; a decorated callee is no child-only helper (it is decorated);
+    # a call in a nested def counts as the outer function's (review: the edges were untested)
+    assert _child_only(src) == {"_a": {"_child", "_e"}, "_b": {"_a"}, "_c": {"_a"},
+                                "_d": {"_c"}, "_f": {"_child"}}

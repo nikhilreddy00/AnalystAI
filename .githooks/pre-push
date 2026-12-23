@@ -118,7 +118,10 @@ else
   importers=$(uv run python scripts/push_checks.py importers "$base") ||
     { echo "pre-push: push_checks.py importers failed (above)"; exit 1; }
   # its cost, said before it starts: a conftest edit picks every test (1b-3d-2: 5,749, 16 min)
-  if git diff --name-only "$base" HEAD | grep -qx tests/conftest.py; then
+  # its own assignment, then a here-string: a pipe into `grep -q` can SIGPIPE git under pipefail
+  # and skip the notice unseen (review)
+  changed=$(git diff --name-only "$base" HEAD)
+  if grep -qx tests/conftest.py <<< "$changed"; then
     echo "pre-push: conftest changed: every test (~15 min)"
   fi
   # and the tests that name a changed doc (a doc imports nothing: the importer pick never ran

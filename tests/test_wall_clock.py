@@ -350,9 +350,16 @@ def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path)
     r = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock"], cwd=ROOT,
                        capture_output=True, text=True, timeout=60)
     # the line, or the tool's worded refusal (a detached checkout: "no transcript line on HEAD"),
-    # never a crash (the plant run found the first form red there: P58-128's class)
+    # never a crash (the plant run found the first form red there: P58-128's class); and the
+    # default is origin/main: the same answer as naming it (review: any refusal passed before)
     assert "Traceback" not in r.stderr and (r.stdout.startswith("Wall clock: ")
-                                            or r.stderr.strip()), r.stderr
+                                            or r.stderr.startswith("no ")), r.stderr
+    named = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", "origin/main"],
+                           cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert (r.stdout, r.stderr) == (named.stdout, named.stderr)
+    bad = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", "--output=x"],
+                         cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert bad.returncode == 1 and "is not a base" in bad.stderr, bad.stderr
     root, _ = _repo(tmp_path)
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',

@@ -40,3 +40,15 @@ def test_up_refuses_a_linked_worktree_before_it_touches_a_port(tmp_path):
 
     ok = _run(main, stubs)
     assert ok.returncode == 7 and log.read_text() == "port\n", (ok.returncode, ok.stderr)
+
+    # outside any repository `cd ""` succeeds, and both sides were the same folder: it passed
+    # (review: the check's inputs fail closed)
+    log.unlink()
+    bare = tmp_path / "bare"
+    (bare / "scripts/live_check").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/live_check/up.sh", bare / "scripts/live_check/up.sh")
+    out = subprocess.run(["bash", "scripts/live_check/up.sh"], cwd=bare,
+                         env={"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(bare),
+                              "GIT_CEILING_DIRECTORIES": str(tmp_path)},
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode != 0 and not log.exists(), (out.returncode, out.stderr)

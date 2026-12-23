@@ -231,22 +231,26 @@ def _at(ref: str, file: str, root: Path) -> str:
 def check(ref: str, root: Path = ROOT) -> list[str]:
     """The pre-push gate, on HEAD's committed files: each GATED function whose code differs from
     ref's must have its hash in GATE, and every GATE key must name a function that exists."""
-    text = _at("HEAD", GATE, root)
-    gate = json.loads(text) if text else {}
+    text, old_text = _at("HEAD", GATE, root), _at(ref, GATE, root)
+    gate, old_gate = (json.loads(t) if t else {} for t in (text, old_text))
+    # the files whose own keys this branch added or changed (review, 1b-3d-2 env: a key recorded
+    # for a function decorated earlier passed, its file unchanged; main held `_gate`'s)
+    rekeyed = {k.split("::", 1)[0] for k, v in gate.items() if old_gate.get(k) != v}
     problems, exist = [], set()
     # a file outside GATED may hold named equivalents only (the --lines run reads them)
     for f in sorted({*GATED, *(k.split("::", 1)[0] for k in gate)}):
         head, was = _at("HEAD", f, root), _at(ref, f, root)
         exist |= {f"{f}::{name}" for name in function_hashes(head, every=True)}
-        if f not in GATED or head == was:   # asking mutmut costs seconds a file: changed ones only
+        # asking mutmut costs seconds a file: changed files and re-keyed ones only (149 s for all)
+        if f not in GATED or (head == was and f not in rekeyed):
             continue
         before, now = function_hashes(was, every=True), function_hashes(head)
-        for name, h in now.items():
-            if before.get(name) != h and gate.get(key := f"{f}::{name}", {}).get("hash") != h:
-                problems.append(f"{key}: changed since {ref[:12]} with no clean mutation gate "
-                                f"recorded")
-        # a hash for a function decorated since its record claims a gate mutmut can't measure
-        # (retro 1b-3d-2 plan review); its file changed, so it is asked here
+        if head != was:
+            for name, h in now.items():
+                if before.get(name) != h and gate.get(key := f"{f}::{name}", {}).get("hash") != h:
+                    problems.append(f"{key}: changed since {ref[:12]} with no clean mutation gate "
+                                    f"recorded")
+        # a hash for a function mutmut doesn't mutate (decorated) claims a gate it can't measure
         problems += [f"{k}: in {GATE}, but mutmut no longer mutates it (decorated?): delete its key"
                      for k, v in gate.items() if k.startswith(f"{f}::") and "hash" in v
                      and k in exist and k.split("::", 1)[1] not in now]
