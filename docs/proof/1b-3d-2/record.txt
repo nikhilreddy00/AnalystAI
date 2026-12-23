@@ -1,0 +1,41 @@
+# The mutation records of 1b-3d-2 (Mac, $0; 61 caller test files, under 1b-3c's local records)
+
+## 1. at a5cd76a7: died in mutmut's clean run after its 55 min stats phase (P58-67 recurrence)
+FAILED tests/test_read_minors.py::test_a_relative_stored_path_is_the_file_it_was_checked_as
+RuntimeError: file reader ended (1) without a result
+  (the child: FileNotFoundError: Could not figure out where the code to mutate is.)
+MUTMUT FAILED (exit 1): no survivor count
+-> root cause and fix: mutmut_main.txt (ed3b3a01)
+
+## 2. at ed3b3a01: 123 mutants on lines changed since main
+  check_upload_owner           1.0  killed=2 survived=0 no_tests=0 timeout=0
+  _link_refused                1.0  killed=12 survived=0 no_tests=0 timeout=0
+  _validate_upload_path        1.0  killed=5 survived=0 no_tests=0 timeout=0
+  start_reader                 1.0  killed=34 survived=0 no_tests=0 timeout=0
+  _oom_steerable               1.0  killed=14 survived=0 no_tests=0 timeout=0
+  _outcome                     1.0  killed=10 survived=0 no_tests=0 timeout=0
+  _said                        0.3  killed=3 survived=7 no_tests=0 timeout=0
+  _bytes_of                    None
+  read_untrusted               1.0  killed=6 survived=0 no_tests=0 timeout=0
+  _stored_upload               1.0  killed=13 survived=0 no_tests=0 timeout=0
+  _watch                       1.0  killed=9 survived=0 no_tests=0 timeout=0
+  CSVConnector._read           1.0  killed=2 survived=0 no_tests=0 timeout=0
+  CSVConnector.test_connection 1.0  killed=6 survived=0 no_tests=0 timeout=0
+survivors on lines changed since main: 7 (all _said, its ENFILE lines)
+  connectors/csv_connector.py:949  _said 11  table_full |= ...  ->  table_full = ...
+  connectors/csv_connector.py:949  _said 12  table_full |= ...  ->  table_full &= ...
+  connectors/csv_connector.py:949  _said 14  link.errno == errno.ENFILE  ->  !=
+  connectors/csv_connector.py:954  _said 21, 22  "retry"  ->  "XXretryXX", "RETRY"
+  connectors/csv_connector.py:954  _said 23, 24  "read descriptors"  ->  "XXread descriptorsXX", "READ DESCRIPTORS"
+# Why: _said runs only in the reader child. mutmut's stats phase started its forkserver, and every
+# mutant's child forks from it, so no mutant of a child-only function ever ran (plants, which
+# change the file itself, were caught). Fixed by testing _said in the test's own process (5e7a0527,
+# plants r1-r5). _bytes_of: no mutant on its changed lines.
+
+## 3. at 5e7a0527: _said alone
+  _said                        1.0  killed=10 survived=0 no_tests=0 timeout=0
+survivors on lines changed since main: 0
+
+## then, at d732bdb0
+$ uv run python scripts/mutation.py --check main
+mutation: exit 0

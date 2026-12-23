@@ -150,11 +150,18 @@ async def test_a_users_sixth_read_at_once_is_refused_another_users_first_isnt(he
         await _end(tasks)
 
 
-async def test_a_request_read_that_waits_past_its_bound_is_refused(held, monkeypatch):
+@pytest.mark.parametrize("listening", [False, True])
+async def test_a_request_read_that_waits_past_its_bound_is_refused(held, monkeypatch, listening):
+    """1b-3c follow-up: every real request has its `receive` set, and then the read runs under the
+    watcher's own timeout; its expiry must still say "queue wait", never "caller left" (the
+    client is still there), and free the same way."""
     monkeypatch.setattr(cc, "_QUEUE_WAIT", 0.5)
+    client = _Client()   # stays: never says it left
+    cc.request_receive.set(client.receive if listening else None)
     with pytest.raises(cc.ReaderBusy) as e:
         await _read("u1", b"x")
     assert e.value.detail == "queue wait"
+    assert not [t for t in asyncio.all_tasks() if "_watch" in repr(t.get_coro())]
     turns = cc._turns()
     assert turns.reads == 0 and not turns.busy and not turns.waiting
 
@@ -218,11 +225,13 @@ async def test_a_read_after_the_lock_frees_runs_and_the_counts_return_to_zero(re
 
 
 async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_waits(held, tmp_path,
-                                                                                    caplog):
+                                                                                    caplog,
+                                                                                    monkeypatch):
     """1b-3c: a run's or a switch's read of a stored upload holds nothing while it waits (the child
     opens the path), so it counts no bytes against a request's room; a purged upload is said at
     once, never after its turn."""
     from agents.errors import IngestionError
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())   # 1b-3d-2: every Path is checked
     path = tmp_path / "x.csv"
     path.write_bytes(b"x" * MB)
     cc.reading_for.set(("u0", True))
@@ -233,17 +242,20 @@ async def test_a_stored_upload_waits_holding_no_bytes_and_a_missing_one_never_wa
         with caplog.at_level("INFO", logger=cc.logger.name), pytest.raises(IngestionError) as e:
             await asyncio.wait_for(cc.read_untrusted(tmp_path / "gone.csv", ".csv"), 5)
         assert e.value.detail == "missing upload"
-        # said in the log with its path: an unmounted volume shows as every upload missing
-        assert f"stored upload missing: {tmp_path / 'gone.csv'}" in caplog.text
+        # 1b-3d-2: the log names it under the root, never the server's path (a gone root is its
+        # own error)
+        assert "stored upload missing (gone.csv)" in caplog.text and str(tmp_path) not in caplog.text
     finally:
         await _end([task])
 
 
 async def test_an_upload_purged_while_its_read_waits_is_said_missing_by_the_child(reader_lock,
-                                                                                  tmp_path):
+                                                                                  tmp_path,
+                                                                                  monkeypatch):
     """Pre-merge audit: the parent's `is_file` passed, then the file went before the child's turn.
     The child's own open says it in the same words (never "our bug")."""
     from agents.errors import IngestionError
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())   # 1b-3d-2: every Path is checked
     path = tmp_path / "x.csv"
     path.write_bytes(b"a\n1\n")
     fd = os.open(reader_lock, os.O_RDWR | os.O_CREAT, 0o600)
@@ -355,7 +367,10 @@ async def test_a_message_other_than_the_disconnect_stops_listening_said(reader_l
         return {"type": "http.request", "body": b"x", "more_body": True}
     cc.request_receive.set(body)
     df, _ = await asyncio.wait_for(_read("u0", b"a"), 10)
-    assert len(df) == 1 and seen == [1] and "file read: its request's body was not read" in caplog.text
+    assert len(df) == 1 and seen == [1]
+    # 1b-3c audit: a route that broke "body read first" is our bug, said at ERROR
+    assert [r.levelname for r in caplog.records
+            if "its request's body was not read" in r.getMessage()] == ["ERROR"]
 
 
 async def test_a_timeout_the_caller_never_caused_is_never_said_as_the_caller_leaving(reader_lock,
@@ -410,6 +425,50 @@ async def test_an_upload_the_queue_cant_take_is_a_503_in_words_before_its_body_i
         await _end(tasks)
 
 
+async def test_an_upload_whose_client_leaves_while_it_waits_frees_its_place_through_the_app(
+        held, monkeypatch):
+    """1b-3c follow-up: the disconnect tests set `request_receive` by hand; through the app the
+    watcher listens on what BodyLimit's `counted` wraps (ReadsForRequests sets the outer one), so
+    a wrapper that ate or hid the disconnect passed them. The whole stack: the body delivered,
+    then the client leaves while the upload waits its turn: its place freed, nothing stored."""
+    from api.rate_limit import limiter
+    from orchestrator.runner import in_memory_deps
+    from tests.test_workspace_api import _app
+    limiter.reset()
+    deps = in_memory_deps()
+    boundary = "b0undary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n"
+            f"Content-Type: text/csv\r\n\r\na\n1\n\r\n--{boundary}--\r\n").encode()
+    gone, sent, asked = asyncio.Event(), [], []
+
+    async def receive():
+        asked.append(1)
+        if len(asked) == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/connectors/upload", "raw_path": b"/connectors/upload",
+             "query_string": b"", "root_path": "", "server": ("t", 80), "client": ("127.0.0.1", 1),
+             "headers": [(b"host", b"t"), (b"content-length", str(len(body)).encode()),
+                         (b"content-type", f"multipart/form-data; boundary={boundary}".encode())]}
+    task = asyncio.ensure_future(_app(deps, "u1")(scope, receive, send))
+    for _ in range(100):   # the upload is waiting its turn (the lock is held)
+        if cc._turns().reads == 1:
+            break
+        await asyncio.sleep(0.05)
+    assert cc._turns().reads == 1
+    gone.set()
+    await asyncio.wait_for(task, 10)
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503]
+    assert b"caller left" not in b"".join(m.get("body", b"") for m in sent)   # said in words
+    assert await deps.session_store.list_datasets("u1") == []   # nothing stored for no one
+    await _end([])   # its place freed: no read, no bytes, no user left in the queue
+
+
 async def test_a_link_the_queue_cant_take_is_a_503_never_a_400(held, monkeypatch):
     from api.rate_limit import limiter
     from api.routes import connectors as route
@@ -430,14 +489,18 @@ async def test_a_link_the_queue_cant_take_is_a_503_never_a_400(held, monkeypatch
 
 
 async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_over(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, caplog):
+    """Review 1b-3d-2: and logs no ERROR: a full queue is no bug of ours (a ReaderBusy dropped
+    from chat's re-raise was logged as one, the 503 unchanged)."""
     from agents.ingestion_agent import build_contract, prepare_frame
     from api.routes.chat import _last_turn_pii
     from evals import datagen
     from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
     df, _ = datagen.make("encounters", 1)
     _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
-    path = tmp_path / "old.csv"
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    path = cc.user_upload_dir("default") / "old.csv"   # the session's own upload
+    path.parent.mkdir(parents=True)
     path.write_bytes(df.to_csv(index=False).encode())
     s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
                         connector_config=ConnectorConfig(type=ConnectorType.CSV,
@@ -446,14 +509,17 @@ async def test_a_dataset_switch_the_queue_cant_take_says_try_again_never_start_o
     async def busy(*_a, **_k):
         raise cc.ReaderBusy("queue full (reads)")
     monkeypatch.setattr(cc, "read_untrusted", busy)
-    with pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
+    with caplog.at_level("INFO", logger="api.routes.chat"), \
+            pytest.raises(cc.ReaderBusy):   # api.main says it as a 503 (never the 409)
         await _last_turn_pii(s)
+    assert not [r for r in caplog.records if r.name == "api.routes.chat"]
     # a live source (a Sheet): read again through ingestion, the same refusal reaches the route
     import agents.ingestion_agent as ingestion
     monkeypatch.setattr(ingestion, "seed_phi_guard", busy)
     s.connector_config = ConnectorConfig(type=ConnectorType.SHEETS, spreadsheet_id="x")
-    with pytest.raises(cc.ReaderBusy):
+    with caplog.at_level("INFO", logger="api.routes.chat"), pytest.raises(cc.ReaderBusy):
         await _last_turn_pii(s)
+    assert not [r for r in caplog.records if r.name == "api.routes.chat"]
 
 
 async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_bytes(
@@ -466,7 +532,9 @@ async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_byte
     from orchestrator.state import AnalysisSession, ConnectorConfig, ConnectorType
     df, _ = datagen.make("encounters", 1)   # patient columns: the switch reads its earlier file
     _, contract = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
-    path = tmp_path / "old.csv"
+    monkeypatch.setattr(cc, "_UPLOADS_DIR", tmp_path.resolve())
+    path = cc.user_upload_dir("default") / "old.csv"   # the session's own upload
+    path.parent.mkdir(parents=True)
     path.write_bytes(df.to_csv(index=False).encode())
     given = []
 
@@ -474,7 +542,6 @@ async def test_every_stored_upload_reaches_the_reader_as_its_path_never_its_byte
         given.append(source)
         raise cc.ReaderBusy("stop here")
     monkeypatch.setattr(cc, "read_untrusted", spy)
-    monkeypatch.setattr(cc, "_validate_upload_path", lambda p: path)   # tmp_path isn't uploads/
     config = ConnectorConfig(type=ConnectorType.CSV, file_path=str(path))
     with pytest.raises(cc.ReaderBusy):   # a run's read (the ingestion connector)
         await cc.CSVConnector(config)._read()

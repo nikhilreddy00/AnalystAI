@@ -328,16 +328,23 @@ def test_a_cut_launch_is_found_by_its_tag_and_ended(tmp_path):
 def test_a_host_still_booting_is_waited_for(tmp_path):
     """Audit 4: ssh's 60 tries while the host boots were held by nothing (one try passed)."""
     up = _count(tmp_path, "up") + '; [ "$n" -ge 5 ]'
-    p, _ = _record(tmp_path, host=f"true) [ -e {tmp_path}/started ] && exit 0; {up} ;;")
+    p, log = _record(tmp_path, host=f"true) [ -e {tmp_path}/started ] && exit 0; {up} ;;",
+                     env={"AWS_WAIT_S": "7"})
     assert p.returncode == 0, p.stderr
+    # retro 1b-3d-1's last check: a wait between each failed try, never a busy loop
+    boot = log.split("ssh true", 1)[1].split("cloud-init", 1)[0]
+    assert boot.count("sleep 7") == 4, boot
 
 
 def test_a_launch_ssh_that_fails_still_brings_the_log_back(tmp_path):
     """Audit 4: `started` was set only after run.sh's ssh returned 0, so a run.sh launched but its
     ssh cut lost record.log on the abort."""
-    p, _ = _record(tmp_path, host=f"*run.sh*) touch {tmp_path}/started; exit 255 ;;")
+    p, log = _record(tmp_path, host=f"*run.sh*) touch {tmp_path}/started; exit 255 ;;")
     assert p.returncode != 0
     assert (tmp_path / "out" / "record.log").read_text() == "copied\n"
+    # retro 1b-3d-1's last check: the host still ended and its rule revoked, once each
+    assert log.count("aws ec2 terminate-instances --region us-east-2 --instance-ids i-1") == 1, log
+    assert log.count("aws ec2 revoke-security-group-ingress") == 1, log
 
 
 def test_a_cut_launch_the_tag_cant_find_terminates_nothing(tmp_path):
@@ -430,6 +437,32 @@ def test_a_remote_run_returns_at_once_and_arms_the_stop_timer(tmp_path, code):
     assert rc.read_text().strip() == str(code)
     assert "stdin is /dev/null: True" in log.read_text()
     assert calls.read_text().splitlines() == ["-c", "-h +60", "-h +15"], out
+
+
+def test_a_polled_rc_is_never_read_empty(tmp_path):
+    """Retro 1b-3d-1, its second audit: `echo $rc > <log>.rc` creates the file, then writes it, so
+    a poll between the two (`test -f`, then `cat`) read it empty: "no exit code", and the record
+    lost. The code goes to a temp file renamed into place. A slow `mv` holds the window open: the
+    poll sees no .rc, then the whole one, never an empty one."""
+    import subprocess
+    import sys
+    import time
+    run = tmp_path / "run.sh"
+    run.write_text(_written("run.sh"))
+    moved = tmp_path / "mv.used"
+    env = _stubs(tmp_path, shutdown=":", mv=f'touch {moved}; sleep 1; exec /bin/mv "$@"')
+    log = tmp_path / "job.log"
+    subprocess.run(["bash", str(run), str(log), "60", sys.executable, "-c", "raise SystemExit(3)"],
+                   env=env, check=True, stdin=subprocess.DEVNULL, capture_output=True)
+    rc, seen = log.with_name(log.name + ".rc"), []
+    for _ in range(300):
+        if rc.exists():
+            seen.append(rc.read_text())
+            if seen[-1].strip():
+                break
+        time.sleep(0.01)
+    assert moved.exists(), "the .rc was written in place, not renamed into it"
+    assert seen and all(s.strip() == "3" for s in seen), seen
 
 
 def test_a_stopped_run_records_a_failure_and_a_second_run_waits(tmp_path):

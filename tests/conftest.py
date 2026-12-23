@@ -110,10 +110,21 @@ def _reexec_argv(environ, platform: str, argv: list[str], orig_argv: list[str], 
     return None
 
 
+def _without_launcher_main(argv0: str, main_module) -> None:
+    """Under mutmut, drops `__main__.__file__`: a spawn or forkserver child (the reader child)
+    re-runs it from the parent's cwd, and mutmut's script loads its config there, so a test that
+    chdirs killed the record's clean run after the hour-long stats (1b-3d-2, P58-67 recurrence:
+    the preflight runs under pytest's main and passed). mutmut forks its own workers, which never
+    read it (3.8.1's default `process_isolation = "fork"`; check again if that is ever set)."""
+    if Path(argv0).name == "mutmut":
+        vars(main_module).pop("__file__", None)
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config):
     """Before any database is touched: the OpenSSL path back (or the refusal in words), then each
     worker's scratch databases, which connect to SQL Server through it."""
+    _without_launcher_main(sys.argv[0], sys.modules["__main__"])
     if again := _reexec_argv(os.environ, sys.platform, sys.argv, sys.orig_argv, OPENSSL3,
                              sys.executable):
         # pytest captures fd 1 and 2 by now: an exec under it lost every line (red team probe)

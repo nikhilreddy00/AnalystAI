@@ -70,18 +70,27 @@ def check_upload_owner(raw_path: str | None, uid: str) -> str | None:
         Path(raw_path).resolve().relative_to(user_upload_dir(uid).resolve())
     except ValueError:
         return "file is not one of your uploads"
+    except RuntimeError:   # 3.11's resolve() on a symlink loop (1b-3d-2: was a 500)
+        return "the upload can't be opened (a link)"
     return None
 
 
+def _link_refused() -> IngestionError:
+    return IngestionError("upload unreadable (a link)", "The file behind this dataset can't be "
+                          "opened. Upload it again to continue.")
+
+
 def _validate_upload_path(raw_path: str) -> Path:
-    """Resolve `raw_path` and confirm it lives inside the uploads directory."""
-    candidate = Path(raw_path).resolve()
+    """Resolve `raw_path` and confirm it lives inside the uploads directory. The refusal names no
+    server path (1b-3d-2 doubt review: it reached a log the user's words came from)."""
+    try:
+        candidate = Path(raw_path).resolve()
+    except RuntimeError:   # 3.11: a symlink loop (1b-3d-2: was our 500)
+        raise _link_refused() from None
     try:
         candidate.relative_to(_UPLOADS_DIR)
     except ValueError as exc:
-        raise ValueError(
-            f"file_path must be inside the uploads directory ({_UPLOADS_DIR})."
-        ) from exc
+        raise ValueError("file_path must be inside the uploads directory.") from exc
     return candidate
 
 
@@ -739,13 +748,15 @@ _CTX.set_forkserver_preload([__name__])   # a child starts in ~13 ms, not ~0.35 
 # ponytail: each child also re-imports the parent's main script (multiprocessing's spawn
 # preparation; preloading "__main__" doesn't stop it on 3.11, measured): under uvicorn that is its
 # guarded console script (~0.1 s), `python -m worker` is skipped; an unguarded main would run again
-# The read gate (6c-fixes-1b-2, U7): one child per host, fair across users. In a process, reads
-# wait in asyncio (no thread: r2a review), FIFO per user and round-robin between users (`_Turns`);
-# the head then takes the host's lock, an flock on one file the API and the worker share
-# (`_LOCK_POLL` on the event loop, so a cancel or a timer needs no thread: a thread blocked in
-# flock ignores both). A process that just released waits `_LOCK_BACKOFF` before its next try,
-# longer than the other's poll, so a waiting process gets the next turn.
-# ponytail: ~150 ms a read in a row; a host-wide ticket queue if that ever matters.
+# The read gate (6c-fixes-1b-2, U7): one child per reader lock, fair across users. In a process,
+# reads wait in asyncio (no thread: r2a review), FIFO per user and round-robin between users
+# (`_Turns`); the head then takes the reader lock, an flock on one file every process sharing it
+# takes: a bare host's API and worker on `session_data`, or under compose each container its own
+# (1b-3d-2, K1: each mem_limit holds one child). `_LOCK_POLL` on the event loop, so a cancel or a
+# timer needs no thread (a thread blocked in flock ignores both). A process that just released
+# waits `_LOCK_BACKOFF` before its next try, longer than the other's poll, so a waiting process
+# gets the next turn (under compose, the API's worker in development: the same container).
+# ponytail: ~150 ms a read in a row; a ticket queue across processes if that ever matters.
 _LOCK_POLL, _LOCK_BACKOFF = 0.1, 0.15
 _TURNS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # who a read is for: (user, request). A request read has a caller waiting for its answer; a
@@ -824,10 +835,15 @@ def start_reader() -> None:
     if sys.platform != "linux":
         logger.warning("file reads aren't memory- or CPU-bounded here: %s enforces no "
                        "RLIMIT_DATA or RLIMIT_CPU (Linux and Docker do)", sys.platform)
-    elif (limits := (*_limits(), _result_cap())) != (_READ_DATA, _READ_CPU, _MAX_RESULT):
-        logger.warning("this host's hard limits bound file reads below the reader's: %.2g GiB, "
-                       "%d s of CPU, a %d MB result", limits[0] / 2**30, limits[1],
-                       limits[2] // 2**20)
+    else:
+        if (limits := (*_limits(), _result_cap())) != (_READ_DATA, _READ_CPU, _MAX_RESULT):
+            logger.warning("this host's hard limits bound file reads below the reader's: %.2g "
+                           "GiB, %d s of CPU, a %d MB result", limits[0] / 2**30, limits[1],
+                           limits[2] // 2**20)
+        if not _oom_steerable():   # the child's own write fails the same way, unsaid (1b-3c)
+            logger.warning("the reader child can't make itself the OOM killer's first pick "
+                           "(/proc/self/oom_score_adj not writable): a read at the memory limit "
+                           "may take this whole process instead")
     multiprocessing.forkserver.ensure_running()   # before any lock fd: no child can hold one
     try:   # a lock file it can't open would refuse every read: said at start, with its path
         holds = lock_holds()
@@ -837,6 +853,19 @@ def start_reader() -> None:
     if not holds:
         logger.warning("file reads may not be gated per host: %s doesn't keep one descriptor's "
                        "lock from another (NFS gives per-process locks)", _lock_path())
+
+
+def _oom_steerable() -> bool:
+    """Whether this process may write its own `oom_score_adj`, as each reader child does: its own
+    value written back (no privilege needed for an unchanged score), probed once at start."""
+    try:
+        with open("/proc/self/oom_score_adj", "r+") as f:
+            score = f.read()
+            f.seek(0)
+            f.write(score)
+        return True
+    except OSError:
+        return False
 
 
 _ADVICE = "Upload fewer rows or columns, or save it as CSV UTF-8 and upload that."
@@ -860,11 +889,10 @@ def _outcome(exitcode: int | None, payload: tuple | None, killed_by_us: bool,
             raise IngestionError("read result too large", f"This file reads into more than "
                                  f"{result // 2**20} MB of data, past what a file read may hold. "
                                  f"{advice}")
-        if kind == "disk":   # the server's disk, never the file: try again later
-            full = IngestionError("read disk full", "The server ran out of disk space while "
-                                  "reading this file. Try again later.")
-            full.retryable = True
-            raise full
+        if kind == "retry":   # the server's trouble (its disk, its file table), never the file's
+            again = IngestionError(value, extra)
+            again.retryable = True
+            raise again
         if kind == "memory" or (kind == "refused" and peak >= _MEMORY_SHARE * data):
             raise memory
         if kind == "refused":
@@ -908,20 +936,30 @@ def _said(exc: BaseException) -> tuple:
     # handling a MemoryError keeps the memory only as X's context (r2b review). Memory anywhere
     # wins over a later error: running out is the cause the user can act on. A group's members
     # too (1b-3c): `subgroup` would miss a member's own chain.
-    seen, links = set(), [exc]
+    seen, links, table_full = set(), [exc], False
     while links:
         link = links.pop()
         if link is None or id(link) in seen:   # a cycle ends
             continue
         if isinstance(link, MemoryError):
             return ("memory", None, None)
+        # the host's file table full: freed as other processes close, so try again (1b-3c
+        # follow-up), under a parser's own error too (review 1b-3d-2). Not EMFILE (a fresh child's
+        # own limit: a host misconfigured) nor ESTALE (Linux retried it)
+        table_full |= isinstance(link, OSError) and link.errno == errno.ENFILE
         seen.add(id(link))
         links += [link.__cause__, link.__context__,
                   *(link.exceptions if isinstance(link, BaseExceptionGroup) else ())]
+    if table_full:
+        return ("retry", "read descriptors", _BUSY_SERVER)
     if isinstance(exc, IngestionError):   # plain values only: IngestionError doesn't unpickle
         return ("refused", exc.detail, exc.user_message)
     import traceback
     return ("bug", "".join(traceback.format_exception(exc)), None)
+
+
+_DISK_FULL = "The server ran out of disk space while reading this file. Try again later."
+_BUSY_SERVER = "The server is too busy to open this file right now. Try again in a minute."
 
 
 def _missing_upload() -> IngestionError:
@@ -945,8 +983,7 @@ def _bytes_of(source: bytes | Path) -> bytes:
     except OSError as exc:
         if exc.errno != errno.ELOOP:
             raise
-        raise IngestionError("upload unreadable (a link)", "The file behind this dataset "
-                             "can't be opened. Upload it again to continue.") from None
+        raise _link_refused() from None
 
 
 def _shape_of(out: tuple, size: int, result: int) -> tuple:
@@ -1003,16 +1040,19 @@ def _child(out_path: str, source: bytes | Path, suffix: str, data: int, cpu: int
                 pickle.dump((*_shape_of(out, size, result), peak, cpu_s), f)
         said = None
     except MemoryError:
-        said = "memory"
+        said = ("memory", None, None)
     except OSError as exc:
-        if exc.errno not in (errno.EFBIG, errno.ENOSPC):
+        # past its own cap; the server's disk or file table full (ours to fix or wait out, never
+        # the file's: the table's too here, review 1b-3d-2)
+        said = {errno.EFBIG: ("too large", None, None), errno.ENOSPC: (
+            "retry", "read disk full", _DISK_FULL), errno.ENFILE: (
+            "retry", "read descriptors", _BUSY_SERVER)}.get(exc.errno)
+        if not said:
             raise
-        # past its own cap, or the server's disk full (said as ours to fix, never the file's)
-        said = "too large" if exc.errno == errno.EFBIG else "disk"
     if said:
         out = None
-        with open(out_path, "wb") as f:   # truncated: the word fits under the cap
-            pickle.dump((said, None, None, peak, None), f)
+        with open(out_path, "wb") as f:   # truncated: the words fit under the cap
+            pickle.dump((*said, peak, None), f)
     os._exit(0)
 
 
@@ -1136,7 +1176,8 @@ def _turns() -> _Turns:
 
 
 def _lock_path() -> Path:
-    """The host's read lock: on the session data volume the API and the worker share."""
+    """The reader lock: READER_LOCK_PATH (compose: each container's own /tmp), else on the
+    session data volume a bare host's API and worker share."""
     from api.config import settings
     return Path(settings.reader_lock_path or Path(settings.session_data_dir) / "reader.lock")
 
@@ -1250,16 +1291,12 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
     big, an upload's by default). `source`: the bytes, or a stored upload's path the child opens
     (1b-3c: a waiting read holds no file in the API, so it counts no bytes). `shape`: ((columns,
     rows), info) instead of the frame, after the frame passed the result cap (the upload's check).
-    One child a host (`_gate`), fair across users; a caller that leaves kills its child. A
+    One child per reader lock (`_gate`), fair across users; a caller that leaves kills its child. A
     request's read that ended for the server's reason (a stop, a full disk) is ReaderBusy: a 503,
     try again, never the file's 400. `_target` lets a test run a crash in the child instead of the
     reader."""
-    if isinstance(source, Path):
-        if not await asyncio.to_thread(source.is_file):   # purged: said now, never after a turn
-            # with its path: an unmounted volume shows as every upload missing (review)
-            logger.info("file read refused: stored upload missing: %s", source)
-            raise _missing_upload()
-        source = source.absolute()   # the child's working directory is the forkserver's
+    if isinstance(source, Path):   # checked off the loop; the child gets it as given (below)
+        await asyncio.to_thread(_stored_upload, source)
     receive = request_receive.get() if _reader()[1] else None   # a background read: no one to leave
     if receive is None:
         return await _read_gated(source, suffix, shape, advice, _target)
@@ -1268,16 +1305,34 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
             watcher = asyncio.ensure_future(_watch(receive, left))
             try:
                 return await _read_gated(source, suffix, shape, advice, _target)
-            finally:   # never left running. A client that left as the read finished is still
-                watcher.cancel()   # said as gone: no one hears the answer
+            finally:   # never left running. A client that leaves once the read returned
+                watcher.cancel()   # gets its answer sent to no one; nothing here tells
                 await asyncio.wait([watcher])
-                if not watcher.cancelled() and (bug := watcher.exception()):   # retrieved, said
+                # retrieved, so asyncio never warns: `_watch` says each Exception itself, so only
+                # a BaseException other than the cancel (SystemExit, KeyboardInterrupt) gets here
+                if not watcher.cancelled() and (bug := watcher.exception()):
                     logger.error("file read: its caller's watch failed", exc_info=bug)
     except TimeoutError:   # ETIMEDOUT is one too (an NFS temp dir): only `left`'s is the caller's
         if not left.expired():
             raise
         logger.info("file read dropped: its caller left")
         raise ReaderBusy("caller left") from None
+
+
+def _stored_upload(source: Path) -> None:
+    """A stored upload's checks before its turn (1b-3d-2, every caller's: chat's switch skipped
+    them): the upload root is there (gone is a volume lost: ours, said once at ERROR, never "upload
+    again"); the path is inside it; it is a file (purged: said now, never after a turn). The child
+    opens `source` unresolved, so its O_NOFOLLOW still refuses a planted last-component link (the
+    resolved path would follow it). ponytail: a directory swapped for a link during the wait is
+    followed; only this app writes under the root (a check of the opened fd's own path if not)."""
+    if not _UPLOADS_DIR.is_dir():   # logged once, with its trace, by the caller (_fail, chat)
+        raise RuntimeError(f"the upload root {_UPLOADS_DIR} is gone (an unmounted uploads volume?)")
+    inside = _validate_upload_path(str(source))
+    if not source.is_file():   # under the root: whose and which, never the server's path; many
+        logger.warning("file read refused: stored upload missing (%s)",   # at once: a volume
+                       inside.relative_to(_UPLOADS_DIR))                  # mounted empty
+        raise _missing_upload()
 
 
 async def _watch(receive, left: asyncio.Timeout) -> None:
@@ -1290,8 +1345,8 @@ async def _watch(receive, left: asyncio.Timeout) -> None:
     except Exception:   # noqa: BLE001 — logged; the read itself is unaffected
         logger.warning("file read: can't tell whether its caller left", exc_info=True)
         return
-    if said != "http.disconnect":
-        logger.warning("file read: its request's body was not read (%s); not listening", said)
+    if said != "http.disconnect":   # a route broke "body read first": ours (1b-3c audit)
+        logger.error("file read: its request's body was not read (%s); not listening", said)
         return
     left.reschedule(asyncio.get_running_loop().time())
 
@@ -1331,7 +1386,7 @@ class CSVConnector(DataConnector):
         raw_path = self.config.file_path
         if not raw_path:
             raise ValueError("file_path is required for CSV connector")
-        path = _validate_upload_path(raw_path)   # purged, or the disk replaced: "missing upload"
+        path = Path(raw_path)   # checked in read_untrusted; the child opens it unresolved
         df, self.read_info = await read_untrusted(path, path.suffix.lower())
         return df
 
@@ -1343,6 +1398,8 @@ class CSVConnector(DataConnector):
             path = _validate_upload_path(raw_path)
         except ValueError as exc:
             return False, str(exc)
-        if not path.exists():
-            return False, f"File not found: {path}"
+        except IngestionError as exc:   # a looped link (review 1b-3d-2: a 500)
+            return False, exc.user_message
+        if not path.exists():   # never the server's path (review 1b-3d-2)
+            return False, "File not found."
         return True, "File accessible"

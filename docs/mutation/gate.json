@@ -543,7 +543,11 @@
  },
  "connectors/csv_connector.py::CSVConnector._read": {
   "equivalents": [],
-  "hash": "1e2e25012e8bb7c8"
+  "hash": "cc53f362cd6a735e"
+ },
+ "connectors/csv_connector.py::CSVConnector.test_connection": {
+  "equivalents": [],
+  "hash": "254ece1fa3e4a2e1"
  },
  "connectors/csv_connector.py::ReaderBusy.__init__": {
   "equivalents": [],
@@ -579,7 +583,7 @@
  },
  "connectors/csv_connector.py::_bytes_of": {
   "equivalents": [],
-  "hash": "eaebbe4453015f9c"
+  "hash": "a07aa865aca3788d"
  },
  "connectors/csv_connector.py::_first_lines": {
   "equivalents": [
@@ -637,6 +641,10 @@
   "equivalents": [],
   "hash": "58e0b071f9f272fc"
  },
+ "connectors/csv_connector.py::_link_refused": {
+  "equivalents": [],
+  "hash": "e597c231b4ca516d"
+ },
  "connectors/csv_connector.py::_lock_path": {
   "equivalents": [],
   "hash": "04955a75be1c7447"
@@ -649,13 +657,17 @@
   "equivalents": [],
   "hash": "7f47c9fa605ba3ad"
  },
+ "connectors/csv_connector.py::_oom_steerable": {
+  "equivalents": [],
+  "hash": "8daf41171d8af874"
+ },
  "connectors/csv_connector.py::_open_lock": {
   "equivalents": [],
   "hash": "95ad39ff09b33f4d"
  },
  "connectors/csv_connector.py::_outcome": {
   "equivalents": [],
-  "hash": "3c4a96dc8c918681"
+  "hash": "194d09e59cd8d88f"
  },
  "connectors/csv_connector.py::_read_bytes": {
   "equivalents": [
@@ -740,23 +752,35 @@
  },
  "connectors/csv_connector.py::_said": {
   "equivalents": [],
-  "hash": "b68806693696d713"
+  "hash": "286ee6cff00b93e8"
  },
  "connectors/csv_connector.py::_shape_of": {
   "equivalents": [],
   "hash": "71a274b21fc2ba7b"
  },
+ "connectors/csv_connector.py::_stored_upload": {
+  "equivalents": [],
+  "hash": "8527d01228f1feae"
+ },
  "connectors/csv_connector.py::_turns": {
   "equivalents": [],
   "hash": "e43f58c1729c0195"
  },
+ "connectors/csv_connector.py::_validate_upload_path": {
+  "equivalents": [],
+  "hash": "6a504b3784ada7a5"
+ },
  "connectors/csv_connector.py::_watch": {
   "equivalents": [],
-  "hash": "19822301278c4e53"
+  "hash": "02437043a0cf0d56"
  },
  "connectors/csv_connector.py::check_room": {
   "equivalents": [],
   "hash": "28ae2dbd54f6de4b"
+ },
+ "connectors/csv_connector.py::check_upload_owner": {
+  "equivalents": [],
+  "hash": "57304953d4dca903"
  },
  "connectors/csv_connector.py::lock_holds": {
   "equivalents": [],
@@ -764,11 +788,11 @@
  },
  "connectors/csv_connector.py::read_untrusted": {
   "equivalents": [],
-  "hash": "5d88e9c2abb967ea"
+  "hash": "d0af24aba80a38e9"
  },
  "connectors/csv_connector.py::start_reader": {
   "equivalents": [],
-  "hash": "5b653adb1153c1ac"
+  "hash": "7b73987e9896abe8"
  },
  "connectors/imports.py::ImportFailure.__init__": {
   "equivalents": [],

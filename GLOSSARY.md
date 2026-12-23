@@ -197,6 +197,14 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
 - **Caller left** — a request read that stopped because its HTTP client disconnected: the
   child is killed, its place in the queue freed, said as a 503 `ReaderBusy("caller left")`. It is
   not a cancelled run (a run's read is background and never listens), and not "queue wait".
+- **Reader lock** — the one lock file that lets one reader child run at a time among every
+  process that shares it. Under compose each container has its own (so one child per container,
+  the unit its memory limit is sized for); on a bare host the api and the worker share one (one
+  child per host). It is not the queue: the queue orders a process's waiting reads, and the lock is
+  taken only at a read's turn.
+- **Upload root** — the directory every stored upload lives under (one folder per user inside it).
+  A missing root is the server's fault (a volume gone), said as our error. A missing file under it
+  is a purged upload, said to the user as "upload it again".
 - **Zero-event group** — a group whose ratio has a denominator of 0 (a machine with run time and
   no failures): its numerator is said ("no failure in 1,240 h"), never a 0, an infinity, a rank or
   a silently missing bar.

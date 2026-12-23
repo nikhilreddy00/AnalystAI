@@ -382,10 +382,39 @@ Order:
           rule; `short_of_disk` only once mutants are placed; `scripts/ci_run.py` (run it after every
           `gh pr create` and push, every slice). Its retro (`5.8c-1b-3d-1-retro`): stale worktrees
           swept, Step 0's disk line, `scripts/aws_record.sh` (a whole AWS record in one call).
-        - [ ] slice 2: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
+        - [x] **slice 2** (`5.8c-1b-3d-2`, PR #71, 2026-12-22, ~5.6 h of an 11.6 h estimate; this
+          tick lands with its merge): one reader child per container (live: an upload during a
+          run's read 5.8 s → 0.06 s); every stored path checked in `read_untrusted`; ENFILE "try
+          again"; the switch's owner check and 409/500 split; two record findings (P58-67 again,
+          P58-137 new: test child-only code in-process); wcmatch CVE-2026-141598 ignored (review
+          2026-12-29). Left: (a) and the three minors with it, below; the root marker file.
+          Original entry: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
           (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller;
           `sql_connector._ca_file_for`'s `analystai-ca-*.pem` removed at exit (GATED, so it rides
           slice 2's record; retro 1b-3d-1 found 40 left by test runs).
+          - K1 (user, 2026-12-22): **one reader child per container**: compose's api and worker
+            each `READER_LOCK_PATH=/tmp/reader.lock` (every limit sized with one child each); a
+            bare host keeps the shared lock. No per-user wait mechanism beyond `_Turns`'
+            round-robin; the residual (N accounts × a 60 s read past another's 120 s wait) stated.
+          - Dropped at its plan (debate, user-approved): `read_untrusted`'s `@overload`s (no type
+            checker in CI, no plant can fail them); a route scan for "body read first" (the
+            watcher's ERROR log says a route that breaks it).
+          - Carried from PR #70 (1b-3d-1 retro), not yet done:
+            (a) generated per-line plants for `scripts/aws_record.sh` and `scripts/aws_host.sh`
+            (P58-136's structural fix: hand-picked plants only cover the last audit's lines),
+            before the next AWS record after slice 2;
+            (b) the second audit's minors (`docs/proof/1b-3d-1-retro/README.md`): run.sh's `.rc`
+            written in place (fixed in slice 2); a TERM waits for the foreground ssh/scp; two
+            records from one IP share one ssh rule; a launch cut within seconds may miss the tag
+            lookup. The last three go with (a);
+            (c) the last check's test gaps (slice 2): the boot-retry test counts no sleeps; the
+            cut-launch ssh test doesn't assert terminate and revoke; a fused comment near
+            `tests/test_mutation_script.py:1111`;
+            (d) pillow CVE-2026-137940 ignored in pip-audit (ci.yml, push_checks.py): review
+            2026-12-28, drop the ignore once a fixed pillow ships.
+          - New at its plan: an unmounted uploads volume is recreated empty (compose and an
+            upload's `mkdir(parents=True)`), so the root check sees only a root removed while
+            running; a marker file at the root would see the rest.
         - [ ] slice 3: hash-first refresh with a reader version; REST/`get_json` in the child.
         - [ ] slice 4: the briefing as one map; the langgraph bump.
         Already done, still listed below: delete takes the upload lock (94c0d794); the executor's

@@ -673,15 +673,19 @@ def test_a_phi_sql_switch_keeps_guarding_the_old_patient_names(tmp_path):
 def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_path, monkeypatch,
                                                                          caplog):
     """The user reads one refusal; the log keeps what it was (silent-failure review: a
-    MemoryError or a bug behind the 409 left no trace)."""
+    MemoryError or a bug behind the 409 left no trace). 1b-3d-2: what isn't the reader's refusal
+    (a MemoryError in the API) is ours, a 500 with its trace, never "start a new analysis"."""
     from fastapi import HTTPException
 
+    import connectors.csv_connector as csvc
     from agents.ingestion_agent import build_contract, prepare_frame
     from api.routes.chat import _last_turn_pii
     from evals import datagen
     df, _ = datagen.make("encounters", 1)
     _, c = prepare_frame(df, build_contract(df, ConnectorType.CSV, {}), ConnectorType.CSV)
-    path = tmp_path / "old.csv"
+    monkeypatch.setattr(csvc, "_UPLOADS_DIR", tmp_path.resolve())
+    path = csvc.user_upload_dir("default") / "old.csv"   # the session's own upload
+    path.parent.mkdir(parents=True)
     path.write_bytes(df.to_csv(index=False).encode())
     s = AnalysisSession(session_id="s", cleaned_data_path="x", data_contract=c,
                         connector_config=ConnectorConfig(type=ConnectorType.CSV,
@@ -690,18 +694,17 @@ def test_a_switch_whose_earlier_upload_fails_to_read_says_so_and_logs_why(tmp_pa
     def oom(*_a, **_k):
         raise MemoryError
     monkeypatch.setattr("connectors.csv_connector.read_untrusted", oom)   # chat reads through it
-    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(MemoryError):
         asyncio.run(_last_turn_pii(s))
-    assert e.value.status_code == 409
-    assert "didn't read (MemoryError)" in caplog.text and "Traceback" in caplog.text
+    assert "earlier upload's read failed" in caplog.text and "Traceback" in caplog.text
 
     async def ran_out(*_a, **_k):   # the reader's refusal: its reason, not only its class
         raise IngestionError("read memory", "This file needs more memory to read.")
     monkeypatch.setattr("connectors.csv_connector.read_untrusted", ran_out)
     caplog.clear()
-    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException):
+    with caplog.at_level("WARNING", logger="api.routes.chat"), pytest.raises(HTTPException) as e:
         asyncio.run(_last_turn_pii(s))
-    assert "didn't read (read memory)" in caplog.text
+    assert e.value.status_code == 409 and "didn't read (read memory)" in caplog.text
 
 
 def test_a_switch_parses_the_cached_frame_off_the_event_loop(monkeypatch):
@@ -1901,6 +1904,25 @@ def test_in_production_a_dual_stack_host_is_reached_at_its_ipv4_address(monkeypa
         (0, 0, 0, "", ("2606:4700::6810:84e5", 0, 0, 0))]
         if h == "db.example" else [(0, 0, 0, "", ("10.9.9.9", 0))])
     assert sc._checked_address(sc.make_url("postgresql://u:p@db.example/x")) == "2606:4700::6810:84e5"
+
+
+def test_every_ca_file_a_process_built_is_gone_when_it_exits(tmp_path):
+    """Retro 1b-3d-1: 40 `analystai-ca-*.pem` files sat in the temp dir, one per test process.
+    Each file a process builds (the first, and one rebuilt after `cache_clear`) goes at exit."""
+    import subprocess
+    import sys
+    code = ("from connectors.sql_connector import _ca_file_for as f\n"
+            "a = f(None); f.cache_clear(); b = f(None)\n"
+            "assert a != b\nprint(a); print(b)\n")
+    from pathlib import Path
+    env = {**__import__("os").environ, "TMPDIR": str(tmp_path), "ENCRYPTION_KEY": "x"}
+    root = Path(__file__).resolve().parent.parent
+    p = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    made = p.stdout.split()
+    assert len(made) == 2 and all(m.startswith(str(tmp_path)) for m in made), made
+    assert list(tmp_path.glob("analystai-ca-*.pem")) == []
 
 
 def test_the_ca_file_is_rebuilt_when_it_goes_and_a_bad_bundle_is_said(monkeypatch, tmp_path):

@@ -252,7 +252,7 @@ async def test_an_api_field_mixing_types_loads_as_text_not_a_crash(tmp_path, mon
     from orchestrator.state import ConnectorConfig
     f = tmp_path / "mixed.json"
     f.write_text('[{"id":1,"v":1},{"id":2,"v":"x"},{"id":3,"v":true},{"id":4,"v":null}]')
-    monkeypatch.setattr(csv_connector, "_validate_upload_path", lambda p: f)
+    monkeypatch.setattr(csv_connector, "_UPLOADS_DIR", tmp_path.resolve())
     s = AnalysisSession(session_id="a", connector_config=ConnectorConfig(type=ConnectorType.CSV,
                                                                          file_path=str(f)))
     contract = await run_ingestion_agent(s, RecordedClient())

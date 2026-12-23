@@ -2661,3 +2661,142 @@ Retro:
 - the fourth audit named 8 more untested lines (the ssh rule's CIDR and port, the disk) and the INT tests hung in a background suite → P58-136 (recurrence: the same class, each audit reaching lines the last one didn't; and a test that assumed a foreground launch)
 
 **Spend:** $0 model spend, no AWS.
+
+## Part 1b-3d-2 (2026-12-22, `5.8c-1b-3d-2`): one reader child per container; 1b-3c's gated follow-ups
+
+Wall clock: 4.6 h (session start 2026-12-22 12:41 → last commit 2026-12-22 17:16)
+
+Slice 2 of 1b-3d. Estimate 11.6 h; stop and ask at 13.9 h. Plan:
+`~/.claude/plans/execute-part-1b-3d-slice-serene-fox-of-2fb6ae39-fd1f-438d-9c6f-eacea1f41269.md`
+(the software factory table, two debate rounds).
+
+**K1, the user's call (2026-12-22):** one reader child per container. Each of compose's api and
+worker gets its own lock file (`READER_LOCK_PATH=/tmp/reader.lock`). Every limit was already sized
+for one child each (1b-3b-2-4). A bare host keeps the shared default, so one child there. The
+per-user share of the wait is `_Turns`' round-robin, which already exists. The residual: N accounts
+× a 60 s read can still push another user past the 120 s wait.
+
+**The bar** (constraint-driven-development):
+- every fix, minors too: a red test first and a plant row;
+- the plants all CAUGHT, and a clean record for the GATED functions;
+- the live proof's B−A said beside its A/A control;
+- no test weakened without its line under Tests changed;
+- one post-green audit (PR #70 took 4).
+
+Repeat risks (`ledger.py --files connectors/csv_connector.py connectors/sql_connector.py api/routes/chat.py docker-compose.yml scripts/live_check/ab.py` and by meaning):
+- P58-38: the shell-edit hook: repo files change through Edit/Write only
+- P58-55: the refresh cap: untouched, the per-container lock leaves refreshes on the api's one child
+- P58-67: a record dies in mutmut's copy or for disk: plants first, the disk floor read before
+- P58-128: a test red under `child_env`: each new test once in a `--detach` worktree
+- P58-136: every review fix, minors too, a red test and a plant
+
+Built (branch `5.8c-1b-3d-2`):
+- **One reader child per container (K1).** Compose's api and worker each have
+  `READER_LOCK_PATH=/tmp/reader.lock`, so an upload no longer waits behind a run's read. A bare
+  host keeps the shared `session_data` lock. Wording updated in the README, config.py, the
+  read-gate comment and docstrings. GLOSSARY gains "Reader lock" and "Upload root".
+- **Every stored upload is checked in `read_untrusted`** (`_stored_upload`, run off the event
+  loop):
+  - the upload root must exist. If it is gone, that is our bug: one ERROR line, then a 500;
+  - the path must be inside the root, and the refusal names no server path;
+  - the file must be a regular file. If it is missing, a WARNING names it under the root
+    (`u1/gone.csv`), never the server's path (review: the suffix alone left an empty volume
+    untraceable).
+
+  The child still opens the path unresolved, so `O_NOFOLLOW` keeps refusing a planted link.
+  Chat's switch had skipped all of these checks. `source.absolute()` is deleted.
+- **A symlink loop** (on 3.11, `resolve()` raises RuntimeError) is reported as a link in both the
+  path check and the owner check, never as a 500.
+- **ENFILE is "try again"** through one `"retry"` kind, and the full-disk case is folded into it
+  (two kinds meant one thing). EMFILE and ESTALE stay our bug (doubt review: Linux already retries
+  ESTALE once).
+- **Reader start:** it says once if `oom_score_adj` can't be written. The child's result tuple is
+  unchanged.
+- **The watcher:** its non-disconnect answer is logged at ERROR. The comments that overclaimed
+  are fixed.
+- **chat.py:** `check_upload_owner` runs before the switch's read. Only the reader's own refusal
+  gives the 409; our bug is re-raised as a 500 with its traceback.
+- **`_ca_file_for`:** `atexit` removes every CA file the process built, including ones built again
+  after a cache clear.
+- **PR #70's carry-overs:** run.sh writes `.rc` to a temp file and renames it into place. Three
+  test gaps closed: the boot retry's sleeps are counted, a cut launch asserts terminate and revoke,
+  and a fused comment was split.
+- **New tests on existing behaviour:**
+  - a disconnect through the whole app (ReadsForRequests, then BodyLimit);
+  - the queue-wait bound with a request's `receive` set.
+- **Dropped at the plan, with reasons:**
+  - `@overload`s: no type checker runs in CI;
+  - a route scan: the watcher's ERROR log already covers it.
+- **Doubt review** (fresh adversary, 10 findings). Folded in:
+  - ESTALE;
+  - one retry kind;
+  - no path in the message;
+  - the wording.
+
+  Kept as stated trade-offs:
+  - the check-then-open window (a `ponytail:` comment);
+  - ownership checked only when a config is created;
+  - two children per host, with the extra disk and CPU that brings.
+- **Review round** (code-review, silent-failure-hunter, pr-test-analyzer, security-review on the
+  diff; 0 security majors). Fixed, each red first with a plant:
+  - a live source's failed re-read kept its 409 (my narrowing had made it a 500);
+  - it is logged by its type and frames only: the commit security hook found a driver's text
+    (which can quote a row) in the log;
+  - an owner mismatch is a 409 plus one ERROR, not a bare 403;
+  - ENFILE anywhere in the chain, or at the result's write, is "try again";
+  - `test_connection` names no server path and says a loop;
+  - a refused delete is logged.
+
+  Kept as trade-offs: a gone root in a run reads as our generic "try again" (F3), and
+  `absolute()` noise (S2; pinned by a chdir test).
+- **The records** (Mac, $0; `docs/proof/1b-3d-2/record.txt`):
+  1. The first died in mutmut's clean run after 55 min of stats (P58-67 recurrence): a reader child
+     re-runs `__main__.__file__`, mutmut's script, which loads its config from a test's chdir'd
+     cwd. `tests/conftest.py` drops it under mutmut only (red then green in 3 s).
+  2. The second scored 12 of 13 clean. `_said` kept 7 survivors: it runs only in the reader child,
+     whose forkserver mutmut started before any mutant was active, so no mutant of a child-only
+     function ever ran. `_said` is now tested in-process, and a narrow record scored it 10/10.
+- **Plants:** 52 of 52 caught. **Live:** a 3-row upload during a run's 95 MiB read took 5.85 /
+  5.70 s on one lock and 0.06 / 0.06 s on two (B−A −5.7 s, A/A spread 0.15 s); a gone root under a
+  run gave one ERROR naming it.
+- **CI:** wcmatch CVE-2026-141598 (published after main's last green run) is ignored with a reason
+  and a review date (2026-12-29): only e2b's template builder uses wcmatch, and no e2b allows the fix.
+- **Known nit:** Pyright flags `csv_connector.py:1049` (`exc.errno` is `int | None` in a dict
+  `.get`). There is no runtime effect, and no type checker runs in CI. Left as is, because a change
+  there would invalidate the record.
+- **Skills:** the trailofbits rows (4b, 4c, 7a, 11b, 11c) were not installed when building began;
+  the doubt review stood in for 4b and 4c, and the four reviewers for 11b and 11c. 7a (properties)
+  was not run.
+
+Gates:
+- playwright specs: done (pre-push hook, with the Linux-only tests in colima)
+- live browser at 1440 px: not done (no UI code; the live proof drove the API: `docs/proof/1b-3d-2/live.txt`)
+- finished domains' filter reads: not done (no analysis code; the reader and the switch only)
+- all-domain answer probe: not done ($0 model spend; no prompt or analysis code)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. Majors: the live-source 409 regression (mine, P58-138) and two test gaps
+(a run's read of a link, the OOM probe's success path); 0 security majors. Every fix and minor was
+red first with a plant (v1-v16). The commit security hook then found a driver's text in the
+switch's log: it now logs type and frames only (v3, v3b). Kept: F3 (a gone root in a run says our
+generic "try again"; the operator gets the ERROR) and S2 (`absolute()`, pinned by the chdir test).
+Post-green audit (one fresh agent after CI's green at 941f580e; claims against artifacts,
+`--check main` exit 0, 977 touched tests passed, 11 blind holdouts in a scratch worktree): no major.
+6 of 11 holdouts were caught. Of the 5 survivors, 3 are now tested (plants p1-p3):
+- a relative stored path that skips the checks;
+- an `OSError` with no errno treated as "try again";
+- a folder under the root read as an upload.
+
+Left, with reasons:
+- `missing_ok` on the CA file's atexit unlink: cosmetic, only a traceback at exit;
+- an empty `file_path` in the switch going to the owner check instead of a re-read: an empty path
+  is no upload either way, and both give a 409.
+
+Corrected wording: K1's "never waits" holds for the worker container (under compose's default
+APP_ENV=development the API also runs a worker inside itself); a full disk is "try again" only at
+the result's write. One audit pass, against the plan's target of one.
+
+Retro:
+- the record died after its 55 min stats in mutmut's clean run: a reader child re-ran mutmut's script from a test's chdir'd cwd → P58-67 (recurrence: the preflight copies mutmut's files but runs under pytest's main, which a reader child re-runs)
+- 7 `_said` mutants survived though plants on the same lines were caught: child-only code never runs a mutant → P58-137 (new)
+- narrowing the switch's except for uploads made a live source's outage a 500 → P58-138 (new)

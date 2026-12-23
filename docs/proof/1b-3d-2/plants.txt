@@ -1,0 +1,56 @@
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2/plants.py   # at d2dadf76 (temp paths shown as <tmp>)
+mutation: full output in .live/mutation-d2dadf76-29141.log (budget 120 min)
+k1 the api reads under the shared lock  CAUGHT  E       AssertionError: api reads under the shared default
+k2 the worker's lock on the shared volume  CAUGHT  E       AssertionError: worker reads under /app/session_data/reader.lock
+c1 a stored path read unchecked  CAUGHT  E           Failed: DID NOT RAISE <class 'ValueError'>
+c2 the child gets the resolved path  CAUGHT  E       Failed: DID NOT RAISE <class 'agents.errors.IngestionError'>
+c3 a gone root said as a missing upload  CAUGHT  E           agents.errors.IngestionError: ingestion: missing upload
+c4 a loop in the path check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2474/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
+c5 a loop in the owner check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2476/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
+c6 the missing upload's log names its path  CAUGHT  E           AssertionError: assert ('stored upload missing (gone.csv)' in 'WARNING  connectors.csv_connector:csv_connector.py:1333 file read refused: stored upload missing (<tmp>/pytest-2478/test_a_stored_upload_waits_hol0/gone.csv)\n')
+c7 a missing upload waits its turn  CAUGHT  E           asyncio.exceptions.CancelledError
+c8 the refusal names the server's path  CAUGHT  E           AssertionError: assert '/private/va...outside_the0' not in 'file_path m...e0/uploads).'
+e1 ENFILE stays our bug  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+e2 the retry kind isn't retryable  CAUGHT  E               agents.errors.IngestionError: ingestion: read descriptors
+e3 a full disk said as our bug  CAUGHT  E           RuntimeError: file reader: read disk full
+o1 the start never says it  CAUGHT  E       AssertionError: assert 0 == 1
+o2 the probe always passes  CAUGHT  E       AssertionError: assert 0 == 1
+w1 a route that broke 'body first' only warned  CAUGHT  E       AssertionError: assert ['WARNING'] == ['ERROR']
+w2 the gate's own timeout escapes, unsaid (listening or not)  CAUGHT  E                   BlockingIOError: [Errno 35] Resource temporarily unavailable
+w3 BodyLimit hides the disconnect  CAUGHT  E                   BlockingIOError: [Errno 35] Resource temporarily unavailable
+h1 the switch reads another user's upload  CAUGHT  E       Failed: DID NOT RAISE <class 'fastapi.exceptions.HTTPException'>
+h2 our bug said as 'start again'  CAUGHT  E       KeyError: 'ours'
+s1 the CA file left at exit  CAUGHT  E       AssertionError: assert [PosixPath('/...ju75xl8.pem')] == []
+a1 the .rc written in place  CAUGHT  E       AssertionError: the .rc was written in place, not renamed into it
+a2 the boot loop never waits  CAUGHT  E       AssertionError:
+a3 a started run's host never ended  CAUGHT  E       AssertionError: aws ec2 describe-security-groups --region us-east-2 --filters Name=group-name,Values=analystai-ssh --query SecurityGroups[0].GroupId --output text
+a4 a started run's rule never revoked  CAUGHT  E       AssertionError: aws ec2 describe-security-groups --region us-east-2 --filters Name=group-name,Values=analystai-ssh --query SecurityGroups[0].GroupId --output text
+v1 a run's read resolves the link  CAUGHT  E       Failed: DID NOT RAISE <class 'agents.errors.IngestionError'>
+v2 a live source's outage is our 500  CAUGHT  E       ValueError: Table 'encounters' does not exist near 'Alma Quintero'
+v3 a live source's outage logged with its text (a row's name)  CAUGHT  E       assert ('in down' in 'dataset switch: the earlier source didn\'t read (ValueError("Table \'encounters\' does not exist near \'Alma Quintero...<tmp>/mut/tests/test_phi_review_fixes.py:803 in down' and 'Quintero' not in 'WARNING  ap...03 in down\n'
+v3b a live source's outage logged without its frames  CAUGHT  E       assert ('in down' in "dataset switch: the earlier source didn't read (ValueError) at , ")
+v4 a live source's full queue said as start again  CAUGHT  E       connectors.csv_connector.ReaderBusy: queue full (reads)
+v5 an upload's full queue logged as our bug  CAUGHT  E       assert not [<LogRecord: api.routes.chat, 40, <tmp>/mut/api/routes/chat.py, 192, "dataset switch: the earlier upload's read failed">]
+v6 a stored path not the session's is a bare 403  CAUGHT  E       AssertionError: assert (403 == 409)
+v7 a gone root logged twice  CAUGHT  E       assert [<LogRecord: ...oot is gone">] == []
+v8 a missing upload back at INFO  CAUGHT  E       AssertionError: assert [(20, 'file r...1/gone.csv)')] == [(30, 'file r...1/gone.csv)')]
+v9 a missing upload logged as its suffix only  CAUGHT  E       AssertionError: assert [(30, 'file r...sing (.csv)')] == [(30, 'file r...1/gone.csv)')]
+v10 ENFILE only at the top of the chain  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+v11 ENFILE at the result's write is our bug  CAUGHT  E       RuntimeError: file reader ended (1) without a result
+v12 test_connection names the server's path  CAUGHT  E       AssertionError: assert [(False, 'Fil...o continue.')] == [(False, 'Fil...o continue.')]
+v13 test_connection's loop is a 500  CAUGHT  E           agents.errors.IngestionError: ingestion: upload unreadable (a link)
+v14 a refused delete unsaid  CAUGHT  E       AssertionError: assert ('upload not deleted' in '')
+v15 the OOM probe opens read-only  CAUGHT  E       assert False is True
+v16 the OOM probe writes 1000  CAUGHT  E       AssertionError: assert '1000' == '-17\n'
+m1 mutmut's script kept as the reader child's main  CAUGHT  E       AssertionError: assert True is False
+m2 every launcher's main dropped  CAUGHT  E       AssertionError: assert False is True
+r1 a later link overwrites the full table (record survivor _said 11)  CAUGHT  E       assert ('bug', "OSEr...rror\n", None) == ('retry', 're...in a minute.')
+r2 the full table never set (record survivor _said 12)  CAUGHT  E       AssertionError: assert ('bug', 'OSEr...full\n', None) == ('retry', 're...in a minute.')
+r3 any other errno is the full table (record survivor _said 14)  CAUGHT  E       AssertionError: assert ('bug', 'OSEr...full\n', None) == ('retry', 're...in a minute.')
+r4 the full table said as another kind (record survivors _said 21, 22)  CAUGHT  E       AssertionError: assert ('RETRY', 're...in a minute.') == ('retry', 're...in a minute.')
+r5 the full table said in other words (record survivors _said 23, 24)  CAUGHT  E       AssertionError: assert ('retry', 'RE...in a minute.') == ('retry', 're...in a minute.')
+p1 a relative stored path skips the checks (post-green audit holdout)  CAUGHT  E           Failed: DID NOT RAISE <class 'ValueError'>
+p2 an errno-less OSError is try again (post-green audit holdout)  CAUGHT  E       AssertionError: assert 'retry' == 'bug'
+p3 a folder passes as an upload (post-green audit holdout)  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+52 of 52 caught
+mutation: exit 0 (log .live/mutation-d2dadf76-29141.log)

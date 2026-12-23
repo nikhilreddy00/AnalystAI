@@ -1,0 +1,25 @@
+# The first record (at a5cd76a7) died in mutmut's clean run, after its 55 min stats phase, on
+# test_read_minors.py::test_a_relative_stored_path_is_the_file_it_was_checked_as (P58-67 recurrence).
+# A reader child re-runs __main__.__file__ from the parent's cwd; under mutmut that is mutmut's
+# script, which loads its config from the cwd the test chdir'd into. The preflight runs under
+# pytest's main, so it passed. Reproduced in seconds by running pytest under mutmut's launcher:
+
+$ cat as_mutmut.py
+import sys, pytest
+from pathlib import Path
+script = str(Path(sys.executable).parent / "mutmut")
+sys.argv[0] = script
+sys.modules["__main__"].__file__ = script
+sys.exit(pytest.main(["-q", "-p", "no:cacheprovider", "-n", "0", *sys.argv[1:]]))
+
+$ ENCRYPTION_KEY=x .venv/bin/python as_mutmut.py tests/test_read_minors.py::test_a_relative_stored_path_is_the_file_it_was_checked_as
+
+## red, at a5cd76a7 (before tests/conftest.py's _without_launcher_main)
+E       RuntimeError: file reader ended (1) without a result
+FileNotFoundError: Could not figure out where the code to mutate is. Please specify it by adding "source_paths=code_dir" in setup.cfg to the [mutmut] section.
+1 failed in 2.89s
+exit 1
+
+## green, with the fix (committed as ed3b3a01)
+1 passed in 3.00s
+exit 0
