@@ -182,9 +182,11 @@ def test_an_orphan_equivalent_an_untested_file_and_a_red_head_fail(monkeypatch, 
     assert dm.run("base", root2, workers=1) == 1
     assert "UNTESTED" in capsys.readouterr().out
     root3 = _fake_run(monkeypatch, tmp_path / "c", src, lambda s: 1)
-    monkeypatch.setattr(dm, "_pytest", lambda w, t, timeout: (1, 0.1, ""))   # red on HEAD
+    monkeypatch.setattr(dm, "_pytest", lambda w, t, timeout: (
+        1, 0.1, "..F\nFAILED tests/test_x.py::t - boom\n1 failed"))   # red on HEAD
     assert dm.run("base", root3, workers=1) == 2
-    assert "fail on HEAD" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "fail on HEAD" in out and "FAILED tests/test_x.py::t - boom" in out, out
 
 
 def test_a_full_disk_is_never_a_kill_and_stops_the_run(monkeypatch, tmp_path, capsys):

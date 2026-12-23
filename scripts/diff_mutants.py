@@ -425,17 +425,19 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
                 free.append(wt)
         clean: dict[tuple, float] = {}
 
-        def clean_run(ts: tuple) -> tuple[tuple, int, float]:
+        def clean_run(ts: tuple) -> tuple[tuple, int, float, str]:
             wt = take()
             try:
-                return (ts, *_pytest(wt, list(ts), None)[:2])
+                return (ts, *_pytest(wt, list(ts), None))
             finally:
                 give(wt)
 
         with concurrent.futures.ThreadPoolExecutor(workers) as ex:
-            for ts, code, secs in ex.map(clean_run, {tuple(t) for t in sets.values() if t}):
-                if code != 0:
-                    print(f"diff_mutants: ERROR: {' '.join(ts)} fail on HEAD (pytest exit {code})")
+            for ts, code, secs, out in ex.map(clean_run, {tuple(t) for t in sets.values() if t}):
+                if code != 0:   # which test: without it a red HEAD cost a rerun to read
+                    print(f"diff_mutants: ERROR: {' '.join(ts)} fail on HEAD (pytest exit {code})\n"
+                          + "\n".join(ln for ln in out.splitlines()
+                                      if ln.startswith(("FAILED", "ERROR"))))
                     return 2
                 clean[ts] = secs
 
