@@ -1,13 +1,13 @@
-$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2/plants.py   # at 5e7a0527 (temp paths shown as <tmp>)
-mutation: full output in .live/mutation-5e7a0527-99887.log (budget 120 min)
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2/plants.py   # at d2dadf76 (temp paths shown as <tmp>)
+mutation: full output in .live/mutation-d2dadf76-29141.log (budget 120 min)
 k1 the api reads under the shared lock  CAUGHT  E       AssertionError: api reads under the shared default
 k2 the worker's lock on the shared volume  CAUGHT  E       AssertionError: worker reads under /app/session_data/reader.lock
 c1 a stored path read unchecked  CAUGHT  E           Failed: DID NOT RAISE <class 'ValueError'>
 c2 the child gets the resolved path  CAUGHT  E       Failed: DID NOT RAISE <class 'agents.errors.IngestionError'>
 c3 a gone root said as a missing upload  CAUGHT  E           agents.errors.IngestionError: ingestion: missing upload
-c4 a loop in the path check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2021/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
-c5 a loop in the owner check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2023/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
-c6 the missing upload's log names its path  CAUGHT  E           AssertionError: assert ('stored upload missing (gone.csv)' in 'WARNING  connectors.csv_connector:csv_connector.py:1333 file read refused: stored upload missing (<tmp>/pytest-2025/test_a_stored_upload_waits_hol0/gone.csv)\n')
+c4 a loop in the path check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2474/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
+c5 a loop in the owner check is a crash  CAUGHT  E       OSError: [Errno 62] Too many levels of symbolic links: '<tmp>/pytest-2476/test_a_symlink_loop_is_said_as0/uploads/u1/loop.csv'
+c6 the missing upload's log names its path  CAUGHT  E           AssertionError: assert ('stored upload missing (gone.csv)' in 'WARNING  connectors.csv_connector:csv_connector.py:1333 file read refused: stored upload missing (<tmp>/pytest-2478/test_a_stored_upload_waits_hol0/gone.csv)\n')
 c7 a missing upload waits its turn  CAUGHT  E           asyncio.exceptions.CancelledError
 c8 the refusal names the server's path  CAUGHT  E           AssertionError: assert '/private/va...outside_the0' not in 'file_path m...e0/uploads).'
 e1 ENFILE stays our bug  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
@@ -20,7 +20,7 @@ w2 the gate's own timeout escapes, unsaid (listening or not)  CAUGHT  E         
 w3 BodyLimit hides the disconnect  CAUGHT  E                   BlockingIOError: [Errno 35] Resource temporarily unavailable
 h1 the switch reads another user's upload  CAUGHT  E       Failed: DID NOT RAISE <class 'fastapi.exceptions.HTTPException'>
 h2 our bug said as 'start again'  CAUGHT  E       KeyError: 'ours'
-s1 the CA file left at exit  CAUGHT  E       AssertionError: assert [PosixPath('/...zupxita.pem')] == []
+s1 the CA file left at exit  CAUGHT  E       AssertionError: assert [PosixPath('/...ju75xl8.pem')] == []
 a1 the .rc written in place  CAUGHT  E       AssertionError: the .rc was written in place, not renamed into it
 a2 the boot loop never waits  CAUGHT  E       AssertionError:
 a3 a started run's host never ended  CAUGHT  E       AssertionError: aws ec2 describe-security-groups --region us-east-2 --filters Name=group-name,Values=analystai-ssh --query SecurityGroups[0].GroupId --output text
@@ -49,5 +49,8 @@ r2 the full table never set (record survivor _said 12)  CAUGHT  E       Assertio
 r3 any other errno is the full table (record survivor _said 14)  CAUGHT  E       AssertionError: assert ('bug', 'OSEr...full\n', None) == ('retry', 're...in a minute.')
 r4 the full table said as another kind (record survivors _said 21, 22)  CAUGHT  E       AssertionError: assert ('RETRY', 're...in a minute.') == ('retry', 're...in a minute.')
 r5 the full table said in other words (record survivors _said 23, 24)  CAUGHT  E       AssertionError: assert ('retry', 'RE...in a minute.') == ('retry', 're...in a minute.')
-49 of 49 caught
-mutation: exit 0 (log .live/mutation-5e7a0527-99887.log)
+p1 a relative stored path skips the checks (post-green audit holdout)  CAUGHT  E           Failed: DID NOT RAISE <class 'ValueError'>
+p2 an errno-less OSError is try again (post-green audit holdout)  CAUGHT  E       AssertionError: assert 'retry' == 'bug'
+p3 a folder passes as an upload (post-green audit holdout)  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+52 of 52 caught
+mutation: exit 0 (log .live/mutation-d2dadf76-29141.log)

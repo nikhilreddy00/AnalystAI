@@ -2756,7 +2756,7 @@ Built (branch `5.8c-1b-3d-2`):
   2. The second scored 12 of 13 clean. `_said` kept 7 survivors: it runs only in the reader child,
      whose forkserver mutmut started before any mutant was active, so no mutant of a child-only
      function ever ran. `_said` is now tested in-process, and a narrow record scored it 10/10.
-- **Plants:** 49 of 49 caught. **Live:** a 3-row upload during a run's 95 MiB read took 5.85 /
+- **Plants:** 52 of 52 caught. **Live:** a 3-row upload during a run's 95 MiB read took 5.85 /
   5.70 s on one lock and 0.06 / 0.06 s on two (B−A −5.7 s, A/A spread 0.15 s); a gone root under a
   run gave one ERROR naming it.
 - **CI:** wcmatch CVE-2026-141598 (published after main's last green run) is ignored with a reason
@@ -2780,7 +2780,21 @@ diff only, in parallel. Majors: the live-source 409 regression (mine, P58-138) a
 red first with a plant (v1-v16). The commit security hook then found a driver's text in the
 switch's log: it now logs type and frames only (v3, v3b). Kept: F3 (a gone root in a run says our
 generic "try again"; the operator gets the ERROR) and S2 (`absolute()`, pinned by the chdir test).
-Post-green audit: filled after CI.
+Post-green audit (one fresh agent after CI's green at 941f580e; claims against artifacts,
+`--check main` exit 0, 977 touched tests passed, 11 blind holdouts in a scratch worktree): no major.
+6 of 11 holdouts were caught. Of the 5 survivors, 3 are now tested (plants p1-p3):
+- a relative stored path that skips the checks;
+- an `OSError` with no errno treated as "try again";
+- a folder under the root read as an upload.
+
+Left, with reasons:
+- `missing_ok` on the CA file's atexit unlink: cosmetic, only a traceback at exit;
+- an empty `file_path` in the switch going to the owner check instead of a re-read: an empty path
+  is no upload either way, and both give a 409.
+
+Corrected wording: K1's "never waits" holds for the worker container (under compose's default
+APP_ENV=development the API also runs a worker inside itself); a full disk is "try again" only at
+the result's write. One audit pass, against the plan's target of one.
 
 Retro:
 - the record died after its 55 min stats in mutmut's clean run: a reader child re-ran mutmut's script from a test's chdir'd cwd → P58-67 (recurrence: the preflight copies mutmut's files but runs under pytest's main, which a reader child re-runs)

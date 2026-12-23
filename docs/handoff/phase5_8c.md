@@ -382,7 +382,13 @@ Order:
           rule; `short_of_disk` only once mutants are placed; `scripts/ci_run.py` (run it after every
           `gh pr create` and push, every slice). Its retro (`5.8c-1b-3d-1-retro`): stale worktrees
           swept, Step 0's disk line, `scripts/aws_record.sh` (a whole AWS record in one call).
-        - [ ] slice 2 (`5.8c-1b-3d-2`, started 2026-12-22): 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
+        - [x] **slice 2** (`5.8c-1b-3d-2`, PR #71, 2026-12-22, ~5.6 h of an 11.6 h estimate; this
+          tick lands with its merge): one reader child per container (live: an upload during a
+          run's read 5.8 s → 0.06 s); every stored path checked in `read_untrusted`; ENFILE "try
+          again"; the switch's owner check and 409/500 split; two record findings (P58-67 again,
+          P58-137 new: test child-only code in-process); wcmatch CVE-2026-141598 ignored (review
+          2026-12-29). Left: (a) and the three minors with it, below; the root marker file.
+          Original entry: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
           (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller;
           `sql_connector._ca_file_for`'s `analystai-ca-*.pem` removed at exit (GATED, so it rides
           slice 2's record; retro 1b-3d-1 found 40 left by test runs).

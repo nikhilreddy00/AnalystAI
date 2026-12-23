@@ -12,7 +12,7 @@ on the reader, the ungated batch, and PR #70's leftovers.
 | chat | a dataset switch checks the upload's owner before reading; a live source's outage keeps its 409, logged by its frames only (never a driver's text: a row's name); a bug is a 500 | plants h1-h2, v2-v7 |
 | misc | the OOM probe, the watcher's ERROR, the CA file's atexit, the `.rc` rename, the 3 test gaps, a refused delete said | plants o1-o2, w1-w3, s1, a1-a4, v14-v16 |
 | gate | 13 changed reader functions recorded clean, after two record findings (below) | [record.txt](record.txt); `mutation.py --check main` exit 0 |
-| all | 49 of 49 plants caught | [plants.txt](plants.txt) |
+| all | 52 of 52 plants caught (p1-p3: the post-green audit's surviving holdouts, now tested) | [plants.txt](plants.txt) |
 
 **Two record findings, fixed at their cause.**
 1. The first record died in mutmut's clean run after its 55 min stats phase (P58-67 recurrence).
