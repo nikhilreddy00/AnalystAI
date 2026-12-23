@@ -1310,7 +1310,7 @@ def _runs_in_worktree(tree):
 
 def test_every_pytest_or_mutmut_a_runner_starts_in_a_worktree_keeps_its_temp_beside_it():
     """P58-67 rec 4: pytest's shared temp root held 43 GB, each killed session's folder locked
-    for 3 days. Every runner's tests write beside their worktree (in_worktree's TMPDIR) and pytest
+    for 3 days. Every runner's tests write beside their worktree (in_worktree's pytest temp root) and pytest
     gets basetemp(), or a new runner fills the disk again."""
     import ast
     seen, bad = 0, []

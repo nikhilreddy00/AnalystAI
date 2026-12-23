@@ -218,7 +218,9 @@ def test_pytest_in_a_worktree_keeps_its_temp_files_beside_it(monkeypatch, tmp_pa
     wt = tmp_path / "mut"
     wt.mkdir()
     dm._pytest(wt, ["tests/test_x.py"], 5)
-    assert seen["env"]["TMPDIR"] == str(tmp_path / "tmp")
+    assert seen["env"]["PYTEST_DEBUG_TEMPROOT"] == str(tmp_path / "tmp")
+    # TMPDIR is the machine's: a longer one put forkserver's socket past AF_UNIX's 104 chars
+    assert seen["env"].get("TMPDIR") == dm.os.environ.get("TMPDIR")
     assert f"--basetemp={tmp_path / 'tmp' / 'pt'}" in seen["cmd"]
 
 

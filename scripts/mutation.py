@@ -72,10 +72,11 @@ def wt_tmp(wt: Path) -> Path:
 
 
 def in_worktree(env: dict, wt: Path) -> dict:
-    """THE env of every pytest or mutmut a runner starts in a worktree: its temp files
-    (pytest's basetemp root, tmp_path, tempfile, a nested worktree) beside it, never in the
-    machine's shared temp dir (tests/test_mutation_script.py holds every runner to it)."""
-    return {**env, "TMPDIR": str(wt_tmp(wt))}
+    """THE env of every pytest or mutmut a runner starts in a worktree: pytest's temp root
+    (every tmp_path, a killed session's locked folder) beside it, never in the machine's shared
+    one (tests/test_mutation_script.py holds every runner to it). pytest's own variable, not
+    TMPDIR: a longer TMPDIR put multiprocessing's socket past macOS's 104-char AF_UNIX limit."""
+    return {**env, "PYTEST_DEBUG_TEMPROOT": str(wt_tmp(wt))}
 
 
 def basetemp(wt: Path) -> str:
