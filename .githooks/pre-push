@@ -64,6 +64,15 @@ missing=$(git ls-files --others --exclude-standard evals/reports | while read -r
 if [ -n "$missing" ]; then
   echo "pre-push: commit the reports a test names:"; echo "$missing"; exit 1
 fi
+# the guards that read the whole tree or a session's notes, and every test naming a changed doc,
+# in their own call before anything slow: a note's slip stops the push in seconds (retro
+# 1b-3d-2, P58-127 recurrence: they ran inside the long call, and an empty Retro failed after
+# 16 min). The doc pick is derived (push_checks.py readers), so the next note guard needs no list
+readers=$(uv run python scripts/push_checks.py readers "$base") ||
+  { echo "pre-push: push_checks.py readers failed (above)"; exit 1; }
+guards="tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py tests/test_steering_size.py tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file tests/test_wall_clock.py tests/test_plan_steps.py tests/test_one_definition.py tests/test_untrusted_data.py"
+# shellcheck disable=SC2086
+uv run pytest -q -n 8 -rf $guards $readers
 
 # the nightly on main: a warning, never a block (retro 5.8a: two red nights went unseen until after
 # a merge), naming its failed jobs and said last, after "all checks passed", where a tail of the
@@ -85,8 +94,8 @@ uv run lint-imports   # the domain_pack layers + the reference oracle's independ
 # CI's pip-audit, blocking since 1b-1 (U20): a new advisory stops the push here, not in CI
 mkdir -p .live
 uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o .live/req.txt
-# orjson, pillow and wcmatch ignores: see ci.yml (no usable fix; review 2026-12-26, 12-28, 12-29)
-uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940 --ignore-vuln CVE-2026-141598
+# its ignores and their review days: AUDIT_IGNORES (scripts/push_checks.py)
+uv run --no-project python scripts/push_checks.py pip-audit .live/req.txt
 # CI's secret scan on the commits this push sends, with CI's version and the repo's config and
 # fingerprints (retro 5.8c Part 6b, P58-33 third time: a made-up test key failed CI after the push)
 command -v gitleaks > /dev/null || { echo "pre-push: install gitleaks (brew install gitleaks)"; exit 1; }
@@ -109,19 +118,16 @@ else
   # signature's caller in an untouched test failed first in CI)
   importers=$(uv run python scripts/push_checks.py importers "$base") ||
     { echo "pre-push: push_checks.py importers failed (above)"; exit 1; }
-  # the session notes' checks too: only this Mac has the transcripts that make a wall clock's
-  # start checkable (retro 1b-v-2: CI can check its form, never its truth)
+  # its cost, said before it starts: a conftest edit picks every test (1b-3d-2: 5,749, 16 min)
+  if git diff --name-only "$base" HEAD | grep -qx tests/conftest.py; then
+    echo "pre-push: conftest changed: every test (~15 min)"
+  fi
+  echo "pre-push: $(echo $touched $importers | wc -w | tr -d ' ') test files picked, plus the contract gates"
+  # the contract gates (the guards ran first, above) keep this call naming files: with none,
+  # pytest runs every test (1b-3d-2 plan review)
   # shellcheck disable=SC2086
-  uv run pytest -q -n 8 -rf $touched $importers tests/test_one_definition.py tests/test_second_pack.py \
-    tests/test_replay.py tests/test_suite_inputs_unchanged.py tests/test_untrusted_data.py \
-    tests/test_wall_clock.py tests/test_plan_steps.py \
-    tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py \
-    tests/test_steering_size.py \
-    "tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file"
-  # ^ the guards that read the whole tree, whatever changed: a docs or harness file imports
-  # nothing, so the importer pick never ran them (1b-3c: a tracked harness .py turned the reader
-  # guard red, found only at review; also_copy's drift only at the AWS record, until Part 2-tools
-  # derived the copy from git: the last test checks pyproject keeps no hand list)
+  uv run pytest -q -n 8 -rf $touched $importers tests/test_second_pack.py \
+    tests/test_replay.py tests/test_suite_inputs_unchanged.py
 fi
 # the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,
 # P58-84: that behaviour was first seen in CI; P58-83: nothing beside the test databases' VM)

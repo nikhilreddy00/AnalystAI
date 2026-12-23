@@ -162,8 +162,12 @@ the next starts.
 **The bar for each source (all must hold):**
 - 0 open findings at major or above from: a senior audit (normal inputs, real failure modes), `code-review`
   (high), `pr-review-toolkit:silent-failure-hunter`, `pr-test-analyzer`, `security-review`,
-  `type-design-analyzer` where it holds state; tools: semgrep, zizmor, actionlint, gitleaks 8.30.1 full
-  history (the pre-push hook scans each push's commits), pip-audit (install the missing ones first; 5.8c's audit skipped them).
+  `type-design-analyzer` where it holds state; tools: zizmor, actionlint, gitleaks 8.30.1 full
+  history (the pre-push hook scans each push's commits), pip-audit (`push_checks.py pip-audit`; install the missing ones first; 5.8c's audit skipped them).
+  semgrep left the bar at retro 1b-3d-2: run by hand, two failed invocations and no finding on
+  changed lines; gitleaks, ruff's `S` rules (product code) and the reviewers cover its rules. Not
+  covered: its `p/typescript` (the frontend has eslint only). A plan that wants it adds it to CI,
+  and `test_every_ci_check_runs_in_the_hook_or_says_why` then makes it run here too.
 - Its rows of `tests/test_oracle.py` and `tests/test_connect_matrix.py` green; its own tests green.
 - Its paid E2E cases pass at k=1 (any failure: fix, then k=3 on that case); spend within the cap.
 - Mutation `--check main` passes on what the fix touched.
@@ -388,6 +392,13 @@ Order:
           again"; the switch's owner check and 409/500 split; two record findings (P58-67 again,
           P58-137 new: test child-only code in-process); wcmatch CVE-2026-141598 ignored (review
           2026-12-29). Left: (a) and the three minors with it, below; the root marker file.
+          Its retro (`5.8c-1b-3d-2-retro`): six repeats fixed at their input, not their instance:
+          the guards and the tests naming a changed doc run first (P58-127); child-only code is
+          derived from the calls (P58-126, P58-137 folded in); `up.sh` refuses a worktree
+          (PR26-02); `--wall-clock` defaults its base (D1-59); pip-audit's ignores live once in
+          `AUDIT_IGNORES`, a passed review day stops the audit (P58-124; all three reviewed
+          2026-12-23, none fixed, next 2027-01-06); semgrep left the bar. Next: a prototype passing
+          mutmut's `MUTANT_UNDER_TEST` into the reader child, so child code is mutated for real.
           Original entry: 1b-3c's gated follow-ups below; k reader slots after the user's sizing call
           (a child may reach 2.5 GiB, api's `mem_limit` 4608m holds one); `ab()`'s first live caller;
           `sql_connector._ca_file_for`'s `analystai-ca-*.pem` removed at exit (GATED, so it rides
@@ -410,8 +421,8 @@ Order:
             (c) the last check's test gaps (slice 2): the boot-retry test counts no sleeps; the
             cut-launch ssh test doesn't assert terminate and revoke; a fused comment near
             `tests/test_mutation_script.py:1111`;
-            (d) pillow CVE-2026-137940 ignored in pip-audit (ci.yml, push_checks.py): review
-            2026-12-28, drop the ignore once a fixed pillow ships.
+            (d) pillow CVE-2026-137940 ignored in pip-audit: now in `AUDIT_IGNORES` with its
+            review day, which stops the audit when passed (retro 1b-3d-2).
           - New at its plan: an unmounted uploads volume is recreated empty (compose and an
             upload's `mkdir(parents=True)`), so the root check sees only a root removed while
             running; a marker file at the root would see the rest.

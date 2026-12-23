@@ -4,6 +4,8 @@
     uv run python scripts/push_checks.py linux <base>     # prints yes / no: the Linux-only tests run
     uv run python scripts/push_checks.py linux-tests      # those test files
     uv run python scripts/push_checks.py importers <base> # the tests that import a changed module
+    uv run python scripts/push_checks.py readers <base>   # the tests that name a changed doc
+    uv run --no-project python scripts/push_checks.py pip-audit <req.txt>   # CI's audit, its ignores here
     uv run python scripts/push_checks.py gitleaks         # exit 1: the local gitleaks isn't CI's
     uv run python scripts/push_checks.py failed <dir>     # each report's failing cases, and how to read one
 
@@ -25,6 +27,37 @@ from pathlib import Path
 # (a different question from scripts/ledger.py NOT_PRODUCT, "does this change what the product
 # does": scripts/ moves the browser's fixtures here, and is no product change there)
 NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".githooks/")
+
+
+# pip-audit (blocking since 6c-fixes-1b-1, U20): each advisory with no usable fix, once, with its
+# reason and the day it is looked at again; past that day the audit itself stops, in CI and in
+# the hook, as a new advisory does (retro 1b-3d-2, P58-124: three copies and dates nothing read).
+# Review: check PyPI and OSV for a fixed release; bump it and drop the ignore, or move the date
+# with what was checked.
+AUDIT_IGNORES = {
+    **{v: ("orjson 3.11.9", "transitive (langgraph's Postgres store, unused; LangSmith tracing, "
+           "off); OSV: last affected 3.13.0, the latest; checked 2026-12-23", "2027-01-06")
+       for v in ("PYSEC-2026-4403", "PYSEC-2026-4405", "PYSEC-2026-4406")},
+    "CVE-2026-137940": ("pillow 13.0.0", "GHSA-rr9w-vmjp-9cg9, ImageMath division; transitive "
+                        "(matplotlib, python-pptx), nothing calls ImageMath; OSV: last affected "
+                        "13.0.0, the latest; checked 2026-12-23", "2027-01-06"),
+    "CVE-2026-141598": ("wcmatch 11.2", "GHSA-5fhc-4v76-7q52, a 3+ `**` glob backtracks; fixed in "
+                        "13.0.0, but e2b 2.68.0 (the latest) requires wcmatch<13; only e2b's "
+                        "template builder calls it, unused here; checked 2026-12-23", "2027-01-06"),
+}
+
+
+def audit_command(req: str) -> list[str]:
+    return ["uvx", "pip-audit==2.10.1", "-r", req, "--disable-pip", "--no-deps",
+            *(a for v in AUDIT_IGNORES for a in ("--ignore-vuln", v))]
+
+
+def audit_expired(today) -> list[str]:
+    """One line per ignore whose review day has passed (on the day itself: still due)."""
+    return [f"pip-audit: {v} ({pkg}) passed its review {review}: check PyPI and OSV for a fix, then "
+            f"bump it and drop the ignore, or move the date in AUDIT_IGNORES "
+            f"(scripts/push_checks.py) with what you checked"
+            for v, (pkg, _, review) in AUDIT_IGNORES.items() if today.isoformat() > review]
 
 
 # Every CI step, by its whole `run:` or `uses:` text: the text the pre-push hook runs it with,
@@ -50,8 +83,9 @@ CI_STEPS = {
     "gitleaks/gitleaks-action": "gitleaks git",
     "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt":
         "uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o .live/req.txt",
-    "uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940 --ignore-vuln CVE-2026-141598":   # blocking since 1b-1 (U20)
-        "uvx pip-audit==2.10.1 -r .live/req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940 --ignore-vuln CVE-2026-141598",
+    # its ignores: AUDIT_IGNORES (no project env in the security job: push_checks is stdlib only)
+    "uv run --no-project python scripts/push_checks.py pip-audit req.txt":
+        "uv run --no-project python scripts/push_checks.py pip-audit .live/req.txt",
     "uv run ruff check .": "uv run ruff check .",
     "uv run lint-imports": "uv run lint-imports",
     # touched + gates; PREPUSH_FULL=1 all (CI's --durations only prints the calls: bounds.json's)
@@ -260,6 +294,21 @@ def importers(paths: list[str], tests: dict[str, str],
     return sorted(t for t, text in tests.items() if uses(text))
 
 
+def doc_readers(paths: list[str], tests: dict[str, str]) -> list[str]:
+    """The test files that name a changed file that isn't Python: by its path, its file name, or
+    its folder as a quoted path part (`ROOT / "docs" / "baselines"`). Retro 1b-3d-2 (P58-127):
+    a doc imports nothing, so the importer pick never ran its guard; a hand list of guards
+    missed the next one. ponytail: "docs" alone names every doc, so a doc at the top of docs/
+    is found by its name only."""
+    words = set()
+    for p in paths:
+        if p.endswith(".py"):
+            continue
+        name, folder = p.rsplit("/", 1)[-1], (p.rsplit("/", 2)[-2] if p.count("/") > 1 else "")
+        words |= {p, name} | ({f'"{folder}"'} if folder else set())
+    return sorted(t for t, text in tests.items() if any(w in text for w in words))
+
+
 def failed(directory: Path) -> list[str]:
     """One line per failing case of each report in `directory`, with the command that shows it."""
     out = []
@@ -383,6 +432,20 @@ def main(argv: list[str]) -> int:
             return r.stdout if r.returncode == 0 else None
         names = {p: changed_defs(at(arg, p), at("HEAD", p)) for p in changed if p.endswith(".py")}
         print(" ".join(importers(changed, tests, names)))
+        return 0
+    if cmd == "pip-audit":   # push_checks.py pip-audit <req.txt>: CI's audit, AUDIT_IGNORES's
+        from datetime import date
+        if late := audit_expired(date.today()):
+            print("\n".join(late))
+            return 1
+        return subprocess.run(audit_command(arg)).returncode
+    if cmd == "readers":   # push_checks.py readers <base>: the tests naming a changed doc
+        root = Path(__file__).resolve().parents[1]
+        out = subprocess.run(["git", "diff", "--name-only", "-z", arg, "HEAD"], cwd=root,
+                             capture_output=True, text=True, check=True).stdout
+        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))
+                 if TEST_FILE.fullmatch(str(p.relative_to(root)))}
+        print(" ".join(doc_readers([p for p in out.split("\0") if p], tests)))
         return 0
     if cmd == "linux-tests":
         print(" ".join(linux_tests()))

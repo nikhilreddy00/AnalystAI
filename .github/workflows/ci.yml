@@ -156,18 +156,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: uv export --frozen --no-hashes --no-emit-project --format requirements-txt -o req.txt
-      # blocking (6c-fixes-1b-1, U20): report-only let 14 vulnerable packages sit on main. A new
-      # advisory with no fix yet: `--ignore-vuln <ID>` here, with its reason and a review date
-      # orjson 3.11.9 (transitive: langgraph Postgres store, unused; LangSmith tracing, off): no fixed
-      # release (3.13.0 affected). Review 2026-12-26; drop the ignores once orjson ships a fix.
-      # pillow 13.0.0 (transitive: matplotlib, python-pptx), CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9,
-      # published 2026-12-22: ImageMath division; nothing here calls ImageMath; 13.0.0 is the
-      # latest, no fix. Review 2026-12-28; drop it once pillow ships a fix.
-      # wcmatch 11.2 (transitive: e2b, which pins <12; e2b 2.68.0, the latest, still <13),
-      # CVE-2026-141598 / GHSA-5fhc-4v76-7q52: a glob with 3+ `**` segments backtracks on a long
-      # path. Only e2b's template builder calls wcmatch (a developer's own globs); nothing here
-      # uses e2b templates or wcmatch. Review 2026-12-29; drop it once e2b allows wcmatch 13.
-      - run: uvx pip-audit==2.10.1 -r req.txt --disable-pip --no-deps --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940 --ignore-vuln CVE-2026-141598
+      # blocking (6c-fixes-1b-1, U20): report-only let 14 vulnerable packages sit on main. An
+      # advisory with no fix yet, its reason and its review day: AUDIT_IGNORES in
+      # scripts/push_checks.py (one place; a day passed stops this step)
+      - run: uv run --no-project python scripts/push_checks.py pip-audit req.txt
 
   # Phase 5.7: every finished domain's deterministic suites, $0 (no model call), on every push.
   zero-suites:

@@ -96,6 +96,15 @@ def _parts():
     return out
 
 
+def _tool_line(branch: str, base: str = "origin/main", root: Path = ROOT, home=None) -> str:
+    """What to paste instead of a wrong line: the tool's, or its refusal (retro 1b-3d-2)."""
+    from scripts.ledger import clock_line
+    try:
+        return f"the tool's line: {clock_line(base, branch, root, home)}"
+    except SystemExit as e:
+        return f"the tool says: {e}"
+
+
 def test_every_parts_wall_clock_is_the_tools_line_and_true():
     """Each `## Part` from 1b-v-1 on has the line (none is skipped). A part naming its branch: the
     whole line is the tool's form, its end is a commit or the merge of that branch, and where this
@@ -117,12 +126,12 @@ def test_every_parts_wall_clock_is_the_tools_line_and_true():
         else:
             line = next((ln for ln in sec.splitlines() if ln.startswith("Wall clock:")), "")
             m = NEW.fullmatch(line)
-            assert m, f"{head}: {line!r} is not the tool's whole line"
+            assert m, f"{head}: {line!r} is not the tool's whole line; {_tool_line(branch)}"
             hours, first, _, last = m.groups()
             got = part_commits(branch)
             assert got, f"{head}: no commits of {branch}"
             ends = {f"{t:%Y-%m-%d %H:%M}" for t in got["times"] + ([got["merge"]] if got["merge"] else [])}
-            assert last in ends, (head, last)
+            assert last in ends, (head, last, _tool_line(branch))
             pts = transcript_points(got["floor"]) if keeps else None
             # on a machine with transcripts (this Mac, the pre-push hook), this repo's must be found,
             # from a worktree too (the full suite runs in one)
@@ -131,7 +140,8 @@ def test_every_parts_wall_clock_is_the_tools_line_and_true():
                 start = session_start(pts, branch, got["floor"])
                 if start or (head, branch, sec) == bound[-1]:
                     zone = got["times"][0].tzinfo   # the tool prints in the commits' zone
-                    assert start and f"{start.astimezone(zone):%Y-%m-%d %H:%M}" == first, (head, start, first)
+                    assert start and f"{start.astimezone(zone):%Y-%m-%d %H:%M}" == first, (
+                        head, start, first, _tool_line(branch))
         span = (_at(last) - _at(first)).total_seconds() / 3600
         assert hours == f"{span:.1f}", head
 
@@ -330,6 +340,25 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
                 '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
     assert clock_line("main", "5.8c-b", root, home) == (
         "Wall clock: 1.5 h (session start 2026-12-12 05:30 → merge 2026-12-12 07:00)")
+
+
+def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path):
+    """Retro 1b-3d-2 (D1-59 recurrence): `ledger.py --wall-clock` with no base was an IndexError,
+    so the Part skeleton's line was typed (12:02 for 12:41); the check's failure named the
+    wrong line only. The base defaults to origin/main, and a failure carries the tool's line."""
+    import sys
+    r = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock"], cwd=ROOT,
+                       capture_output=True, text=True, timeout=60)
+    assert "IndexError" not in r.stderr and (r.stdout.startswith("Wall clock: ")
+                                             or "no commits of" in r.stderr), r.stderr
+    root, _ = _repo(tmp_path)
+    home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
+        '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',
+        '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
+    assert _tool_line("5.8c-c", "main", root, home) == (
+        "the tool's line: Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit "
+        "2026-12-12 08:00)")
+    assert _tool_line("5.8c-z", "main", root, home).startswith("the tool says: no commits of")
 
 
 def test_a_line_with_words_after_it_is_not_the_tools():
