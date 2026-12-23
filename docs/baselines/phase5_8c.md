@@ -2800,3 +2800,95 @@ Retro:
 - the record died after its 55 min stats in mutmut's clean run: a reader child re-ran mutmut's script from a test's chdir'd cwd → P58-67 (recurrence: the preflight copies mutmut's files but runs under pytest's main, which a reader child re-runs)
 - 7 `_said` mutants survived though plants on the same lines were caught: child-only code never runs a mutant → P58-137 (new)
 - narrowing the switch's except for uploads made a live source's outage a 500 → P58-138 (new)
+
+## Part 1b-3d-2 retro (2026-12-23, `5.8c-1b-3d-2-retro`): six repeats fixed at the rule's input
+
+Wall clock: 1.8 h (session start 2026-12-23 11:54 → last commit 2026-12-23 13:41)
+
+On the user's word after `/mattpocock-skills:retro`: fix all of the session's items in priority
+order, and for any that repeat a fixed bug, find why the old fix didn't hold. The ledger check
+found 4 of 5 were repeats, plus a sixth (P58-137 was P58-126 again); only semgrep was new. Plan
+mode, two debate rounds. The common cause: each rule's input was kept by hand (a decorator on one
+function, a check in one script, a list copied three times, a typed line, a test list). Each fix
+derives that input from the code or deletes the copy. Proof: `docs/proof/1b-3d-2-retro/`.
+
+Repeat risks (`ledger.py --files .githooks/pre-push scripts/push_checks.py scripts/mutation.py scripts/live_check/up.sh scripts/ledger.py` and by meaning):
+- P58-38: the shell-edit hook: repo files change through Edit/Write only (it fired once)
+- P58-128: a test red in a detached checkout: plant w1 found one, fixed
+- P58-136: every review fix, minors too, a red test and a plant (r1–r9)
+
+Built (branch `5.8c-1b-3d-2-retro`):
+- **The pre-push guards run first** (P58-127): their own pytest call (9 files, 37 s) before ruff
+  and everything slow. The long call keeps the three contract gates, so it never runs bare, and
+  adds `push_checks.py readers`: every test naming a changed doc by path, name or folder. That
+  pick first ran in the fast call and took 285 s (22 files; `README.md` alone picks 9), so it moved
+  to the long call. A conftest change is said before the long call starts.
+- **Child-only code is derived from the calls** (P58-126, P58-137 folded in): a test walks
+  csv_connector's calls from each `@_runs_in_child` function. Every function reached only from
+  there must be decorated or called in a test's process (today `_said`, `_shape_of`, `_bytes_of`,
+  all called). `mutation.py --check` refuses a gate key for a function mutmut doesn't mutate.
+- **`up.sh` refuses a linked worktree** (PR26-02) before any port, naming the main checkout.
+- **`ledger.py --wall-clock` needs no base** (D1-59): origin/main by default. This note's line
+  came from it.
+- **pip-audit's ignores live once** (P58-124): `AUDIT_IGNORES` in `scripts/push_checks.py`, each
+  with its reason and review day. CI's security job and the hook both run `push_checks.py
+  pip-audit`. A passed review day stops the audit itself, never pytest, so old commits still
+  bisect. All three reviews were done 2026-12-23: no reachable fix (`reviews.txt`); the next day is
+  2027-01-06. Cost, on purpose: past that day every PR and the nightly fail until someone reviews.
+- **semgrep left the handoff's bar**: no finding on changed lines, and its rules overlap gitleaks,
+  ruff's `S` rules and the four reviewers. Stated gap: no `p/typescript` equivalent.
+- **Accepted scope:** no class guard for fixed-port scripts (`up.sh` is the only one holding a
+  checkout's state; `test_dbs.sh` is shared by design). `TREE_GUARDS` stays a reviewed list behind
+  the order test: deriving it by what tests read matched 25–30 files, past the plan's cap of 15.
+
+Gates:
+- Plants: 22 of 22 at 14d0e1a9 (13 for the fixes, r1–r9 for the review). Two earlier runs found
+  a wrong plant (g1, split into g1/g2) and a test red in a detached checkout (w1, fixed).
+- The timed push: a missing Part note stops the push after 39 s (`push.txt`), against 16 min in
+  slice 2.
+- `mutation.py --check origin/main`: exit 0. Evidence gate: exit 0.
+- playwright specs: done (pre-push hook)
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no analysis code)
+- all-domain answer probe: not done ($0 model spend)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, in parallel. 0 security majors. Majors: `--check`'s refusal ran only for a changed
+source file, so main already held a stale key (`csv_connector.py::_gate`, an
+`@asynccontextmanager`) and a key re-recorded later would pass; and two test gaps, the `readers`
+CLI (a broken `-z` split would drop the doc pick silently, P58-33's class) and the audit's exit
+code. Fixed red first with plants r1–r9, minors too: review days parsed as dates (a typed
+"2027-1-6" sorted a year late), a base starting with `-` refused, the conftest notice no longer
+skippable under pipefail, `up.sh`'s git-dir inputs fail closed, the child-only test counts real
+calls (ast), the wall-clock default pinned, and push_checks.py's top imports held to the standard
+library. Kept: `doc_readers` misses a test that reaches its doc by glob or f-string (said in its
+docstring; the note guards run first anyway).
+
+Post-green audit (one fresh agent after CI's green at 1296b6d7; claims against artifacts,
+`--check origin/main` exit 0, 246 touched tests passed, 11 blind holdouts in a scratch worktree):
+all 11 survived. Its majors: the hook's wiring (`$importers` dropped from the long call, the
+readers `exit 1` dropped, `changed=` diffing HEAD with itself, the fast call moved below the
+nightly), the `-z` trailing empty field, r7's re-recorded-key case untested, and README claim 1's
+"never skipped". P58-136's fifth recurrence, so plan mode and a root cause before any fix (two
+debate rounds):
+- the lines and plants were hand-picked;
+- mutmut, the only generated check, can't reach the tooling (`SOURCE_GUARDS` keeps their tests
+  out of its copy);
+- the generated per-line fix had sat in the handoff twice;
+- nothing on main is a required check (no protection, no ruleset).
+
+Here: `tests/test_pre_push_runs.py` runs the hook in a temp repo with stub tools that log each
+call, checked in order; each other survivor has the audit's smallest test (plants h1–h11, 33 of
+33 at c1f776e1); claims 1 and 2 say what their checks read. The class's fix is the next PR
+(`5.8c-1b-3d-2-mutants`): generated mutants on each PR's changed tooling lines in a CI job, and
+the CI checks made required on the user's word.
+
+semgrep, twice run for no finding, has no ledger row: a tool choice, not a bug (out of the bar).
+
+Retro:
+- the push failed on an empty Retro after a 16-min run, though P58-127 made the note guards always run → P58-127 (recurrence: they still ran inside the long call, which a conftest edit grew to 5,749 tests; now their own call first, 39 s)
+- 7 `_said` mutants survived falsely and cost a second record → P58-126 (recurrence: the rule read a hand-placed decorator, so child-only helpers went unmarked; now derived from the calls)
+- `up.sh` in a worktree would have reused main's Postgres on its fixed port → PR26-02 (recurrence: the worktree refusal lived in `suite.py` only)
+- the post-green audit's 11 of 11 blind holdouts survived in the hook and tooling → P58-136 (recurrence: the tests and plants stayed hand-picked, mutmut can't reach the tooling, the generated fix sat in the handoff twice, and no CI check is required)
+- the wall clock was typed by hand (12:02 for 12:41) → D1-59 (recurrence: `--wall-clock` crashed without a base, so the tool went unused)
+- a new CVE needed three edits and a failed push, and a review day was 3 days out unseen → P58-124 (recurrence: the ignore list lived in three copies and nothing enforced its dates)

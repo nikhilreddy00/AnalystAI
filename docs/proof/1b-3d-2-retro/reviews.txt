@@ -1,0 +1,13 @@
+# pip-audit reviews, 2026-12-23 (PyPI JSON API and api.osv.dev, run at the date above)
+orjson latest on PyPI: 3.13.0
+pillow latest on PyPI: 13.0.0
+e2b latest on PyPI: 2.68.0
+wcmatch latest on PyPI: 13.0.2
+e2b 2.68.0 requires: ['wcmatch<13,>=10.1']
+GHSA-5fhc-4v76-7q52: [('wcmatch', [{'fixed': '13.0.0'}])]
+GHSA-rr9w-vmjp-9cg9: [('pillow', [{'last_affected': '13.0.0'}])]
+PYSEC-2026-4403: [('orjson', [{'last_affected': '3.13.0'}])]
+PYSEC-2026-4405: [('orjson', [{'last_affected': '3.13.0'}])]
+PYSEC-2026-4406: [('orjson', [{'fixed': '506b3fa44aee9c6e2eb09255270a7d40a5fd5e45'}, {'last_affected': '3.8.9'}, {'last_affected': '3.13.0'}])]
+verdict: none reachable (orjson and pillow: last affected = latest; wcmatch fixed in 13.0.0, e2b requires <13). Next review 2027-01-06.
+# the old reason said e2b pins wcmatch <12; e2b 2.68.0 requires <13, corrected in AUDIT_IGNORES

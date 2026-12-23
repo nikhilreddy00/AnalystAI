@@ -4,6 +4,16 @@
 # API :8000, worker, Supabase auth mock :54321, frontend :3100. Logs in .live/. Stop: down.sh
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# the main checkout only, as suite.py (PR26-02): from a linked worktree :54329 is main's Postgres,
+# and env.sh would make a new key against its data (6b L1's bug; retro 1b-3d-2). Absolute by
+# cd + pwd -P (git's --path-format needs 2.31)
+gd=$(git rev-parse --git-dir) && gc=$(git rev-parse --git-common-dir) || exit 1   # never cd ""
+git_dir=$(cd "$gd" && pwd -P)
+common=$(cd "$gc" && pwd -P)
+if [ "$git_dir" != "$common" ]; then
+  echo "up.sh: a linked worktree; run it from the main checkout, $(dirname "$common")" >&2
+  exit 1
+fi
 mkdir -p .live
 # never a new key beside data the old one wrote (6b L1: a recreated key made every saved secret
 # unreadable); env.sh makes a key only for a new .pgdata

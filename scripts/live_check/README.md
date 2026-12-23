@@ -1,7 +1,8 @@
 # Live check kit (a domain's end-of-domain check)
 
 The real API + worker in production mode on asyncpg, the real frontend, a mocked Supabase:
-1. `scripts/live_check/up.sh` (Postgres in `.pgdata/`, logs in `.live/`).
+1. `scripts/live_check/up.sh` (Postgres in `.pgdata/`, logs in `.live/`), from the main checkout
+   only: a linked worktree is refused (its :54329 would be main's Postgres).
 2. API path: `uv run python scripts/live_check/ask.py <file> "Give me an overview of this dataset."`
    prints tiles, flags and cost; follow-ups: `ask.py - "<question>" --session <id>`.
 3. Browser at 1440 px with agent-browser (`npm i -g agent-browser@0.43.0 && agent-browser install`;

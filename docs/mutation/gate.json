@@ -596,10 +596,6 @@
   ],
   "hash": "1b8887087588f127"
  },
- "connectors/csv_connector.py::_gate": {
-  "equivalents": [],
-  "hash": "0d1ccafd6c65041c"
- },
  "connectors/csv_connector.py::_host_lock": {
   "equivalents": [],
   "hash": "69920b12713199c7"

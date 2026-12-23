@@ -716,3 +716,69 @@ def test_a_test_that_lowers_the_cpu_limit_expects_only_time_words():
                                and "read memory" in n.value for n in nodes):
                 bad.append(f"{path.name}::{fn.name}")
     assert not bad, f"a lowered CPU limit in a test that expects memory words: {bad}"
+
+
+def _child_only(source: str) -> dict[str, set[str]]:
+    """Each top-level function called by name, transitively, from a `@_runs_in_child` one and
+    never by name from any other code of the module: {name: the functions it is reached from}.
+    A function passed as a value (`(target or _read_bytes)(...)`) is not followed: the parser is
+    tested in the test process, and mutmut mutates it there."""
+    import ast
+    tree = ast.parse(source)
+    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def calls(node):
+        return {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call)
+                and isinstance(c.func, ast.Name) and c.func.id in defs}
+    deco = {k for k, n in defs.items() if any("_runs_in_child" in (getattr(d, "id", None),
+                                                                  getattr(d, "attr", None))
+                                              for d in n.decorator_list)}
+    reached: dict[str, set[str]] = {}
+    todo = list(deco)
+    while todo:
+        at = todo.pop()
+        for c in calls(defs[at]) - deco:
+            if c not in reached:
+                todo.append(c)
+            reached.setdefault(c, set()).add(at)
+    parent = set().union(*(calls(n) for k, n in defs.items() if k not in deco and k not in reached),
+                         *(calls(n) for n in tree.body
+                           if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))))
+    return {k: v for k, v in reached.items() if k not in parent}
+
+
+def test_child_only_code_is_decorated_or_called_in_the_test_process():
+    """Retro 1b-3d-2 (P58-126 recurrence, filed as P58-137): mutmut picks a mutant by an
+    environment variable the forkserver child never gets, so code only the child runs is never
+    mutated there. `@_runs_in_child` was hand-placed on `_child` only, and `_said` (child-only,
+    undecorated) had 7 false survivors and cost a second record. Each child-only function is
+    decorated (mutmut skips it; evidence asks a plant) or some test calls it by name in its own
+    process (mutmut measures it there, as `_said` scored 10/10)."""
+    import ast
+    import warnings
+    only = _child_only(Path(cc.__file__).read_text())
+    assert {"_said", "_shape_of", "_bytes_of"} <= set(only), only   # the walk finds today's
+    # a real call only (`cc._said(...)` or `_said(...)`), never a comment or a string (review);
+    # parsing every test file says other files' `'\$'` escapes: not this test's news
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        called = {getattr(c.func, "attr", None) or getattr(c.func, "id", None)
+                  for p in Path(__file__).parent.glob("test_*.py")
+                  for c in ast.walk(ast.parse(p.read_text())) if isinstance(c, ast.Call)}
+    bare = sorted(k for k in only if k not in called)
+    assert bare == [], (f"child-only, never called in a test's process: {bare}; call each from a "
+                        "test, or decorate it @_runs_in_child and delete its gate.json key")
+
+
+def test_the_child_walk_follows_calls_only_and_drops_what_the_parent_calls():
+    src = ("def _runs_in_child(f):\n    return f\n\n\n@_runs_in_child\ndef _child():\n"
+           "    (target or _parse)()\n    _a()\n    _both()\n    _e()\n\n    def inner():\n"
+           "        _f()\n\n\ndef _a():\n    _b()\n    _c()\n\n\n"
+           "def _b():\n    pass\n\n\nasync def _c():\n    await _d()\n\n\nasync def _d():\n"
+           "    pass\n\n\n@_runs_in_child\ndef _e():\n    _a()\n\n\ndef _f():\n    pass\n\n\n"
+           "def _both():\n    pass\n\n\ndef _parse():\n    pass\n\n\ndef read():\n    _both()\n")
+    # async defs are followed; a decorated callee is no child-only helper (it is decorated);
+    # a call in a nested def counts as the outer function's (review: the edges were untested)
+    assert _child_only(src) == {"_a": {"_child", "_e"}, "_b": {"_a"}, "_c": {"_a"},
+                                "_d": {"_c"}, "_f": {"_child"}}

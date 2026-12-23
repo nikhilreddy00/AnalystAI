@@ -305,8 +305,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock <base> [branch]: the part's line
+    if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock [base] [branch]: the part's line
+        # base origin/main when not given (retro 1b-3d-2, D1-59: its IndexError got the line typed)
+        base = sys.argv[2] if len(sys.argv) > 2 else "origin/main"
+        if base.startswith("-"):   # a commit, never one of git's options (review)
+            sys.exit(f"--wall-clock: {base!r} is not a base")
         branch = sys.argv[3] if len(sys.argv) > 3 else _git(ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
-        print(clock_line(sys.argv[2], branch))
+        print(clock_line(base, branch))
         sys.exit(0)
     sys.exit(main())

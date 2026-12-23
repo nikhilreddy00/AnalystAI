@@ -619,6 +619,113 @@ _TESTS = {
 }
 
 
+def test_the_audits_ignores_live_once_with_a_review_date_that_stops_it_when_passed():
+    """Retro 1b-3d-2 (P58-124, P58-33 recurrences): the ignore list was three copies (ci.yml, the
+    hook, CI_STEPS) and prose, so a new advisory took three edits and a failed push; its review
+    dates were prose nothing read. One table builds the command; a date passed stops the audit
+    the way a new advisory does, in CI and in the hook, never in pytest (old commits bisect)."""
+    from datetime import date
+
+    from scripts.push_checks import AUDIT_IGNORES, audit_command, audit_expired
+    cmd = audit_command("req.txt")
+    # every word before the ignores (post-green audit: `--no-deps` could go unseen)
+    assert cmd[:6] == ["uvx", "pip-audit==2.10.1", "-r", "req.txt", "--disable-pip", "--no-deps"]
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--ignore-vuln"] == list(AUDIT_IGNORES)
+    first = min(review for _, _, review in AUDIT_IGNORES.values())
+    assert audit_expired(date.fromisoformat(first)) == []   # due on the day, not before
+    late = audit_expired(date.fromisoformat(first).replace(year=date.fromisoformat(first).year + 1))
+    assert len(late) == len(AUDIT_IGNORES) and all("review" in m and "drop the ignore" in m
+                                                   for m in late), late
+    # no copy left: the workflow and the hook call the one command
+    for f in (".github/workflows/ci.yml", ".githooks/pre-push"):
+        text = (ROOT / f).read_text()
+        assert "--ignore-vuln" not in text and "push_checks.py pip-audit" in text, f
+
+
+def test_a_passed_review_day_stops_the_audit_before_it_runs(monkeypatch, capsys):
+    import scripts.push_checks as pc
+    monkeypatch.setattr(pc, "AUDIT_IGNORES", {"CVE-1": ("pkg 1.0", "why", "2000-01-01")})
+    ran = []
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: ran.append(a))
+    assert pc.main(["pip-audit", "req.txt"]) == 1 and ran == []
+    assert "CVE-1 (pkg 1.0) passed its review 2000-01-01" in capsys.readouterr().out
+
+
+def test_the_audit_passes_its_own_exit_and_every_review_day_is_a_date(monkeypatch):
+    """Review (1b-3d-2 env): the CLI's exit was never pinned (a `return 0` would pass a real
+    advisory), and a day typed "2027-1-6" compared as a string stretched its expiry a year."""
+    from datetime import date
+
+    import scripts.push_checks as pc
+    for _, _, review in pc.AUDIT_IGNORES.values():
+        assert date.fromisoformat(review).isoformat() == review, review
+    monkeypatch.setattr(pc, "AUDIT_IGNORES", {"CVE-1": ("pkg 1.0", "why", "9999-01-01")})
+    seen = []
+    monkeypatch.setattr(pc.subprocess, "run", lambda cmd, **k: (
+        seen.append(cmd), subprocess.CompletedProcess(cmd, 3))[1])
+    assert pc.main(["pip-audit", "r.txt"]) == 3 and seen == [pc.audit_command("r.txt")]
+    monkeypatch.setattr(pc, "AUDIT_IGNORES", {"CVE-1": ("pkg 1.0", "why", "2027-1-6")})
+    with pytest.raises(ValueError, match="Invalid isoformat string: '2027-1-6'"):
+        pc.audit_expired(date(2027, 2, 1))   # a malformed day is refused, never read as a string
+
+
+def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch, capsys):
+    """Review (1b-3d-2 env, the class P58-33): only `doc_readers` was tested; a broken `-z` split
+    or a mis-keyed test path printed nothing, exit 0, and the hook dropped the doc pick unseen."""
+    import scripts.push_checks as pc
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0docs/proof/nightly/nightly.txt\0"))
+    assert pc.main(["readers", "origin/main"]) == 0
+    words = capsys.readouterr().out.split()
+    assert "tests/test_steering_size.py" in words, words
+    assert all(pc.TEST_FILE.fullmatch(w) for w in words), words
+    # exactly the docs' readers: -z's trailing empty field names every test (post-green audit),
+    # and a helper under tests/ that isn't a test file is never one (conftest names nightly.txt)
+    tests = {str(p.relative_to(ROOT)): p.read_text() for p in sorted(ROOT.glob("tests/**/*.py"))}
+    assert "docs/proof/nightly/nightly.txt" in tests["tests/conftest.py"]
+    assert words == pc.doc_readers(["CLAUDE.md", "docs/a b.md", "docs/proof/nightly/nightly.txt"], {
+        k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
+    assert len(words) < len(tests) // 2, len(words)
+    assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
+
+
+def test_push_checks_imports_only_the_standard_library_at_its_top():
+    """CI's security job runs it with `uv run --no-project` (no project env): a third-party
+    import at its top would break the audit step (review, 1b-3d-2 env)."""
+    import ast
+    import sys
+    tree = ast.parse((ROOT / "scripts/push_checks.py").read_text())
+    tops = {(a.name if isinstance(n, ast.Import) else n.module).split(".")[0]
+            for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
+            for a in (n.names if isinstance(n, ast.Import) else [n])}
+    assert tops - set(sys.stdlib_module_names) == set(), tops
+
+
+def test_a_changed_doc_runs_the_tests_that_name_it_by_path_name_or_folder():
+    """Retro 1b-3d-2 (P58-127, P58-33 recurrences): a doc edit imports nothing, so the importer
+    pick never ran its guard, and the guards' hand list missed the next one. A changed file that
+    isn't Python picks every test naming its path, its file name, or its folder as a quoted
+    path part, the way the note guards spell it (`ROOT / "docs" / "baselines"`)."""
+    from scripts.push_checks import doc_readers
+    tests = {
+        "tests/test_note.py": 'NOTES = ROOT / "docs" / "baselines"\n',
+        "tests/test_led.py": 'LEDGER = ROOT / "docs" / "retro-ledger.md"\n',
+        "tests/test_hand.py": 'SRC = {"x": ("docs/handoff/phase5_8c.md", "## Standing")}\n',
+        "tests/test_cap.py": 'text = (ROOT / "CLAUDE.md").read_text()\n',
+        "tests/test_other.py": 'from agents import x\n# baselines in a comment, unquoted\n',
+        "tests/test_docs.py": 'D = ROOT / "docs"\n',
+    }
+    assert doc_readers(["docs/baselines/phase5_8x.md"], tests) == ["tests/test_note.py"]
+    # a name two folders share picks both: one test too many, never one too few
+    assert doc_readers(["docs/baselines/phase5_8c.md"], tests) == ["tests/test_hand.py",
+                                                                  "tests/test_note.py"]
+    assert doc_readers(["docs/retro-ledger.md"], tests) == ["tests/test_led.py"]
+    assert doc_readers(["docs/handoff/phase5_8c.md"], tests) == ["tests/test_hand.py"]
+    assert doc_readers(["CLAUDE.md"], tests) == ["tests/test_cap.py"]
+    # code is the importer pick's; a test file is in $touched; "docs" alone names every doc
+    assert doc_readers(["agents/x.py", "tests/test_note.py", "docs/new.md"], tests) == []
+
+
 def test_a_push_runs_every_test_that_imports_a_changed_module():
     from scripts.push_checks import importers
     changed = ["api/routes/imports.py", "docs/x.md", "frontend/a.ts"]
@@ -784,10 +891,32 @@ TREE_GUARDS = ["tests/test_reader_guards.py", "tests/test_prose_audit.py", "test
                "tests/test_steering_size.py"]
 
 
+# the session notes' guards: each reads a doc a session edits, so a note's slip stops the push
+# in seconds (retro 1b-3d-2, P58-127 recurrence: an empty Retro failed after a 16-min run)
+NOTE_GUARDS = ["tests/test_wall_clock.py", "tests/test_plan_steps.py",
+               "tests/test_one_definition.py", "tests/test_untrusted_data.py"]
+CONTRACT_GATES = ["tests/test_second_pack.py", "tests/test_replay.py",
+                  "tests/test_suite_inputs_unchanged.py"]
+
+
+def _call(hook: str, start: str) -> str:
+    """One pytest command of the hook, its continuation lines included."""
+    at = hook.index(start)
+    end = at
+    while True:
+        nl = hook.index("\n", end)
+        if not hook[end:nl].rstrip().endswith("\\"):
+            return hook[at:nl]
+        end = nl + 1
+
+
+def _fast(hook: str) -> str:
+    return _call(hook, "uv run pytest -q -n 8 -rf $guards")
+
+
 def _always_run(hook: str) -> str:
     """The pytest the hook runs on every push without PREPUSH_FULL (its touched and importers)."""
-    start = hook.index("uv run pytest -q -n 8 -rf $touched")
-    return hook[start:hook.index("\nfi", start)]
+    return _call(hook, "uv run pytest -q -n 8 -rf $touched")
 
 
 def test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards():
@@ -800,5 +929,25 @@ def test_the_pre_push_checks_its_ports_first_and_always_runs_the_tree_guards():
     ports = "for port in 3100 8100 54321; do"
     assert hook.index(ports) < hook.index("uv run ruff check .")
     assert hook.index(ports) < hook.index("uv run pytest -q -n 8 -rf $touched")
-    always = _always_run(hook)
-    assert all(t in always for t in TREE_GUARDS), always
+    guards = hook[hook.index("guards=\""):hook.index("\n", hook.index("guards=\""))]
+    assert all(t in guards for t in TREE_GUARDS + NOTE_GUARDS), guards
+
+
+def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
+    """Retro 1b-3d-2 (P58-127 recurrence): the guards ran always but inside the long call, so a
+    conftest edit (every test, 16 min) put an empty Retro's failure at its end. They run in
+    their own call, with the tests that read a changed doc, before every slow command; the long
+    call keeps the contract gates, so it never runs bare (pytest with no file is every test), and
+    the tests naming a changed doc (derived; too wide to be fast: 22 files, 285 s measured)."""
+    hook = (ROOT / ".githooks/pre-push").read_text()
+    fast = _fast(hook)
+    assert fast.rstrip().endswith("$guards"), fast   # nothing picked by name in the fast call
+    at = hook.index(fast)
+    for slow in ("uv run ruff check .", "push_checks.py pip-audit", "gitleaks git", "mutation.py --check",
+                 "uv run pytest -q -n 8 -rf $touched", "scripts/linux_tests.sh"):
+        assert at < hook.index(slow), slow
+    long = _always_run(hook)
+    assert all(g in long for g in [*CONTRACT_GATES, "$readers"]), long
+    # its cost said before the long call starts, by a test pipefail can't skip (review)
+    assert 'grep -qx tests/conftest.py <<< "$changed"' in hook
+    assert hook.index("conftest changed") < hook.index("uv run pytest -q -n 8 -rf $touched")
