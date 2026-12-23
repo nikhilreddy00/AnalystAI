@@ -1,5 +1,5 @@
-$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-retro/plants.py   # at 46d2a1ec
-mutation: full output in .live/mutation-46d2a1ec-59201.log (budget 120 min)
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-retro/plants.py   # at 14d0e1a9
+mutation: full output in .live/mutation-14d0e1a9-80061.log (budget 120 min)
 s1 the doc pick dropped from the long call (P58-33)  CAUGHT  E       AssertionError: uv run pytest -q -n 8 -rf $touched $importers tests/test_second_pack.py \
 s2 a note guard left out of the fast call (P58-127)  CAUGHT  E       AssertionError: guards="tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py tests/test_steering_size.py tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file tests/test_wall_clock.py tests/test_one_definition.py tests/test_untrusted_data.py"
 s3 the contract gates dropped from the long call (it can run bare)  CAUGHT  E       AssertionError: uv run pytest -q -n 8 -rf $touched $importers $readers
@@ -12,13 +12,23 @@ w1 --wall-clock needs its base again (D1-59)  CAUGHT  E       AssertionError: Tr
 a1 a passed review day never stops the audit (P58-124)  CAUGHT  E       AssertionError: []
 a2 the review day itself stops the audit  CAUGHT  E       AssertionError: assert ['pip-audit: ... you checked'] == []
 a3 the command drops an ignore  CAUGHT  E       AssertionError: assert ['PYSEC-2026-...-2026-141598'] == ['PYSEC-2026-...-2026-141598']
+r1 the audit exits 0 whatever pip-audit found (review)  CAUGHT  E       AssertionError: assert (0 == 3)
+r2 a review day compared as a string (review)  CAUGHT  E       Failed: DID NOT RAISE <class 'ValueError'>
+r3 readers splits git's -z output on newlines (review)  CAUGHT  E       AssertionError: []
+r4 readers takes an option as its base (review)  CAUGHT  E       AssertionError: assert 0 == 2
+r5 --wall-clock takes an option as its base (review)  CAUGHT  E       AssertionError: Traceback (most recent call last):
+r6 --wall-clock's default is not origin/main (review)  CAUGHT  E       AssertionError: assert ('', 'no tran...3:15-05:00\n') == ('', 'no tran...1:46-05:00\n')
+r7 a key re-recorded for a decorated function, its file unchanged, passes (review HIGH)  CAUGHT  E       AssertionError: assert [] == ['domain_pack...lete its key']
+r8 the conftest notice piped into grep -q (pipefail can skip it) (review)  CAUGHT  E       assert 'grep -qx tests/conftest.py <<< "$changed"' in '#!/usr/bin/env bash\n# The checks CI runs, before a push ...'
+r9 up.sh outside a repo: cd "" passes the check (review)  CAUGHT  E       AssertionError: (7, 'fatal: not a git repository (or any of the parent directories): .git
 a4 the CLI audits past its review day  CAUGHT  E           AttributeError: 'NoneType' object has no attribute 'returncode'
-13 of 13 caught
-mutation: exit 0 (log .live/mutation-46d2a1ec-59201.log)
+22 of 22 caught
+mutation: exit 0 (log .live/mutation-14d0e1a9-80061.log)
 
 # Earlier runs: at 77fed342, 10 of 12. g1 MISSED: its planted clause compared a bare name with
 # file::name keys, so it fired on every key instead of none (the existing gate tests catch that:
 # now g2), and g1 became the never-fires plant. w1 ERROR: the wall-clock test was red in the
 # plant's detached checkout without the plant (P58-128's class); it now accepts the tool's worded
 # refusal and refuses only a traceback. At 2173ff9b, s3's text was stale after the doc pick moved
-# into the long call (ERROR, fixed).
+# into the long call; at b43cc74f, a1/a2's after the review made the day a date (both ERROR,
+# fixed). r1-r9 are the four reviewers' findings.
