@@ -191,6 +191,63 @@ def test_a_shell_file_in_the_diff_is_mutated_as_shell(monkeypatch, tmp_path):
         ("scripts/run.sh", "delete"), ("scripts/run.sh", "exit"), ("scripts/x.py", "drop-elt")}
 
 
+def test_after_a_disk_stop_no_mutant_runs_none_is_printed_and_nothing_is_recorded(
+        monkeypatch, tmp_path, capsys):
+    root = _fake_run(monkeypatch, tmp_path, "A = [1, 2, 3]\n", lambda s: 1)
+    real, ran = dm._pytest, []
+
+    def counted(w, t, timeout):
+        if (w / "scripts/x.py").read_text() != "A = [1, 2, 3]\n":
+            ran.append(1)
+        return real(w, t, timeout)
+    monkeypatch.setattr(dm, "_pytest", counted)
+    monkeypatch.setattr(dm, "free_gb", lambda: 1.0 if ran else 100.0)   # short after the first
+    assert dm.run("base", root, workers=1) == 2
+    out = capsys.readouterr().out
+    assert len(ran) == 1 and out.count("DISK  ") == 1 and "NOT RUN" not in out
+    assert "the disk ran short" in out and not (root / dm.RECORD).exists()
+
+
+def test_an_untested_line_alone_asks_for_a_test_and_one_cpu_is_one_worker(monkeypatch,
+                                                                          tmp_path, capsys):
+    root = _fake_run(monkeypatch, tmp_path, "A = [1, 2]\n", lambda s: 1)
+    monkeypatch.setattr(dm, "tests_for", lambda f, r, n: [])
+    assert dm.run("base", root, workers=1) == 1
+    assert "a test for each, or its key in" in capsys.readouterr().out
+    monkeypatch.undo()
+    root = _fake_run(monkeypatch, tmp_path / "b", "A = [1, 2]\n", lambda s: 1)
+    monkeypatch.setattr(dm.os, "cpu_count", lambda: 1)
+    assert dm.run("base", root) == 0
+    assert len(list((tmp_path / "b").glob("wt*"))) == 1
+
+
+def test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / ".githooks").mkdir()
+    (tmp_path / "scripts/m.py").write_text("A = 1\n")
+    (tmp_path / "tests/test_m_script.py").write_text("RUN = 'scripts/m.py'\n")   # no import
+    (tmp_path / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n")
+    dm._tests.cache_clear()
+    dm.tests_for.cache_clear()
+    assert dm.tests_for("scripts/m.py", tmp_path, 1) == ["tests/test_m_script.py"]
+    dm.tests_for.cache_clear()
+    dm._tests.cache_clear()
+    assert dm.in_scope(".githooks/pre-push", tmp_path) is True
+
+
+def test_a_gated_files_mutmut_function_is_skipped_and_its_neighbour_is_not(monkeypatch):
+    src = "def a():\n    return [1, 2]\n\n\ndef b():\n    return [1, 2]\n"
+    monkeypatch.setattr(dm, "GATED", {"scripts/g.py"})
+    monkeypatch.setattr(dm, "functions_touching", lambda text, changed: ["a"])
+    assert {m.line for m in dm.python_mutants("scripts/g.py", src, {2, 6})} == {6}
+
+
+def test_an_edit_that_doesnt_compile_is_no_mutant(monkeypatch):
+    monkeypatch.setattr(dm, "_apply", lambda node, edit: dm.ast.Return())   # at module level
+    assert dm.python_mutants("scripts/x.py", "A = [1, 2]\n", {1}) == []
+
+
 def test_the_hooks_detached_readers_run_exactly_in_their_worktree(monkeypatch, tmp_path):
     """push_checks.detached: its pytest argv, cwd and env, and its exit (diff_mutants)."""
     from contextlib import contextmanager

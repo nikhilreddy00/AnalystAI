@@ -111,7 +111,7 @@ def arid_shell(lines: list[str]) -> set[int]:
             if s == end:
                 end = None
             continue
-        # a closer alone, or a line opening with one (`fi;`, `else …`); `{ echo …; exit 1; }` is code
+        # a closer alone, or a line opening with one (`done | sort`, `else …`); `{ echo …; }` is code
         if not s or s.startswith("#") or s in CLOSERS or s.split()[0] in CLOSERS - {"}", ")"}:
             arid.add(n)
         if m := re.search(r"<<-?\s*['\"]?(\w+)['\"]?", raw):
@@ -131,15 +131,16 @@ def _statements(lines: list[str]) -> list[tuple[int, int]]:
         first, m = n, OPENERS.match(s)
         if m:
             end = ENDS[m.group(1)]
-            while n < len(lines) and not re.match(rf"^{end}\b", lines[n]):
-                n += 1
+            while n < len(lines) - 1 and not re.match(rf"^{end}\b", lines[n]):
+                n += 1   # an unclosed block ends with the file
         else:
             while n < len(lines) - 1 and lines[n].rstrip("\n").endswith("\\"):
                 n += 1
             if h := re.search(r"<<-?\s*['\"]?(\w+)['\"]?", lines[n]):   # its body is its own
-                while n < len(lines) - 1 and lines[n + 1].strip() != h.group(1):
+                while n < len(lines) - 1:   # to its end word, or the file's end
                     n += 1
-                n += 1
+                    if lines[n].strip() == h.group(1):
+                        break
         out.append((first + 1, n + 1))
         n += 1
     return out
@@ -212,7 +213,7 @@ def _edits(s: ast.stmt):
     """(op, token, path-free edit) per mutant of a statement: edit(node_copy) mutates in place
     the node at the same walk index in a copy of the tree."""
     owned = [n for h in _header(s) for n in ast.walk(h)]   # a header holds no statement
-    for n in ([s] if isinstance(s, (ast.If, ast.While)) else []) + owned:
+    for n in [s, *owned]:   # s: an if/while's own test; any other statement matches no rule
         if isinstance(n, (ast.If, ast.While, ast.IfExp)):
             for v in (True, False):
                 yield n, "cond", f"{ast.unparse(n.test)[:50]}={v}", ("test", v)
@@ -223,8 +224,9 @@ def _edits(s: ast.stmt):
         if isinstance(n, ast.BoolOp):   # always two values or more
             for i, v in enumerate(n.values):
                 yield n, "drop-conj", ast.unparse(v)[:50], ("values", i)
-        if isinstance(n, ast.Compare) and len(n.ops) == 1:   # CMP holds every operator
-            yield n, "cmp", type(n.ops[0]).__name__, ("ops",)
+        if isinstance(n, ast.Compare):   # each operator of a chain its own; CMP holds every one
+            for i, o in enumerate(n.ops):
+                yield n, "cmp", type(o).__name__, ("ops", i)
         if isinstance(n, (ast.List, ast.Tuple, ast.Set)) and len(n.elts) > 1 and \
                 isinstance(getattr(n, "ctx", ast.Load()), ast.Load):
             for i, e in enumerate(n.elts):
@@ -258,9 +260,9 @@ def _apply(n: ast.AST, edit: tuple) -> ast.AST | None:
         n.ifs[edit[1]] = ast.Constant(edit[2])
     elif kind == "values":
         rest = [v for i, v in enumerate(n.values) if i != edit[1]]
-        return rest[0] if len(rest) == 1 else ast.BoolOp(n.op, rest)
+        return ast.BoolOp(n.op, rest)   # one value left unparses as that value
     elif kind == "ops":
-        n.ops = [CMP[type(n.ops[0])]()]
+        n.ops[edit[1]] = CMP[type(n.ops[edit[1]])]()
     elif kind == "elts":
         del n.elts[edit[1]]
     elif kind == "cmpstr":

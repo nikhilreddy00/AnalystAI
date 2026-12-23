@@ -64,6 +64,10 @@ async def k(name, ys, xs):
     await g(xs, ys, name)
     name
     return xs or ys or name
+
+
+def c(x):
+    return 0 < x <= 2
 '''
 
 OK = ("     ok = name == '-' or 'ab' in name or name.upper('x') or name.endswith() or "
@@ -156,6 +160,9 @@ PY_GOLDEN = [
     (57, "drop-conj", "ys", ("-     return xs or ys or name", "+     return xs or name")),
     (57, "drop-conj", "name", ("-     return xs or ys or name", "+     return xs or ys")),
     (57, "stmt", "Return", ("-     return xs or ys or name", "+     pass")),
+    (61, "cmp", "Lt", ("-     return 0 < x <= 2", "+     return 0 <= x <= 2")),   # each of a chain
+    (61, "cmp", "LtE", ("-     return 0 < x <= 2", "+     return 0 < x < 2")),
+    (61, "stmt", "Return", ("-     return 0 < x <= 2", "+     pass")),
 ]
 
 SHG = """#!/bin/sh
@@ -238,7 +245,7 @@ def _changed(a: str, b: str) -> tuple:
 def test_every_python_mutant_of_the_fixture_is_the_one_reviewed():
     same = ast.unparse(ast.parse(PYG)) + "\n"
     got = [(m.line, m.op, m.token, _changed(same, m.source))
-           for m in dm.python_mutants("scripts/x.py", PYG, set(range(1, 58)))]
+           for m in dm.python_mutants("scripts/x.py", PYG, set(range(1, 62)))]
     assert sorted(got) == sorted(PY_GOLDEN)   # the walk's order is keyed()'s to pin
 
 
@@ -255,6 +262,21 @@ def test_every_shell_mutant_of_the_fixture_is_the_one_reviewed_and_each_swap_tra
         moved = lines[:a - 1] + lines[c - 1:d] + lines[b:c - 1] + lines[a - 1:b] + lines[d:]
         want.append((a, "swap", lines[c - 1].strip()[:40], "".join(moved)))
     assert [(m.line, m.op, m.token, m.source) for m in ms if m.op == "swap"] == want
+
+
+def test_a_shell_files_end_closes_what_it_leaves_open_and_a_heredoc_in_a_heredoc_is_text():
+    def spans(t):
+        return dm._statements(t.splitlines(True))
+    assert spans("if x\n  y\n") == [(1, 2)]               # an unclosed block: to the file's end
+    assert spans("cat <<EOF\nbody\n") == [(1, 2)]         # an unclosed heredoc too
+    assert spans("run a \\\n") == [(1, 1)]                # a `\` on the last line
+    assert spans("cat <<EOF\nEOF\nrun\n") == [(1, 2), (3, 3)]
+    assert sorted(dm.arid_shell("cat <<A\ncat <<B\nA\nrun\nB\n".splitlines(True))) == [2, 3]
+    assert sorted(dm.arid_shell("done | sort\nrun\n".splitlines(True))) == [1]
+    # line 1 is no `\` line's tail: the file's last line is no line before it
+    ms = dm.shell_mutants("scripts/x.sh", "run a\nrun b \\\n", {1})
+    assert [(m.op, m.source) for m in ms] == [("delete", ":\nrun b \\\n"),
+                                               ("swap", "run b \\\nrun a\n")]
 
 
 def test_only_the_changed_lines_are_mutated_and_a_header_line_counts_for_its_statement():
