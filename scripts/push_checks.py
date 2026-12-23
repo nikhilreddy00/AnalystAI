@@ -99,6 +99,8 @@ CI_STEPS = {
         "uv run python scripts/push_checks.py evidence HEAD",
     'uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"':
         'uv run python scripts/mutation.py --check "$base"',
+    'uv run python scripts/diff_mutants.py "$(git merge-base HEAD origin/main)" --check':
+        'uv run python scripts/diff_mutants.py "$base" --check',
     _ZERO.format("visualization"): _HOOK_ZERO,
     _ZERO.format("cleaning"): _HOOK_ZERO,
     _ZERO.format("ingestion"): _HOOK_ZERO,

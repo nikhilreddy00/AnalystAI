@@ -163,10 +163,18 @@ def test_a_survivor_fails_the_run_and_an_equivalent_named_with_its_reason_passes
     out = capsys.readouterr().out
     key = json.dumps(["scripts/x.py", "A = [1, 2]", "drop-elt", "1"])
     assert f"SURVIVED  {key}" in out and "killed 1, survived 1" in out, out
+    # the kill is recorded; the survivor is not; --check reads the record and names the survivor
+    killed = json.dumps(["scripts/x.py", "A = [1, 2]", "drop-elt", "2"])
+    assert json.loads((root / dm.RECORD).read_text()) == [killed]
+    assert dm.check("base", root) == 1
+    assert f"UNRECORDED  {key}" in capsys.readouterr().out
     root2 = _fake_run(monkeypatch, tmp_path / "b", src, lambda s: 0 if "[2]" in s else 1,
                       {key: "only the count is read"})
     assert dm.run("base", root2, workers=2) == 0
-    assert "equivalent 1" in capsys.readouterr().out
+    assert dm.check("base", root2) == 0 and "each killed or named" in capsys.readouterr().out
+    ran = []
+    monkeypatch.setattr(dm, "_pytest", lambda *a: ran.append(a) or (1, 0.1, ""))
+    assert dm.run("base", root2, workers=2) == 0 and ran == []   # recorded: nothing runs again
 
 
 def test_an_orphan_equivalent_an_untested_file_and_a_red_head_fail(monkeypatch, tmp_path, capsys):
@@ -243,11 +251,16 @@ def test_a_function_no_test_names_gets_every_importer_and_a_script_test_is_its_o
     assert dm.tests_for("scripts/m.py", tmp_path, 6)[0] == "tests/test_m_script.py"
 
 
-def test_past_the_cap_the_run_says_split_never_samples(monkeypatch, tmp_path, capsys):
-    root = _fake_run(monkeypatch, tmp_path, "A = [" + ", ".join(map(str, range(600))) + "]\n",
-                     lambda s: 1)
-    assert dm.run("base", root, workers=1) == 2
-    assert "split the PR" in capsys.readouterr().out
+def test_past_the_cap_a_run_records_its_part_and_the_next_run_the_rest(monkeypatch, tmp_path,
+                                                                        capsys):
+    """602 mutants in diff_mutants.py alone: a run takes CAP, never a sample, and resumes."""
+    monkeypatch.setattr(dm, "CAP", 4)
+    root = _fake_run(monkeypatch, tmp_path, "A = [1, 2, 3, 4, 5, 6]\n", lambda s: 1)
+    assert dm.run("base", root, workers=1) == 1
+    assert "2 mutants left past this run's 4: run it again" in capsys.readouterr().out
+    assert len(json.loads((root / dm.RECORD).read_text())) == 4 and dm.check("base", root) == 1
+    assert dm.run("base", root, workers=1) == 0
+    assert len(json.loads((root / dm.RECORD).read_text())) == 6 and dm.check("base", root) == 0
 
 
 def test_two_mutants_with_one_key_get_distinct_keys_and_a_key_survives_a_move(tmp_path):

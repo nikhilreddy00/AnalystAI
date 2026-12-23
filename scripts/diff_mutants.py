@@ -1,8 +1,11 @@
 """Mutants on the lines a branch adds to the tooling mutmut can't reach, each run against the
 tests that read its file (retro 1b-3d-2, P58-136 recurrence 5).
 
-    uv run python scripts/diff_mutants.py <base>            # exit 1 on a survivor, 2 on an error
+    uv run python scripts/diff_mutants.py <base>            # run the unrecorded; kills to RECORD
+    uv run python scripts/diff_mutants.py <base> --check    # CI, the hook: every mutant recorded
     uv run python scripts/diff_mutants.py <base> --list     # the mutants, none run
+
+A run exits 1 on a survivor, an untested line or mutants left past CAP, 2 on an error.
 
 Why: five post-green audits in a row found survivors in the hook and scripts/ (11 of 11 at
 1296b6d7). Each fix was a rule for the author ("a plant per minor", "a test per silent guard"),
@@ -41,7 +44,10 @@ from scripts.push_checks import TEST_FILE, _bound, doc_readers, importers  # noq
 
 SCOPE = ("scripts/", ".githooks/")
 EQUIV = "docs/mutation/diff_equivalents.json"
-CAP = 500   # more mutants than this: split the PR (never sampled: a sample is escapable)
+# the killed keys, as gate.json is mutmut's: a run writes them, --check (CI, the hook) reads them.
+# A key holds its line's text, so a changed line is a new key, unrecorded until a run kills it.
+RECORD = "docs/mutation/diff_kills.json"
+CAP = 500   # mutants per run (~78 s each on 8 Mac workers); the rest the next run, from the record
 # a file whose test isn't tests/test_<stem>.py
 OWN_TEST = {".githooks/pre-push": "tests/test_pre_push_runs.py",
             "scripts/live_check/up.sh": "tests/test_live_check_up.py"}
@@ -358,8 +364,8 @@ def keyed(ms: list[Mutant], root: Path = ROOT) -> dict[str, Mutant]:
     return out
 
 
-def orphans(equiv: dict[str, str], root: Path = ROOT) -> list[str]:
-    """Equivalent keys whose line is no longer in its file."""
+def orphans(equiv, root: Path = ROOT) -> list[str]:
+    """Keys (equivalents' or the record's) whose line is no longer in its file."""
     bad = []
     for k in equiv:
         f, line = json.loads(k)[:2]
@@ -392,16 +398,41 @@ def workers_for(free_gb: float, cpus: int) -> int:
     return max(0, min(cpus, 8, int(free_gb // worktree_need_gb())))
 
 
+def _load(root: Path, name: str, empty):
+    return json.loads((root / name).read_text()) if (root / name).is_file() else empty
+
+
+def check(base: str, root: Path = ROOT) -> int:
+    """CI's and the hook's step: every mutant of the diff killed in the record or named an
+    equivalent (generation only, ~1 min; the runs are the author's, on their machine)."""
+    keys = keyed(mutants(base, root), root)
+    equiv, kills = _load(root, EQUIV, {}), set(_load(root, RECORD, []))
+    left = [k for k in keys if k not in kills and k not in equiv]
+    bad = orphans(equiv, root)
+    for k in bad:
+        print(f"ORPHAN  {k}: its line is gone; delete it from {EQUIV}")
+    for k in left[:20]:
+        print(f"UNRECORDED  {k}")
+    if left:
+        print(f"diff_mutants: {len(left)} of {len(keys)} mutants neither killed in {RECORD} nor "
+              f"named in {EQUIV}: uv run python scripts/diff_mutants.py {base}")
+    else:
+        print(f"diff_mutants: {len(keys)} mutants, each killed or named")
+    return 1 if left or bad else 0
+
+
 def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
     ms = mutants(base, root)
     if not ms:
         print("diff_mutants: no changed tooling lines")
         return 0
-    if len(ms) > CAP:
-        print(f"diff_mutants: {len(ms)} mutants, past {CAP}: split the PR")
-        return 2
-    equiv = json.loads((root / EQUIV).read_text()) if (root / EQUIV).is_file() else {}
-    by_key = keyed(ms, root)
+    equiv, kills = _load(root, EQUIV, {}), set(_load(root, RECORD, []))
+    every = keyed(ms, root)
+    todo = [k for k in every if k not in kills and k not in equiv]
+    by_key = {k: every[k] for k in todo[:CAP]}   # never sampled: the rest the next run
+    later = len(todo) - len(by_key)
+    if not by_key:
+        return check(base, root)
     sets = {k: tests_for(m.file, root, m.line) for k, m in by_key.items()}
     workers = workers or workers_for(free_gb(), os.cpu_count() or 2)
     if workers < 1:
@@ -477,6 +508,12 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
         print(f"diff_mutants: the disk ran short ({free_gb():.1f} GB free): the run stopped, "
               "no verdict stands; free space and run it again")
         return 2
+    kills |= {k for k, v in codes.items() if v == "KILLED"}
+    kills -= set(orphans(kills, root))   # a line that left its file: its kills with it
+    (root / RECORD).parent.mkdir(parents=True, exist_ok=True)
+    (root / RECORD).write_text(json.dumps(sorted(kills), indent=0) + "\n")
+    if later:
+        print(f"diff_mutants: {later} mutants left past this run's {CAP}: run it again")
     bad_equiv = orphans(equiv, root)
     for k in bad_equiv:
         print(f"ORPHAN  {k}: its line is gone; delete it from {EQUIV}")
@@ -486,13 +523,16 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
           + f" of {len(codes)}; equivalents {count['EQUIVALENT'] / len(codes):.0%}")
     if count["SURVIVED"] or count["UNTESTED"]:
         print(f"diff_mutants: a test for each, or its key in {EQUIV} with why no test can tell")
-    return 2 if count["ERROR"] else 1 if (count["SURVIVED"] or count["UNTESTED"] or bad_equiv) else 0
+    return 2 if count["ERROR"] else 1 if (count["SURVIVED"] or count["UNTESTED"] or bad_equiv
+                                          or later) else 0
 
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0].startswith("-"):
         print(__doc__.split("\n\n")[1])
         return 2
+    if "--check" in argv[1:]:
+        return check(argv[0])
     if "--list" in argv[1:]:
         for k, m in keyed(mutants(argv[0])).items():
             print(f"{k}  [{' '.join(tests_for(m.file, ROOT, m.line)) or 'UNTESTED'}]")
