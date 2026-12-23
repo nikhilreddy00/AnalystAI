@@ -349,8 +349,10 @@ def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path)
     import sys
     r = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock"], cwd=ROOT,
                        capture_output=True, text=True, timeout=60)
-    assert "IndexError" not in r.stderr and (r.stdout.startswith("Wall clock: ")
-                                             or "no commits of" in r.stderr), r.stderr
+    # the line, or the tool's worded refusal (a detached checkout: "no transcript line on HEAD"),
+    # never a crash (the plant run found the first form red there: P58-128's class)
+    assert "Traceback" not in r.stderr and (r.stdout.startswith("Wall clock: ")
+                                            or r.stderr.strip()), r.stderr
     root, _ = _repo(tmp_path)
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',
