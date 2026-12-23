@@ -163,8 +163,9 @@ The API runs at `http://localhost:8000` — interactive docs at `http://localhos
   2.5 GB of memory and 60 s of CPU, refused in plain words past either (an ordinary 100 MB file of
   distinct values needs up to ~1.9 GB). Each container reads one file at a time, with users taking
   turns: compose gives the API and the worker each its own lock (`READER_LOCK_PATH` in its `/tmp`),
-  and each one's memory limit holds exactly one reader, so an upload never waits behind a run's
-  read. Two may then run at once on the host, each in its own container's limit. Without compose
+  and each one's memory limit holds exactly one reader, so an upload never waits behind the worker
+  container's read (with `APP_ENV=production`; compose's default, development, also runs a worker
+  inside the API, whose reads share the API's lock). Two may then run at once on the host, each in its own container's limit. Without compose
   (the API and the worker as plain processes, every `--workers`), they share one lock in
   `session_data/` and the host reads one file at a time. Measured: 8 users uploading a 95 MB file at once while the worker read 4 more peaked at
   **3.3 GB** for the API, the worker and the reader together; the API alone holds 2.7 GiB for the

@@ -153,10 +153,20 @@ async def test_a_stored_path_outside_the_upload_root_is_never_read(tmp_path, mon
     root = _uploads(tmp_path, monkeypatch)
     outside = tmp_path / "other.csv"
     outside.write_bytes(b"a\n1\n")
-    for path in (outside, root / "u1" / ".." / ".." / "other.csv"):
+    monkeypatch.chdir(tmp_path)   # post-green audit: a relative path is checked too (P1)
+    for path in (outside, root / "u1" / ".." / ".." / "other.csv", Path("other.csv")):
         with pytest.raises(ValueError, match="inside the uploads directory") as e:
             await cc.read_untrusted(path, ".csv")
         assert str(tmp_path) not in str(e.value)
+
+
+async def test_a_folder_under_the_root_is_never_read_as_an_upload(tmp_path, monkeypatch):
+    """Post-green audit (X2): `is_file`, not `exists`: a user's folder is no upload."""
+    root = _uploads(tmp_path, monkeypatch)
+    cc.reading_for.set(("u1", False))
+    with pytest.raises(IngestionError) as e:
+        await cc.read_untrusted(root / "u1", ".csv")
+    assert e.value.detail == "missing upload"
 
 
 async def test_a_symlink_loop_is_said_as_a_link_never_missing_or_a_crash(tmp_path, monkeypatch):
@@ -251,6 +261,7 @@ def test_a_full_file_table_is_said_as_try_again_wherever_the_chain_holds_it(exc)
 
 def test_a_chain_with_no_full_file_table_is_never_try_again():
     assert cc._said(_chain(OSError(errno.EIO, "io"), OSError(errno.EMFILE, "own limit")))[0] != "retry"
+    assert cc._said(OSError("no errno"))[0] == "bug"   # post-green audit (P7): errno None
 
 
 async def test_a_csv_sources_test_names_no_server_path_and_says_a_loop(tmp_path, monkeypatch):

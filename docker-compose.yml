@@ -103,7 +103,9 @@ services:
       # network: any client could then name its own address and take a fresh bucket.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
       # one reader child per container (K1, 1b-3d-2): the lock in this container's own /tmp, so
-      # an upload never waits behind the worker's read; mem_limit below holds exactly one child.
+      # an upload never waits behind the worker container's read (under APP_ENV=development the
+      # API also runs a worker inside itself, whose reads share this lock); mem_limit below holds
+      # exactly one child.
       # Unset, the api and the worker would share one on session_data (one child for the host).
       - READER_LOCK_PATH=/tmp/reader.lock
     # the API's memory, sized in api/routes/imports.py (measured: the idle API,
