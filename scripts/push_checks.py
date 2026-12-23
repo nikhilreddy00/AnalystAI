@@ -339,14 +339,15 @@ def detached() -> int:
     """The git readers, as HEAD has them, run in a `--detach` worktree of HEAD (pytest's exit)."""
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))   # run as a script
-    from scripts.mutation import worktree
+    from scripts.mutation import basetemp, in_worktree, worktree
     with worktree() as wt:
         if not (files := git_readers(wt)):   # no paths would make pytest run the whole suite
             print("pre-push: no test reads git (push_checks.GIT_READ matched none): fix the pattern")
             return 2
         # this checkout's .venv: a worktree has none
         return subprocess.run([str(root / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8",
-                               "-p", "no:cacheprovider", *files], cwd=wt).returncode
+                               "-p", "no:cacheprovider", basetemp(wt), *files], cwd=wt,
+                              env=in_worktree(dict(os.environ), wt)).returncode
 
 
 HANDOFF_DIR = Path(__file__).resolve().parents[1] / "docs" / "handoff"

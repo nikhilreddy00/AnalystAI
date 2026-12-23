@@ -742,7 +742,7 @@ def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monk
     body = src[src.index("def main("):]
     # placed after the preflight (its tree is mutants/ renamed) and before mutmut's stats run;
     # kept as soon as mutmut wrote it, before any refusal
-    assert (body.index("preflight(tests, tree)") < body.index("shutil.copy(cached, stats)")
+    assert (body.index("preflight(tests, tree, wt)") < body.index("shutil.copy(cached, stats)")
             < body.index('"no_such_mutant"') < body.index("shutil.copy(stats, cached)")
             < body.index("unreached(measured"))
 
@@ -773,7 +773,8 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     with mutmut_tree(tmp_path) as tree:
         assert preflight(["tests/test_reads.py"], tree) is None
     src = (ROOT / "scripts/mutation.py").read_text()
-    assert "preflight(tests, wt)" not in src and "preflight(tests, tree)" in src
+    # it runs in the tree; wt only places its temp files beside the worktree (P58-67 rec 4)
+    assert "preflight(tests, wt" not in src and "preflight(tests, tree, wt)" in src
     from scripts.mutation import SOURCE_GUARDS, runnable   # what this preflight found, left out
     assert {"tests/test_push_checks.py", "tests/test_shell_edit_hook.py",
             "tests/test_parser_bounds.py"} <= SOURCE_GUARDS
@@ -1268,6 +1269,62 @@ def test_a_worktree_sweeps_first_and_holds_its_lock_while_it_lives(tmp_path, mon
         os.utime(wt.parent, (then, then))   # past the minute: only its lock keeps it
         assert wt.parent not in mutation.sweep(tmp_path)
         assert wt.is_dir()
+
+
+def test_a_worktree_is_refused_before_git_when_the_disk_cant_hold_it(tmp_path, monkeypatch):
+    """P58-67 rec 4: the floor sat in mutation.py's main; a runner calling worktree() got none."""
+    from scripts import mutation
+    if _IN_GIT:   # the checkout's own bytes are counted, not WORKER_GB alone
+        assert mutation.worktree_need_gb() > mutation.WORKER_GB + 0.1
+    monkeypatch.setattr(mutation.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(mutation, "free_gb", lambda: 2.0)
+    monkeypatch.setattr(mutation, "worktree_need_gb", lambda: 3.9)
+    calls = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: calls.append(a))
+    with pytest.raises(SystemExit, match="2.0 GB free, a worktree and its tests need 3.9 GB"):
+        with mutation.worktree():
+            pass
+    assert calls == []
+
+
+def _runs_in_worktree(tree):
+    """Each subprocess.run/Popen with a cwd= that starts pytest or mutmut: (call, its argv node)."""
+    import ast
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        names = {t.id: n.value for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+        for c in ast.walk(fn):
+            if not (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                    and c.func.attr in ("run", "Popen") and c.args
+                    and any(k.arg == "cwd" for k in c.keywords)):
+                continue
+            argv = c.args[0]
+            argv = names.get(argv.id, argv) if isinstance(argv, ast.Name) else argv
+            words = {n.value for n in ast.walk(argv) if isinstance(n, ast.Constant)
+                     and isinstance(n.value, str)}
+            if "pytest" in words or any(w.endswith("bin/mutmut") for w in words):
+                yield c, argv, "pytest" in words
+
+
+def test_every_pytest_or_mutmut_a_runner_starts_in_a_worktree_keeps_its_temp_beside_it():
+    """P58-67 rec 4: pytest's shared temp root held 43 GB, each killed session's folder locked
+    for 3 days. Every runner's tests write beside their worktree (in_worktree's TMPDIR) and pytest
+    gets basetemp(), or a new runner fills the disk again."""
+    import ast
+    seen, bad = 0, []
+    for f in sorted((ROOT / "scripts").glob("*.py")):
+        for c, argv, is_pytest in _runs_in_worktree(ast.parse(f.read_text())):
+            seen += 1
+            env = next((k.value for k in c.keywords if k.arg == "env"), None)
+            calls = {n.func.id for n in ast.walk(argv) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Name)}
+            if not (isinstance(env, ast.Call) and getattr(env.func, "id", "") == "in_worktree"):
+                bad.append(f"{f.name}:{c.lineno} env")
+            if is_pytest and "basetemp" not in calls:
+                bad.append(f"{f.name}:{c.lineno} basetemp")
+    assert seen >= 7 and bad == [], (seen, bad)
 
 
 @pytest.mark.parametrize("argv0, kept", [("/repo/.venv/bin/mutmut", False),

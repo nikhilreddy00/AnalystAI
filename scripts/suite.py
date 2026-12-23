@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.live import live  # noqa: E402
-from scripts.mutation import ROOT, killed_beside, worktree  # noqa: E402
+from scripts.mutation import ROOT, basetemp, in_worktree, killed_beside, worktree  # noqa: E402
 
 
 def linked_worktree(path: Path) -> bool:
@@ -50,8 +50,9 @@ def main(args: list[str]) -> int:
         (wt / ".venv").symlink_to(ROOT / ".venv")   # scripts and tests call <root>/.venv/bin/…
         print(f"suite in {wt}", flush=True)
         started = time.time()
-        run =subprocess.Popen([str(ROOT / ".venv/bin/python"), "-m", "pytest",
-                                *(args or ["-q", "-n", "8", "-rxfE"])], cwd=wt, env=os.environ,
+        run = subprocess.Popen([str(ROOT / ".venv/bin/python"), "-m", "pytest", basetemp(wt),
+                                *(args or ["-q", "-n", "8", "-rxfE"])], cwd=wt,
+                               env=in_worktree(dict(os.environ), wt),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             for line in run.stdout:
