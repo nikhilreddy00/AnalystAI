@@ -40,7 +40,7 @@ if str(ROOT) not in sys.path:   # run as a script
 from scripts.mutation import (GATED, _defs as _defs_of, basetemp, child_env,  # noqa: E402
                               free_gb, functions_touching, in_worktree, worktree,
                               worktree_need_gb)
-from scripts.push_checks import TEST_FILE, _bound, doc_readers, importers  # noqa: E402
+from scripts.push_checks import _bound, doc_readers, importers  # noqa: E402
 
 SCOPE = ("scripts/", ".githooks/")
 EQUIV = "docs/mutation/diff_equivalents.json"
@@ -73,11 +73,11 @@ def added_lines(base: str, root: Path = ROOT) -> dict[str, set[int]]:
     diff = subprocess.run(["git", "-C", str(root), "diff", "-U0", f"{base}...HEAD", "--", *SCOPE],
                           capture_output=True, text=True, check=True).stdout
     out: dict[str, set[int]] = {}
-    f = None
+    f = ""
     for line in diff.splitlines():
-        if line.startswith("+++ "):
-            f = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("@@") and f:
+        if line.startswith("+++ "):   # "+++ b/<path>"; a deleted file's "+++ /dev/null" adds none
+            f = line[6:]
+        elif line.startswith("@@"):
             start, _, n = line.split("+", 1)[1].split(" ", 1)[0].partition(",")
             if (n := int(n or 1)) > 0:
                 out.setdefault(f, set()).update(range(int(start), int(start) + n))
@@ -85,8 +85,8 @@ def added_lines(base: str, root: Path = ROOT) -> dict[str, set[int]]:
 
 
 def in_scope(f: str, root: Path = ROOT) -> bool:
-    p = root / f
-    if f.startswith("tests/") or not p.is_file():
+    p = root / f   # SCOPE holds no test; a file the work tree no longer has is none
+    if not p.is_file():
         return False
     return f.endswith(".py") or p.read_text(errors="replace").startswith("#!")
 
@@ -150,7 +150,8 @@ def shell_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
     arid, out = arid_shell(lines), []
 
     def put(n: int, op: str, token: str, new_line: str):
-        out.append(Mutant(f, n, op, token, "".join(lines[:n - 1] + [new_line] + lines[n:])))
+        if new_line != lines[n - 1]:   # `:` deleted is `:`: a mutant that changes nothing
+            out.append(Mutant(f, n, op, token, "".join(lines[:n - 1] + [new_line] + lines[n:])))
     for n in sorted(changed - arid):
         raw = lines[n - 1]
         body, nl = raw.rstrip("\n"), raw[len(raw.rstrip("\n")):]
@@ -195,13 +196,15 @@ def _header(s: ast.stmt) -> list[ast.AST]:
         return [i.context_expr for i in s.items]
     if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Try)):
         return []
+    if isinstance(s, ast.AnnAssign):   # its annotation is a type, never run
+        return [s.value] if s.value else []
     return [s]
 
 
 def _lines(s: ast.stmt) -> set[int]:
-    body = getattr(s, "body", None)
-    last = body[0].lineno - 1 if isinstance(body, list) and body and not isinstance(
-        s, (ast.Expr, ast.Return)) else s.end_lineno
+    """A statement's own lines: a compound one's header, up to its body."""
+    body = getattr(s, "body", None)   # every compound statement's is a non-empty list
+    last = body[0].lineno - 1 if body else s.end_lineno
     return set(range(s.lineno, max(last, s.lineno) + 1))
 
 
@@ -213,10 +216,7 @@ def _docstring(s: ast.stmt) -> bool:
 def _edits(s: ast.stmt):
     """(op, token, path-free edit) per mutant of a statement: edit(node_copy) mutates in place
     the node at the same walk index in a copy of the tree."""
-    owned = [n for h in _header(s) for n in ast.walk(h)]
-    seen_stmt = {id(x) for h in _header(s) for x in ast.walk(h)
-                 if isinstance(x, ast.stmt) and x is not s}
-    owned = [n for n in owned if id(n) not in seen_stmt]
+    owned = [n for h in _header(s) for n in ast.walk(h)]   # a header holds no statement
     for n in ([s] if isinstance(s, (ast.If, ast.While)) else []) + owned:
         if isinstance(n, (ast.If, ast.While, ast.IfExp)):
             for v in (True, False):
@@ -287,7 +287,7 @@ def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
     theirs = {n for name in (functions_touching(text, changed) if f in GATED else [])
               for d_name, d in _defs_of(text) if d_name == name
               for n in range(d.lineno, d.end_lineno + 1)}
-    out = []
+    out, same = [], ast.unparse(tree) + "\n"   # a mutant that unparses to this changes nothing
     for s in (x for x in nodes if isinstance(x, ast.stmt)):
         if _docstring(s) or not (changed & _lines(s)) or s.lineno in theirs:
             continue
@@ -302,7 +302,8 @@ def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
                 compile(src, f, "exec")
             except SyntaxError:
                 continue
-            out.append(Mutant(f, s.lineno, op, token, src))
+            if src != same:
+                out.append(Mutant(f, s.lineno, op, token, src))
     return out
 
 
@@ -328,8 +329,7 @@ def mutants(base: str, root: Path = ROOT) -> list[Mutant]:
 
 @functools.cache
 def _tests(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))
-            if TEST_FILE.fullmatch(str(p.relative_to(root)))}
+    return {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
 
 
 @functools.cache
@@ -499,7 +499,7 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
                 stop.set()
                 return k, "DISK"
             if code == 0:
-                return k, "EQUIVALENT" if k in equiv else "SURVIVED"
+                return k, "SURVIVED"   # a named equivalent never runs (todo)
             return k, "ERROR" if code in (4, 5) else "KILLED"
 
         with concurrent.futures.ThreadPoolExecutor(workers) as ex:
@@ -520,10 +520,10 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
     bad_equiv = orphans(equiv, root)
     for k in bad_equiv:
         print(f"ORPHAN  {k}: its line is gone; delete it from {EQUIV}")
-    count = {v: list(codes.values()).count(v) for v in
-             ("KILLED", "SURVIVED", "EQUIVALENT", "UNTESTED", "ERROR")}
+    count = {v: list(codes.values()).count(v) for v in ("KILLED", "SURVIVED", "UNTESTED", "ERROR")}
+    named = sum(k in equiv for k in every)   # the diff's equivalents: never run, a share to watch
     print("diff_mutants: " + ", ".join(f"{v.lower()} {n}" for v, n in count.items())
-          + f" of {len(codes)}; equivalents {count['EQUIVALENT'] / len(codes):.0%}")
+          + f" of {len(codes)}; named equivalents {named} of {len(every)}")
     if count["SURVIVED"] or count["UNTESTED"]:
         print(f"diff_mutants: a test for each, or its key in {EQUIV} with why no test can tell")
     return 2 if count["ERROR"] else 1 if (count["SURVIVED"] or count["UNTESTED"] or bad_equiv
