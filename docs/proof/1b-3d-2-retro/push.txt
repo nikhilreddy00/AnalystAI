@@ -1,6 +1,7 @@
 # P58-127's proof: a push whose Part note is missing (the class of 1b-3d-2's empty Retro, which
 # failed after 16 min inside the long call). `time git push --dry-run origin HEAD`, the Part
-# note not yet written, at 6f-commit after 46d2a1ec:
+# note not yet written, at 5b5e3ca6 (the hook as at 46d2a1ec; later commits changed the hook only
+# by the review's conftest here-string, not the order):
 push exit 1 after 39 s
 FAILED tests/test_plan_steps.py::test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds
 1 failed, 138 passed in 36.57s

@@ -2803,7 +2803,7 @@ Retro:
 
 ## Part 1b-3d-2 retro (2026-12-23, `5.8c-1b-3d-2-retro`): six repeats fixed at the rule's input
 
-Wall clock: 0.7 h (session start 2026-12-23 11:54 → last commit 2026-12-23 12:38)
+Wall clock: 1.8 h (session start 2026-12-23 11:54 → last commit 2026-12-23 13:41)
 
 On the user's word after `/mattpocock-skills:retro`: fix all of the session's items in priority
 order, and for any that repeat a fixed bug, find why the old fix didn't hold. The ledger check
@@ -2864,7 +2864,24 @@ calls (ast), the wall-clock default pinned, and push_checks.py's top imports hel
 library. Kept: `doc_readers` misses a test that reaches its doc by glob or f-string (said in its
 docstring; the note guards run first anyway).
 
-Post-green audit: pending.
+Post-green audit (one fresh agent after CI's green at 1296b6d7; claims against artifacts,
+`--check origin/main` exit 0, 246 touched tests passed, 11 blind holdouts in a scratch worktree):
+all 11 survived. Its majors: the hook's wiring (`$importers` dropped from the long call, the
+readers `exit 1` dropped, `changed=` diffing HEAD with itself, the fast call moved below the
+nightly), the `-z` trailing empty field, r7's re-recorded-key case untested, and README claim 1's
+"never skipped". P58-136's fifth recurrence, so plan mode and a root cause before any fix (two
+debate rounds):
+- the lines and plants were hand-picked;
+- mutmut, the only generated check, can't reach the tooling (`SOURCE_GUARDS` keeps their tests
+  out of its copy);
+- the generated per-line fix had sat in the handoff twice;
+- nothing on main is a required check (no protection, no ruleset).
+
+Here: `tests/test_pre_push_runs.py` runs the hook in a temp repo with stub tools that log each
+call, checked in order; each other survivor has the audit's smallest test (plants h1–h11, 33 of
+33 at c1f776e1); claims 1 and 2 say what their checks read. The class's fix is the next PR
+(`5.8c-1b-3d-2-mutants`): generated mutants on each PR's changed tooling lines in a CI job, and
+the CI checks made required on the user's word.
 
 semgrep, twice run for no finding, has no ledger row: a tool choice, not a bug (out of the bar).
 
@@ -2872,5 +2889,6 @@ Retro:
 - the push failed on an empty Retro after a 16-min run, though P58-127 made the note guards always run → P58-127 (recurrence: they still ran inside the long call, which a conftest edit grew to 5,749 tests; now their own call first, 39 s)
 - 7 `_said` mutants survived falsely and cost a second record → P58-126 (recurrence: the rule read a hand-placed decorator, so child-only helpers went unmarked; now derived from the calls)
 - `up.sh` in a worktree would have reused main's Postgres on its fixed port → PR26-02 (recurrence: the worktree refusal lived in `suite.py` only)
+- the post-green audit's 11 of 11 blind holdouts survived in the hook and tooling → P58-136 (recurrence: the tests and plants stayed hand-picked, mutmut can't reach the tooling, the generated fix sat in the handoff twice, and no CI check is required)
 - the wall clock was typed by hand (12:02 for 12:41) → D1-59 (recurrence: `--wall-clock` crashed without a base, so the tool went unused)
 - a new CVE needed three edits and a failed push, and a review day was 3 days out unseen → P58-124 (recurrence: the ignore list lived in three copies and nothing enforced its dates)
