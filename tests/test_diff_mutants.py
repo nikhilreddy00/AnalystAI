@@ -201,9 +201,16 @@ def test_a_full_disk_is_never_a_kill_and_stops_the_run(monkeypatch, tmp_path, ca
     """P58-67 rec 4: a mutant's tests failing on 'No space left on device' read KILLED."""
     src = "A = [1, 2]\n"
     root = _fake_run(monkeypatch, tmp_path, src, lambda s: (1, f"OSError: [Errno 28] {dm.DISK_FULL}"))
+    frees = iter([100.0, 100.0, 100.0, 100.0, 5.0])   # workers, banner, 2 watches, then short
+    monkeypatch.setattr(dm, "free_gb", lambda: next(frees, 5.0))
     assert dm.run("base", root, workers=1) == 2
     out = capsys.readouterr().out
     assert "DISK" in out and "the disk ran short" in out and "killed" not in out.split("\n")[-2], out
+    # the words with the disk free: a test printing them as data (PR #73's record run stopped on
+    # its own tests at 46 GB free); the verdict stands
+    root2 = _fake_run(monkeypatch, tmp_path / "b", src, lambda s: (1, f"assert '{dm.DISK_FULL}'"))
+    assert dm.run("base", root2, workers=1) == 0
+    assert "disk ran short" not in capsys.readouterr().out
 
 
 def test_the_disk_is_watched_between_mutants_and_sizes_the_workers(monkeypatch, tmp_path, capsys):

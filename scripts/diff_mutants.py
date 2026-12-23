@@ -492,7 +492,10 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
             finally:
                 path.write_text(was)
                 give(wt)
-            if DISK_FULL in out:   # a full disk fails the tests: never a kill (P58-67)
+            # a full disk fails the tests: never a kill (P58-67). The words alone aren't one:
+            # this file's own tests print them as data; a real one leaves pytest's basetemp
+            # (kept past its session) and the disk still short
+            if DISK_FULL in out and free_gb() < 2 * worktree_need_gb():
                 stop.set()
                 return k, "DISK"
             if code == 0:
