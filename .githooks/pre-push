@@ -64,15 +64,14 @@ missing=$(git ls-files --others --exclude-standard evals/reports | while read -r
 if [ -n "$missing" ]; then
   echo "pre-push: commit the reports a test names:"; echo "$missing"; exit 1
 fi
-# the guards that read the whole tree or a session's notes, and every test naming a changed doc,
-# in their own call before anything slow: a note's slip stops the push in seconds (retro
-# 1b-3d-2, P58-127 recurrence: they ran inside the long call, and an empty Retro failed after
-# 16 min). The doc pick is derived (push_checks.py readers), so the next note guard needs no list
-readers=$(uv run python scripts/push_checks.py readers "$base") ||
-  { echo "pre-push: push_checks.py readers failed (above)"; exit 1; }
+# the guards that read the whole tree or a session's notes, in their own call before anything
+# slow (~40 s): a note's slip stops the push there (retro 1b-3d-2, P58-127 recurrence: they ran
+# inside the long call, and an empty Retro failed after 16 min). The tests naming a changed doc
+# are derived (push_checks.py readers) and run in the long call: never skipped, but a pick by
+# name is too wide to be fast (measured: 22 files, 285 s on that branch)
 guards="tests/test_reader_guards.py tests/test_prose_audit.py tests/test_retro_ledger.py tests/test_steering_size.py tests/test_mutation_script.py::test_mutmuts_copy_is_every_tracked_file tests/test_wall_clock.py tests/test_plan_steps.py tests/test_one_definition.py tests/test_untrusted_data.py"
 # shellcheck disable=SC2086
-uv run pytest -q -n 8 -rf $guards $readers
+uv run pytest -q -n 8 -rf $guards
 
 # the nightly on main: a warning, never a block (retro 5.8a: two red nights went unseen until after
 # a merge), naming its failed jobs and said last, after "all checks passed", where a tail of the
@@ -122,11 +121,15 @@ else
   if git diff --name-only "$base" HEAD | grep -qx tests/conftest.py; then
     echo "pre-push: conftest changed: every test (~15 min)"
   fi
-  echo "pre-push: $(echo $touched $importers | wc -w | tr -d ' ') test files picked, plus the contract gates"
+  # and the tests that name a changed doc (a doc imports nothing: the importer pick never ran
+  # its guard, P58-33's class)
+  readers=$(uv run python scripts/push_checks.py readers "$base") ||
+    { echo "pre-push: push_checks.py readers failed (above)"; exit 1; }
+  echo "pre-push: $(echo $touched $importers $readers | wc -w | tr -d ' ') test files picked, plus the contract gates"
   # the contract gates (the guards ran first, above) keep this call naming files: with none,
   # pytest runs every test (1b-3d-2 plan review)
   # shellcheck disable=SC2086
-  uv run pytest -q -n 8 -rf $touched $importers tests/test_second_pack.py \
+  uv run pytest -q -n 8 -rf $touched $importers $readers tests/test_second_pack.py \
     tests/test_replay.py tests/test_suite_inputs_unchanged.py
 fi
 # the Linux-only tests in colima, after the macOS ones, never beside them (retro 6c-fixes-1a,

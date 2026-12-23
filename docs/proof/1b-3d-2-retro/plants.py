@@ -2,10 +2,10 @@
 # (its output is plants.txt). Each undoes one fix and names the tests that must catch it.
 # A literal list (mutation.py reads it with ast.literal_eval).
 PLANTS = [
- {'name': 's1 the doc pick dropped from the fast call (P58-127)',
+ {'name': 's1 the doc pick dropped from the long call (P58-33)',
   'file': '.githooks/pre-push',
-  'old': 'uv run pytest -q -n 8 -rf $guards $readers',
-  'new': 'uv run pytest -q -n 8 -rf $guards',
+  'old': 'uv run pytest -q -n 8 -rf $touched $importers $readers tests/test_second_pack.py',
+  'new': 'uv run pytest -q -n 8 -rf $touched $importers tests/test_second_pack.py',
   'tests': ['tests/test_push_checks.py::test_the_guards_run_first_and_the_long_call_still_names_its_gates']},
  {'name': 's2 a note guard left out of the fast call (P58-127)',
   'file': '.githooks/pre-push',

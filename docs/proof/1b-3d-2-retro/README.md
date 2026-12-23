@@ -6,7 +6,7 @@ line). Each claim below has its artifact.
 
 | # | Claim | Artifact |
 |---|---|---|
-| 1 | P58-127: the guards and every test naming a changed doc run in their own call before anything slow, in 37 s (measured, 9 files). The long call keeps the contract gates, so it never runs bare. A conftest edit is said before it starts. | plants s1–s4; the timed push below |
+| 1 | P58-127: the guards run in their own call before anything slow (9 files, 37 s measured). The long call keeps the contract gates, so it never runs bare, and takes every test naming a changed doc, derived, so a new doc guard is never skipped. The pick ran first in a first draft and took 285 s (22 files): too wide to be fast. A conftest edit is said before it starts. | plants s1–s4; the timed push below |
 | 2 | P58-126 (P58-137 folded): the child-only functions are derived from the calls (today `_said`, `_shape_of`, `_bytes_of`, each called in a test's process). A new one with neither a decorator nor such a test fails. `--check` refuses a gate key mutmut no longer mutates. | plants c1, g1, g2 |
 | 3 | PR26-02: `up.sh` refuses a linked worktree before any port, naming the main checkout. | plant u1 |
 | 4 | D1-59: `ledger.py --wall-clock` needs no base (origin/main). The check's failure prints the tool's line. | plant w1; this Part's line came from it |

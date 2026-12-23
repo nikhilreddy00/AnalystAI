@@ -886,14 +886,15 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
     """Retro 1b-3d-2 (P58-127 recurrence): the guards ran always but inside the long call, so a
     conftest edit (every test, 16 min) put an empty Retro's failure at its end. They run in
     their own call, with the tests that read a changed doc, before every slow command; the long
-    call keeps the contract gates, so it never runs bare (pytest with no file is every test)."""
+    call keeps the contract gates, so it never runs bare (pytest with no file is every test), and
+    the tests naming a changed doc (derived; too wide to be fast: 22 files, 285 s measured)."""
     hook = (ROOT / ".githooks/pre-push").read_text()
     fast = _fast(hook)
-    assert "$readers" in fast, fast
+    assert fast.rstrip().endswith("$guards"), fast   # nothing picked by name in the fast call
     at = hook.index(fast)
     for slow in ("uv run ruff check .", "push_checks.py pip-audit", "gitleaks git", "mutation.py --check",
                  "uv run pytest -q -n 8 -rf $touched", "scripts/linux_tests.sh"):
         assert at < hook.index(slow), slow
     long = _always_run(hook)
-    assert all(g in long for g in CONTRACT_GATES), long
+    assert all(g in long for g in [*CONTRACT_GATES, "$readers"]), long
     assert "conftest changed" in hook   # its cost said before it starts
