@@ -37,7 +37,42 @@ async def g(xs, ys, name):
 class C(int if LIMIT else object):
     def h(self, a):
         return a is None or a != 1
+
+
+async def k(name, ys, xs):
+    for x in xs:
+        y = [1, 2]
+    async for x in xs:
+        y = [1, 2]
+    with name:
+        y = [1, 2]
+    async with name:
+        y = [1, 2]
+    try:
+        y = [1, 2]
+    finally:
+        pass
+    while True:
+        y = [1]
+    NAME: str
+    KIND: dict = {"a": 1} if ys else {}
+    a, b = xs
+    y = [*xs, 1]
+    y = (1, 2), {1, 2}
+    ok = (name == "-" or "ab" in name or name.upper("x") or name.endswith()
+          or name.startswith(ys) or name.startswith(1))
+    await g(xs, ys, name)
+    name
+    return xs or ys or name
 '''
+
+OK = ("     ok = name == '-' or 'ab' in name or name.upper('x') or name.endswith() or "
+      "name.startswith(ys) or name.startswith(1)")
+
+
+def _ok(old: str, new: str) -> tuple:
+    return ("-" + OK, "+" + OK.replace(old, new, 1))
+
 
 # what is never mutated: the docstring, imports, annotations, a def/class/try header (the class's
 # bases), `pass`; a multi-line `if` header is its statement's (22-23)
@@ -87,6 +122,40 @@ PY_GOLDEN = [
     (30, "cmp", "NotEq", ("-         return a is None or a != 1",
                           "+         return a is None or a == 1")),
     (30, "stmt", "Return", ("-         return a is None or a != 1", "+         pass")),
+    # k(): each compound statement's body is its own (35-43), `while True=True` changes nothing,
+    # a one-element list, a store target, a bare annotation and a bare name have no mutant
+    *[(n, "drop-elt", e, ("-         y = [1, 2]", f"+         y = [{o}]"))
+      for n in (35, 37, 39, 41, 43) for e, o in (("1", "2"), ("2", "1"))],
+    (46, "cond", "True=False", ("-     while True:", "+     while False:")),
+    (49, "cond", "ys=True", ("-     KIND: dict = {'a': 1} if ys else {}",
+                             "+     KIND: dict = {'a': 1} if True else {}")),
+    (49, "cond", "ys=False", ("-     KIND: dict = {'a': 1} if ys else {}",
+                              "+     KIND: dict = {'a': 1} if False else {}")),
+    (51, "drop-elt", "1", ("-     y = [*xs, 1]", "+     y = [*xs]")),   # never the starred one
+    (52, "drop-elt", "(1, 2)", ("-     y = ((1, 2), {1, 2})", "+     y = ({1, 2},)")),
+    (52, "drop-elt", "{1, 2}", ("-     y = ((1, 2), {1, 2})", "+     y = ((1, 2),)")),
+    (52, "drop-elt", "1", ("-     y = ((1, 2), {1, 2})", "+     y = ((2,), {1, 2})")),
+    (52, "drop-elt", "2", ("-     y = ((1, 2), {1, 2})", "+     y = ((1,), {1, 2})")),
+    (52, "drop-elt", "1", ("-     y = ((1, 2), {1, 2})", "+     y = ((1, 2), {2})")),
+    (52, "drop-elt", "2", ("-     y = ((1, 2), {1, 2})", "+     y = ((1, 2), {1})")),
+    # a compared string either side; never a call's other than startswith/endswith's own string
+    *[(53, op, t, _ok(old, new)) for op, t, old, new in (
+        ("drop-conj", "name == '-'", "name == '-' or ", ""),
+        ("drop-conj", "'ab' in name", "'ab' in name or ", ""),
+        ("drop-conj", "name.upper('x')", "name.upper('x') or ", ""),
+        ("drop-conj", "name.endswith()", "name.endswith() or ", ""),
+        ("drop-conj", "name.startswith(ys)", "name.startswith(ys) or ", ""),
+        ("drop-conj", "name.startswith(1)", " or name.startswith(1)", ""),
+        ("cmp", "Eq", "name == '-'", "name != '-'"),
+        ("str", "'-'->''", "name == '-'", "name == ''"),
+        ("str", "'-'->'--'", "name == '-'", "name == '--'"),
+        ("cmp", "In", "'ab' in name", "'ab' not in name"),
+        ("str", "'ab'->''", "'ab' in name", "'' in name"))],   # 'ab' is never doubled
+    (55, "stmt", "Expr", ("-     await g(xs, ys, name)", "+     pass")),
+    (57, "drop-conj", "xs", ("-     return xs or ys or name", "+     return ys or name")),
+    (57, "drop-conj", "ys", ("-     return xs or ys or name", "+     return xs or name")),
+    (57, "drop-conj", "name", ("-     return xs or ys or name", "+     return xs or ys")),
+    (57, "stmt", "Return", ("-     return xs or ys or name", "+     pass")),
 ]
 
 SHG = """#!/bin/sh
@@ -111,6 +180,16 @@ fi
 } >> log
 ) >> log
 run --flag "$x"
+
+}
+)
+cat <<EOF
+fi
+exit 2
+EOF
+run a \\
+  b
+v=$(git x) || exit 1
 """
 
 # line 15's `:` deleted is `:` (no mutant); an echo's text is no word; `{ … exit 1; }`, `} >> x`
@@ -138,9 +217,18 @@ SH_GOLDEN = [
     (22, "delete", "", ('- run --flag "$x"', "+ :")),
     (22, "drop-word", "--flag", ('- run --flag "$x"', '+ run "$x"')),
     (22, "drop-word", '"$x"', ('- run --flag "$x"', "+ run --flag")),
+    # a blank line, `}` and `)` alone, a heredoc's body and its end are arid; a `\` line's delete
+    # keeps its `\`, its tail has none; a $(…) after `=` leaves no space
+    (26, "delete", "", ("- cat <<EOF", "+ :")),
+    (30, "delete", "", ("- run a \\", "+ : \\")),
+    (32, "delete", "", ("- v=$(git x) || exit 1", "+ :")),
+    (32, "drop-word", "$(git x)", ("- v=$(git x) || exit 1", "+ v=|| exit 1")),
+    (32, "exit", "exit 1", ("- v=$(git x) || exit 1", "+ v=$(git x) || exit 0")),
 ]
-# the top-level statements: a for/case/while/if block to its closer, each one-liner its own
-SH_SPANS = [(2, 4), (5, 8), (9, 12), (13, 18), (19, 19), (20, 20), (21, 21), (22, 22)]
+# the top-level statements: a for/case/while/if block to its closer, a heredoc with its body, a
+# `\` line with its tail, each one-liner its own; a blank line is none
+SH_SPANS = [(2, 4), (5, 8), (9, 12), (13, 18), (19, 19), (20, 20), (21, 21), (22, 22), (24, 24),
+            (25, 25), (26, 29), (30, 31), (32, 32)]
 
 
 def _changed(a: str, b: str) -> tuple:
@@ -150,15 +238,16 @@ def _changed(a: str, b: str) -> tuple:
 def test_every_python_mutant_of_the_fixture_is_the_one_reviewed():
     same = ast.unparse(ast.parse(PYG)) + "\n"
     got = [(m.line, m.op, m.token, _changed(same, m.source))
-           for m in dm.python_mutants("scripts/x.py", PYG, set(range(1, 32)))]
-    assert got == PY_GOLDEN
+           for m in dm.python_mutants("scripts/x.py", PYG, set(range(1, 58)))]
+    assert sorted(got) == sorted(PY_GOLDEN)   # the walk's order is keyed()'s to pin
 
 
 def test_every_shell_mutant_of_the_fixture_is_the_one_reviewed_and_each_swap_trades_two():
     lines = SHG.splitlines(True)
-    assert sorted(dm.arid_shell(lines)) == [1, 4, 7, 8, 10, 12, 14, 16, 18]
+    assert sorted(dm.arid_shell(lines)) == [1, 4, 7, 8, 10, 12, 14, 16, 18, 23, 24, 25, 27, 28,
+                                             29]
     assert dm._statements(lines) == SH_SPANS
-    ms = dm.shell_mutants("scripts/x.sh", SHG, set(range(1, 23)))
+    ms = dm.shell_mutants("scripts/x.sh", SHG, set(range(1, 33)))
     assert [(m.line, m.op, m.token, _changed(SHG, m.source)) for m in ms
             if m.op != "swap"] == SH_GOLDEN
     want = []

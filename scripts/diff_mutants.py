@@ -164,7 +164,7 @@ def shell_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
         # an echo's own text is never a word: only its $(…) and the words inside them
         words = [w for w in WORD.finditer(body)
                  if not talk or any(s.start() < w.start() < s.end() for s in subs)]
-        for m in sorted(subs + words, key=lambda x: (x.start(), -x.end())):
+        for m in sorted(subs + words, key=lambda x: x.start()):   # no two start at one place
             cut = body[:m.start()].rstrip(" ") + (" " if m.end() < len(body) and
                                                    body[:m.start()].endswith(" ") else "")
             put(n, "drop-word", m.group(0), cut + body[m.end():].lstrip(" ") + nl)
@@ -208,11 +208,6 @@ def _lines(s: ast.stmt) -> set[int]:
     return set(range(s.lineno, max(last, s.lineno) + 1))
 
 
-def _docstring(s: ast.stmt) -> bool:
-    return isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(
-        s.value.value, str)
-
-
 def _edits(s: ast.stmt):
     """(op, token, path-free edit) per mutant of a statement: edit(node_copy) mutates in place
     the node at the same walk index in a copy of the tree."""
@@ -225,10 +220,10 @@ def _edits(s: ast.stmt):
             for i, c in enumerate(n.ifs):
                 for v in (True, False):
                     yield n, "cond", f"{ast.unparse(c)[:50]}={v}", ("ifs", i, v)
-        if isinstance(n, ast.BoolOp) and len(n.values) > 1:
+        if isinstance(n, ast.BoolOp):   # always two values or more
             for i, v in enumerate(n.values):
                 yield n, "drop-conj", ast.unparse(v)[:50], ("values", i)
-        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in CMP:
+        if isinstance(n, ast.Compare) and len(n.ops) == 1:   # CMP holds every operator
             yield n, "cmp", type(n.ops[0]).__name__, ("ops",)
         if isinstance(n, (ast.List, ast.Tuple, ast.Set)) and len(n.elts) > 1 and \
                 isinstance(getattr(n, "ctx", ast.Load()), ast.Load):
@@ -244,7 +239,7 @@ def _edits(s: ast.stmt):
                 and isinstance(n.args[0].value, str):
             yield from _str_edits(n, n.args[0], ("arg0",))
     if isinstance(s, (ast.Return, ast.Continue, ast.Break, ast.Raise)) or (
-            isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)):
+            isinstance(s, ast.Expr) and isinstance(s.value, (ast.Call, ast.Await))):
         yield s, "stmt", type(s).__name__, ("pass",)
 
 
@@ -274,9 +269,8 @@ def _apply(n: ast.AST, edit: tuple) -> ast.AST | None:
         n.left, n.comparators = parts[0], parts[1:]
     elif kind == "arg0":
         n.args[0] = ast.Constant(edit[1])
-    elif kind == "pass":
+    else:   # "pass"
         return ast.Pass()
-    return None
 
 
 def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
@@ -289,7 +283,7 @@ def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
               for n in range(d.lineno, d.end_lineno + 1)}
     out, same = [], ast.unparse(tree) + "\n"   # a mutant that unparses to this changes nothing
     for s in (x for x in nodes if isinstance(x, ast.stmt)):
-        if _docstring(s) or not (changed & _lines(s)) or s.lineno in theirs:
+        if not (changed & _lines(s)) or s.lineno in theirs:   # a docstring has no edit
             continue
         for target, op, token, edit in _edits(s):
             twin = ast.parse(text)   # the same walk order as `tree`, cheaper than a deepcopy
@@ -312,7 +306,7 @@ def _replace(tree: ast.AST, old: ast.AST, new: ast.AST) -> None:
         for field, value in ast.iter_fields(parent):
             if value is old:
                 setattr(parent, field, new)
-            elif isinstance(value, list) and any(v is old for v in value):
+            elif isinstance(value, list):
                 setattr(parent, field, [new if v is old else v for v in value])
 
 
@@ -341,12 +335,11 @@ def tests_for(f: str, root: Path = ROOT, line: int | None = None) -> list[str]:
     picked = [t for t in (OWN_TEST.get(f), f"tests/test_{stem}.py", f"tests/test_{stem}_script.py")
               if t in tests][:1]
     if f.endswith(".py"):
-        names = None
-        if line is not None:
-            top = next((s for s in ast.parse((root / f).read_text()).body
-                        if s.lineno <= line <= s.end_lineno), None)
-            names = set(_bound(top) or []) or None if top else None
-        picked += (names and importers([f], tests, {f: names})) or importers([f], tests)
+        top = next((s for s in ast.parse((root / f).read_text()).body
+                    if s.lineno <= line <= s.end_lineno), None) if line else None
+        names = _bound(top) if top else None   # None: every importer (importers' own rule)
+        picked += importers([f], tests, {f: set(names) if names else None}) or importers(
+            [f], tests)
     else:
         picked += doc_readers([f], tests)
     return list(dict.fromkeys(picked))
