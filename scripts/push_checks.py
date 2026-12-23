@@ -450,8 +450,7 @@ def main(argv: list[str]) -> int:
         root = Path(__file__).resolve().parents[1]
         out = subprocess.run(["git", "diff", "--name-only", "-z", arg, "HEAD"], cwd=root,
                              capture_output=True, text=True, check=True).stdout
-        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))
-                 if TEST_FILE.fullmatch(str(p.relative_to(root)))}
+        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
         print(" ".join(doc_readers([p for p in out.split("\0") if p], tests)))
         return 0
     if cmd == "linux-tests":

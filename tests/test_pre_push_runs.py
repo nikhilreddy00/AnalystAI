@@ -96,6 +96,10 @@ def test_the_hook_runs_its_checks_in_order_and_the_long_call_holds_every_pick(tm
         "uv run python scripts/push_checks.py linux")]
     assert order == sorted(order), calls   # the fast guards before the nightly and anything slow
     assert calls[_at(calls, "uv run pytest -q -n 8 -rf tests/test_touch.py")] == LONG
+    base = subprocess.run([*GIT, "-C", str(tmp_path / "repo"), "rev-parse", "origin/main"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    for pick in ("push_checks.py readers", "mutation.py --check"):   # each diffs from the base
+        assert calls[_at(calls, f"uv run python scripts/{pick}")].endswith(f" {base}"), calls
     assert "conftest changed" not in got.stdout
     assert "pre-push: 3 test files picked" in got.stdout
 

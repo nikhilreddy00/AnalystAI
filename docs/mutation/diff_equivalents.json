@@ -1,0 +1,7 @@
+{
+  "[\".githooks/pre-push\", \"uv run --no-project python scripts/push_checks.py pip-audit .live/req.txt\", \"swap\", \"command -v gitleaks > /dev/null || { ech\"]": "two independent checks: which one runs first changes only which failure prints first, and the hook stops on either",
+  "[\"scripts/live_check/up.sh\", \"git_dir=$(cd \\\"$gd\\\" && pwd -P)\", \"swap\", \"common=$(cd \\\"$gc\\\" && pwd -P)\"]": "two assignments from inputs set before both; neither reads the other",
+  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4403'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict",
+  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4405'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict",
+  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4406'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict"
+}

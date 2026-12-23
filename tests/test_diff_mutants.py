@@ -226,6 +226,23 @@ def test_pytest_in_a_worktree_keeps_its_temp_files_beside_it(monkeypatch, tmp_pa
     assert f"--basetemp={tmp_path / 'tmp' / 'pt'}" in seen["cmd"]
 
 
+def test_a_function_no_test_names_gets_every_importer_and_a_script_test_is_its_own(tmp_path):
+    """PR #73's first run: 16 lines of mutation.py's `_plant_run` (reached only through
+    `plants()`) read UNTESTED, and `tests/test_mutation_script.py` was never mutation.py's own."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "scripts/m.py").write_text("def _inner():\n    return 1\n\n\ndef outer():\n"
+                                          "    return _inner()\n")
+    (tmp_path / "tests/test_m_script.py").write_text("from scripts.m import outer\n")
+    (tmp_path / "tests/test_other.py").write_text("from scripts.m import outer\nouter()\n")
+    (tmp_path / "tests/test_none.py").write_text("import json\n")
+    dm._tests.cache_clear()
+    dm.tests_for.cache_clear()
+    assert dm.tests_for("scripts/m.py", tmp_path, 2) == ["tests/test_m_script.py",
+                                                         "tests/test_other.py"]
+    assert dm.tests_for("scripts/m.py", tmp_path, 6)[0] == "tests/test_m_script.py"
+
+
 def test_past_the_cap_the_run_says_split_never_samples(monkeypatch, tmp_path, capsys):
     root = _fake_run(monkeypatch, tmp_path, "A = [" + ", ".join(map(str, range(600))) + "]\n",
                      lambda s: 1)

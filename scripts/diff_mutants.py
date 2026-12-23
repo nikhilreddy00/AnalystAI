@@ -328,17 +328,19 @@ def _tests(root: Path) -> dict[str, str]:
 
 @functools.cache
 def tests_for(f: str, root: Path = ROOT, line: int | None = None) -> list[str]:
-    """The file's own test first, then its importers (Python) or the tests naming it."""
+    """The file's own test first, then its importers (Python) or the tests naming it. A function
+    no test names (reached through its callers) gets every importer: never untested for that."""
     tests = _tests(root)
-    own = OWN_TEST.get(f) or f"tests/test_{Path(f).stem.replace('-', '_')}.py"
-    picked = [own] if own in tests else []
+    stem = Path(f).stem.replace('-', '_')
+    picked = [t for t in (OWN_TEST.get(f), f"tests/test_{stem}.py", f"tests/test_{stem}_script.py")
+              if t in tests][:1]
     if f.endswith(".py"):
         names = None
         if line is not None:
             top = next((s for s in ast.parse((root / f).read_text()).body
                         if s.lineno <= line <= s.end_lineno), None)
             names = set(_bound(top) or []) or None if top else None
-        picked += importers([f], tests, {f: names} if names else None)
+        picked += (names and importers([f], tests, {f: names})) or importers([f], tests)
     else:
         picked += doc_readers([f], tests)
     return list(dict.fromkeys(picked))

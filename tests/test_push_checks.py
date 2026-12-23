@@ -673,9 +673,12 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
     """Review (1b-3d-2 env, the class P58-33): only `doc_readers` was tested; a broken `-z` split
     or a mis-keyed test path printed nothing, exit 0, and the hook dropped the doc pick unseen."""
     import scripts.push_checks as pc
-    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+    seen = []
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: seen.append(a[0]) or
+                        subprocess.CompletedProcess(
         a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0docs/proof/nightly/nightly.txt\0"))
     assert pc.main(["readers", "origin/main"]) == 0
+    assert seen == [["git", "diff", "--name-only", "-z", "origin/main", "HEAD"]]   # diff_mutants
     words = capsys.readouterr().out.split()
     assert "tests/test_steering_size.py" in words, words
     assert all(pc.TEST_FILE.fullmatch(w) for w in words), words
@@ -687,6 +690,10 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
         k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
     assert len(words) < len(tests) // 2, len(words)
     assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
+    assert pc.main(["readers", "-p"]) == 2 and "'-p' is not a base" in capsys.readouterr().out
+    monkeypatch.setattr(pc, "linux_tests", lambda: ["tests/test_l.py"])
+    assert pc.main(["linux-tests"]) == 0   # the command after readers is still its own
+    assert capsys.readouterr().out == "tests/test_l.py\n" and len(seen) == 1
 
 
 def test_push_checks_imports_only_the_standard_library_at_its_top():
