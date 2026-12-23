@@ -4,6 +4,7 @@ tests that read its file (retro 1b-3d-2, P58-136 recurrence 5).
     uv run python scripts/diff_mutants.py <base>            # run the unrecorded; kills to RECORD
     uv run python scripts/diff_mutants.py <base> --check    # CI, the hook: every mutant recorded
     uv run python scripts/diff_mutants.py <base> --list     # the mutants, none run
+    uv run python scripts/diff_mutants.py whole:A,B         # every line of A and B, not a diff
 
 A run exits 1 on a survivor, an untested line or mutants left past CAP, 2 on an error.
 
@@ -69,7 +70,11 @@ class Mutant:
 
 
 def added_lines(base: str, root: Path = ROOT) -> dict[str, set[int]]:
-    """Per file in scope, the HEAD lines `<base>...HEAD` adds (a deletion adds none)."""
+    """Per file in scope, the HEAD lines `<base>...HEAD` adds (a deletion adds none); a base
+    `whole:A,B` is every line of A and B (a file the diff never brought in whole)."""
+    if base.startswith("whole:"):
+        return {f: set(range(1, len((root / f).read_text().splitlines()) + 1))
+                for f in base[6:].split(",") if in_scope(f, root)}
     diff = subprocess.run(["git", "-C", str(root), "diff", "-U0", f"{base}...HEAD", "--", *SCOPE],
                           capture_output=True, text=True, check=True).stdout
     out: dict[str, set[int]] = {}

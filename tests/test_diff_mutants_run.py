@@ -158,6 +158,9 @@ def test_the_added_lines_skip_a_deletion_only_file_and_one_gone_from_the_work_tr
     (tmp_path / "scripts/d.py").unlink()                        # gone from the work tree only
     assert dm.added_lines(base, tmp_path) == {"scripts/b.py": {3}, ".githooks/pre-push": {1, 2}}
     assert dm.in_scope("scripts/d.py", tmp_path) is False
+    # a whole file: every line, no git; a file out of scope or gone is none
+    assert dm.added_lines("whole:scripts/b.py,scripts/d.py,docs/x.md", tmp_path) == {
+        "scripts/b.py": {1, 2, 3}}
 
 
 def test_the_picker_takes_named_importers_a_shells_readers_and_its_own_test(monkeypatch,
