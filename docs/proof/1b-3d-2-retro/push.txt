@@ -1,0 +1,12 @@
+# P58-127's proof: a push whose Part note is missing (the class of 1b-3d-2's empty Retro, which
+# failed after 16 min inside the long call). `time git push --dry-run origin HEAD`, the Part
+# note not yet written, at 6f-commit after 46d2a1ec:
+push exit 1 after 39 s
+FAILED tests/test_plan_steps.py::test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds
+1 failed, 138 passed in 36.57s
+
+# The same at 40dc86ef, the doc pick still in the fast call (the plan's first form):
+push exit 1 after 287 s
+1 failed, 1006 passed, 2 skipped, 7 xfailed, 12 warnings in 285.39s (0:04:45)
+# 22 files picked by name (`README.md` alone picks 9): too wide to run first, so it moved into
+# the long call, where a doc's guard still always runs.
