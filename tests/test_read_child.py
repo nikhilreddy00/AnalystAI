@@ -755,12 +755,17 @@ def test_child_only_code_is_decorated_or_called_in_the_test_process():
     decorated (mutmut skips it; evidence asks a plant) or some test calls it by name in its own
     process (mutmut measures it there, as `_said` scored 10/10)."""
     import ast
+    import warnings
     only = _child_only(Path(cc.__file__).read_text())
     assert {"_said", "_shape_of", "_bytes_of"} <= set(only), only   # the walk finds today's
-    # a real call only (`cc._said(...)` or `_said(...)`), never a comment or a string (review)
-    called = {getattr(c.func, "attr", None) or getattr(c.func, "id", None)
-              for p in Path(__file__).parent.glob("test_*.py")
-              for c in ast.walk(ast.parse(p.read_text())) if isinstance(c, ast.Call)}
+    # a real call only (`cc._said(...)` or `_said(...)`), never a comment or a string (review);
+    # parsing every test file says other files' `'\$'` escapes: not this test's news
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        called = {getattr(c.func, "attr", None) or getattr(c.func, "id", None)
+                  for p in Path(__file__).parent.glob("test_*.py")
+                  for c in ast.walk(ast.parse(p.read_text())) if isinstance(c, ast.Call)}
     bare = sorted(k for k in only if k not in called)
     assert bare == [], (f"child-only, never called in a test's process: {bare}; call each from a "
                         "test, or decorate it @_runs_in_child and delete its gate.json key")

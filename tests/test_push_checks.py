@@ -628,7 +628,8 @@ def test_the_audits_ignores_live_once_with_a_review_date_that_stops_it_when_pass
 
     from scripts.push_checks import AUDIT_IGNORES, audit_command, audit_expired
     cmd = audit_command("req.txt")
-    assert cmd[:3] == ["uvx", "pip-audit==2.10.1", "-r"] and cmd[3] == "req.txt"
+    # every word before the ignores (post-green audit: `--no-deps` could go unseen)
+    assert cmd[:6] == ["uvx", "pip-audit==2.10.1", "-r", "req.txt", "--disable-pip", "--no-deps"]
     assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--ignore-vuln"] == list(AUDIT_IGNORES)
     first = min(review for _, _, review in AUDIT_IGNORES.values())
     assert audit_expired(date.fromisoformat(first)) == []   # due on the day, not before
@@ -673,11 +674,18 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
     or a mis-keyed test path printed nothing, exit 0, and the hook dropped the doc pick unseen."""
     import scripts.push_checks as pc
     monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
-        a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0"))
+        a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0docs/proof/nightly/nightly.txt\0"))
     assert pc.main(["readers", "origin/main"]) == 0
     words = capsys.readouterr().out.split()
     assert "tests/test_steering_size.py" in words, words
     assert all(pc.TEST_FILE.fullmatch(w) for w in words), words
+    # exactly the docs' readers: -z's trailing empty field names every test (post-green audit),
+    # and a helper under tests/ that isn't a test file is never one (conftest names nightly.txt)
+    tests = {str(p.relative_to(ROOT)): p.read_text() for p in sorted(ROOT.glob("tests/**/*.py"))}
+    assert "docs/proof/nightly/nightly.txt" in tests["tests/conftest.py"]
+    assert words == pc.doc_readers(["CLAUDE.md", "docs/a b.md", "docs/proof/nightly/nightly.txt"], {
+        k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
+    assert len(words) < len(tests) // 2, len(words)
     assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
 
 

@@ -357,9 +357,10 @@ def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path)
     named = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", "origin/main"],
                            cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert (r.stdout, r.stderr) == (named.stdout, named.stderr)
-    bad = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", "--output=x"],
-                         cwd=ROOT, capture_output=True, text=True, timeout=60)
-    assert bad.returncode == 1 and "is not a base" in bad.stderr, bad.stderr
+    for opt in ("--output=x", "-p"):   # a short option too (post-green audit)
+        bad = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", opt],
+                             cwd=ROOT, capture_output=True, text=True, timeout=60)
+        assert bad.returncode == 1 and "is not a base" in bad.stderr, (opt, bad.stderr)
     root, _ = _repo(tmp_path)
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',

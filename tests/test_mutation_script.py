@@ -288,6 +288,23 @@ def test_a_key_recorded_for_a_function_mutmut_skips_is_refused_when_only_the_gat
         "delete its key"]
 
 
+def test_a_key_whose_value_changed_is_asked_and_an_equivalents_only_key_never_is(tmp_path):
+    """Post-green audit (1b-3d-2 env): r7's test only added a key, so counting new keys alone
+    passed; a key re-recorded with a new hash is asked too. A key with no hash claims no gate
+    (equivalents for --lines), so it is never refused."""
+    commit = _repo(tmp_path)
+    decorated = "def _runs_in_child(fn):\n    return fn\n\n\n" + BASE.replace(
+        "def f(a):", "@_runs_in_child\ndef f(a):")
+    base = commit({SPELL: decorated,
+                   **_gate({f"{SPELL}::f": {"hash": "0" * 16, "equivalents": []}})})
+    commit(_gate({f"{SPELL}::f": {"hash": "1" * 16, "equivalents": []}}))
+    assert [p for p in check(base, tmp_path) if "mutmut no longer mutates" in p] == [
+        f"{SPELL}::f: in docs/mutation/gate.json, but mutmut no longer mutates it (decorated?): "
+        "delete its key"]
+    commit(_gate({f"{SPELL}::f": {"equivalents": [["x", "why"]]}}))
+    assert not [p for p in check(base, tmp_path) if "mutmut no longer mutates" in p]
+
+
 def test_a_file_outside_the_gate_holds_named_equivalents_but_no_orphan(tmp_path):
     """Retro 5.7b-2c: an equivalent in an agent file lived in prose only, so the --lines run
     failed on it. gate.json may name it; its function must still exist."""

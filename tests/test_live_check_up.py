@@ -36,7 +36,8 @@ def test_up_refuses_a_linked_worktree_before_it_touches_a_port(tmp_path):
 
     wt = _run(tmp_path / "wt", stubs)
     assert wt.returncode == 1 and not log.exists(), (wt.returncode, wt.stderr)
-    assert str(main.resolve()) in wt.stderr, wt.stderr   # where to run it instead
+    # where to run it instead: the checkout itself, not its .git (post-green audit)
+    assert wt.stderr.endswith(f"main checkout, {main.resolve()}\n"), wt.stderr
 
     ok = _run(main, stubs)
     assert ok.returncode == 7 and log.read_text() == "port\n", (ok.returncode, ok.stderr)
