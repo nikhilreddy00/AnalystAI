@@ -12,7 +12,8 @@ line). Each claim below has its artifact.
 | 4 | D1-59: `ledger.py --wall-clock` needs no base (origin/main). The check's failure prints the tool's line. | plant w1; this Part's line came from it |
 | 5 | P58-124: pip-audit's ignores live once (`AUDIT_IGNORES`), with reason and review day. CI and the hook run `push_checks.py pip-audit`, and a passed day stops the audit. All three reviewed 2026-12-23: none has a reachable fix. | plants a1–a4; [reviews.txt](reviews.txt) |
 | 6 | semgrep left the handoff's bar, with its reason and its one gap (`p/typescript`). | `docs/handoff/phase5_8c.md` |
-| all | 13 of 13 plants caught | [plants.txt](plants.txt) |
+| 7 | The four reviewers' findings (0 security majors), each red first: `--check` asks a file whose own gate keys changed (main's stale `_gate` key deleted); the audit's exit pinned and its days parsed as dates; `readers` tested end to end; a base starting with `-` refused; `up.sh`'s git-dir inputs fail closed; the child-only test counts real calls. | plants r1–r9 |
+| all | 22 of 22 plants caught | [plants.txt](plants.txt) |
 
 The timed push is in [push.txt](push.txt).
 
