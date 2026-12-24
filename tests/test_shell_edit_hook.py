@@ -139,8 +139,24 @@ def test_every_turn_carries_the_machines_clock_and_the_wall_clock(ledger, said):
     if ledger is None:   # the tool's own words (its line, or why it has none: no commits, a
         # detached checkout), never silence, a usage error or a crash: a wrong call shows here
         session = ctx["additionalContext"].split("Session: ", 1)[1]
-        assert session and not re.search(r"printed nothing|usage:|\.py: error:|Traceback|No such file",
-                                         session), session
+        # a refused base too: the hook typed `main` until base_ref refused it (D1-59, retro 1b-3d-2-mutants)
+        assert session and not re.search(r"printed nothing|usage:|\.py: error:|Traceback|No such file"
+                                         r"|is local main|git's options", session), session
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="the hook writes its output with jq")
+def test_the_turn_clock_asks_the_ledger_with_no_base(tmp_path):
+    """The ledger's default base is BASE (origin/main). A base typed in the hook (`main`, then
+    `HEAD` in the post-green audit's holdout) read the wrong span every turn, and its error text
+    looked like the ordinary "no commits yet": the hook's exact call is pinned here."""
+    (tmp_path / "uv").write_text('#!/bin/sh\necho "Wall clock: argv=$*"\n')
+    (tmp_path / "uv").chmod(0o755)
+    env = {**{k: v for k, v in os.environ.items() if k != "LEDGER_CMD"},
+           "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    out = subprocess.run(["bash", str(CLOCK)], input="{}", capture_output=True, text=True,
+                         check=True, env=env).stdout
+    assert json.loads(out)["hookSpecificOutput"]["additionalContext"].endswith(
+        "Session: Wall clock: argv=run --quiet python scripts/ledger.py --wall-clock")
 
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="the hook reads its input with jq")

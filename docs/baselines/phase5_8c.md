@@ -2975,3 +2975,96 @@ Retro:
 - diff_mutants' run stopped "disk short" at 46 GB free, on tests printing the words as data → P58-67 (recurrence: the stop read the words alone; now a failing run reruns once and stops only on a disk still short)
 - the first push stopped on this note's wall clock: the tool said 15:32 (4.5 h), the guard 14:07 → D1-59 (recurrence: the base default lived in three copies, `main` stale since Dec 21; and the floor was the fork, which a rebase onto PR #72's merge moved past the branch's first 1.4 h; now one `BASE`, and a branch with its own earlier lines reaches one merge back)
 - the ledger.py record's preflight was red on a git reader green at the push → P58-81 (recurrence: the push ran the git readers in suite.py's detached tree, never in mutmut's copy, where the record runs them and git reads a pathspec from the copy's folder; now `detached` also runs them as the record's preflight does, ~50 s)
+
+## Part 1b-3d-2-mutants-retro (2026-12-24, `5.8c-1b-3d-2-mutants-retro`): no local main as a base anywhere; CI's end read by `ci_run.py --wait`
+
+Wall clock: 4.5 h (session start 2026-12-24 10:39 → last commit 2026-12-24 15:11)
+
+The retro of PR #73. Two items, approved 2026-12-24: D1-59's 14th recurrence fixed at its cause,
+and a tool for CI's end. D1-59's cause: a local `main` ref existed everywhere and nothing updated
+it. CI and the AWS host each made one, which hid every reader of it. The tests' repos named their
+trunk `main`, so a reader that typed it matched the fixture. And the docs told agents to pass
+`main`. Proof: `docs/proof/1b-3d-2-mutants-retro/`.
+
+Repeat risks (`ledger.py --files` on the branch and by meaning):
+- D1-59: a base read from a stale ref (the 14th was this Part's cause)
+- D1-27: CI read by hand, a loop dying mid-wait (#73's three hand loops)
+- P58-136: every review fix, minors too, a red test and a plant (r1–r11)
+
+Built:
+- **One rule, `push_checks.base_ref`.** It refuses `main`, `heads/main`, `refs/heads/main` and
+  any `~`/`^`/`@` suffix of them, in any case, and a ref starting with `-`. It exits 2. Every base-taking
+  CLI routes through it: `diff_mutants`, `mutation.py --check/--lines/--changed-since`,
+  `domain_diff.py`, `ledger.py --wall-clock`, `evals.snapshot text`, `push_checks
+  e2e/linux/importers/readers`. `readers`' and `ledger.py`'s own `-` checks were deleted as
+  second copies.
+- **Nothing makes a local `main`:** CI's "a local main" step, its `CI_STEPS` entry, and
+  `sync.sh`'s `git branch main` are gone. A reader of the bare ref now fails in CI.
+- **The AWS host's base is GitHub's `main`.** `aws_record.sh` fetches it before any launch, and
+  bundles `refs/remotes/origin/main`. `sync.sh` fetches it into the clone.
+- **The wall-clock fixture's trunk is `trunk`,** with `origin/main` pointing at it. A `"main"`
+  typed in `ledger.py` fails there.
+- **`ci_run.py <pr> --wait`:** after `ensure` finds a run, it waits on that run's sha. It reads
+  `gh pr checks --json name,bucket` each minute, for at most an hour. It exits 0 only when
+  nothing is pending and every check passed or was skipped. It exits 1 on a failed, cancelled or
+  unknown bucket (each named), a moved head, a closed PR, or the hour running out. It exits 2
+  when gh fails.
+- **Docs:** CLAUDE.md, ROADMAP, the handoff's live lines and the scripts' docstrings now name
+  `origin/main`. The turn clock hook passes no base.
+
+Gates:
+- `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "133 mutants, each killed or named"
+- diff_mutants record: 124 of 134, then 6 of 6, then 11 of 11 for the post-green audit's fixes. Of the 10 survivors, 5 got tests, 1 was a dead `sys.path` line (deleted), and 4 are named equivalents
+- `mutation.py --check origin/main`: exit 0
+- Plants: 30 of 30 at 42c4aa13 (d1–d12 for the build, r1–r11 for the audit's fixes, a1–a7 for the post-green audit's)
+- CI: green at 3fb8f430, read by `ci_run.py 74 --wait` (its first real use), with no local `main` in the checkout
+- playwright specs: done (pre-push hook)
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no analysis code)
+- all-domain answer probe: not done ($0 model spend)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only. No security issue. The major (pr-test-analyzer): no test showed `aws_record.sh`
+fetching GitHub's newer `main`. The fixture's push had already set `origin/main`, so dropping the
+fetch stayed green; now GitHub's `main` moves on after the Mac's push (plant d9). The minors, each
+with a red test and a plant (r1–r10):
+- `base_ref` let `Main` (the Mac's refs are case-blind) and `-…` through;
+- its exit 1 collided with "differs" / "the gate failed";
+- `push_checks`' own base subcommands, `ledger.py --wall-clock` and `evals.snapshot text` skipped
+  it;
+- `--wait` could follow a push that landed after `ensure`, read a closed PR's green, read a
+  `pr checks` failure as "none yet", print an unknown bucket as "failed", and tolerate gh's exit
+  on any call.
+
+Found while building: the rule's first live catch was the turn clock hook, which typed
+`--wall-clock main` (r11). Two plants (d10, r9) made `--wait` spin for an hour on the real
+clock; the test fake now fails past 1000 polls. One plant (r5) missed because the CLI test
+needed `.venv`, which a plant's worktree lacks; it now runs on this interpreter.
+
+Post-green audit (one fresh agent after CI's green at 3fb8f430):
+- **Claims:** it re-ran every quoted command at HEAD: both `--check`s exit 0, the wall clock,
+  the evidence gate, and 428 touched tests passed. No reader of local `main` is left in the
+  scripts.
+- **Two claims overstated:** `base_ref` let `main@{1}` (the reflog) through, and `ledger.py` kept
+  its own `-` rule, which exits 1.
+- **Holdouts:** all 6 of its blind holdouts survived. They were the hook's base set to `HEAD`;
+  `TypeError` dropped from `--wait`'s catch; `_gh`'s `startswith("[")` loosened to `"[" in`;
+  only a MERGED PR stopping the wait; `base_ref` narrowed to `main~N`; and `sync.sh`'s `+`
+  refspec. The first five now have tests (plants a1–a5). `main@{1}` and the second `-` rule are
+  fixed (a6, a7). The last is near-equivalent (it matters only for a force-moved main), and is
+  left as a ceiling.
+
+Ceilings, marked `ponytail:` where they live:
+- `base_ref` covers a base someone types. A `"main"` hardcoded inside a script is caught in CI
+  (no local `main` there) or by a fixture whose trunk is `trunk` (only test_wall_clock's is).
+- Prose that says "diff against main" isn't checked.
+- `ledger.py`'s `"main"` transcript label is the user's checkout name, not a git ref.
+- `$(git merge-base HEAD main)` typed in a shell passes as a sha: the docs name `origin/main`.
+- `sync.sh` fetches with a `+` refspec that no test can tell apart from a plain one (only a
+  force-moved main differs).
+- `test_evidence.py`, `test_diff_mutants_run.py` and `test_pre_push_runs.py` still name their
+  trunk `main`, so a `"main"` hardcoded in those scripts would pass there (CI still fails on it).
+
+Retro:
+- #73's push stopped on this note's wall clock, then its post-green audit's L3 (`"main"` typed in `part_commits`) passed every test → D1-59 (recurrence: a local main existed everywhere and nothing updated it, and the fixtures named their trunk main; now `base_ref` refuses it in every base-taking CLI, CI and the host make none, the test trunk is `trunk`, and the turn clock hook, its first live catch, passes no base)
+- #73's CI was read by three hand-written loops, one died mid-wait → P58-139 (new)

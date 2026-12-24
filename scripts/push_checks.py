@@ -29,6 +29,21 @@ from pathlib import Path
 NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".githooks/")
 
 
+def base_ref(ref: str) -> str:
+    """A branch's base as typed, or a refusal: local main is never updated here (CI and the AWS
+    host made one, the Mac's went stale), and a base read from it measured an old main 14 times
+    (D1-59). One rule for every script that takes a base. Exit 2, a usage error: 1 means "differs"
+    or "the gate failed" in its callers (review). Any case: the Mac's refs are case-blind."""
+    if ref.startswith("-"):
+        why = "is one of git's options, never a base"
+    elif re.fullmatch(r"(refs/)?(heads/)?main([~^@].*)?", ref, re.IGNORECASE):   # @{n}: its reflog
+        why = "is local main, which nothing here updates: pass origin/main or a merge-base sha"
+    else:
+        return ref
+    print(f"{ref!r} {why}", file=sys.stderr)
+    raise SystemExit(2)
+
+
 # pip-audit (blocking since 6c-fixes-1b-1, U20): each advisory with no usable fix, once, with its
 # reason and the day it is looked at again; past that day the audit itself stops, in CI and in
 # the hook, as a new advisory does (retro 1b-3d-2, P58-124: three copies and dates nothing read).
@@ -77,8 +92,6 @@ CI_STEPS = {
     'config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/ms.deb && sudo dpkg -i'
     ' /tmp/ms.deb && sudo apt-get update -q && sudo ACCEPT_EULA=Y apt-get install -yq msodbcsql18'
     ' unixodbc)': SETUP,
-    # a local checkout always has its main
-    "git rev-parse -q --verify refs/heads/main >/dev/null || git branch main origin/main": SETUP,
     "uv sync --frozen --extra dev": SETUP, "uv sync --frozen": SETUP, "npm ci": SETUP,
     "npx playwright install --with-deps chromium": SETUP,
     "actions/upload-artifact": "CI only: the manual eval's report",
@@ -383,6 +396,8 @@ def unticked(branch: str, handoffs: dict[str, str]) -> list[str]:
 
 def main(argv: list[str]) -> int:
     cmd, arg = (*argv, "")[:2]
+    if cmd in ("e2e", "linux", "importers", "readers"):   # each takes a base
+        arg = base_ref(arg)
     if cmd == "detached":   # push_checks.py detached: the git readers in a detached worktree
         return detached()
     if cmd == "evidence":   # push_checks.py evidence <head>: weakened tests, proof, follows row
@@ -458,9 +473,6 @@ def main(argv: list[str]) -> int:
             return 1
         return subprocess.run(audit_command(arg)).returncode
     if cmd == "readers":   # push_checks.py readers <base>: the tests naming a changed doc
-        if arg.startswith("-"):   # a base is a commit, never one of git's options (review)
-            print(f"readers: {arg!r} is not a base")
-            return 2
         root = Path(__file__).resolve().parents[1]
         out = subprocess.run(["git", "diff", "--name-only", "-z", arg, "HEAD"], cwd=root,
                              capture_output=True, text=True, check=True).stdout

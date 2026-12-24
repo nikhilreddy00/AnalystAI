@@ -615,27 +615,18 @@ def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
     assert "timeout-minutes" in ci["jobs"]["backend"]
 
 
-def test_the_backend_job_has_a_local_main_on_a_branch_dispatch_and_on_main(tmp_path):
-    """Nightly fix, its dispatch run: a dispatch on a branch checks out only that branch (no local
-    main), and the tests that read `merge-base main HEAD` (test_wall_clock, test_plan_steps) failed.
-    The job's step runs in a clone of each shape, and main then resolves in both."""
+def test_no_ci_step_or_host_script_makes_a_local_main():
+    """Retro 1b-3d-2-mutants (D1-59, the 14th): CI's "a local main" step and the AWS host's
+    sync.sh made one, so a script reading the bare ref passed there and measured the Mac's stale
+    copy here. Readers take origin/main (`push_checks.base_ref`); with no producer, a new reader
+    of local main fails in CI's branch checkout. fetch-depth 0 is what gives CI its origin/main."""
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    step = next((s for s in ci["jobs"]["backend"]["steps"] if s.get("name") == "a local main"), None)
-    assert step, "the backend job has no 'a local main' step"
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
-    origin = tmp_path / "origin"
-    subprocess.run([*git, "init", "-q", str(origin)], check=True)
-    for msg, branch in (("c0", None), ("c1", "feat")):
-        if branch:
-            subprocess.run([*git, "-C", str(origin), "checkout", "-qb", branch], check=True)
-        subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", msg], check=True)
-    for branch in ("feat", "main"):
-        clone = tmp_path / branch
-        subprocess.run(["git", "clone", "-q", "--branch", branch, str(origin), str(clone)], check=True)
-        run = subprocess.run(["bash", "-ec", step["run"]], cwd=clone, capture_output=True, text=True)
-        assert run.returncode == 0, (branch, run.stderr)
-        assert subprocess.run(["git", "-C", str(clone), "merge-base", "main", "HEAD"],
-                              capture_output=True).returncode == 0, branch
+    runs = [(job, s["run"]) for job, j in ci["jobs"].items() for s in j.get("steps", []) if "run" in s]
+    makes = re.compile(r"refs/heads/main|git branch[^\n]*\bmain\b")
+    assert not [(job, r) for job, r in runs if makes.search(r)]
+    assert not makes.search((ROOT / "scripts/aws_host.sh").read_text())
+    checkout = next(s for s in ci["jobs"]["backend"]["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["fetch-depth"] == 0
 
 
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,
@@ -720,8 +711,10 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
     assert words == pc.doc_readers(["CLAUDE.md", "docs/a b.md", "docs/proof/nightly/nightly.txt"], {
         k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
     assert len(words) < len(tests) // 2, len(words)
-    assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
-    assert pc.main(["readers", "-p"]) == 2 and "'-p' is not a base" in capsys.readouterr().out
+    for opt in ("--output=x", "-p"):   # a base that is an option, refused (by base_ref)
+        with pytest.raises(SystemExit) as e:
+            pc.main(["readers", opt])
+        assert e.value.code == 2 and f"{opt!r} is one of git's options" in capsys.readouterr().err
     monkeypatch.setattr(pc, "linux_tests", lambda: ["tests/test_l.py"])
     assert pc.main(["linux-tests"]) == 0   # the command after readers is still its own
     assert capsys.readouterr().out == "tests/test_l.py\n" and len(seen) == 1
@@ -989,3 +982,39 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
     # its cost said before the long call starts, by a test pipefail can't skip (review)
     assert 'grep -qx tests/conftest.py <<< "$changed"' in hook
     assert hook.index("conftest changed") < hook.index("uv run pytest -q -n 8 -rf $touched")
+
+
+@pytest.mark.parametrize("ref, said", [*((r, "is local main") for r in (
+    "main", "heads/main", "refs/heads/main", "main~1", "main^", "Main", "refs/heads/MAIN",
+    "main^^", "main~1^2", "main^{commit}", "main@{1}")),   # any suffix (post-green audit)
+    ("--output=x", "is one of git's options")])
+def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, said, monkeypatch, capsys):
+    """Retro 1b-3d-2-mutants (D1-59, the 14th): local main is never updated here, and each base
+    read from it measured an old main. One rule refuses it before any work, in every CLI, exit 2
+    (a usage error: 1 is "differs" or "the gate failed" there); any case (the Mac's refs are
+    case-blind); a ref starting with `-` too (git would read it as an option: review)."""
+    import sys
+
+    from evals import snapshot
+    from scripts import diff_mutants, mutation, push_checks
+    from scripts.push_checks import base_ref
+    for ok in ("origin/main", "HEAD", "41c85b2d", "mainline", "whole:scripts/a.py"):
+        assert base_ref(ok) == ok
+    calls = [*(lambda c=c: push_checks.main([c, ref]) for c in ("e2e", "linux", "importers", "readers"))]
+    if not ref.startswith("-"):   # argparse and diff_mutants' usage refuse an option-like word first
+        calls += [lambda: diff_mutants.main([ref, "--check"]), lambda: snapshot.main(["text", ref])]
+        for argv in (["--check", ref], ["f", "--lines", ref], ["--changed-since", ref]):
+            calls.append(lambda argv=argv: (monkeypatch.setattr(sys, "argv", ["mutation.py", *argv]),
+                                            mutation.main()))
+    for call in calls:
+        with pytest.raises(SystemExit) as e:
+            call()
+        assert e.value.code == 2 and said in capsys.readouterr().err
+    # this interpreter: a plant's worktree has no .venv (plant r5 missed); exit 2 in each, one rule
+    # (ledger kept its own `-` copy, exit 1: post-green audit); argparse refuses `-…` first, also 2
+    for script in (["scripts/ledger.py", "--wall-clock", ref],
+                   *([] if ref.startswith("-") else [["scripts/domain_diff.py", ref]])):
+        run = subprocess.run([sys.executable, *script], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode == 2 and said in run.stderr and "worktree" not in run.stderr \
+            and "Traceback" not in run.stderr, (script, run.returncode, run.stderr)

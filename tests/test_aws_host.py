@@ -61,33 +61,47 @@ def _stubs(tmp_path, **scripts: str) -> dict:
     return {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
 
 
-def test_sync_gives_a_branch_clone_its_main(tmp_path):
-    """Retro 1b-3d-1: a clone of the branch from the bundle had no local `main`, so the record's
-    preflight went red on test_wall_clock's `git merge-base main HEAD` (one AWS cycle lost)."""
+def test_sync_gives_a_branch_clone_githubs_main_never_the_macs(tmp_path):
+    """Retro 1b-3d-1: a clone of the branch from the bundle had no `main` (one AWS cycle lost).
+    Retro 1b-3d-2-mutants (D1-59): the bundle then carried the Mac's local main, stale since
+    days, as the host's origin/main. It carries the Mac's fetched origin/main, which sync.sh
+    puts at the clone's origin/main; the host has no local main."""
     import subprocess
 
     def git(*a, cwd=tmp_path):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
-                       check=True, capture_output=True)
-    git("init", "-q", "-b", "main", "src")
-    git("commit", "-q", "--allow-empty", "-m", "a", cwd=tmp_path / "src")
-    git("checkout", "-q", "-b", "part", cwd=tmp_path / "src")
-    git("commit", "-q", "--allow-empty", "-m", "b", cwd=tmp_path / "src")   # main is not HEAD
-    (tmp_path / "repo").mkdir()   # the host's clone of the branch, made by fetch (a temp repo only)
-    for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "src")),
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "--bare", "-b", "main", "gh")
+    git("init", "-q", "-b", "main", "src")   # init + remote, never a clone: the source-guard test
+    src = tmp_path / "src"                     # reads a clone as one of the repo
+    git("remote", "add", "origin", str(tmp_path / "gh"), cwd=src)
+    git("commit", "-q", "--allow-empty", "-m", "a", cwd=src)
+    git("push", "-q", "origin", "main", cwd=src)
+    git("checkout", "-q", "-b", "part", cwd=src)
+    git("commit", "-q", "--allow-empty", "-m", "b", cwd=src)
+    git("checkout", "-q", "main", cwd=src)   # GitHub's main moves on; the Mac's local main stays
+    git("commit", "-q", "--allow-empty", "-m", "c", cwd=src)
+    git("push", "-q", "origin", "main", cwd=src)
+    git("reset", "-q", "--hard", "HEAD~1", cwd=src)
+    git("checkout", "-q", "part", cwd=src)
+    gh_main = git("rev-parse", "origin/main", cwd=src)
+    assert gh_main != git("rev-parse", "main", cwd=src)
+    git("bundle", "create", "-q", str(tmp_path / "repo.bundle"), "part", "refs/remotes/origin/main",
+        cwd=src)   # aws_record.sh's bundle (its refs: tests below)
+    (tmp_path / "repo").mkdir()   # the host's `git clone -b part repo.bundle repo`, by its steps
+    for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "repo.bundle")),
                  ("fetch", "-q", "origin"), ("checkout", "-q", "-b", "part", "origin/part")):
         git(*step, cwd=tmp_path / "repo")
-    main_sha = subprocess.run(["git", "rev-parse", "main"], cwd=tmp_path / "src",
-                              capture_output=True, text=True).stdout
     (tmp_path / "env.sh").write_text("")
     sync = tmp_path / "sync.sh"
     sync.write_text(_written("sync.sh"))
     env = {**_stubs(tmp_path, uv="true"), "HOME": str(tmp_path)}
-    for _ in range(2):   # a second sync finds main there and keeps it
+    for _ in range(2):   # a second sync keeps it
         subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env, check=True)
-    base = subprocess.run(["git", "merge-base", "main", "HEAD"], cwd=tmp_path / "repo", check=True,
-                          capture_output=True, text=True).stdout
-    assert base == main_sha
+    repo = tmp_path / "repo"
+    assert git("rev-parse", "origin/main", cwd=repo) == gh_main
+    assert git("merge-base", "origin/main", "HEAD", cwd=repo)
+    assert "refs/heads/main" not in git("for-each-ref", "--format=%(refname)", cwd=repo)
     env = {**_stubs(tmp_path / "failing", uv="exit 3"), "HOME": str(tmp_path)}
     assert subprocess.run(["bash", str(sync)], cwd=tmp_path / "repo", env=env).returncode == 3
 
@@ -95,7 +109,7 @@ def test_sync_gives_a_branch_clone_its_main(tmp_path):
 def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0", detach=False,
             dirty=None, sg="echo sg-1", ip="echo 198.51.100.4", launch="echo i-1",
             state="echo running", tag="echo", revoke="exit 0", poll="exit 0", scp_fails="",
-            env=None, dead_out=None):
+            env=None, dead_out=None, origin=True):
     """aws_record.sh in a temp repo on a branch, against fake aws, ssh, scp and curl. `host` is a
     case arm on ssh's last argument (the remote command), `poll` the answer to `test -f .rc`; once
     run.sh has started, `$T/started` exists (the poll phase). One log holds aws, ssh and scp calls
@@ -108,6 +122,19 @@ def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0"
     (tmp_path / "r").mkdir()
     git("init", "-q", "-b", "main")
     git("commit", "-q", "--allow-empty", "-m", "a")
+    if origin:
+        git("init", "-q", "--bare", "-b", "main", str(tmp_path / "gh"))   # GitHub
+        git("remote", "add", "origin", str(tmp_path / "gh"))
+        git("push", "-q", "origin", "main")
+        # GitHub's main moves on after the Mac's last fetch: only aws_record's fetch sees it (review)
+        other = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path / "gh2")]
+        (tmp_path / "gh2").mkdir()
+        for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "gh")),
+                     ("fetch", "-q", "origin"), ("checkout", "-q", "-b", "main", "origin/main"),
+                     ("commit", "-q", "--allow-empty", "-m", "merged elsewhere"),
+                     ("push", "-q", "origin", "main")):
+            subprocess.run([*other, *step], check=True, capture_output=True)
+    git("commit", "-q", "--allow-empty", "-m", "local only")   # the Mac's main, not GitHub's
     git("checkout", "-q", "-b", "part")
     if detach:
         git("checkout", "-q", "--detach")
@@ -214,7 +241,11 @@ def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(
     assert "aws ec2 terminate-instances" in log
     heads = subprocess.run(["git", "bundle", "list-heads", str(tmp_path / "out" / "repo.bundle")],
                            capture_output=True, text=True, check=True).stdout
-    assert "refs/heads/main" in heads and "refs/heads/part" in heads   # round 2: main was untested
+    # round 2 (1b-3d-1): main was untested; retro 1b-3d-2-mutants: GitHub's main, never the Mac's
+    gh_main = subprocess.run(["git", "-C", str(tmp_path / "gh"), "rev-parse", "main"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    assert f"{gh_main} refs/remotes/origin/main" in heads and "refs/heads/part" in heads
+    assert "refs/heads/main" not in heads
 
 
 @pytest.mark.parametrize("case, kw, said, code", [
@@ -225,6 +256,8 @@ def test_a_record_returns_its_exit_and_brings_the_gate_back_only_when_it_passed(
     ("untracked file", {"dirty": "untracked"}, "aws_record: uncommitted edits would not reach the host", 2),
     ("no group", {"sg": "echo None"}, "aws_record: no security group analystai-ssh in us-east-2", 2),
     ("no IPv4", {"ip": "echo '<html>'"}, "aws_record: checkip gave no IPv4: '<html>'", 2),
+    ("no origin", {"origin": False},
+     "aws_record: can't fetch origin/main (git's error above): the host's base would be stale", 2),
 ])
 def test_a_record_that_cant_run_spends_nothing(tmp_path, case, kw, said, code):
     """Post-green audit: the dirty-tree refusal let an untracked new test through, and with the

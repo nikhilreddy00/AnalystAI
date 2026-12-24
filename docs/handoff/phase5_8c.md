@@ -43,7 +43,7 @@ ROADMAP say "built, finishing in parts" until Part 5.
 - Nothing that runs containers or memory probes beside a gated run (suite or record; P58-83): a
   reviewer's Linux probes in colima OOM-killed SQL Server mid-preflight. Read a red preflight against
   `docker events --filter container=aai-mssql` before fixing anything.
-- Take the function list from `uv run python scripts/mutation.py --check main`'s printed `run:` line, never
+- Take the function list from `uv run python scripts/mutation.py --check origin/main`'s printed `run:` line, never
   by hand (a hand list missed `Role.reads` and `detect`).
 - Narrow runs (`--tests`, no `--record`) find survivors fast. Leave `tests/test_oracle.py` and
   `tests/test_properties.py` out of them: the oracle is ~6 of the 8.5 min the narrow files take, and a
@@ -96,7 +96,7 @@ unbounded) → `_cursor` refuses a missing or repeated cursor as `schema` (4 red
 inverted throttle check slept 2 s × 30 per test → the conftest sets `THROTTLE_WAIT_S` to 0. The dead
 `_first` row left gate.json. Full `--record` at 716acd2 (1 h 53 min): 1586 mutants, 28 survivors, all 28
 named, 0 timeouts, 0 no_tests, 36 functions recorded; `--check main` passes. Nothing new from the oracle.
-- `uv run python scripts/mutation.py --check main` → copy its `run:` line; run it with `--record`, no
+- `uv run python scripts/mutation.py --check origin/main` → copy its `run:` line; run it with `--record`, no
   `--tests`, under `LIVE_MAX_MINUTES=600 ENCRYPTION_KEY=x` in the background (~6 h, overnight).
 - Survivors the narrow runs missed (reached only by the oracle or the full suite): close them as in Part 1,
   then record again.
@@ -170,7 +170,7 @@ the next starts.
   and `test_every_ci_check_runs_in_the_hook_or_says_why` then makes it run here too.
 - Its rows of `tests/test_oracle.py` and `tests/test_connect_matrix.py` green; its own tests green.
 - Its paid E2E cases pass at k=1 (any failure: fix, then k=3 on that case); spend within the cap.
-- Mutation `--check main` passes on what the fix touched.
+- Mutation `--check origin/main` passes on what the fix touched.
 - A live browser check of the source at 1440 px (the user watches, doesn't click).
 
 **Time budget (retro 6b: 6a and 6b each took about a day, first commit to merge; 6b had seven
@@ -271,7 +271,7 @@ Order:
              print(' '.join(n for n,_ in _defs(Path('scripts/evidence.py').read_text())))"` (40, with
              `_NoMessages.visit_Assert`). ~2 h; past 3 h read `--status`, don't restart. Expect
              "15, 15 of them named"; a survivor only the callers' tests show: a test, then record again.
-          2. DBs down; commit gate.json; `uv run python scripts/mutation.py --check main` exits 0.
+          2. DBs down; commit gate.json; `uv run python scripts/mutation.py --check origin/main` exits 0.
           3. Proof README §1: the record and `--check` lines. Push through the hook, PR via
              mattpocock-skills:pr (Evidence = `docs/proof/1b-v-m/scores.txt`'s table first), CI green.
           4. Close: the note's Gates (record, CI), ledger P58-95 closed by the record + "Majors per
@@ -431,7 +431,11 @@ Order:
             args, decorators); a `.py` tested only by subprocess picked via `doc_readers`; a guard
             that the CI step never gets `continue-on-error`; the local-`main` steps (ci.yml's
             "a local main", `sync.sh`'s, `push_checks.py`'s SETUP entry) and their two tests,
-            readerless since `ledger.BASE` is origin/main.
+            readerless since `ledger.BASE` is origin/main (removed in its retro, next line).
+          - Done in `5.8c-1b-3d-2-mutants-retro` (#73's retro): no local `main` as a base anywhere
+            (`push_checks.base_ref` in every base-taking CLI; CI and the AWS host make none; the
+            host's base is GitHub's main, fetched at launch); `scripts/ci_run.py <pr> --wait` is
+            how CI's end is read.
           - New at its plan: an unmounted uploads volume is recreated empty (compose and an
             upload's `mkdir(parents=True)`), so the root check sees only a root removed while
             running; a marker file at the root would see the rest.

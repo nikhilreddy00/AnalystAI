@@ -578,7 +578,7 @@ dataset should land in a workspace users can come back to. Expected size: 2 sess
     `make_fixture.py --dataset <name>` (the real `filtered_dashboard` on that dataset; spend paid
     live runs on the new domain only, and read their cost with `scripts/live_check/spend.py`).
   - **Added 2026-11-05 (retro Domain 5):** before "Domain N done", and before the final paid
-    re-measure: (1) `uv run python scripts/domain_diff.py main` on the branch, every difference
+    re-measure: (1) `uv run python scripts/domain_diff.py origin/main` on the branch, every difference
     named in the review note as intended (with its reason) or fixed: the golden pins what the
     model sees, this diff catches what users see (tiles, charts, filter options, filtered
     dashboards, answers); (2) the code-review Spec axis against the domain's plan (Domain 5's
@@ -679,7 +679,7 @@ dataset should land in a workspace users can come back to. Expected size: 2 sess
     `docs/retro-ledger.md` with its class and recurrence count (query: `scripts/ledger.py`).
     Prose-only = "unenforced".
   - **Every finished domain stays byte-identical** unless a CHANGES entry says why: golden,
-    `domain_diff.py main --show`, `evals.snapshot text`.
+    `domain_diff.py origin/main --show`, `evals.snapshot text`.
   - **$0** except session 3's paid steps (cap $5).
   - Plan mode for each session with `domain-modeling` and `codebase-design` (CLAUDE.md rule).
 - **Session 5.7b-1: foundations ($0).** Each step protects the next:
@@ -746,7 +746,7 @@ dataset should land in a workspace users can come back to. Expected size: 2 sess
      a word list built from every pack. C9.
   9. **Mutation gate:** every function changed in steps 1–8 reaches 0 surviving mutants on its
      changed lines (or each survivor is named equivalent, with a reason):
-     `scripts/mutation.py --changed-since main --tests …` (`--status` while it runs). The gate
+     `scripts/mutation.py --changed-since origin/main --tests …` (`--status` while it runs). The gate
      goes into the pre-push hook for changed spell/ledger/pack-column functions.
      - Closing survivors in parallel: the brief and the cleanup are in `docs/mutation/README.md`.
   - **Done when:** P1–P5 all green with no xfail left; C1–C7 and C9 each closed by a check in the

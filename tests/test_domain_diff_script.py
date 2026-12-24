@@ -1,4 +1,4 @@
-"""scripts/domain_diff.py runs the way CLAUDE.md says: `uv run python scripts/domain_diff.py main --show`."""
+"""scripts/domain_diff.py runs the way CLAUDE.md says: `uv run python scripts/domain_diff.py origin/main --show`."""
 import os
 import subprocess
 import sys
@@ -19,6 +19,20 @@ def test_show_imports_its_text_diff_when_run_as_a_script():
                          cwd=ROOT, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
     assert "ModuleNotFoundError" not in run.stderr, run.stderr[-500:]
     assert "CalledProcessError" in run.stderr   # git worktree add on the bad ref
+
+
+def test_the_dump_child_runs_on_a_base_older_than_base_ref(tmp_path):
+    """Retro 1b-3d-2-mutants: the `_dump` child runs with the base's tree on its path, so a
+    module-top `from scripts.push_checks import base_ref` there would find a base's file that
+    predates it and die before any dataset. The import lives past the `_dump` branch."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "__init__.py").write_text("")
+    (tmp_path / "scripts" / "push_checks.py").write_text("")   # a base with no base_ref
+    out = tmp_path / "out.json"
+    run = subprocess.run([sys.executable, str(ROOT / "scripts/domain_diff.py"), "_dump", str(out),
+                          "no_such_dataset"], cwd=tmp_path, capture_output=True, text=True,
+                         env={**os.environ, "PYTHONPATH": str(tmp_path)}, timeout=120)
+    assert run.returncode == 0 and "no_such_dataset" in out.read_text(), run.stderr[-500:]
 
 
 def test_snapshot_text_reads_a_list_item_by_item():

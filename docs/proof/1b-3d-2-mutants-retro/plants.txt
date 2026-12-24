@@ -1,0 +1,33 @@
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants-retro/plants.py   (2026-12-24, Mac, at 42c4aa13, nothing else running)
+d1 CI's 'a local main' step back (it hid every reader of local main)  CAUGHT  E       AssertionError: assert not [('backend', 'git branch main origin/main')]
+d2 a checked-out branch forks from a typed main (post-green audit L3, now the fixture's trunk)  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-C', '/private/var/folders/7l/4ss500gx59g5p50h0syfv
+d3 the AWS bundle carries the Mac's local main  CAUGHT  E       AssertionError: assert ('a419248418ce383cfd34db6ed3c3ef5351f4aaf0 refs/remotes/origin/main' in 'cf322d6a80d9b26d7620a960396697f1e8c54619 refs/heads/part\ncf
+d4 base_ref lets local main through  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+d5 --wait exits 0 on a failed check  CAUGHT  E       AssertionError: assert 0 == 1
+d6 --wait ends while a check is pending  CAUGHT  E       AssertionError: assert 1 == 0
+d7 the host's sync.sh never fetches the bundle's origin/main  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'rev-parse', 'origin/main']' returned non
+d8 domain_diff imports base_ref at its top (the dump child, on an older base's tree, dies)  CAUGHT  E       AssertionError: raceback (most recent call last):
+d9 aws_record ships the origin/main it already has, never fetched  CAUGHT  E       AssertionError: assert ('d1cedd4ad9f2d77790991d129b49041071afd014 refs/remotes/origin/main' in '54d96444074d27ed553e5c790b58511f9a28fa2b
+d10 --wait reads a later push as this head  CAUGHT  E       assert "PR #68's head moved abc123 → def456" in 'ci_run: still pending after 60 min: backend (0)\n'
+d11 --wait reads a skipped check (evals) as a failure  CAUGHT  E       AssertionError: assert 1 == 0
+d12 gh's exit 8 while pending read as gh failing  CAUGHT  E               Failed: DID NOT RAISE <class 'scripts.ci_run.GhFailed'>
+r1 base_ref reads Main as a branch (the Mac's refs are case-blind: review)  CAUGHT  E               subprocess.CalledProcessError: Command '['git', 'diff', '--name-only', 'Main', 'HEAD']' returned non-zero exit status 12
+r2 base_ref lets a ref starting with '-' reach git as an option (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r3 base_ref exits 1, read as 'differs' or 'the gate failed' by its callers (review)  CAUGHT  E           assert (1 == 2)
+r4 push_checks' own base subcommands skip base_ref (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r5 ledger.py --wall-clock main accepted (review)  CAUGHT  E           AssertionError: (['scripts/ledger.py', '--wall-clock', 'main'], 0, '')
+r6 evals.snapshot text main accepted (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r7 --wait follows a push landed after ensure's run (review)  CAUGHT  E       AssertionError: assert [('68', None)] == [('68', 'abc123')]
+r8 --wait reads a merged or closed PR's green as this PR's (review)  CAUGHT  E           AssertionError: assert 0 == 1
+r9 a check failure that isn't 'no checks reported' read as none yet (review)  CAUGHT  E       AssertionError: wait polled 1000 times: it spins
+r10 an unknown bucket said as 'failed' (review)  CAUGHT  E       AssertionError: assert ('ci_run: neutral: zero-suites' in 'ci_run: failed: zero-suites\n')
+r11 the turn clock hook types local main as its base (base_ref caught it live)  CAUGHT  E           AssertionError: 'main' is local main, which nothing here updates: pass origin/main or a merge-base sha
+a1 the turn clock hook passes HEAD as its base (post-green audit H1)  CAUGHT  E       assert False
+a2 a gh answer of the wrong shape crashes --wait, exit 1 read as red (H2)  CAUGHT  E               TypeError: list indices must be integers or slices, not str
+a3 _gh reads any stdout holding a '[' as pr checks' list (H3)  CAUGHT  E               Failed: DID NOT RAISE <class 'scripts.ci_run.GhFailed'>
+a4 --wait stops only on a merged PR, a closed one's green read as this PR's (H4)  CAUGHT  E           AssertionError: assert 0 == 1
+a5 base_ref reads main^^, main~1^2 and main^{commit} as other refs (H5)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+a6 base_ref lets main@{1}, local main's reflog, through (post-green audit)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+a7 ledger.py keeps its own '-' rule, exit 1 (a second copy: post-green audit)  CAUGHT  E           AssertionError: (['scripts/ledger.py', '--wall-clock', '--output=x'], 1, "--wall-clock: '--output=x' is not a base
+30 of 30 caught
+mutation: exit 0
