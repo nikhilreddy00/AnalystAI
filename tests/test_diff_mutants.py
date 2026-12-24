@@ -95,6 +95,8 @@ def test_the_join_keeps_its_operator_the_main_guard_is_never_true_on_import_and_
     ms = dm.python_mutants("scripts/x.py", "A = a and b and c\n", {1})
     assert sorted(m.source for m in ms if m.op == "drop-conj") == [
         "A = (a) and (b)\n", "A = (a) and (c)\n", "A = (b) and (c)\n"]
+    assert sorted(m.source for m in dm.python_mutants("scripts/x.py", "A = (1, 2, 3)\n", {1})) == [
+        "A = ((1), (2))\n", "A = ((1), (3))\n", "A = ((2), (3))\n"]   # a comma only for one
     # True and `!=` exit on import (pytest's INTERNALERROR: no verdict); False is the script's
     src = "def main():\n    return 0\n\n\nif __name__ == '__main__':\n    main()\n"
     assert {(m.op, m.token) for m in dm.python_mutants("scripts/x.py", src, {5})} == {
@@ -252,18 +254,25 @@ def test_a_full_disk_is_never_a_kill_and_stops_the_run(monkeypatch, tmp_path, ca
     ran = []
     root2, base2, rev2 = _fake_run(monkeypatch, tmp_path / "b", src, lambda s: ran.append(s) or (
         1, f"FAILED t - assert '{dm.DISK_FULL}'"))
+    monkeypatch.setattr(dm, "free_gb", lambda: 4.0)   # exactly one worktree's need: free
     assert dm.run(base2, root2, rev2, workers=1) == 0
     assert len(ran) == 4 and "disk ran short" not in capsys.readouterr().out   # 2 mutants, twice
 
 
 def test_the_disk_floor_holds_at_its_edge_and_sizes_the_workers(monkeypatch, tmp_path, capsys):
     src = "A = [1, 2]\n"
-    root, base, rev = _fake_run(monkeypatch, tmp_path, src, lambda s: 1)
+    once = []
+    root, base, rev = _fake_run(monkeypatch, tmp_path, src, lambda s: once.append(s) or 1)
     monkeypatch.setattr(dm, "free_gb", lambda: 4.0)   # exactly one worktree's need: runs
-    assert dm.run(base, root, rev, workers=1) == 0
-    root, base, rev = _fake_run(monkeypatch, tmp_path / "b", src, lambda s: 1)
+    assert dm.run(base, root, rev, workers=1) == 0 and len(once) == 2   # no words: no rerun
+    once = []
+    root, base, rev = _fake_run(monkeypatch, tmp_path / "p", src, lambda s: once.append(s) or (
+        0, f"1 passed; {dm.DISK_FULL}"))   # a pass that prints the words: no rerun either
+    assert dm.run(base, root, rev, workers=1) == 1 and len(once) == 2
+    ran = []
+    root, base, rev = _fake_run(monkeypatch, tmp_path / "b", src, lambda s: ran.append(s) or 1)
     monkeypatch.setattr(dm, "free_gb", lambda: 3.9)   # under it: stops before the first mutant
-    assert dm.run(base, root, rev, workers=1) == 2
+    assert dm.run(base, root, rev, workers=1) == 2 and ran == []
     assert "the disk ran short" in capsys.readouterr().out
     assert dm.workers_for(14.0, 4) == 3 and dm.workers_for(100.0, 16) == 8
     assert dm.workers_for(3.0, 8) == 0
@@ -272,7 +281,7 @@ def test_the_disk_floor_holds_at_its_edge_and_sizes_the_workers(monkeypatch, tmp
     assert dm.run(base, root, rev) == 2 and "free space first" in capsys.readouterr().out
 
 
-def test_pytest_runs_in_its_worktree_and_a_timeout_kills_its_whole_group(tmp_path):
+def test_pytest_runs_in_its_worktree_and_a_timeout_kills_its_whole_group(tmp_path, monkeypatch):
     """PR #73's audit: a timed-out pytest's grandchildren went on writing in a reused worktree."""
     wt = tmp_path / "mut"
     (wt / "tests").mkdir(parents=True)
@@ -286,8 +295,11 @@ def test_pytest_runs_in_its_worktree_and_a_timeout_kills_its_whole_group(tmp_pat
         f"    open({str(pid)!r}, 'w').write(str(p.pid))\n    time.sleep(60)\n")
     code, _, out = dm._pytest(wt, ["tests/test_env.py"], 60)
     assert code == 0, out
+    made, real = [], dm.subprocess.Popen
+    monkeypatch.setattr(dm.subprocess, "Popen", lambda *a, **kw: made.append(real(*a, **kw)) or
+                        made[-1])
     code, secs, _ = dm._pytest(wt, ["tests/test_hang.py"], 3)
-    assert code == -1 and secs < 20
+    assert code == -1 and secs < 20 and made[0].returncode is not None   # reaped, no zombie
     for _ in range(50):
         try:
             os.kill(int(pid.read_text()), 0)

@@ -131,6 +131,18 @@ def test_an_empty_diff_says_so_and_a_usage_or_collection_error_is_exit_2(monkeyp
             "[]\n")
 
 
+def test_what_heads_clean_run_leaves_is_gone_before_the_first_mutant(monkeypatch, tmp_path):
+    root, base, rev = _fake_run(monkeypatch, tmp_path, "A = [1, 2]\n", lambda s: 1)
+    fake, seen = dm._pytest, []
+
+    def leaves(w, t, timeout):
+        seen.append((w / "left.txt").exists())
+        (w / "left.txt").write_text("a test's\n")
+        return fake(w, t, timeout)
+    monkeypatch.setattr(dm, "_pytest", leaves)
+    assert dm.run(base, root, rev, workers=1) == 0 and seen == [False, False, False]
+
+
 def test_the_worker_count_defaults_to_the_disk_and_cpus(monkeypatch, tmp_path):
     root, base, rev = _fake_run(monkeypatch, tmp_path, "A = [1, 2]\n", lambda s: 1)
     monkeypatch.setattr(dm.os, "cpu_count", lambda: None)   # unknown: 2
@@ -167,20 +179,23 @@ def test_the_added_lines_are_heads_in_scope_and_user_config_never_reaches_the_pa
     """PR #73's audit: noprefix, colour and an external diff each parsed to no lines; an added
     `++ x` read as a header; the work tree's edits were mutated, HEAD's run."""
     _git(tmp_path, "init", "-q", "-b", "main")
-    base = _commit(tmp_path, {f"scripts/{n}.py": "x = 1\ny = 2\n" for n in "abc"})
+    base = _commit(tmp_path, {**{f"scripts/{n}.py": "x = 1\ny = 2\n" for n in "abc"},
+                              "scripts/run.sh": "#!/bin/sh\na\nb\nc\n"})
     rev = _commit(tmp_path, {
         "scripts/a.py": "x = 1\n",                        # a deletion only
         "scripts/b.py": "x = 1\ny = 2\nz = 3\n",
         "scripts/c.py": None,                             # deleted
         "scripts/d.py": "q = 1\n",
-        "scripts/run.sh": "#!/bin/sh\n++ x\n",            # `+++ x` in the diff: a line
+        "scripts/run.sh": "#!/bin/sh\n++ x\na\nb\nc\nd\n",   # `+++ x` in a hunk: a line, and
+        # the next hunk still its file's
         "scripts/notes.txt": "no shebang\n",              # not code
         ".githooks/pre-push": "#!/bin/sh\nexit 0\n",      # the hooks: in scope
         "docs/x.py": "q = 1\n",                           # out of scope
         "tests/test_a.py": "t = 1\n"})                    # tests: never
-    (tmp_path / "scripts/link.py").symlink_to("d.py")
-    rev = _commit(tmp_path)                               # a symlink: never
-    want = {"scripts/b.py": {3}, "scripts/d.py": {1}, "scripts/run.sh": {1, 2},
+    (tmp_path / "scripts/link.py").symlink_to("d.py")    # a symlink: never
+    (tmp_path / "scripts/blob.py").write_bytes(b"\0\1")   # binary: numstat's `-`, no hunk
+    rev = _commit(tmp_path)
+    want = {"scripts/b.py": {3}, "scripts/d.py": {1}, "scripts/run.sh": {2, 6},
             ".githooks/pre-push": {1, 2}}
     (tmp_path / "scripts/d.py").unlink()                  # the work tree's: never read
     (tmp_path / "scripts/b.py").write_text("x = 1\n")
@@ -259,6 +274,8 @@ def test_after_a_disk_stop_no_mutant_runs_none_is_printed_and_nothing_is_recorde
     assert dm.run(base, root, rev, workers=1) == 2
     out = capsys.readouterr().out
     assert len(ran) == 1 and out.count("DISK  ") == 1 and "NOT RUN" not in out
+    # the one that ran: its tests failed with no words, the disk short after (never a kill)
+    assert '| drop-elt 1"]' in next(ln for ln in out.splitlines() if ln.startswith("DISK  "))
     assert "the disk ran short" in out and not (root / dm.RECORD).exists()
 
 

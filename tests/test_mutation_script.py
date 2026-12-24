@@ -1285,6 +1285,97 @@ def test_a_worktree_is_refused_before_git_when_the_disk_cant_hold_it(tmp_path, m
         with mutation.worktree():
             pass
     assert calls == []
+    monkeypatch.setattr(mutation, "free_gb", lambda: 3.9)   # exactly the need: git runs, at ref
+
+    def git(argv, **kw):
+        calls.append(argv)
+        raise RuntimeError("git")
+    monkeypatch.setattr(mutation.subprocess, "run", git)
+    with pytest.raises(RuntimeError, match="git"):
+        with mutation.worktree("abc123"):
+            pass
+    assert calls[0][-1] == "abc123" and calls[0][3:6] == ["worktree", "add", "--detach"]
+
+
+def test_a_plant_runs_its_tests_exactly_and_never_plants_on_a_red_head(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from scripts import mutation
+    wt = tmp_path / "w"
+    (wt / "scripts").mkdir(parents=True)
+
+    @contextmanager
+    def fake_wt():
+        (wt / "scripts/x.py").write_text("A = 1\n")
+        yield wt
+    monkeypatch.setattr(mutation, "worktree", fake_wt)
+    seen = []
+    codes = iter([0, 1, 0, 1, 1])
+    monkeypatch.setattr(mutation.subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw)) or
+                        subprocess.CompletedProcess(cmd, next(codes), "1 passed\n", ""))
+    head = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings", mutation.basetemp(wt),
+            "tests/t.py"]
+    assert mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], None)[:2] == (
+        0, "caught")
+    assert [c for c, _ in seen] == [head, head] and seen[0][1]["cwd"] == wt
+    seen.clear()
+    mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], "k")
+    assert [c for c, _ in seen] == [head + ["-k", "k"]] * 2
+    seen.clear()
+    assert mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], None)[0] == 2
+    assert len(seen) == 1   # red without the plant: no planted run
+
+
+@pytest.mark.skipif(not _IN_GIT, reason="reads this checkout's HEAD")
+def test_check_takes_one_commit_from_anywhere_and_refuses_the_rest(tmp_path, monkeypatch,
+                                                                   capsys):
+    """PR #73's audit: an empty ref read the index and passed."""
+    from scripts import mutation
+    monkeypatch.chdir(tmp_path)   # no repo here: the ref is the checkout's
+    monkeypatch.setattr(mutation, "check", lambda base: [])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "--check", "HEAD"])
+    assert mutation.main() == 0
+    for bad in ("", "nope", "HEAD~1..HEAD"):
+        monkeypatch.setattr(sys, "argv", ["mutation.py", "--check", bad])
+        assert mutation.main() == 2
+        assert capsys.readouterr().err == f"pre-push: --check {bad!r} names no commit\n"
+
+
+def test_a_worktrees_need_is_heads_blobs_and_a_submodule_counts_none(monkeypatch):
+    from scripts import mutation
+    out = ("100644 blob 1a\t   1024\tREADME\n160000 commit 2b\t      -\tsub\n"
+           "100755 blob 3c\t   2048\tscripts/x.sh\n").replace("\t", " ", 2)
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, out, ""))
+    mutation.worktree_need_gb.cache_clear()
+    try:
+        assert mutation.worktree_need_gb() == 3072 / 2**30 + mutation.WORKER_GB
+    finally:
+        mutation.worktree_need_gb.cache_clear()
+
+
+def test_the_preflight_and_mutmut_run_exactly_in_their_tree(tmp_path, monkeypatch):
+    from scripts import mutation
+    seen = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw)) or
+                        subprocess.CompletedProcess(cmd, 1, "FAILED tests/a.py::t\n", ""))
+    monkeypatch.setattr(mutation, "killed_beside", lambda started: "")
+    monkeypatch.delattr(mutation.os, "sched_getaffinity", raising=False)
+    wt = tmp_path / "w"
+    wt.mkdir()
+    for cpus, n in ((None, "1"), (3, "3"), (20, "8")):
+        monkeypatch.setattr(mutation.os, "cpu_count", lambda c=cpus: c)
+        assert mutation.preflight(["tests/a.py"], tmp_path, wt) == "FAILED tests/a.py::t"
+        cmd, kw = seen.pop()
+        assert cmd == [sys.executable, "-m", "pytest", "-q", "-n", n, "-p", "no:cacheprovider",
+                       "-rf", "--durations=0", mutation.basetemp(wt), "tests/a.py"]
+        assert kw["cwd"] == tmp_path and kw["env"]["PYTEST_DEBUG_TEMPROOT"] == str(tmp_path / "tmp")
+    mutation.preflight(["tests/a.py"], wt, None)   # no worktree: the tree it runs in
+    cmd, kw = seen.pop()
+    assert mutation.basetemp(wt) in cmd and kw["env"]["PYTEST_DEBUG_TEMPROOT"] == str(tmp_path / "tmp")
+    mutation.run_mutants(wt, ["scripts.x*"], {"duration_by_test": {"t": 0.1}}, False)
+    cmd, kw = seen.pop()
+    assert cmd == [str(mutation.ROOT / ".venv/bin/mutmut"), "run", "scripts.x*"] and kw["cwd"] == wt
 
 
 def _runs_in_worktree(tree):

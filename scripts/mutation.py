@@ -1011,10 +1011,10 @@ def main() -> int:
     if args.status:
         return status()
     if args.check is not None:
-        # an empty or unknown ref read the index (`git show :f`) and passed (PR #73's audit)
-        if not args.check or subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify",
-                                             "--quiet", f"{args.check}^{{commit}}"],
-                                            capture_output=True).returncode:
+        # an empty or unknown ref read the index (`git show :f`) and passed (PR #73's audit); a
+        # range is two commits, none
+        if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify",
+                           f"{args.check}^{{commit}}"], capture_output=True).returncode:
             print(f"pre-push: --check {args.check!r} names no commit", file=sys.stderr)
             return 2
         for p in (problems := check(args.check)):

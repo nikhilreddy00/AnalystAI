@@ -139,13 +139,13 @@ def added_lines(base: str, root: Path, rev: str) -> dict[str, set[int]]:
     f, hunk = "", False
     for line in diff.splitlines():
         if line.startswith("diff --git "):
-            f, hunk = "", False
-        elif not hunk and line.startswith("+++ "):   # "+++ b/<path>"; a deletion's /dev/null
-            f = line[6:] if line.startswith("+++ b/") else ""
+            hunk = False
+        elif not hunk and line.startswith("+++ "):   # "+++ b/<path>"; a deletion's /dev/null:
+            f = line[6:]                             # its hunks add +0,0, no line
         elif line.startswith("@@"):   # an added line starts "+", so never this
             hunk = True
             start, _, n = line.split("+", 1)[1].split(" ", 1)[0].partition(",")
-            if f and (n := int(n or 1)) > 0:
+            if (n := int(n or 1)) > 0:   # every hunk follows its file's +++ line
                 out.setdefault(f, set()).update(range(int(start), int(start) + n))
     out = {f: ls for f, ls in out.items() if in_scope(f, root, rev)}
     num = git(root, "diff-tree", "--numstat", "-z", "--no-renames", base, rev, "--", *SCOPE)
@@ -458,7 +458,7 @@ def tests_for(f: str, root: Path, line: int | None, rev: str) -> list[str]:
     if f.endswith(".py"):
         top = next((s for s in ast.parse(show(root, rev, f)).body
                     if s.lineno <= line <= s.end_lineno), None) if line else None
-        names = _bound(top) if top else None   # None: every importer (importers' own rule)
+        names = _bound(top)   # None (no top, or one a name can't reach): every importer
         picked += importers([f], tests, {f: set(names) if names else None}) or importers(
             [f], tests)
     else:
@@ -664,8 +664,7 @@ def run(base: str, root: Path, rev: str, workers: int | None = None) -> int:
                             return k, "DISK"
                         if attempt == 0:
                             continue
-                    return k, verdict(code, out)
-                raise AssertionError("unreachable")
+                    return k, verdict(code, out)   # the second attempt always returns
             finally:
                 give(wt)
 
