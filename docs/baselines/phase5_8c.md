@@ -2993,10 +2993,11 @@ Repeat risks (`ledger.py --files` on the branch and by meaning):
 
 Built:
 - **One rule, `push_checks.base_ref`.** It refuses `main`, `heads/main`, `refs/heads/main` and
-  their `~`/`^` forms, in any case, and a ref starting with `-`. It exits 2. Every base-taking
+  any `~`/`^`/`@` suffix of them, in any case, and a ref starting with `-`. It exits 2. Every base-taking
   CLI routes through it: `diff_mutants`, `mutation.py --check/--lines/--changed-since`,
   `domain_diff.py`, `ledger.py --wall-clock`, `evals.snapshot text`, `push_checks
-  e2e/linux/importers/readers`. `readers`' own `-` check was deleted as a second copy.
+  e2e/linux/importers/readers`. `readers`' and `ledger.py`'s own `-` checks were deleted as
+  second copies.
 - **Nothing makes a local `main`:** CI's "a local main" step, its `CI_STEPS` entry, and
   `sync.sh`'s `git branch main` are gone. A reader of the bare ref now fails in CI.
 - **The AWS host's base is GitHub's `main`.** `aws_record.sh` fetches it before any launch, and
@@ -3013,9 +3014,10 @@ Built:
 
 Gates:
 - `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "133 mutants, each killed or named"
-- diff_mutants record: 124 of 134, then 6 of 6. Of the 10 survivors, 5 got tests, 1 was a dead `sys.path` line (deleted), and 4 are named equivalents
+- diff_mutants record: 124 of 134, then 6 of 6, then 11 of 11 for the post-green audit's fixes. Of the 10 survivors, 5 got tests, 1 was a dead `sys.path` line (deleted), and 4 are named equivalents
 - `mutation.py --check origin/main`: exit 0
-- Plants: 23 of 23 at ecaf2bfd (d1–d12 for the build, r1–r11 for the audit's fixes)
+- Plants: 30 of 30 at 42c4aa13 (d1–d12 for the build, r1–r11 for the audit's fixes, a1–a7 for the post-green audit's)
+- CI: green at 3fb8f430, read by `ci_run.py 74 --wait` (its first real use), with no local `main` in the checkout
 - playwright specs: done (pre-push hook)
 - live browser at 1440 px: not done (no UI code)
 - finished domains' filter reads: not done (no analysis code)
@@ -3039,11 +3041,29 @@ Found while building: the rule's first live catch was the turn clock hook, which
 clock; the test fake now fails past 1000 polls. One plant (r5) missed because the CLI test
 needed `.venv`, which a plant's worktree lacks; it now runs on this interpreter.
 
+Post-green audit (one fresh agent after CI's green at 3fb8f430):
+- **Claims:** it re-ran every quoted command at HEAD: both `--check`s exit 0, the wall clock,
+  the evidence gate, and 428 touched tests passed. No reader of local `main` is left in the
+  scripts.
+- **Two claims overstated:** `base_ref` let `main@{1}` (the reflog) through, and `ledger.py` kept
+  its own `-` rule, which exits 1.
+- **Holdouts:** all 6 of its blind holdouts survived. They were the hook's base set to `HEAD`;
+  `TypeError` dropped from `--wait`'s catch; `_gh`'s `startswith("[")` loosened to `"[" in`;
+  only a MERGED PR stopping the wait; `base_ref` narrowed to `main~N`; and `sync.sh`'s `+`
+  refspec. The first five now have tests (plants a1–a5). `main@{1}` and the second `-` rule are
+  fixed (a6, a7). The last is near-equivalent (it matters only for a force-moved main), and is
+  left as a ceiling.
+
 Ceilings, marked `ponytail:` where they live:
 - `base_ref` covers a base someone types. A `"main"` hardcoded inside a script is caught in CI
   (no local `main` there) or by a fixture whose trunk is `trunk` (only test_wall_clock's is).
 - Prose that says "diff against main" isn't checked.
 - `ledger.py`'s `"main"` transcript label is the user's checkout name, not a git ref.
+- `$(git merge-base HEAD main)` typed in a shell passes as a sha: the docs name `origin/main`.
+- `sync.sh` fetches with a `+` refspec that no test can tell apart from a plain one (only a
+  force-moved main differs).
+- `test_evidence.py`, `test_diff_mutants_run.py` and `test_pre_push_runs.py` still name their
+  trunk `main`, so a `"main"` hardcoded in those scripts would pass there (CI still fails on it).
 
 Retro:
 - #73's push stopped on this note's wall clock, then its post-green audit's L3 (`"main"` typed in `part_commits`) passed every test → D1-59 (recurrence: a local main existed everywhere and nothing updated it, and the fixtures named their trunk main; now `base_ref` refuses it in every base-taking CLI, CI and the host make none, the test trunk is `trunk`, and the turn clock hook, its first live catch, passes no base)
