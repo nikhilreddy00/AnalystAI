@@ -1066,9 +1066,9 @@ def test_every_child_has_a_key_and_the_callers_wins(monkeypatch, caller_key, chi
     assert not set(mutation.SELECTION_ENV) & set(mutation.child_env())
 
 
-@pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "main", "--record"], 600),
+@pytest.mark.parametrize("argv,minutes", [(["f", "--lines", "origin/main", "--record"], 600),
                                           (["f", "--tests", "tests/test_a.py"], 120),
-                                          (["--check", "main"], 120)])
+                                          (["--check", "origin/main"], 120)])
 def test_a_record_sets_its_own_budget(argv, minutes):
     """Prose audit M2: live()'s 120 min cut a record (hours on AWS) unless LIVE_MAX_MINUTES was
     remembered; a --record now asks for 600 itself (LIVE_MAX_MINUTES still overrides, in live())."""
@@ -1080,7 +1080,7 @@ def test_the_flags_are_spelled_whole(monkeypatch, capsys):
     """1b-3a review: argparse took `--rec` for `--record`, so a record ran on the narrow budget
     (budget_minutes reads argv before parsing) and was cut. Prefixes are refused."""
     from scripts import mutation
-    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "main", "--rec"])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "f", "--lines", "origin/main", "--rec"])
     with pytest.raises(SystemExit) as e:
         mutation.main()
     # argparse's own refusal: a prefix read as --record fails later, with "--record" in its words
@@ -1096,7 +1096,7 @@ def test_the_flags_are_spelled_whole(monkeypatch, capsys):
     (["f", "--tests", "tests/"], True),                    # a directory that holds them
     (["f", "--tests", "tests/test_a.py"], False),
     (["--plant", "connectors/base.py", "a", "b", "--tests", "tests/test_properties.py"], False),
-    (["f", "--lines", "main", "--record"], False),   # the callers' tests may hold the oracle
+    (["f", "--lines", "origin/main", "--record"], False),   # the callers' tests may hold the oracle
 ])
 def test_a_narrow_run_refuses_the_oracle_and_the_properties(monkeypatch, capsys, argv, refused):
     """Prose audit M6 (1b-3a): the oracle is ~6 of the 8.5 min the narrow files take, and a 4 h

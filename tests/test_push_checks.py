@@ -989,3 +989,25 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
     # its cost said before the long call starts, by a test pipefail can't skip (review)
     assert 'grep -qx tests/conftest.py <<< "$changed"' in hook
     assert hook.index("conftest changed") < hook.index("uv run pytest -q -n 8 -rf $touched")
+
+
+@pytest.mark.parametrize("ref", ["main", "heads/main", "refs/heads/main", "main~1", "main^"])
+def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, monkeypatch):
+    """Retro 1b-3d-2-mutants (D1-59, the 14th): local main is never updated here, and each base
+    read from it measured an old main. One rule refuses it before any work, in every CLI."""
+    import sys
+
+    from scripts import diff_mutants, mutation
+    from scripts.push_checks import base_ref
+    for ok in ("origin/main", "HEAD", "41c85b2d", "mainline", "whole:scripts/a.py"):
+        assert base_ref(ok) == ok
+    with pytest.raises(SystemExit, match="local main.*origin/main"):
+        diff_mutants.main([ref, "--check"])
+    for argv in (["--check", ref], ["f", "--lines", ref], ["--changed-since", ref]):
+        monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
+        with pytest.raises(SystemExit, match="is local main"):
+            mutation.main()
+    if (ROOT / ".venv/bin/python").exists():   # mutmut's copy holds no .venv
+        run = subprocess.run([str(ROOT / ".venv/bin/python"), "scripts/domain_diff.py", ref], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode and "is local main" in run.stderr and "worktree" not in run.stderr

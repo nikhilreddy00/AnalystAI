@@ -29,6 +29,16 @@ from pathlib import Path
 NO_UI = ("docs/", "tests/", "evals/cases/", "evals/reports/", ".claude/", ".githooks/")
 
 
+def base_ref(ref: str) -> str:
+    """A branch's base as typed, or a refusal: local main is never updated here (CI and the AWS
+    host made one, the Mac's went stale), and a base read from it measured an old main 14 times
+    (D1-59). One rule for every script that takes a base."""
+    if re.fullmatch(r"(refs/)?(heads/)?main([~^].*)?", ref):
+        raise SystemExit(f"{ref!r} is local main, which nothing here updates: pass origin/main "
+                         "or a merge-base sha")
+    return ref
+
+
 # pip-audit (blocking since 6c-fixes-1b-1, U20): each advisory with no usable fix, once, with its
 # reason and the day it is looked at again; past that day the audit itself stops, in CI and in
 # the hook, as a new advisory does (retro 1b-3d-2, P58-124: three copies and dates nothing read).

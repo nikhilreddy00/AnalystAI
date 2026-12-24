@@ -5,7 +5,7 @@ datasets and output paths that differ. Each difference is named in the review no
 (with its reason) or fixed: the golden pins only what the model sees and misses the rest
 (retro Domain 5: a store-number slider replaced COGS on store_weeks, seen only by this diff).
 
-    uv run python scripts/domain_diff.py main          # the base's PACK_DATASETS + non-pack ones
+    uv run python scripts/domain_diff.py origin/main   # the base's PACK_DATASETS + non-pack ones
     uv run python scripts/domain_diff.py 76e5cd6 --datasets retail_lines,policies
 
 Exit 1 when anything differs. $0: no model call."""
@@ -118,8 +118,10 @@ def main() -> None:
             from tests.test_dashboard_filters import PACK_DATASETS
             names = [*PACK_DATASETS, *OTHER]
         return _dump(sys.argv[2], names)
+    sys.path.append(str(ROOT))   # here, past _dump: its child's path is the base's tree
+    from scripts.push_checks import base_ref
     ap = argparse.ArgumentParser()
-    ap.add_argument("base", help="the ref before this branch (main, a SHA)")
+    ap.add_argument("base", type=base_ref, help="the ref before this branch (origin/main, a SHA)")
     ap.add_argument("--datasets", help="comma-separated; default: the base's PACK_DATASETS + non-pack")
     ap.add_argument("--show", action="store_true",
                     help="print each changed value's text change (evals.snapshot.text_changes)")

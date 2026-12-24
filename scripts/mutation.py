@@ -6,7 +6,7 @@ A mutant no selected test reaches counts as not killed; timeouts are shown apart
     uv run python scripts/mutation.py pack_columns --tests tests/test_pack_columns.py
     uv run python scripts/mutation.py window first_known --tests tests/test_spell.py \\
         tests/test_ledger.py --json /tmp/m.json
-    uv run python scripts/mutation.py --changed-since main --tests tests/test_spell.py
+    uv run python scripts/mutation.py --changed-since origin/main --tests tests/test_spell.py
     uv run python scripts/mutation.py --status            # scores so far of a run still going
     uv run python scripts/mutation.py --plant domain_pack/kpi.py OLD NEW --tests \\
         tests/test_properties.py -k p2   # one hand-planted bug: exit 0 when a test catches it
@@ -990,14 +990,15 @@ def main() -> int:
     ap.add_argument("--tests", nargs="+", help="test files or node ids to run")
     ap.add_argument("-k", dest="keyword", help="pytest -k over the tests (leave slow ones out)")
     ap.add_argument("--json", help="also write the scores here")
-    ap.add_argument("--changed-since", metavar="REF", help="add the functions REF...HEAD changed")
-    ap.add_argument("--lines", metavar="REF", help="fail only on survivors on lines REF...HEAD "
+    from scripts.push_checks import base_ref   # here: __main__ puts ROOT on sys.path first
+    ap.add_argument("--changed-since", metavar="REF", type=base_ref, help="add the functions REF...HEAD changed")
+    ap.add_argument("--lines", metavar="REF", type=base_ref, help="fail only on survivors on lines REF...HEAD "
                                                    "changed (the 5.7b-2 gate)")
     ap.add_argument("--status", action="store_true", help="scores so far of a running run")
     ap.add_argument("--plant", nargs=3, metavar=("FILE", "OLD", "NEW"), help="one planted bug")
     ap.add_argument("--plants", metavar="FILE", help="a committed plant list (PLANTS = [{name, "
                     "file, old, new, tests}]): every row run and said, tests per row")
-    ap.add_argument("--check", metavar="REF", help="the pre-push gate: GATED functions changed "
+    ap.add_argument("--check", metavar="REF", type=base_ref, help="the pre-push gate: GATED functions changed "
                                                    "since REF have a recorded clean gate")
     ap.add_argument("--record", action="store_true", help=f"with --lines: write {GATE} for each "
                     "GATED function whose left mutants are all named equivalents")

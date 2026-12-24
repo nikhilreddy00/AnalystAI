@@ -51,7 +51,7 @@ if str(ROOT) not in sys.path:   # run as a script
 from scripts.mutation import (GATED, _defs as _defs_of, basetemp, child_env,  # noqa: E402
                               free_gb, functions_touching, in_worktree, worktree,
                               worktree_need_gb, wt_tmp)
-from scripts.push_checks import _bound, doc_readers, importers  # noqa: E402
+from scripts.push_checks import _bound, base_ref, doc_readers, importers  # noqa: E402
 
 SCOPE = ("scripts/", ".githooks/")
 EQUIV = "docs/mutation/diff_equivalents.json"
@@ -702,7 +702,7 @@ def resolve(base: str, root: Path = ROOT) -> tuple[str, str]:
     """(base, rev): HEAD pinned once (a record run outlives commits), the base a merge-base sha:
     an empty or unknown one is a refusal, never an empty diff and a pass (PR #73's audit)."""
     rev = git(root, "rev-parse", "HEAD").strip()
-    if base.startswith("whole:"):
+    if base_ref(base).startswith("whole:"):
         return base, rev
     got = git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).strip()
     if not got:   # an empty base too: `^{commit}` names none
