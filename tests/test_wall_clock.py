@@ -361,6 +361,15 @@ def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
         '{"timestamp":"2026-12-12T12:10:00Z","gitBranch":"5.8c-c"}']})  # 07:10
     assert clock_line("main", "5.8c-c", root, home2) == (
         "Wall clock: 0.8 h (session start 2026-12-12 07:10 → last commit 2026-12-12 08:00)")
+    # reach is the merge fork's first parent; a plain commit's fork keeps its own time
+    c, b = part_commits("5.8c-c", "main", root=root), part_commits("5.8c-b", "main", root=root)
+    assert c["reach"] == _at("2026-12-12T05:00:00-05:00") and b["reach"] == b["floor"]
+    # the window's edges: a line at reach's second is in, one at the floor's is the fork's own
+    reach, floor = c["reach"], c["floor"]
+    pts = [(_at("2026-12-12T04:30:00-05:00"), "main"), (reach, "5.8c-c")]
+    assert session_start(pts, "5.8c-c", floor, reach) == reach   # walk-back stops at reach
+    at_floor = [(_at("2026-12-12T06:30:00-05:00"), "main"), (floor, "5.8c-c")]
+    assert session_start(at_floor, "5.8c-c", floor, reach) == floor
 
 
 def test_the_base_lives_once():

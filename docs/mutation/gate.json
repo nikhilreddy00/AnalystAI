@@ -2187,12 +2187,23 @@
   "equivalents": [
    {
     "n": 1,
-    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", fork)), \"merge\": merged,",
-    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", fork)), \"merge\": merged,",
+    "new": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", fork)),",
+    "old": "return {\"floor\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", fork)),",
     "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
+   },
+   {
+    "n": 1,
+    "new": "\"reach\": _when(_git(root, \"log\", \"-1\", \"--format=%ci\", at)), \"merge\": merged,",
+    "old": "\"reach\": _when(_git(root, \"log\", \"-1\", \"--format=%cI\", at)), \"merge\": merged,",
+    "reason": "Python 3.11's fromisoformat reads %ci and %cI as the same instant"
+   },
+   {
+    "n": 1,
+    "new": "parents = _git(root, \"log\", \"-1\", \"--format=%p\", fork).split()",
+    "old": "parents = _git(root, \"log\", \"-1\", \"--format=%P\", fork).split()",
+    "reason": "%p is the parents' abbreviated hashes: `git log -1 <abbrev>` names the same commit, and the count of parents is the same"
    }
-  ],
-  "hash": "1a6bd586ec6e5ba0"
+  ]
  },
  "scripts/ledger.py::_when": {
   "equivalents": [],
@@ -2204,7 +2215,7 @@
  },
  "scripts/ledger.py::clock_line": {
   "equivalents": [],
-  "hash": "dd3464f9e6b05523"
+  "hash": "30ab0cd40efaf10a"
  },
  "scripts/ledger.py::follows_problems": {
   "equivalents": [],
@@ -2243,11 +2254,10 @@
     "reason": "on the Mac's case-insensitive filesystem git resolves 'head' as HEAD (the record ran there); on Linux the mutant raises in git, a failure, never a wrong answer"
    }
   ],
-  "hash": "b23e753ded9d0a83"
+  "hash": "35d14384d15998a6"
  },
  "scripts/ledger.py::session_start": {
-  "equivalents": [],
-  "hash": "ed9243a3ea1f97ee"
+  "equivalents": []
  },
  "scripts/ledger.py::transcript_points": {
   "equivalents": [
