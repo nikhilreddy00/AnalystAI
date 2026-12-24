@@ -66,12 +66,13 @@ def test_the_git_readers_run_again_as_a_records_preflight_runs_them(tmp_path, mo
     monkeypatch.setattr(pc, "git_readers", lambda root: ["tests/test_a.py", "tests/test_push_checks.py"])
     codes, seen = iter([0, 0, 3]), []
     monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, next(codes)))
-    for red, want in ((None, 0), ("FAILED tests/test_a.py::t", 1)):
+    for red, want, says in ((None, 0, ""), ("FAILED tests/test_a.py::t", 1,
+                            "pre-push: git readers red in mutmut's tree (P58-81):\nFAILED tests/test_a.py::t\n")):
         monkeypatch.setattr(m, "preflight", lambda t, cwd, w, red=red: seen.append((t, cwd, w)) or red)
         assert pc.detached() == want
+        assert capsys.readouterr().out == says   # a green copy says nothing
     assert seen == [(["tests/test_a.py"], tree, wt)] * 2   # the source guards out, in the copy
     assert 'also_copy = ["docs/", "scripts/"]' in (wt / "pyproject.toml").read_text()
-    assert "red in mutmut's tree (P58-81):\nFAILED tests/test_a.py::t" in capsys.readouterr().out
     monkeypatch.setattr(m, "preflight", lambda *a: None)
     assert pc.detached() == 3   # the detached run's red is still the exit
 
