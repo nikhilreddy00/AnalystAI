@@ -443,7 +443,7 @@ One row per audit, gate, browser or retro finding, so recurrences per class can 
 
 | class | rows | unenforced | recurrences |
 |---|---|---|---|
-| C0 | 160 | 40 | 55 |
+| C0 | 160 | 40 | 56 |
 | C1 | 43 | 8 | 32 |
 | C2 | 33 | 6 | 6 |
 | C3 | 3 | 0 | 0 |
