@@ -113,4 +113,9 @@ PLANTS = [
   'old': '.get(c["bucket"], c["bucket"])',
   'new': '.get(c["bucket"], "failed")',
   'tests': ['tests/test_ci_run.py::test_wait_is_red_on_a_failed_or_cancelled_check_and_names_it']},
+ {'name': "r11 the turn clock hook types local main as its base (base_ref caught it live)",
+  'file': 'scripts/hooks/turn_clock.sh',
+  'old': 'scripts/ledger.py --wall-clock}"',
+  'new': 'scripts/ledger.py --wall-clock main}"',
+  'tests': ['tests/test_shell_edit_hook.py::test_every_turn_carries_the_machines_clock_and_the_wall_clock']},
 ]

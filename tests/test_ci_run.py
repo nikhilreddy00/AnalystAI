@@ -125,9 +125,11 @@ def test_wait_is_red_on_a_failed_or_cancelled_check_and_names_it(slept, capsys, 
 
 
 def test_wait_is_red_when_the_head_moves_or_the_hour_runs_out(slept, capsys):
+    # a ticking clock: a missed head move is red in a second, never an hour's spin (plant d10)
+    ticks = iter(range(0, 10 ** 6, ci_run.WAIT_POLL_S))
     run, _ = _checks([("backend (0)", "pending")],
                      views=(("abc123", "OPEN"), ("abc123", "OPEN"), ("def456", "OPEN")))
-    assert ci_run.wait("68", run=run, sleep=slept.append) == 1
+    assert ci_run.wait("68", run=run, sleep=slept.append, clock=lambda: next(ticks)) == 1
     assert "PR #68's head moved abc123 → def456" in capsys.readouterr().err
     # the sha ensure found, never a push landed between: red at once (review)
     run, _ = _checks(PASSED, views=(("def456", "OPEN"),))
