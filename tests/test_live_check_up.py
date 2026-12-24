@@ -36,11 +36,20 @@ def test_up_refuses_a_linked_worktree_before_it_touches_a_port(tmp_path):
 
     wt = _run(tmp_path / "wt", stubs)
     assert wt.returncode == 1 and not log.exists(), (wt.returncode, wt.stderr)
+    assert not (tmp_path / "wt/.live").exists()   # refused before it makes anything
     # where to run it instead: the checkout itself, not its .git (post-green audit)
     assert wt.stderr.endswith(f"main checkout, {main.resolve()}\n"), wt.stderr
 
     ok = _run(main, stubs)
     assert ok.returncode == 7 and log.read_text() == "port\n", (ok.returncode, ok.stderr)
+
+    # a main checkout whose .git is a symlink: --git-dir and --git-common-dir both say ".git",
+    # one side's path read without -P is the link, the other's its target (diff_mutants)
+    log.unlink()
+    (main / ".git").rename(tmp_path / "store.git")
+    (main / ".git").symlink_to(tmp_path / "store.git")
+    linked = _run(main, stubs)
+    assert linked.returncode == 7 and log.read_text() == "port\n", (linked.returncode, linked.stderr)
 
     # outside any repository `cd ""` succeeds, and both sides were the same folder: it passed
     # (review: the check's inputs fail closed)

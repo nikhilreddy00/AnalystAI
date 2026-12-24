@@ -1,0 +1,34 @@
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants/plants.py   (2026-12-24, Mac, at ce8ee8f9, nothing else running)
+d1 a worktree with no disk floor (P58-67 rec 4)  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
+d2 the floor counts only the tests' temp, never the checkout  CAUGHT  E           AssertionError: assert 3 > (3 + 0.1)
+d3 diff_mutants' pytest writes to the shared temp root  CAUGHT  E       AssertionError: assert '/var/folders...-sgzt8j_x/tmp' == '/private/var...ests_exa0/tmp'
+d4 the detached readers' pytest without basetemp  CAUGHT  E       AssertionError: (8, ['push_checks.py:353 basetemp'])
+d5 the suite's pytest writes to the shared temp root  CAUGHT  E       AssertionError: (8, ['suite.py:53 env'])
+d6 the temp folder inside the checkout (a test tars its untracked files)  CAUGHT  E       AssertionError: assert '/private/var...exa0/mut/.tmp' == '/private/var...ests_exa0/tmp'
+d7 a full disk read as a kill  CAUGHT  E       AssertionError: assert (2 == 4)
+d10 a disk stop on the words alone (the record run stopped on its own tests' data)  CAUGHT  E       AssertionError: assert 2 == 0
+d11 a red HEAD says only which files failed, never which tests  CAUGHT  E       AssertionError: assert False
+d12 a Python mutant that changes nothing kept (it survives every test)  CAUGHT  E       assert [(8, 'cond', ... pass')), ...] == [(8, 'cond', ... pass')), ...]
+d13 a shell mutant that changes nothing kept  CAUGHT  E       AssertionError: assert [(2, 'drop-wo... -n ]')), ...] == [(2, 'drop-wo... -n ]')), ...]
+d14 a chained compare's later operators never mutated  CAUGHT  E       assert [(8, 'cond', ... pass')), ...] == [(8, 'cond', ... pass')), ...]
+d15 an unclosed block's span past the file's end  CAUGHT  E       assert [(1, 3)] == [(1, 2)]
+d16 the record check passes a branch with unrecorded mutants  CAUGHT  E       AssertionError: assert 0 == 1
+d8 the disk not watched between mutants  CAUGHT  E       AssertionError: assert (2 == 2 and ['A = [(2)]\n'] == []
+d9 workers by CPU alone  CAUGHT  E       assert (4 == 3)
+d17 a mutant is the whole file unparsed (a source-reading test fails every one)  CAUGHT  E           assert 4 == 8
+d18 a shell mutant bash -n refuses kept (a kill no test earned)  CAUGHT  E       AssertionError: assert [(2, 'delete'...+   :')), ...] == [(2, 'drop-wo... -n ]')), ...]
+d19 a key of the line's text (a second line's edit, a copy pass unrun)  CAUGHT  E       assert (False)
+d20 any red read as a kill (a signal, a usage error)  CAUGHT  E           AssertionError: (1, 'no test line
+d21 mutants built from the work tree, run on HEAD  CAUGHT  E       AssertionError: assert {('scripts/ru... = 1 or 2\n')} == {('scripts/ru...A = [(2)]\n')}
+d22 a timeout kills pytest alone (its grandchildren go on writing)  CAUGHT  E           AssertionError: the grandchild outlived its timed-out pytest
+d23 a reset that keeps ignored files (a mutant's __pycache__)  CAUGHT  E       AssertionError: assert (not False and not True)
+d24 the check reads the work tree's record (an uncommitted record passes the push)  CAUGHT  E       assert 1 == 2
+d25 a diff parse that misses lines passes (no numstat tripwire)  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
+d26 a shift in $((...)) read as a heredoc (the rest of the file arid)  CAUGHT  E       SystemExit: 2
+d27 part_commits' base defaults to main again (a second copy of BASE, D1-59)  CAUGHT  E       assert 'main' is <class 'inspect._empty'>
+d28 the floor reaches one merge back for every branch (the previous Part's main lines in)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
+d29 the floor is the fork, never one merge back (a rebased branch loses its first hours)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
+d30 the push runs the git readers in the detached tree only (mutmut's copy never, P58-81)  CAUGHT  E           AssertionError: assert 0 == 1
+d31 a checked-out branch forks from local main, not its given base (post-green audit L3)  CAUGHT  E       AssertionError: assert ({'files': ['c1'], 'floor': datetime.datetime(2026, 12, 12, 7, 0, tzinf
+31 of 31 caught
+mutation: exit 0

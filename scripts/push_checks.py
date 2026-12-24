@@ -99,6 +99,8 @@ CI_STEPS = {
         "uv run python scripts/push_checks.py evidence HEAD",
     'uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"':
         'uv run python scripts/mutation.py --check "$base"',
+    'uv run python scripts/diff_mutants.py "$(git merge-base HEAD origin/main)" --check':
+        'uv run python scripts/diff_mutants.py "$base" --check',
     _ZERO.format("visualization"): _HOOK_ZERO,
     _ZERO.format("cleaning"): _HOOK_ZERO,
     _ZERO.format("ingestion"): _HOOK_ZERO,
@@ -329,24 +331,37 @@ GIT_READ = re.compile(r"""[\[(]\s*["']git["']|_git\(|part_commits|merged_branche
 
 
 def git_readers(root: Path) -> list[str]:
-    """The test files that read git: they run again in a `--detach` worktree of HEAD before a push,
-    the tree mutation.py and suite.py run them in (P58-81: twice red only there, on AWS)."""
+    """The test files that read git: before a push they run again in a `--detach` worktree of HEAD
+    (suite.py's tree) and in mutmut's copy of it (a record's preflight's), P58-81's trees."""
     return sorted(f"tests/{p.name}" for p in (root / "tests").glob("test_*.py")
                   if GIT_READ.search(p.read_text()))
 
 
 def detached() -> int:
-    """The git readers, as HEAD has them, run in a `--detach` worktree of HEAD (pytest's exit)."""
+    """The git readers, as HEAD has them, run in a `--detach` worktree of HEAD, then (the source
+    guards out) as a mutation record's preflight runs them, in mutmut's copy (PR #73: red only
+    there, a git pathspec read from the copy's folder). Pytest's exit, or 1."""
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))   # run as a script
-    from scripts.mutation import worktree
+    from scripts.mutation import (basetemp, copied, in_worktree, mutmut_tree, preflight, runnable,
+                                  worktree, worktree_config)
     with worktree() as wt:
         if not (files := git_readers(wt)):   # no paths would make pytest run the whole suite
             print("pre-push: no test reads git (push_checks.GIT_READ matched none): fix the pattern")
             return 2
         # this checkout's .venv: a worktree has none
-        return subprocess.run([str(root / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8",
-                               "-p", "no:cacheprovider", *files], cwd=wt).returncode
+        code = subprocess.run([str(root / ".venv/bin/python"), "-m", "pytest", "-q", "-n", "8",
+                               "-p", "no:cacheprovider", basetemp(wt), *files], cwd=wt,
+                              env=in_worktree(dict(os.environ), wt)).returncode
+        if not (tests := runnable(files)):
+            return code
+        cfg = wt / "pyproject.toml"   # the record's setup: also_copy, every tracked top entry
+        cfg.write_text(worktree_config(cfg.read_text(), tests, copy=copied(wt)))
+        with mutmut_tree(wt) as tree:
+            red = preflight(tests, tree, wt)
+        if red:
+            print(f"pre-push: git readers red in mutmut's tree (P58-81):\n{red}")
+        return code or (1 if red else 0)
 
 
 HANDOFF_DIR = Path(__file__).resolve().parents[1] / "docs" / "handoff"
@@ -449,8 +464,7 @@ def main(argv: list[str]) -> int:
         root = Path(__file__).resolve().parents[1]
         out = subprocess.run(["git", "diff", "--name-only", "-z", arg, "HEAD"], cwd=root,
                              capture_output=True, text=True, check=True).stdout
-        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))
-                 if TEST_FILE.fullmatch(str(p.relative_to(root)))}
+        tests = {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
         print(" ".join(doc_readers([p for p in out.split("\0") if p], tests)))
         return 0
     if cmd == "linux-tests":

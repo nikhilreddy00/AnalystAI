@@ -46,6 +46,37 @@ def test_a_git_reader_is_found_however_it_quotes_git_and_none_found_is_refused(t
     assert seen and seen[0] != ROOT   # read in HEAD's worktree, not this checkout
 
 
+def test_the_git_readers_run_again_as_a_records_preflight_runs_them(tmp_path, monkeypatch, capsys):
+    """PR #73 (P58-81's sixth): a git reader green in the detached worktree was red in mutmut's
+    copy, where the record's preflight runs it; the push never ran that tree."""
+    from contextlib import contextmanager
+
+    import scripts.mutation as m
+    import scripts.push_checks as pc
+    wt, tree = tmp_path / "wt", tmp_path / "wt/.preflight"
+    wt.mkdir()
+    (wt / "pyproject.toml").write_text("[tool.mutmut]\n[tool.pytest.ini_options]\n")
+
+    @contextmanager
+    def fake(where):
+        yield where
+    monkeypatch.setattr(m, "worktree", lambda: fake(wt))
+    monkeypatch.setattr(m, "mutmut_tree", lambda w: fake(tree) if w == wt else None)
+    monkeypatch.setattr(m, "copied", lambda w: ["docs/", "scripts/"])
+    monkeypatch.setattr(pc, "git_readers", lambda root: ["tests/test_a.py", "tests/test_push_checks.py"])
+    codes, seen = iter([0, 0, 3]), []
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, next(codes)))
+    for red, want, says in ((None, 0, ""), ("FAILED tests/test_a.py::t", 1,
+                            "pre-push: git readers red in mutmut's tree (P58-81):\nFAILED tests/test_a.py::t\n")):
+        monkeypatch.setattr(m, "preflight", lambda t, cwd, w, red=red: seen.append((t, cwd, w)) or red)
+        assert pc.detached() == want
+        assert capsys.readouterr().out == says   # a green copy says nothing
+    assert seen == [(["tests/test_a.py"], tree, wt)] * 2   # the source guards out, in the copy
+    assert 'also_copy = ["docs/", "scripts/"]' in (wt / "pyproject.toml").read_text()
+    monkeypatch.setattr(m, "preflight", lambda *a: None)
+    assert pc.detached() == 3   # the detached run's red is still the exit
+
+
 def _ci_steps() -> list[str]:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     return [(s.get("uses") or "").split("@")[0] or s["run"].strip()
@@ -673,9 +704,12 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
     """Review (1b-3d-2 env, the class P58-33): only `doc_readers` was tested; a broken `-z` split
     or a mis-keyed test path printed nothing, exit 0, and the hook dropped the doc pick unseen."""
     import scripts.push_checks as pc
-    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+    seen = []
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: seen.append(a[0]) or
+                        subprocess.CompletedProcess(
         a[0], 0, stdout="CLAUDE.md\0docs/a b.md\0docs/proof/nightly/nightly.txt\0"))
     assert pc.main(["readers", "origin/main"]) == 0
+    assert seen == [["git", "diff", "--name-only", "-z", "origin/main", "HEAD"]]   # diff_mutants
     words = capsys.readouterr().out.split()
     assert "tests/test_steering_size.py" in words, words
     assert all(pc.TEST_FILE.fullmatch(w) for w in words), words
@@ -687,6 +721,10 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
         k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
     assert len(words) < len(tests) // 2, len(words)
     assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
+    assert pc.main(["readers", "-p"]) == 2 and "'-p' is not a base" in capsys.readouterr().out
+    monkeypatch.setattr(pc, "linux_tests", lambda: ["tests/test_l.py"])
+    assert pc.main(["linux-tests"]) == 0   # the command after readers is still its own
+    assert capsys.readouterr().out == "tests/test_l.py\n" and len(seen) == 1
 
 
 def test_push_checks_imports_only_the_standard_library_at_its_top():

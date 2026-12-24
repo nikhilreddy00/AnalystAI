@@ -63,6 +63,28 @@ SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ENV = {"ANALYSTAI_TODAY": "2026-11-01", "HYPOTHESIS_PROFILE": "mutation"}
 
 
+def wt_tmp(wt: Path) -> Path:
+    """A worktree's temp folder: beside it, inside worktree()'s TemporaryDirectory, so it goes
+    with it and sits in no repo (a test tars untracked files). Retro 1b-3d-2, P58-67 recurrence 4:
+    pytest's shared root held 43 GB, a killed session's folder locked there for 3 days."""
+    (t := wt.parent / "tmp").mkdir(exist_ok=True)
+    return t
+
+
+def in_worktree(env: dict, wt: Path) -> dict:
+    """THE env of every pytest or mutmut a runner starts in a worktree: pytest's temp root
+    (every tmp_path, a killed session's locked folder) beside it, never in the machine's shared
+    one (tests/test_mutation_script.py holds every runner to it). pytest's own variable, not
+    TMPDIR: a longer TMPDIR put multiprocessing's socket past macOS's 104-char AF_UNIX limit."""
+    return {**env, "PYTEST_DEBUG_TEMPROOT": str(wt_tmp(wt))}
+
+
+def basetemp(wt: Path) -> str:
+    """pytest's own temp dir for a run in a worktree: cleared at each start and never locked,
+    so a killed session leaves nothing to pile up within a run either."""
+    return f"--basetemp={wt_tmp(wt) / 'pt'}"
+
+
 def child_env(extra: dict = ENV) -> dict:
     """THE environment of every pytest this run starts. Prose audit M2 (1b-3a): they run in a
     worktree with no .env, so the API refused to start without ENCRYPTION_KEY; "x" as CI and the
@@ -517,7 +539,7 @@ def run_mutants(wt: Path, globs: list[str], stats: dict, log: bool):
     print(f"each test bounded at {env['PYTEST_TIMEOUT']} s (10× the slowest call mutmut measured)",
           flush=True)
     run = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", *globs], cwd=wt,
-                         env=child_env(env), capture_output=log, text=True)
+                         env=in_worktree(child_env(env), wt), capture_output=log, text=True)
     killed = sorted(set(hang_log.read_text().split())) if hang_log.is_file() else []
     return run, killed
 
@@ -572,7 +594,7 @@ def killed_beside(since: float) -> str:
             "VM (P58-83)") if names else ""
 
 
-def preflight(tests: list[str], cwd: Path) -> str | None:
+def preflight(tests: list[str], cwd: Path, wt: Path | None = None) -> str | None:
     """The selected tests once, in parallel, before mutmut's stats phase runs them serially (~1 h)
     and dies on the first red one (5.8c Part 6a: twice, ~2 h). None when green; else the failures.
     Green, its slowest call goes through hang_bound's refusal now, not after the stats (1b-v-m m2
@@ -582,8 +604,9 @@ def preflight(tests: list[str], cwd: Path) -> str | None:
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     # this interpreter, never ROOT's .venv: inside a mutation worktree ROOT is the worktree (no .venv)
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", str(min(8, cpus or 1)),
-                          "-p", "no:cacheprovider", "-rf", "--durations=0", *tests], cwd=cwd,
-                         env=child_env(), capture_output=True, text=True)
+                          "-p", "no:cacheprovider", "-rf", "--durations=0", basetemp(wt or cwd),
+                          *tests], cwd=cwd, env=in_worktree(child_env(), wt or cwd),
+                         capture_output=True, text=True)
     if run.returncode == 0:
         calls = [float(ln.split("s ", 1)[0]) for ln in run.stdout.splitlines()
                  if re.match(r"[\d.]+s call ", ln)]
@@ -677,6 +700,22 @@ MIN_FREE_GB = 20  # measured: a two-function --lines run took 17.5 GB of mutants
 # the stats phase alone (the tree copy, mutmut's mutants/ and caches) took 3 GB on 1b-3d-1's record
 # (15 → 12 GB free, 2026-12-21; 2-tools ran one at 10.1 GB free): 2× that
 STATS_FREE_GB = 6
+
+
+WORKER_GB = 3   # a worktree's tests' temp files, measured 2026-12-23: checkout tar + its unpacked copy
+
+
+def free_gb() -> float:
+    return shutil.disk_usage(tempfile.gettempdir()).free / 2**30
+
+
+@functools.cache
+def worktree_need_gb() -> float:
+    """One worktree and its tests' temp files: HEAD's tracked bytes (git ls-tree -l) + WORKER_GB."""
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "-rl", "HEAD"], capture_output=True,
+                         text=True, check=True).stdout
+    size = sum(int(f[3]) for ln in out.splitlines() if (f := ln.split(None, 4))[3] != "-")
+    return size / 2**30 + WORKER_GB
 
 
 def short_of_disk(placing: bool = True) -> str | None:
@@ -776,15 +815,18 @@ def sweep(root: Path) -> list[Path]:
 
 
 @contextmanager
-def worktree():
-    """A detached worktree of HEAD under the system temp dir, removed on exit; the folders a
+def worktree(ref: str = "HEAD"):
+    """A detached worktree of ref under the system temp dir, removed on exit; the folders a
     killed run left are swept first."""
     import fcntl
     sweep(Path(tempfile.gettempdir()))
+    if (free := free_gb()) < (need := worktree_need_gb()):   # every runner's floor (P58-67 rec 4)
+        raise SystemExit(f"{free:.1f} GB free, a worktree and its tests need {need:.1f} GB: "
+                         "free space first")
     with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp, open(Path(tmp) / LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         wt = Path(tmp) / "mut"
-        subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), "HEAD"],
+        subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), ref],
                        check=True, capture_output=True)
         try:
             yield wt
@@ -843,17 +885,17 @@ def _plant_run(file: str, old: str, new: str, tests: list[str],
                keyword: str | None) -> tuple[int, str, str]:
     """(exit, verdict word, pytest's output) for one plant in a worktree of HEAD."""
     # this interpreter: in a worktree (push_checks.py detached, suite.py) ROOT has no .venv
-    cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
-           *tests, *(["-k", keyword] if keyword else [])]
     with worktree() as wt:
-        clean = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
-                               text=True)
+        cmd = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings", basetemp(wt),
+               *tests, *(["-k", keyword] if keyword else [])]
+        clean = subprocess.run(cmd, cwd=wt, env=in_worktree(child_env(), wt),
+                               capture_output=True, text=True)
         src = wt / file
         try:
             src.write_text(planted(src.read_text(), old, new))
         except (ValueError, OSError) as e:
             return 2, f"ERROR: {e}", ""
-        run = subprocess.run(cmd, cwd=wt, env=child_env(), capture_output=True,
+        run = subprocess.run(cmd, cwd=wt, env=in_worktree(child_env(), wt), capture_output=True,
                              text=True) if not clean.returncode else clean
     word, code = plant_verdict(clean.returncode, run.returncode, clean.stdout)
     return code, word, run.stdout
@@ -968,7 +1010,13 @@ def main() -> int:
         print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
         return status()
-    if args.check:
+    if args.check is not None:
+        # an empty or unknown ref read the index (`git show :f`) and passed (PR #73's audit); a
+        # range is two commits, none
+        if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify",
+                           f"{args.check}^{{commit}}"], capture_output=True).returncode:
+            print(f"pre-push: --check {args.check!r} names no commit", file=sys.stderr)
+            return 2
         for p in (problems := check(args.check)):
             print(f"pre-push: {p}", file=sys.stderr)
         if hint := rerun(problems, args.check):
@@ -1035,7 +1083,7 @@ def main() -> int:
         cached, stats = cached_stats(tests), wt / "mutants" / "mutmut-stats.json"
         if not cached.is_file():   # kept stats: these tests already ran green here, serially
             with mutmut_tree(wt) as tree:   # the stats phase's tree, never the worktree's
-                red = preflight(tests, tree)
+                red = preflight(tests, tree, wt)   # its temp beside wt, never inside the tree
             if red:   # minutes, not the stats phase's hour
                 print(f"the selected tests are red on {head}: fix them first\n{red}",
                       file=sys.stderr)
@@ -1056,7 +1104,8 @@ def main() -> int:
         began = time.time()
         with progress.open("w") as out:
             gen = subprocess.run([str(ROOT / ".venv/bin/mutmut"), "run", "no_such_mutant"], cwd=wt,
-                                 env=child_env(), stdout=out, stderr=subprocess.STDOUT, text=True)
+                                 env=in_worktree(child_env(), wt), stdout=out,
+                                 stderr=subprocess.STDOUT, text=True)
         gen.stdout, gen.stderr = progress.read_text(), ""
         note_stats_time(STATS_TIMES, reused, stats.is_file(), files, time.time() - began)
         cfg.write_text(worktree_config(base, tests, copy=copy))   # the mutants' runs: quiet

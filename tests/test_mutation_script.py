@@ -742,7 +742,7 @@ def test_the_stats_hour_is_kept_and_reused_for_the_same_tree_tests_and_host(monk
     body = src[src.index("def main("):]
     # placed after the preflight (its tree is mutants/ renamed) and before mutmut's stats run;
     # kept as soon as mutmut wrote it, before any refusal
-    assert (body.index("preflight(tests, tree)") < body.index("shutil.copy(cached, stats)")
+    assert (body.index("preflight(tests, tree, wt)") < body.index("shutil.copy(cached, stats)")
             < body.index('"no_such_mutant"') < body.index("shutil.copy(stats, cached)")
             < body.index("unreached(measured"))
 
@@ -773,7 +773,8 @@ def test_the_preflight_runs_in_the_tree_mutmuts_stats_run_in(tmp_path):
     with mutmut_tree(tmp_path) as tree:
         assert preflight(["tests/test_reads.py"], tree) is None
     src = (ROOT / "scripts/mutation.py").read_text()
-    assert "preflight(tests, wt)" not in src and "preflight(tests, tree)" in src
+    # it runs in the tree; wt only places its temp files beside the worktree (P58-67 rec 4)
+    assert "preflight(tests, wt" not in src and "preflight(tests, tree, wt)" in src
     from scripts.mutation import SOURCE_GUARDS, runnable   # what this preflight found, left out
     assert {"tests/test_push_checks.py", "tests/test_shell_edit_hook.py",
             "tests/test_parser_bounds.py"} <= SOURCE_GUARDS
@@ -1268,6 +1269,153 @@ def test_a_worktree_sweeps_first_and_holds_its_lock_while_it_lives(tmp_path, mon
         os.utime(wt.parent, (then, then))   # past the minute: only its lock keeps it
         assert wt.parent not in mutation.sweep(tmp_path)
         assert wt.is_dir()
+
+
+def test_a_worktree_is_refused_before_git_when_the_disk_cant_hold_it(tmp_path, monkeypatch):
+    """P58-67 rec 4: the floor sat in mutation.py's main; a runner calling worktree() got none."""
+    from scripts import mutation
+    if _IN_GIT:   # the checkout's own bytes are counted, not WORKER_GB alone
+        assert mutation.worktree_need_gb() > mutation.WORKER_GB + 0.1
+    monkeypatch.setattr(mutation.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(mutation, "free_gb", lambda: 2.0)
+    monkeypatch.setattr(mutation, "worktree_need_gb", lambda: 3.9)
+    calls = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: calls.append(a))
+    with pytest.raises(SystemExit, match="2.0 GB free, a worktree and its tests need 3.9 GB"):
+        with mutation.worktree():
+            pass
+    assert calls == []
+    monkeypatch.setattr(mutation, "free_gb", lambda: 3.9)   # exactly the need: git runs, at ref
+
+    def git(argv, **kw):
+        calls.append(argv)
+        raise RuntimeError("git")
+    monkeypatch.setattr(mutation.subprocess, "run", git)
+    with pytest.raises(RuntimeError, match="git"):
+        with mutation.worktree("abc123"):
+            pass
+    assert calls[0][-1] == "abc123" and calls[0][3:6] == ["worktree", "add", "--detach"]
+
+
+def test_a_plant_runs_its_tests_exactly_and_never_plants_on_a_red_head(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from scripts import mutation
+    wt = tmp_path / "w"
+    (wt / "scripts").mkdir(parents=True)
+
+    @contextmanager
+    def fake_wt():
+        (wt / "scripts/x.py").write_text("A = 1\n")
+        yield wt
+    monkeypatch.setattr(mutation, "worktree", fake_wt)
+    seen = []
+    codes = iter([0, 1, 0, 1, 1])
+    monkeypatch.setattr(mutation.subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw)) or
+                        subprocess.CompletedProcess(cmd, next(codes), "1 passed\n", ""))
+    head = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings", mutation.basetemp(wt),
+            "tests/t.py"]
+    assert mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], None)[:2] == (
+        0, "caught")
+    assert [c for c, _ in seen] == [head, head] and seen[0][1]["cwd"] == wt
+    seen.clear()
+    mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], "k")
+    assert [c for c, _ in seen] == [head + ["-k", "k"]] * 2
+    seen.clear()
+    assert mutation._plant_run("scripts/x.py", "A = 1", "A = 2", ["tests/t.py"], None)[0] == 2
+    assert len(seen) == 1   # red without the plant: no planted run
+
+
+@pytest.mark.skipif(not _IN_GIT, reason="reads this checkout's HEAD")
+def test_check_takes_one_commit_from_anywhere_and_refuses_the_rest(tmp_path, monkeypatch,
+                                                                   capsys):
+    """PR #73's audit: an empty ref read the index and passed."""
+    from scripts import mutation
+    monkeypatch.chdir(tmp_path)   # no repo here: the ref is the checkout's
+    monkeypatch.setattr(mutation, "check", lambda base: [])
+    monkeypatch.setattr(sys, "argv", ["mutation.py", "--check", "HEAD"])
+    assert mutation.main() == 0
+    for bad in ("", "nope", "HEAD~1..HEAD"):
+        monkeypatch.setattr(sys, "argv", ["mutation.py", "--check", bad])
+        assert mutation.main() == 2
+        assert capsys.readouterr().err == f"pre-push: --check {bad!r} names no commit\n"
+
+
+def test_a_worktrees_need_is_heads_blobs_and_a_submodule_counts_none(monkeypatch):
+    from scripts import mutation
+    out = ("100644 blob 1a\t   1024\tREADME\n160000 commit 2b\t      -\tsub\n"
+           "100755 blob 3c\t   2048\tscripts/x.sh\n").replace("\t", " ", 2)
+    monkeypatch.setattr(mutation.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, out, ""))
+    mutation.worktree_need_gb.cache_clear()
+    try:
+        assert mutation.worktree_need_gb() == 3072 / 2**30 + mutation.WORKER_GB
+    finally:
+        mutation.worktree_need_gb.cache_clear()
+
+
+def test_the_preflight_and_mutmut_run_exactly_in_their_tree(tmp_path, monkeypatch):
+    from scripts import mutation
+    seen = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw)) or
+                        subprocess.CompletedProcess(cmd, 1, "FAILED tests/a.py::t\n", ""))
+    monkeypatch.setattr(mutation, "killed_beside", lambda started: "")
+    monkeypatch.delattr(mutation.os, "sched_getaffinity", raising=False)
+    wt = tmp_path / "w"
+    wt.mkdir()
+    for cpus, n in ((None, "1"), (3, "3"), (20, "8")):
+        monkeypatch.setattr(mutation.os, "cpu_count", lambda c=cpus: c)
+        assert mutation.preflight(["tests/a.py"], tmp_path, wt) == "FAILED tests/a.py::t"
+        cmd, kw = seen.pop()
+        assert cmd == [sys.executable, "-m", "pytest", "-q", "-n", n, "-p", "no:cacheprovider",
+                       "-rf", "--durations=0", mutation.basetemp(wt), "tests/a.py"]
+        assert kw["cwd"] == tmp_path and kw["env"]["PYTEST_DEBUG_TEMPROOT"] == str(tmp_path / "tmp")
+    mutation.preflight(["tests/a.py"], wt, None)   # no worktree: the tree it runs in
+    cmd, kw = seen.pop()
+    assert mutation.basetemp(wt) in cmd and kw["env"]["PYTEST_DEBUG_TEMPROOT"] == str(tmp_path / "tmp")
+    mutation.run_mutants(wt, ["scripts.x*"], {"duration_by_test": {"t": 0.1}}, False)
+    cmd, kw = seen.pop()
+    assert cmd == [str(mutation.ROOT / ".venv/bin/mutmut"), "run", "scripts.x*"] and kw["cwd"] == wt
+
+
+def _runs_in_worktree(tree):
+    """Each subprocess.run/Popen with a cwd= that starts pytest or mutmut: (call, its argv node)."""
+    import ast
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        names = {t.id: n.value for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+        for c in ast.walk(fn):
+            if not (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                    and c.func.attr in ("run", "Popen") and c.args
+                    and any(k.arg == "cwd" for k in c.keywords)):
+                continue
+            argv = c.args[0]
+            argv = names.get(argv.id, argv) if isinstance(argv, ast.Name) else argv
+            words = {n.value for n in ast.walk(argv) if isinstance(n, ast.Constant)
+                     and isinstance(n.value, str)}
+            if "pytest" in words or any(w.endswith("bin/mutmut") for w in words):
+                yield c, argv, "pytest" in words
+
+
+def test_every_pytest_or_mutmut_a_runner_starts_in_a_worktree_keeps_its_temp_beside_it():
+    """P58-67 rec 4: pytest's shared temp root held 43 GB, each killed session's folder locked
+    for 3 days. Every runner's tests write beside their worktree (in_worktree's pytest temp root) and pytest
+    gets basetemp(), or a new runner fills the disk again."""
+    import ast
+    seen, bad = 0, []
+    for f in sorted((ROOT / "scripts").glob("*.py")):
+        for c, argv, is_pytest in _runs_in_worktree(ast.parse(f.read_text())):
+            seen += 1
+            env = next((k.value for k in c.keywords if k.arg == "env"), None)
+            calls = {n.func.id for n in ast.walk(argv) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Name)}
+            if not (isinstance(env, ast.Call) and getattr(env.func, "id", "") == "in_worktree"):
+                bad.append(f"{f.name}:{c.lineno} env")
+            if is_pytest and "basetemp" not in calls:
+                bad.append(f"{f.name}:{c.lineno} basetemp")
+    assert seen >= 7 and bad == [], (seen, bad)
 
 
 @pytest.mark.parametrize("argv0, kept", [("/repo/.venv/bin/mutmut", False),

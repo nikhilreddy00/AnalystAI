@@ -234,9 +234,13 @@ def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_pat
     """P58-83: a red run says when the kernel OOM-killed a test database during it."""
     from contextlib import contextmanager, nullcontext
 
+    made = []
+
     @contextmanager
     def wt():
-        yield tmp_path
+        (w := tmp_path / f"w{len(made)}" / "mut").mkdir(parents=True)
+        made.append(w)
+        yield w
 
     class Red:
         stdout = iter(["1 failed\n"])
@@ -249,11 +253,17 @@ def test_a_red_suite_names_a_test_database_killed_beside_it(monkeypatch, tmp_pat
     monkeypatch.setattr(suite, "worktree", wt)
     monkeypatch.setattr(suite, "live", lambda *a, **k: nullcontext())
     real = suite.subprocess.Popen   # git's own calls go through it too (subprocess.run)
-    monkeypatch.setattr(suite.subprocess, "Popen",
-                        lambda argv, **k: Red() if "pytest" in argv else real(argv, **k))
+    seen = []
+    monkeypatch.setattr(suite.subprocess, "Popen", lambda argv, **k: (
+        seen.append((argv, k)) or Red()) if "pytest" in argv else real(argv, **k))
     monkeypatch.setattr(suite, "killed_beside", lambda since: "aai-mssql OOM-killed (P58-83)")
     assert suite.main([]) == 1
     assert "aai-mssql OOM-killed (P58-83)" in capsys.readouterr().out
+    # its pytest, exactly: the default options, or the ones given in their place
+    assert suite.main(["-x", "tests/test_a.py"]) == 1
+    for (argv, k), w, opts in zip(seen, made, (["-q", "-n", "8", "-rxfE"], ["-x", "tests/test_a.py"])):
+        assert argv == [str(suite.ROOT / ".venv/bin/python"), "-m", "pytest", suite.basetemp(w),
+                        *opts] and k["cwd"] == w, argv
 
 
 def test_a_linked_worktree_is_refused_with_the_main_checkout_named(monkeypatch, capsys):

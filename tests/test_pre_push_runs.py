@@ -91,11 +91,18 @@ def test_the_hook_runs_its_checks_in_order_and_the_long_call_holds_every_pick(tm
     order = [_at(calls, s) for s in (
         "uv run python scripts/push_checks.py evidence HEAD", FAST, "gh run list",
         "uv run ruff check .", "uv run --no-project python scripts/push_checks.py pip-audit",
-        "gitleaks git", "uv run python scripts/mutation.py --check", "uv run python scripts/"
+        "gitleaks git", "uv run python scripts/mutation.py --check",
+        "uv run python scripts/diff_mutants.py", "uv run python scripts/"
         "push_checks.py detached", "uv run python scripts/push_checks.py readers", LONG,
         "uv run python scripts/push_checks.py linux")]
     assert order == sorted(order), calls   # the fast guards before the nightly and anything slow
     assert calls[_at(calls, "uv run pytest -q -n 8 -rf tests/test_touch.py")] == LONG
+    base = subprocess.run([*GIT, "-C", str(tmp_path / "repo"), "rev-parse", "origin/main"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    for pick in ("push_checks.py readers", "mutation.py --check"):   # each diffs from the base
+        assert calls[_at(calls, f"uv run python scripts/{pick}")].endswith(f" {base}"), calls
+    assert calls[_at(calls, "uv run python scripts/diff_mutants.py")] == \
+        f"uv run python scripts/diff_mutants.py {base} --check", calls
     assert "conftest changed" not in got.stdout
     assert "pre-push: 3 test files picked" in got.stdout
 
@@ -121,3 +128,11 @@ def test_a_failed_check_stops_the_push_and_nothing_says_passed(tmp_path):
     got, calls = _push(tmp_path, STUB_FAIL="ruff")
     assert got.returncode == 3 and "all checks passed" not in got.stdout, got.stdout
     assert not [c for c in calls if c.startswith("uv run lint-imports")]
+
+
+@pytest.mark.skipif(shutil.which("shasum") is None, reason="the hook's tree() needs shasum")
+def test_a_red_mutant_check_stops_the_push(tmp_path):
+    """PR #73's audit: nothing pinned the hook's stop on diff_mutants' --check."""
+    got, calls = _push(tmp_path, STUB_FAIL="scripts/diff_mutants.py")
+    assert got.returncode == 3 and "all checks passed" not in got.stdout, got.stdout
+    assert not [c for c in calls if c.startswith("uv run python scripts/push_checks.py detached")]

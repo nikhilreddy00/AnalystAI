@@ -107,7 +107,8 @@ jobs:
         with:
           persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0   # tests/test_retro_ledger.py reads the retro commits (37 MB)
-      # Readers: scripts/ledger.py part_commits (base "main": test_wall_clock, test_plan_steps).
+      # Readers: none since PR #73 (ledger.py's BASE is origin/main); its removal, with sync.sh's
+      # and push_checks.py's copies, is in docs/handoff/phase5_8c.md.
       # Producers: checkout makes a local branch only for the ref it runs on, so a dispatch on a
       # branch had none (the nightly fix's dispatch run). Default: on main the step does nothing;
       # elsewhere main is made from origin/main (fetch-depth 0 fetched it).
@@ -180,6 +181,8 @@ jobs:
         run: uv run python scripts/push_checks.py evidence "$HEAD_SHA"
       # the pre-push hook's mutation gate again: the hook is opt-in and --no-verify skips it
       - run: uv run python scripts/mutation.py --check "$(git merge-base HEAD origin/main)"
+      # the hook's diff-mutant record check again (the runs, ~78 s a mutant, are the author's)
+      - run: uv run python scripts/diff_mutants.py "$(git merge-base HEAD origin/main)" --check
       - run: uv run python -m evals.run visualization --k 1 --max-usd 0.01 --fail-under 1.0
       - run: uv run python -m evals.run cleaning --k 1 --max-usd 0.01 --fail-under 1.0
       - run: uv run python -m evals.run ingestion --k 1 --max-usd 0.01 --fail-under 1.0

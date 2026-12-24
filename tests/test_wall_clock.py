@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ledger import merged_branches, note_parts, part_commits, session_start, transcript_points, wall_clock
+from scripts.ledger import (BASE, merged_branches, note_parts, part_commits, session_start,
+                            transcript_points, wall_clock)
 
 ROOT = Path(__file__).resolve().parents[1]
 SINCE = "2026-12-09"   # Part 6c-fixes-1b-v-1, the first part whose line is checked against git
@@ -96,7 +97,7 @@ def _parts():
     return out
 
 
-def _tool_line(branch: str, base: str = "origin/main", root: Path = ROOT, home=None) -> str:
+def _tool_line(branch: str, base: str = BASE, root: Path = ROOT, home=None) -> str:
     """What to paste instead of a wrong line: the tool's, or its refusal (retro 1b-3d-2)."""
     from scripts.ledger import clock_line
     try:
@@ -128,16 +129,16 @@ def test_every_parts_wall_clock_is_the_tools_line_and_true():
             m = NEW.fullmatch(line)
             assert m, f"{head}: {line!r} is not the tool's whole line; {_tool_line(branch)}"
             hours, first, _, last = m.groups()
-            got = part_commits(branch)
+            got = part_commits(branch, BASE)
             assert got, f"{head}: no commits of {branch}"
             ends = {f"{t:%Y-%m-%d %H:%M}" for t in got["times"] + ([got["merge"]] if got["merge"] else [])}
             assert last in ends, (head, last, _tool_line(branch))
-            pts = transcript_points(got["floor"]) if keeps else None
+            pts = transcript_points(got["reach"]) if keeps else None
             # on a machine with transcripts (this Mac, the pre-push hook), this repo's must be found,
             # from a worktree too (the full suite runs in one)
             assert pts is not None or not keeps or (head, branch, sec) != bound[-1], "no transcripts for this repo"
             if pts:
-                start = session_start(pts, branch, got["floor"])
+                start = session_start(pts, branch, got["floor"], got["reach"])
                 if start or (head, branch, sec) == bound[-1]:
                     zone = got["times"][0].tzinfo   # the tool prints in the commits' zone
                     assert start and f"{start.astimezone(zone):%Y-%m-%d %H:%M}" == first, (
@@ -190,24 +191,24 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     root, git = _repo(tmp_path)
     c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
     assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]
-    a = part_commits("5.8c-a", root=root)
+    a = part_commits("5.8c-a", "main", root=root)
     assert a and (a["floor"], a["merge"]) == (_at("2026-12-12T01:00:00-05:00"), _at("2026-12-12T04:00:00-05:00"))
     assert sorted(a["times"]) == [_at("2026-12-12T02:00:00-05:00"), _at("2026-12-12T03:00:00-05:00")]
     assert sorted(a["files"]) == ["a1", "a2"]
-    b = part_commits("5.8c-b", root=root)
+    b = part_commits("5.8c-b", "main", root=root)
     assert b and (b["floor"], b["merge"], sorted(b["files"])) == (_at("2026-12-12T05:00:00-05:00"),
                                                                   _at("2026-12-12T07:00:00-05:00"), ["b1", "i1"])
-    assert part_commits("5.8c-inner", root=root) is None and part_commits("5.8c-fake", root=root) is None
+    assert part_commits("5.8c-inner", "main", root=root) is None and part_commits("5.8c-fake", "main", root=root) is None
     from scripts.ledger import _merged_name
     assert _merged_name("Merge branch 'main' into 5.8c-b") is None and _merged_name("fix: x") is None
     with pytest.raises(subprocess.CalledProcessError):   # git's failure stops it, never reads as none
         merged_branches("no-such-rev", root)
-    c = part_commits("5.8c-c", root=root)   # checked out, not merged: its fork from main
+    c = part_commits("5.8c-c", "main", root=root)   # checked out, not merged: its fork from main
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
-    assert part_commits("5.8c-z", root=root) is None
+    assert part_commits("5.8c-z", "main", root=root) is None
     git("switch", "-q", "main")
-    assert part_commits("5.8c-c", root=root) is None   # neither merged nor checked out
+    assert part_commits("5.8c-c", "main", root=root) is None   # neither merged nor checked out
 
 
 def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_path):
@@ -216,7 +217,7 @@ def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_pat
     root, git = _repo(tmp_path)
     tip = tmp_path / "tip"
     git("worktree", "add", "-q", "--detach", str(tip), "5.8c-c")
-    c = part_commits("5.8c-c", root=tip)
+    c = part_commits("5.8c-c", "main", root=tip)
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
     # detached at another unmerged branch's tip (work past main, so a plant can't pass by an empty
@@ -227,8 +228,8 @@ def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_pat
     git("commit", "-qm", "d1")
     other = tmp_path / "other"
     git("worktree", "add", "-q", "--detach", str(other), "5.8c-d")
-    assert part_commits("5.8c-c", root=other) is None
-    assert part_commits("5.8c-d", root=other)["files"] == ["d1"]
+    assert part_commits("5.8c-c", "main", root=other) is None
+    assert part_commits("5.8c-d", "main", root=other)["files"] == ["d1"]
 
 
 def test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on(tmp_path):
@@ -240,10 +241,10 @@ def test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on(tmp_pat
     (root / "c2").write_text("c2")
     git("add", "c2")
     git("commit", "-qm", "c2")   # the branch moves on; the worktree doesn't
-    c = part_commits("5.8c-c", root=tip)
+    c = part_commits("5.8c-c", "main", root=tip)
     assert c and (c["times"], c["files"]) == ([_at("2026-12-12T08:00:00-05:00")], ["c1"])
     git("worktree", "add", "-q", "--detach", str(tmp_path / "main"), "main")   # an ancestor with
-    assert part_commits("5.8c-c", root=tmp_path / "main") is None               # no work of its own
+    assert part_commits("5.8c-c", "main", root=tmp_path / "main") is None               # no work of its own
 
 
 def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, monkeypatch):
@@ -253,15 +254,15 @@ def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, m
     git("switch", "-q", "--detach", "main")
     git("merge", "-q", "--no-ff", "-m", f"Merge {tip} into {main}", tip, at="2026-12-12T09:00:00-05:00")
     monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
-    assert part_commits("5.8c-c", root=root) is None
+    assert part_commits("5.8c-c", "main", root=root) is None
     monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-c")
-    c = part_commits("5.8c-c", root=root)
+    c = part_commits("5.8c-c", "main", root=root)
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
     c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
     assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]   # CI's own merge is no branch
     monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-a")   # a merged one is still read from its merge
-    a = part_commits("5.8c-a", root=root)
+    a = part_commits("5.8c-a", "main", root=root)
     assert a and a["merge"] == _at("2026-12-12T04:00:00-05:00")
 
 
@@ -340,6 +341,52 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
                 '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
     assert clock_line("main", "5.8c-b", root, home) == (
         "Wall clock: 1.5 h (session start 2026-12-12 05:30 → merge 2026-12-12 07:00)")
+
+
+def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
+    """PR #73 (D1-59 recurrence): cut from a PR's tip before that PR merged, then rebased onto the
+    merge, the branch's fork moved past its own first 1.4 h. The floor reaches one merge back only
+    for a branch with its own line there; the previous Part's main lines stay out."""
+    from scripts.ledger import clock_line
+    root, git = _repo(tmp_path)   # 5.8c-c forks at b's merge (07:00), its first parent at 05:00
+    home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
+        '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"main"}',      # 06:00, before the fork
+        '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"5.8c-c"}',    # 06:30: cut before 07:00
+        '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
+    assert clock_line("main", "5.8c-c", root, home) == (
+        "Wall clock: 2.0 h (session start 2026-12-12 06:00 → last commit 2026-12-12 08:00)")
+    # no line of its own before the fork: the main line there is the previous Part's
+    home2 = _transcripts(tmp_path / "p2", root, {"SLUG/s.jsonl": [
+        '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"main"}',      # 06:30
+        '{"timestamp":"2026-12-12T12:10:00Z","gitBranch":"5.8c-c"}']})  # 07:10
+    assert clock_line("main", "5.8c-c", root, home2) == (
+        "Wall clock: 0.8 h (session start 2026-12-12 07:10 → last commit 2026-12-12 08:00)")
+    # reach is the merge fork's first parent; a plain commit's fork keeps its own time
+    c, b = part_commits("5.8c-c", "main", root=root), part_commits("5.8c-b", "main", root=root)
+    assert c["reach"] == _at("2026-12-12T05:00:00-05:00") and b["reach"] == b["floor"]
+    # the window's edges: a line at reach's second is in, one at the floor's is the fork's own
+    reach, floor = c["reach"], c["floor"]
+    pts = [(_at("2026-12-12T04:30:00-05:00"), "main"), (reach, "5.8c-c")]
+    assert session_start(pts, "5.8c-c", floor, reach) == reach   # walk-back stops at reach
+    at_floor = [(_at("2026-12-12T06:30:00-05:00"), "main"), (floor, "5.8c-c")]
+    assert session_start(at_floor, "5.8c-c", floor, reach) == floor
+    # a checked-out branch forks from the base it is given, never local main (post-green audit:
+    # a stale main is D1-59's own path)
+    c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
+    old = part_commits("5.8c-c", c0, root=root)
+    assert old and old["floor"] == _at("2026-12-12T01:00:00-05:00") and "a1" in old["files"]
+
+
+def test_the_base_lives_once():
+    """PR #73 (D1-59 recurrence): part_commits defaulted to `main`, the CLI and the guard's
+    _tool_line to `origin/main`; a stale local main made the guard and the tool disagree."""
+    import inspect
+
+    from scripts import ledger
+    assert inspect.signature(ledger.part_commits).parameters["base"].default is inspect.Parameter.empty
+    assert inspect.signature(_tool_line).parameters["base"].default is ledger.BASE
+    main = (ROOT / "scripts/ledger.py").read_text().split('if __name__ == "__main__":', 1)[1]
+    assert "else BASE" in main and '"origin/main"' not in main and '"main"' not in main
 
 
 def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path):

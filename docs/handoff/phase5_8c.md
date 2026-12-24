@@ -423,6 +423,15 @@ Order:
             `tests/test_mutation_script.py:1111`;
             (d) pillow CVE-2026-137940 ignored in pip-audit: now in `AUDIT_IGNORES` with its
             review day, which stops the audit when passed (retro 1b-3d-2).
+          - Done in `5.8c-1b-3d-2-mutants` (PR #73): `scripts/diff_mutants.py`, every changed
+            tooling line mutated, its kills in `docs/mutation/diff_kills.json`, `--check` in CI
+            and the hook; CI required by the ruleset "main: CI must pass". Left for its follow-up
+            PR: (a) above as a `whole:scripts/aws_record.sh scripts/aws_host.sh` record on AWS
+            (ask first); operators it lacks (an assignment's delete, arithmetic, `not`, keyword
+            args, decorators); a `.py` tested only by subprocess picked via `doc_readers`; a guard
+            that the CI step never gets `continue-on-error`; the local-`main` steps (ci.yml's
+            "a local main", `sync.sh`'s, `push_checks.py`'s SETUP entry) and their two tests,
+            readerless since `ledger.BASE` is origin/main.
           - New at its plan: an unmounted uploads volume is recreated empty (compose and an
             upload's `mkdir(parents=True)`), so the root check sees only a root removed while
             running; a marker file at the root would see the rest.
