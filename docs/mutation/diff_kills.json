@@ -871,6 +871,7 @@
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"701e7c0413d1\", \"if red: | cond red=False\"]",
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"86c9641f034a\", \"code = subprocess.run([str(root / \\\".venv/bin/python\\\"), \\\"-m\\\", \\\"pytest\\\", \\\"-q\\\", \\\"-n\\\", \\\"8\\\", | drop-elt 'pytest'\"]",
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"92ae9dd37018\", \"code = subprocess.run([str(root / \\\".venv/bin/python\\\"), \\\"-m\\\", \\\"pytest\\\", \\\"-q\\\", \\\"-n\\\", \\\"8\\\", | drop-elt 'no:cacheprovider'\"]",
+"[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"9fce4367bdee\", \"if red: | cond red=True\"]",
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"b0a716b045cd\", \"code = subprocess.run([str(root / \\\".venv/bin/python\\\"), \\\"-m\\\", \\\"pytest\\\", \\\"-q\\\", \\\"-n\\\", \\\"8\\\", | drop-elt '-n'\"]",
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"b3d780e43a23\", \"return code or (1 if red else 0) | cond red=True\"]",
 "[\"scripts/push_checks.py\", \"bb0cb7ba5626\", \"bc9085969436\", \"print(f\\\"pre-push: git readers red in mutmut's tree (P58-81):\\\\n{red}\\\") | stmt Expr\"]",
