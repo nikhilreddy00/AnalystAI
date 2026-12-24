@@ -2203,7 +2203,8 @@
     "old": "parents = _git(root, \"log\", \"-1\", \"--format=%P\", fork).split()",
     "reason": "%p is the parents' abbreviated hashes: `git log -1 <abbrev>` names the same commit, and the count of parents is the same"
    }
-  ]
+  ],
+  "hash": "87af03a92877f192"
  },
  "scripts/ledger.py::_when": {
   "equivalents": [],
@@ -2257,7 +2258,8 @@
   "hash": "35d14384d15998a6"
  },
  "scripts/ledger.py::session_start": {
-  "equivalents": []
+  "equivalents": [],
+  "hash": "c4dfa37b81adcbe1"
  },
  "scripts/ledger.py::transcript_points": {
   "equivalents": [
