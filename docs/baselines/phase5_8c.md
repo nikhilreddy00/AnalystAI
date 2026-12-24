@@ -2895,7 +2895,7 @@ Retro:
 
 ## Part 1b-3d-2-mutants (2026-12-23, `5.8c-1b-3d-2-mutants`): every changed tooling line mutated, its kills recorded and checked
 
-Wall clock: 4.4 h (session start 2026-12-23 15:32 → last commit 2026-12-23 19:58)
+Wall clock: 8.4 h (session start 2026-12-23 14:07 → last commit 2026-12-23 22:31)
 
 The 1b-3d-2 retro's class fix for P58-136 (hand-picked tests and plants cover only the last
 audit's lines). `scripts/diff_mutants.py` mutates each line a branch adds under `scripts/` and
@@ -2960,3 +2960,4 @@ files tested only by subprocess, CI's continue-on-error guard.
 Retro:
 - the first record's 690 kills held unearned ones: whole-file rewrites, first-line keys, the work tree mutated, any red read as a kill → P58-136 (recurrence: the generated check named text near the code, not the code that ran; now keys hash the scope, a kill needs a failed test)
 - diff_mutants' run stopped "disk short" at 46 GB free, on tests printing the words as data → P58-67 (recurrence: the stop read the words alone; now a failing run reruns once and stops only on a disk still short)
+- the first push stopped on this note's wall clock: the tool said 15:32 (4.5 h), the guard 14:07 → D1-59 (recurrence: the base default lived in three copies, `main` stale since Dec 21; and the floor was the fork, which a rebase onto PR #72's merge moved past the branch's first 1.4 h; now one `BASE`, and a branch with its own earlier lines reaches one merge back)

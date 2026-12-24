@@ -429,7 +429,9 @@ Order:
             PR: (a) above as a `whole:scripts/aws_record.sh scripts/aws_host.sh` record on AWS
             (ask first); operators it lacks (an assignment's delete, arithmetic, `not`, keyword
             args, decorators); a `.py` tested only by subprocess picked via `doc_readers`; a guard
-            that the CI step never gets `continue-on-error`.
+            that the CI step never gets `continue-on-error`; the local-`main` steps (ci.yml's
+            "a local main", `sync.sh`'s, `push_checks.py`'s SETUP entry) and their two tests,
+            readerless since `ledger.BASE` is origin/main.
           - New at its plan: an unmounted uploads volume is recreated empty (compose and an
             upload's `mkdir(parents=True)`), so the root check sees only a root removed while
             running; a marker file at the root would see the rest.
