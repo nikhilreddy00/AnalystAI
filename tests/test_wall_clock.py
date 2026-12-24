@@ -328,19 +328,19 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',     # 07:40 local, after b's merge
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
-    assert clock_line(BASE,"5.8c-c", root, home) == (
+    assert clock_line(BASE, "5.8c-c", root, home) == (
         "Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit 2026-12-12 08:00)")
     with pytest.raises(SystemExit, match="^no transcript line on 5.8c-a"):
-        clock_line(BASE,"5.8c-a", root, home)
+        clock_line(BASE, "5.8c-a", root, home)
     with pytest.raises(SystemExit, match="^no Claude Code transcripts for this repo on this machine: run it where the part was worked$"):
-        clock_line(BASE,"5.8c-c", root, tmp_path / "none")
+        clock_line(BASE, "5.8c-c", root, tmp_path / "none")
     with pytest.raises(SystemExit, match=r"^no commits of 5.8c-z \(merged on HEAD's line, or checked out\)$"):
-        clock_line(BASE,"5.8c-z", root, home)
+        clock_line(BASE, "5.8c-z", root, home)
     # a merged part ends at its merge (5.8c-b: forked at 05:00, merged at 07:00)
     with (home / re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve())) / "s.jsonl").open("a") as f:
         f.write('{"timestamp":"2026-12-12T10:30:00Z","gitBranch":"main"}\n'
                 '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
-    assert clock_line(BASE,"5.8c-b", root, home) == (
+    assert clock_line(BASE, "5.8c-b", root, home) == (
         "Wall clock: 1.5 h (session start 2026-12-12 05:30 → merge 2026-12-12 07:00)")
 
 
@@ -354,13 +354,13 @@ def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
         '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"main"}',      # 06:00, before the fork
         '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"5.8c-c"}',    # 06:30: cut before 07:00
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
-    assert clock_line(BASE,"5.8c-c", root, home) == (
+    assert clock_line(BASE, "5.8c-c", root, home) == (
         "Wall clock: 2.0 h (session start 2026-12-12 06:00 → last commit 2026-12-12 08:00)")
     # no line of its own before the fork: the main line there is the previous Part's
     home2 = _transcripts(tmp_path / "p2", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"main"}',      # 06:30
         '{"timestamp":"2026-12-12T12:10:00Z","gitBranch":"5.8c-c"}']})  # 07:10
-    assert clock_line(BASE,"5.8c-c", root, home2) == (
+    assert clock_line(BASE, "5.8c-c", root, home2) == (
         "Wall clock: 0.8 h (session start 2026-12-12 07:10 → last commit 2026-12-12 08:00)")
     # reach is the merge fork's first parent; a plain commit's fork keeps its own time
     c, b = part_commits("5.8c-c", BASE, root=root), part_commits("5.8c-b", BASE, root=root)

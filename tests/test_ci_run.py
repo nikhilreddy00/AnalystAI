@@ -125,7 +125,8 @@ def test_wait_returns_green_only_when_nothing_is_pending_and_every_check_passed(
 def test_wait_is_red_on_a_failed_or_cancelled_check_and_names_it(slept, capsys, bucket, said):
     run, _ = _checks([("backend (0)", "pass"), ("zero-suites", bucket)])
     assert ci_run.wait("68", run=run, sleep=slept.append) == 1
-    assert f"ci_run: {said}" in capsys.readouterr().err and slept == []
+    got = capsys.readouterr()
+    assert f"ci_run: {said}" in got.err and "CI green" not in got.out and slept == []
 
 
 def test_wait_is_red_when_the_head_moves_or_the_hour_runs_out(slept, capsys):
@@ -145,9 +146,11 @@ def test_wait_is_red_when_the_head_moves_or_the_hour_runs_out(slept, capsys):
     assert "PR #68 is MERGED: nothing to wait on" in capsys.readouterr().err
     for poll, said in (([("backend (0)", "pending")], "backend (0)"), ([], "no checks reported")):
         ticks = iter(range(0, 10 ** 6, ci_run.WAIT_POLL_S))
-        run, _ = _checks(poll)
-        assert ci_run.wait("68", run=run, sleep=lambda s: None, clock=lambda: next(ticks)) == 1
+        run, _, naps = *_checks(poll), []
+        assert ci_run.wait("68", run=run, sleep=naps.append, clock=lambda: next(ticks)) == 1
         assert f"still pending after 60 min: {said}" in capsys.readouterr().err
+        # the hour is the cap, never an extra poll past it: polls at 0, 60, …, 3600 s
+        assert len(naps) == ci_run.WAIT_MAX_S // ci_run.WAIT_POLL_S - 1
     # a pr checks failure that isn't "no checks reported" is gh failing, never a wait (review)
     run, _ = _checks(ci_run.GhFailed("gh pr checks 68: HTTP 404"))
     assert ci_run.wait("68", run=run, sleep=slept.append) == 2
@@ -159,7 +162,8 @@ def test_gh_pr_checks_list_is_read_whatever_its_exit_and_anything_else_failing_i
     there: another call or exit with a list on stdout is gh failing (review: a cut list)."""
     import subprocess
     lst = '[{"name":"a","bucket":"pending"}]'
-    for verb, rc, out, err, read in ((("pr", "checks"), 8, lst, "", True), (("pr", "checks"), 1, lst, "", True),
+    for verb, rc, out, err, read in ((("pr", "view"), 0, '{"state":"OPEN"}', "", True),   # gh's 0
+                                     (("pr", "checks"), 8, lst, "", True), (("pr", "checks"), 1, lst, "", True),
                                      (("pr", "checks"), 4, lst, "rate limit", False),
                                      (("pr", "view"), 1, lst, "auth", False),
                                      (("pr", "checks"), 1, "", "no checks reported", False),
@@ -179,10 +183,10 @@ def test_wait_says_a_gh_failure_and_main_waits_only_after_a_run_exists(slept, ca
     assert ci_run.wait("68", run=broken, sleep=slept.append) == 2
     assert "can't ask GitHub: gh pr view 68: not logged in" in capsys.readouterr().err
     seen, ensure = [], ci_run.ensure
-    monkeypatch.setattr(ci_run, "wait", lambda pr, sha: seen.append((pr, sha)) or 0)
+    monkeypatch.setattr(ci_run, "wait", lambda pr, sha: seen.append((pr, sha)) or 7)   # wait's own code
     for code in (0, 1):
         monkeypatch.setattr(ci_run, "ensure", lambda pr, found, code=code: found.update(sha="abc123") or code)
-        assert ci_run.main(["68", "--wait"]) == code and ci_run.main(["68"]) == code
+        assert ci_run.main(["68", "--wait"]) == (7 if code == 0 else code) and ci_run.main(["68"]) == code
     assert seen == [("68", "abc123")]   # once, on ensure's sha: after its 0, and only with --wait
     run, _ = _gh([1])
     found: dict = {}
@@ -190,3 +194,19 @@ def test_wait_says_a_gh_failure_and_main_waits_only_after_a_run_exists(slept, ca
     for bad in ([], ["x"], ["68", "--wat"], ["68", "--wait", "1"]):
         with pytest.raises(SystemExit, match="usage"):
             ci_run.main(bad)
+
+
+def test_the_script_exits_with_mains_code(tmp_path):
+    """The shell (and a background wait) reads the process's exit, never main's return: a merged
+    PR is 2 from the command line too (diff_mutants survivor: `sys.exit` dropped was exit 0)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho '{\"headRefOid\": \"abc123\", \"state\": \"MERGED\"}'\n")
+    gh.chmod(0o755)
+    root = Path(ci_run.__file__).resolve().parents[1]
+    got = subprocess.run([sys.executable, "scripts/ci_run.py", "68", "--wait"], cwd=root, text=True,
+                         capture_output=True, env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert got.returncode == 2 and "PR #68 is MERGED" in got.stderr, got

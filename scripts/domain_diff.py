@@ -118,8 +118,7 @@ def main() -> None:
             from tests.test_dashboard_filters import PACK_DATASETS
             names = [*PACK_DATASETS, *OTHER]
         return _dump(sys.argv[2], names)
-    sys.path.append(str(ROOT))   # here, past _dump: its child's path is the base's tree
-    from scripts.push_checks import base_ref
+    from scripts.push_checks import base_ref   # here, past _dump: its child's path is the base's tree
     ap = argparse.ArgumentParser()
     ap.add_argument("base", type=base_ref, help="the ref before this branch (origin/main, a SHA)")
     ap.add_argument("--datasets", help="comma-separated; default: the base's PACK_DATASETS + non-pack")
