@@ -67,9 +67,10 @@ def _writer(uploads, name="f.csv", uid="u1"):
     return write, calls
 
 
-async def _upload(store, uploads, h, name="orders", cols=COLS, uid="u1", dataset_id=None, rv=1):
+async def _upload(store, uploads, h, name="orders", cols=COLS, uid="u1", dataset_id=None, rv=1,
+                  rows=10):
     write, calls = _writer(uploads, uid=uid)
-    got = await store.register_upload(uid, name=name, content_hash=h, columns=cols, rows=10,
+    got = await store.register_upload(uid, name=name, content_hash=h, columns=cols, rows=rows,
                                       write_file=write, dataset_id=dataset_id, reader_version=rv)
     return got, calls
 
@@ -474,11 +475,12 @@ async def test_bytes_an_older_reader_read_are_read_again_and_restamped(store, up
     (ds, v, _), _ = await _upload(store, uploads, "H1", rv=1)
     assert (await store.existing_upload("u1", content_hash="H1", reader_version=1))[1].id == v.id
     assert await store.existing_upload("u1", content_hash="H1", reader_version=2) is None
-    (_, again, status), calls = await _upload(store, uploads, "H1", cols=["day", "region"], rv=2)
+    (_, again, status), calls = await _upload(store, uploads, "H1", cols=["day", "region"], rv=2,
+                                              rows=11)
     assert status == "existing" and again.id == v.id and calls == []
     stored = (await store.get_dataset(ds.id, "u1")).versions
     assert [(s.id, s.reader_version, s.columns, s.rows) for s in stored] == [
-        (v.id, 2, ["day", "region"], 10)]
+        (v.id, 2, ["day", "region"], 11)]   # rows too (test review: they never changed)
     assert (await store.existing_upload("u1", content_hash="H1", reader_version=2))[1].id == v.id
 
 

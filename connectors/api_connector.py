@@ -96,7 +96,9 @@ def _page_target(body: bytes, _suffix: str, *, key: str | None, followed: frozen
     elif key:
         nxt = data.get(key)
     else:
-        nxt = data.get("next") or data.get("next_url") or (data.get("links") or {}).get("next")
+        links = data.get("links")   # only an object's `next` is a link (a list: the API's shape)
+        nxt = data.get("next") or data.get("next_url") or (
+            links.get("next") if isinstance(links, dict) else None)
     # (an empty or absent next is the REST end of data, by convention; Stripe and Shopify say
     # "more" apart from the cursor, so there a missing one is refused)
     problem = cursor_problem(set(followed), nxt) if nxt else None
@@ -140,6 +142,8 @@ async def _off_the_clock(deadline: asyncio.Timeout, read):
     deadline.reschedule(None)
     try:
         return await read
+    except TimeoutError as exc:   # the deadline can't fire while stopped: never the API's
+        raise RuntimeError(f"the reader timed out reading an API page: {exc!r}") from exc
     finally:
         deadline.reschedule(loop.time() + left)
 

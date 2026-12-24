@@ -532,6 +532,87 @@ async def test_records_that_arent_objects_are_the_apis_shape_never_our_bug(api):
     assert e.value.detail == "api shape" and "int values, not records" in e.value.user_message
 
 
+@pytest.mark.parametrize("cursor", [
+    {"next": "https://api.example.com/1"}, {"next_url": "https://api.example.com/1"},
+    {"links": {"next": "https://api.example.com/1"}}, {"cursor_url": "https://api.example.com/1"}])
+async def test_every_next_link_form_is_followed_through_the_child(api, cursor):
+    """1b-3d-3 test review: only `next` was served, so a child that dropped `next_url`,
+    `links.next` or a configured `pagination_key` stopped after page one without a word."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], **cursor}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}]}
+    key = "cursor_url" if "cursor_url" in cursor else None
+    df, _ = await _api_load(url="https://api.example.com/0", pagination_key=key)
+    assert df["id"].tolist() == [0, 1]
+
+
+@pytest.mark.parametrize("links", [["https://api.example.com/1"], "https://api.example.com/1", 3])
+async def test_links_that_arent_an_object_are_no_next_link_never_our_bug(api, links):
+    """1b-3d-3 review (pre-existing): `links` as a list or text raised AttributeError, said as
+    "the data-loading step stopped unexpectedly". Only `links.next` is a link: the page is the
+    last, as with no next at all."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "links": links}
+    df, _ = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0]
+
+
+async def test_a_reader_timeout_is_ours_never_the_apis_slowness(api, monkeypatch):
+    """1b-3d-3 review: the deadline is paused while a page is read, so a TimeoutError from the
+    read (an ETIMEDOUT OSError is one) can't be the API's; said as "the API didn't finish", the
+    operator never heard of it. It is our bug. The deadline is restored after a read that
+    raises (the next page is still timed)."""
+    import connectors.api_connector as ac
+
+    async def timed_out(*a, **k):
+        raise TimeoutError("ETIMEDOUT")
+    monkeypatch.setattr(ac, "read_untrusted", timed_out)
+    api[0]["https://api.example.com/x"] = {"data": [{"id": 0}]}
+    with pytest.raises(RuntimeError, match="reader timed out"):
+        await _api_load()
+
+    async def refused(*a, **k):
+        raise IngestionError("api", "refused in the child")
+    monkeypatch.setattr(ac, "read_untrusted", refused)
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert e.value.user_message == "refused in the child"
+
+
+async def test_an_empty_answer_loads_no_rows_and_reads_nothing(api, monkeypatch):
+    """1b-3d-3 test review: a page with no records is an empty frame, no note, no final read."""
+    import connectors.api_connector as ac
+    reads = []
+    real = ac.read_untrusted
+
+    async def counted(source, *a, **k):
+        reads.append(len(source))
+        return await real(source, *a, **k)
+    monkeypatch.setattr(ac, "read_untrusted", counted)
+    api[0]["https://api.example.com/x"] = {"data": []}
+    df, conn = await _api_load()
+    assert df.empty and not conn.read_info.get("notes") and len(reads) == 1   # the page only
+
+
+async def test_the_truncation_note_counts_the_records_kept(api, monkeypatch):
+    """1b-3d-3 test review: only the note's start was checked, so `total` in place of the kept
+    count told the user the wrong number."""
+    import connectors.api_connector as ac
+    monkeypatch.setattr(ac, "MAX_RECORDS", 2)
+    api[0]["https://api.example.com/x"] = {"data": [{"id": i} for i in range(5)]}
+    df, conn = await _api_load()
+    assert len(df) == 2 and any(n.startswith(f"{TRUNCATED}2 rows")
+                                for n in conn.read_info["notes"])
+
+
+@pytest.mark.parametrize("body", [b"[" * 100_000, b"\xff\xfe\xff\x00\xd8", b"<html>"])
+def test_an_answer_that_isnt_json_is_said_so_in_the_child(body):
+    """1b-3d-3 test review: the depth (RecursionError) and the encoding (UnicodeDecodeError)
+    refusals were untested; without them the child says our bug."""
+    from connectors import api_connector as ac
+    with pytest.raises(IngestionError) as e:
+        ac._page_target(body, ".json", key=None, followed=frozenset(), limit=100)
+    assert e.value.user_message == "The API's answer isn't JSON."
+
+
 async def test_the_apis_deadline_never_counts_the_readers_queue(api, monkeypatch):
     """1b-3d-3: each page waits its turn in the container's one reader queue, behind uploads and
     runs (up to 120 s each); FETCH_DEADLINE_S is the network's, so a load behind them is never

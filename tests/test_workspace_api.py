@@ -146,6 +146,27 @@ async def test_bytes_an_older_reader_read_are_read_once_more_then_answered_exist
     assert len(reads) == 2   # now read by the current reader: the hash answers
 
 
+async def test_stored_bytes_the_new_reader_refuses_are_refused_and_keep_their_stamp(
+        ws, monkeypatch):
+    """1b-3d-3 test review: the reason a reader version exists: bytes stored under an older
+    reader that the current one refuses get the reader's 400, never "existing", and the version
+    keeps its old stamp (it was never read by this reader)."""
+    from agents.errors import IngestionError
+    from connectors import csv_connector
+    client, _, deps, csv = ws
+    first = (await _upload(client, csv)).json()
+    monkeypatch.setattr(csv_connector, "READER_VERSION", csv_connector.READER_VERSION + 1)
+
+    async def refuses(*a, **k):
+        raise IngestionError("binary content", "This file can't be read as a table.")
+    monkeypatch.setattr(connectors, "read_untrusted", refuses)
+    r = await _upload(client, csv)
+    assert r.status_code == 400 and "can't be read as a table" in r.text
+    ds = await deps.session_store.get_dataset(first["dataset_id"], "u1")
+    assert [(v.id, v.reader_version) for v in ds.versions] == [
+        (first["dataset_version_id"], csv_connector.READER_VERSION - 1)]
+
+
 async def test_a_file_name_only_ever_names_the_dataset_by_its_base_name(ws):
     """5.8b security review: an upload's or a share link's name (a server's Content-Disposition)
     names the dataset only; a path in it, with either slash, is cut to its base name."""

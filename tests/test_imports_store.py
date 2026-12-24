@@ -158,8 +158,13 @@ async def test_an_unchanged_table_is_known_by_its_hash_and_the_reader_that_read_
     latest = (await store.get_dataset(did, "u1")).latest
     assert (latest.id, latest.reader_version, latest.columns) == (again.id, 2, ["id", "amount"])
     assert await unchanged("b" * 64, rv=2) and v1.reader_version == 1
+    # bytes back to an earlier version's: a new version whose stored hash carries a suffix
+    # (`a-3`), still known by its bytes (test review: `_latest_is`'s suffix was never asked)
+    await store.add_import_version("u1", did, content_hash="a" * 64, columns=["id"], rows=1,
+                                   write_file=write, reader_version=2)
+    assert await unchanged("a" * 64, rv=2) and not await unchanged("b" * 64, rv=2)
     await store.delete_import(imp.id, "u1", with_tables=True)
-    assert not await unchanged("b" * 64, rv=2)
+    assert not await unchanged("a" * 64, rv=2)
 
 
 async def test_one_refresh_holds_the_row(store):
