@@ -356,13 +356,14 @@ def test_a_shell_files_end_closes_what_it_leaves_open_and_a_heredoc_in_a_heredoc
     assert spans("cat <<EOF\nEOF\nrun\n") == [(1, 2), (3, 3)]
     assert sorted(dm.arid_shell("cat <<A\ncat <<B\nA\nrun\nB\n".splitlines(True))) == [2, 3]
     assert sorted(dm.arid_shell("done | sort\nrun\n".splitlines(True))) == [1]
+    assert sorted(dm.arid_shell("f() {\n  :\n}\n( :\n)\n".splitlines(True))) == [3, 5]   # alone
     # a word just past an echo's $(…) is its text, never a word inside it
     assert [(m.op, m.token) for m in dm.shell_mutants("scripts/x.sh", "echo $(git x)$y\n", {1})
             ] == [("delete", ""), ("drop-word", "$(git x)")]
     # line 1 is no `\` line's tail: the file's last line is no line before it
-    ms = dm.shell_mutants("scripts/x.sh", "run a\nrun b \\\n  c\n", {1})
-    assert [(m.op, m.source) for m in ms] == [("delete", ":\nrun b \\\n  c\n"),
-                                               ("swap", "run b \\\n  c\nrun a\n")]
+    ms = dm.shell_mutants("scripts/x.sh", "run a\nrun b \\\n", {1})
+    assert [(m.op, m.source) for m in ms] == [("delete", ":\nrun b \\\n"),
+                                               ("swap", "run b \\\nrun a\n")]
 
 
 def test_only_the_changed_lines_are_mutated_and_a_header_line_counts_for_its_statement():

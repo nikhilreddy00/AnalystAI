@@ -91,6 +91,27 @@ def test_the_python_operators_on_fixed_lines_and_each_mutant_compiles():
         assert m.source != PY
 
 
+def test_the_join_keeps_its_operator_the_main_guard_is_never_true_on_import_and_the_helpers():
+    ms = dm.python_mutants("scripts/x.py", "A = a and b and c\n", {1})
+    assert sorted(m.source for m in ms if m.op == "drop-conj") == [
+        "A = (a) and (b)\n", "A = (a) and (c)\n", "A = (b) and (c)\n"]
+    # True and `!=` exit on import (pytest's INTERNALERROR: no verdict); False is the script's
+    src = "def main():\n    return 0\n\n\nif __name__ == '__main__':\n    main()\n"
+    assert {(m.op, m.token) for m in dm.python_mutants("scripts/x.py", src, {5})} == {
+        ("cond", "__name__ == '__main__'=False"), ("str", "'__main__'->''")}
+    with __import__("pytest").raises(ValueError):
+        dm._seg("x", dm.ast.Name("x"))   # a node with no position has no source
+    assert dm._seg("[*a, b]", (e := dm.ast.parse("[*a, b]").body[0].value.elts)[0]) == "*a"
+    assert dm._seg("[*a, b]", e[1]) == "(b)"
+    with __import__("pytest").raises(ValueError):
+        dm._top(dm.ast.parse("A = 1\n"), 9)
+
+
+def test_a_node_with_no_source_has_no_mutant(monkeypatch):
+    monkeypatch.setattr(dm.ast, "get_source_segment", lambda text, n: None)
+    assert dm.python_mutants("scripts/x.py", "if x:\n    pass\n", {1}) == []
+
+
 def test_a_gated_files_mutmut_functions_are_left_to_mutmut_its_main_is_not():
     src = "def g(a):\n    return a + 1\n\n\nif __name__ == '__main__':\n    print(g(1))\n"
     ms = dm.python_mutants("scripts/ledger.py", src, {2, 5, 6})   # ledger.py is GATED
@@ -169,6 +190,7 @@ def test_a_survivor_fails_the_run_and_an_equivalent_named_with_its_reason_passes
     assert dm.run(base, root, rev, workers=2) == 1
     out = capsys.readouterr().out
     assert f"SURVIVED  {survivor}" in out and "killed 1, survived 1" in out, out
+    assert out.startswith("diff_mutants: 2 mutants on 2 worktrees (100.0 GB free)\n"), out
     # the kill is recorded; the survivor is not; --check reads HEAD's record and names it
     assert json.loads((root / dm.RECORD).read_text()) == [killed]
     assert dm.check(base, root, rev) == 1   # the record isn't committed: HEAD's has none
@@ -184,6 +206,7 @@ def test_a_survivor_fails_the_run_and_an_equivalent_named_with_its_reason_passes
     ran = []
     monkeypatch.setattr(dm, "_pytest", lambda *a: ran.append(a) or (1, 0.1, ""))
     assert dm.run(base2, root2, rev2, workers=2) == 0 and ran == []   # recorded: none runs again
+    assert capsys.readouterr().out == "diff_mutants: 2 mutants, each killed or named\n"
 
 
 def test_an_orphan_equivalent_an_untested_file_and_a_red_head_fail(monkeypatch, tmp_path, capsys):
@@ -275,7 +298,7 @@ def test_pytest_runs_in_its_worktree_and_a_timeout_kills_its_whole_group(tmp_pat
         raise AssertionError("the grandchild outlived its timed-out pytest")
 
 
-def test_a_reset_leaves_the_worktree_as_its_commit(tmp_path):
+def test_a_reset_leaves_the_worktree_as_its_commit(tmp_path, capfd):
     root = tmp_path / "root"
     _, rev = _repo(root, {"scripts/x.py": "A = 1\n", ".gitignore": "__pycache__/\n"})
     wt = tmp_path / "w"
@@ -285,7 +308,9 @@ def test_a_reset_leaves_the_worktree_as_its_commit(tmp_path):
     (wt / "left.txt").write_text("a test's\n")
     (wt / "scripts/__pycache__").mkdir()
     (wt / "scripts/__pycache__/x.pyc").write_text("stale")   # a same-size mutant would reuse it
+    capfd.readouterr()
     dm.reset(wt, rev)
+    assert capfd.readouterr() == ("", "")   # each mutant's: quiet in the run's output
     assert _git(wt, "rev-parse", "HEAD") == rev and (wt / "scripts/x.py").read_text() == "A = 1\n"
     assert not (wt / "left.txt").exists() and not (wt / "scripts/__pycache__").exists()
 
@@ -339,3 +364,13 @@ def test_a_key_is_its_scopes_text_one_text_one_key_wherever_it_moves(tmp_path):
     dup = one + "\n\n" + one
     first, second = _key(dup, 2, tmp_path / "g"), _key(dup, 6, tmp_path / "h")
     assert first.isdisjoint(second) and first.isdisjoint(_key(one, 2, tmp_path / "i"))
+
+
+def test_a_shell_files_scope_is_the_whole_file(tmp_path):
+    sh = "#!/bin/sh\nrun a\nrun b\n"
+    base, rev = _repo(tmp_path, {"scripts/run.sh": sh})
+    keys = list(dm.keyed(dm.mutants(base, tmp_path, rev), tmp_path, rev))
+    assert {json.loads(k)[1] for k in keys} == {dm._sha(sh)} and len(keys) == 3
+    assert dm.orphans(keys, tmp_path, rev) == []
+    rev2 = _commit(tmp_path, {"scripts/run.sh": sh + "run c\n"})   # any edit: every key re-earned
+    assert dm.orphans(keys, tmp_path, rev2) == keys

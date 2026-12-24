@@ -58,9 +58,13 @@ EQUIV = "docs/mutation/diff_equivalents.json"
 # the killed keys, as gate.json is mutmut's: a run writes them, --check (CI, the hook) reads HEAD's
 RECORD = "docs/mutation/diff_kills.json"
 CAP = 500   # mutants per run (~78 s each on 8 Mac workers); the rest the next run, from the record
-# a file whose test isn't tests/test_<stem>.py
-OWN_TEST = {".githooks/pre-push": "tests/test_pre_push_runs.py",
-            "scripts/live_check/up.sh": "tests/test_live_check_up.py"}
+# a file whose own tests aren't tests/test_<stem>.py: all run on each of its mutants (PR #73's
+# record: the generator's helpers survived, their golden test naming only python_mutants)
+OWN_TEST = {".githooks/pre-push": ("tests/test_pre_push_runs.py",),
+            "scripts/live_check/up.sh": ("tests/test_live_check_up.py",),
+            "scripts/diff_mutants.py": ("tests/test_diff_mutants.py", "tests/test_diff_mutants_run.py",
+                                        "tests/test_diff_mutants_golden.py")}
+MAIN = "__name__ == '__main__'"
 
 
 def refuse(msg: str):
@@ -310,8 +314,8 @@ def _edits(s: ast.stmt):
         if isinstance(n, ast.Compare):   # each operator of a chain its own; CMP holds every one
             for i, o in enumerate(n.ops):
                 yield n, "cmp", type(o).__name__, ("ops", i)
-        if isinstance(n, (ast.List, ast.Tuple, ast.Set)) and len(n.elts) > 1 and \
-                isinstance(getattr(n, "ctx", ast.Load()), ast.Load):
+        if isinstance(n, (ast.List, ast.Tuple, ast.Set)) and len(n.elts) > 1:   # a store's: the
+            # guard drops it (its text parses as a load)
             for i, e in enumerate(n.elts):
                 if not isinstance(e, ast.Starred):
                     yield n, "drop-elt", ast.unparse(e)[:50], ("elts", i)
@@ -396,8 +400,8 @@ def _top(tree: ast.Module, line: int) -> tuple[int, int]:
     """The top-level statement holding line, decorators included: a key's scope."""
     for s in tree.body:
         first = min([s.lineno] + [d.lineno for d in getattr(s, "decorator_list", [])])
-        if first <= line <= (end := s.end_lineno or s.lineno):
-            return first, end
+        if first <= line <= s.end_lineno:  # pyright: ignore[reportOperatorIssue] (parse sets it)
+            return first, s.end_lineno
     raise ValueError(f"line {line} is in no top-level statement")
 
 
@@ -413,6 +417,9 @@ def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
         if not (changed & _lines(s)) or s.lineno in theirs:   # a docstring has no edit
             continue
         for target, op, token, edit in _edits(s):
+            if edit in (("test", True), ("ops", 0)) and isinstance(s, ast.If) and ast.unparse(
+                    s.test) == MAIN:   # it exits on import: pytest's INTERNALERROR, no verdict
+                continue
             try:
                 src = _splice(text, *_apply(target, edit, text))
                 mutated = ast.parse(src)
@@ -446,8 +453,8 @@ def tests_for(f: str, root: Path, line: int | None, rev: str) -> list[str]:
     no test names (reached through its callers) gets every importer: never untested for that."""
     tests = _tests(root, rev)
     stem = Path(f).stem.replace('-', '_')
-    picked = [t for t in (OWN_TEST.get(f), f"tests/test_{stem}.py", f"tests/test_{stem}_script.py")
-              if t in tests][:1]
+    picked = [t for t in OWN_TEST.get(f, ()) if t in tests] or [
+        t for t in (f"tests/test_{stem}.py", f"tests/test_{stem}_script.py") if t in tests][:1]
     if f.endswith(".py"):
         top = next((s for s in ast.parse(show(root, rev, f)).body
                     if s.lineno <= line <= s.end_lineno), None) if line else None
@@ -699,7 +706,7 @@ def resolve(base: str, root: Path = ROOT) -> tuple[str, str]:
     if base.startswith("whole:"):
         return base, rev
     got = git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).strip()
-    if not base or not got:
+    if not got:   # an empty base too: `^{commit}` names none
         refuse(f"{base!r} names no commit")
     return git(root, "merge-base", got, rev).strip(), rev
 

@@ -23,7 +23,7 @@ def test_the_script_prints_its_use_and_exits_2_with_no_base_or_an_option():
         assert "--check" in got.stdout and "--list" in got.stdout
 
 
-def test_an_empty_or_unknown_base_is_refused_in_both_scripts(tmp_path):
+def test_an_empty_or_unknown_base_is_refused_in_both_scripts(tmp_path, capsys):
     """PR #73's audit: an empty base was an empty diff and a pass; mutation.py's `_at("", f)` read
     the index and passed."""
     base, rev = _repo(tmp_path, {"scripts/x.py": "A = 1\n"})
@@ -31,6 +31,7 @@ def test_an_empty_or_unknown_base_is_refused_in_both_scripts(tmp_path):
         with pytest.raises(SystemExit) as e:
             dm.resolve(bad, tmp_path)
         assert e.value.code == 2
+        assert capsys.readouterr().out == f"diff_mutants: {bad!r} names no commit\n"
         got = subprocess.run([sys.executable, "scripts/mutation.py", "--check", bad], cwd=ROOT,
                              capture_output=True, text=True, timeout=120)
         assert got.returncode == 2 and "names no commit" in got.stderr, (bad, got.stderr)
@@ -38,6 +39,7 @@ def test_an_empty_or_unknown_base_is_refused_in_both_scripts(tmp_path):
     side = _commit(tmp_path, {"scripts/y.py": "B = 1\n"})
     _git(tmp_path, "checkout", "-q", rev)
     assert dm.resolve(side, tmp_path) == (rev, rev) and dm.resolve(base, tmp_path) == (base, rev)
+    assert dm.resolve("whole:scripts/x.py", tmp_path) == ("whole:scripts/x.py", rev)   # as given
 
 
 def test_main_sends_each_command_to_its_own_and_lists_each_mutants_tests(monkeypatch, capsys):
@@ -86,8 +88,13 @@ def test_the_check_names_each_gap_and_passes_only_with_none(monkeypatch, tmp_pat
     assert dm.check(base, root, rev) == 1
     out = capsys.readouterr().out
     assert out.count("UNRECORDED  ") == 2 and "2 of 2 mutants neither killed" in out
+    assert "uncommitted" not in out
+    (root / "scripts/x.py").write_text("A = [1]\n")   # the work tree's edit: said, never mutated
+    note = "diff_mutants: uncommitted edits in scripts/, .githooks/ or tests/ are not mutated"
+    assert dm.check(base, root, rev) == 1 and capsys.readouterr().out.startswith(note)
+    assert dm.run(base, root, rev, workers=1) == 0 and capsys.readouterr().out.startswith(note)
+    _git(root, "checkout", "-q", "--", "scripts/x.py")
     assert f"uv run python scripts/diff_mutants.py {base}" in out
-    assert dm.run(base, root, rev, workers=1) == 0
     assert dm.check(base, root, rev := _commit(root)) == 0
     assert capsys.readouterr().out.endswith("diff_mutants: 2 mutants, each killed or named\n")
     gone = json.dumps(["scripts/gone.py", "0", "0", "B = 1 | drop-elt 1"])   # its file is gone
@@ -221,7 +228,7 @@ def test_the_picker_takes_named_importers_a_shells_readers_and_its_own_test(monk
     assert dm.tests_for("scripts/m.py", tmp_path, None, rev) == [
         "tests/test_m.py", "tests/test_a.py", "tests/test_b.py"]   # no line: all
     assert dm.tests_for("scripts/run.sh", tmp_path, 2, rev) == ["tests/test_sh.py"]   # unparsed
-    monkeypatch.setitem(dm.OWN_TEST, "scripts/run.sh", "tests/test_odd.py")
+    monkeypatch.setitem(dm.OWN_TEST, "scripts/run.sh", ("tests/test_odd.py", "tests/test_x.py"))
     dm.tests_for.cache_clear()
     assert dm.tests_for("scripts/run.sh", tmp_path, 2, rev) == ["tests/test_odd.py",
                                                                 "tests/test_sh.py"]
@@ -260,7 +267,13 @@ def test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope(tmp_path
                               "tests/test_m_script.py": "X = 1\n",   # by its name alone
                               ".githooks/pre-push": "#!/bin/sh\nexit 0\n"})
     assert dm.tests_for("scripts/m.py", tmp_path, 1, rev) == ["tests/test_m_script.py"]
+    (tmp_path / ".githooks/pre-push").chmod(0o755)   # the real hook's mode
+    rev = _commit(tmp_path)
+    assert dm.tracked(tmp_path, rev)[".githooks/pre-push"] == "100755"
     assert dm.in_scope(".githooks/pre-push", tmp_path, rev) is True
+    # the generator's own tests, all three on each of its mutants
+    assert dm.tests_for("scripts/diff_mutants.py", ROOT, 70, dm.git(ROOT, "rev-parse", "HEAD")
+                        .strip())[:3] == list(dm.OWN_TEST["scripts/diff_mutants.py"])
 
 
 def test_a_gated_files_mutmut_function_is_skipped_and_its_neighbour_is_not(monkeypatch):
