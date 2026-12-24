@@ -348,7 +348,7 @@ def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
     merge, the branch's fork moved past its own first 1.4 h. The floor reaches one merge back only
     for a branch with its own line there; the previous Part's main lines stay out."""
     from scripts.ledger import clock_line
-    root, _ = _repo(tmp_path)   # 5.8c-c forks at b's merge (07:00), its first parent at 05:00
+    root, git = _repo(tmp_path)   # 5.8c-c forks at b's merge (07:00), its first parent at 05:00
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"main"}',      # 06:00, before the fork
         '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"5.8c-c"}',    # 06:30: cut before 07:00
@@ -370,6 +370,11 @@ def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
     assert session_start(pts, "5.8c-c", floor, reach) == reach   # walk-back stops at reach
     at_floor = [(_at("2026-12-12T06:30:00-05:00"), "main"), (floor, "5.8c-c")]
     assert session_start(at_floor, "5.8c-c", floor, reach) == floor
+    # a checked-out branch forks from the base it is given, never local main (post-green audit:
+    # a stale main is D1-59's own path)
+    c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
+    old = part_commits("5.8c-c", c0, root=root)
+    assert old and old["floor"] == _at("2026-12-12T01:00:00-05:00") and "a1" in old["files"]
 
 
 def test_the_base_lives_once():

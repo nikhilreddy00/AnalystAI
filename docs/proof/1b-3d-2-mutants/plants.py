@@ -153,4 +153,9 @@ PLANTS = [
   'old': '        if not (tests := runnable(files)):',
   'new': '        if not (tests := runnable(files)) or True:',
   'tests': ['tests/test_push_checks.py::test_the_git_readers_run_again_as_a_records_preflight_runs_them']},
+ {'name': "d31 a checked-out branch forks from local main, not its given base (post-green audit L3)",
+  'file': 'scripts/ledger.py',
+  'old': '        return _span(root, base, "HEAD", None)',
+  'new': '        return _span(root, "main", "HEAD", None)',
+  'tests': ['tests/test_wall_clock.py::test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines']},
 ]
