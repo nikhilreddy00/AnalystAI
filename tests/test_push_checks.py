@@ -985,7 +985,8 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
 
 
 @pytest.mark.parametrize("ref, said", [*((r, "is local main") for r in (
-    "main", "heads/main", "refs/heads/main", "main~1", "main^", "Main", "refs/heads/MAIN")),
+    "main", "heads/main", "refs/heads/main", "main~1", "main^", "Main", "refs/heads/MAIN",
+    "main^^", "main~1^2", "main^{commit}", "main@{1}")),   # any suffix (post-green audit)
     ("--output=x", "is one of git's options")])
 def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, said, monkeypatch, capsys):
     """Retro 1b-3d-2-mutants (D1-59, the 14th): local main is never updated here, and each base
@@ -1009,9 +1010,11 @@ def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, sai
         with pytest.raises(SystemExit) as e:
             call()
         assert e.value.code == 2 and said in capsys.readouterr().err
-    if not ref.startswith("-"):   # this interpreter: a plant's worktree has no .venv (plant r5 missed)
-        for script in (["scripts/domain_diff.py", ref], ["scripts/ledger.py", "--wall-clock", ref]):
-            run = subprocess.run([sys.executable, *script], cwd=ROOT,
-                                 capture_output=True, text=True, timeout=60)
-            assert run.returncode and ("is local main" in run.stderr or "is not a base" in run.stderr) \
-                and "worktree" not in run.stderr and "Traceback" not in run.stderr, (script, run.stderr)
+    # this interpreter: a plant's worktree has no .venv (plant r5 missed); exit 2 in each, one rule
+    # (ledger kept its own `-` copy, exit 1: post-green audit); argparse refuses `-…` first, also 2
+    for script in (["scripts/ledger.py", "--wall-clock", ref],
+                   *([] if ref.startswith("-") else [["scripts/domain_diff.py", ref]])):
+        run = subprocess.run([sys.executable, *script], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode == 2 and said in run.stderr and "worktree" not in run.stderr \
+            and "Traceback" not in run.stderr, (script, run.returncode, run.stderr)

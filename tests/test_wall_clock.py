@@ -408,7 +408,8 @@ def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path)
     for opt in ("--output=x", "-p"):   # a short option too (post-green audit)
         bad = subprocess.run([sys.executable, "scripts/ledger.py", "--wall-clock", opt],
                              cwd=ROOT, capture_output=True, text=True, timeout=60)
-        assert bad.returncode == 1 and "is not a base" in bad.stderr, (opt, bad.stderr)
+        # base_ref's refusal, a usage error's 2 (ledger's own copy said 1: post-green audit, retro)
+        assert bad.returncode == 2 and "is one of git's options" in bad.stderr, (opt, bad.stderr)
     root, _ = _repo(tmp_path)
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',

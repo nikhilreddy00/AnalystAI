@@ -36,7 +36,7 @@ def base_ref(ref: str) -> str:
     or "the gate failed" in its callers (review). Any case: the Mac's refs are case-blind."""
     if ref.startswith("-"):
         why = "is one of git's options, never a base"
-    elif re.fullmatch(r"(refs/)?(heads/)?main([~^].*)?", ref, re.IGNORECASE):
+    elif re.fullmatch(r"(refs/)?(heads/)?main([~^@].*)?", ref, re.IGNORECASE):   # @{n}: its reflog
         why = "is local main, which nothing here updates: pass origin/main or a merge-base sha"
     else:
         return ref

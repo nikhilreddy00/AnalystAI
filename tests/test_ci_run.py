@@ -141,9 +141,10 @@ def test_wait_is_red_when_the_head_moves_or_the_hour_runs_out(slept, capsys):
     assert ci_run.wait("68", "abc123", run=run, sleep=slept.append) == 1
     assert "head moved abc123 → def456" in capsys.readouterr().err
     # closed or merged mid-wait: its green decides nothing (review)
-    run, _ = _checks(PASSED, views=(("abc123", "MERGED"),))
-    assert ci_run.wait("68", "abc123", run=run, sleep=slept.append) == 1
-    assert "PR #68 is MERGED: nothing to wait on" in capsys.readouterr().err
+    for state in ("MERGED", "CLOSED"):   # each, never only the merged one (post-green audit)
+        run, _ = _checks(PASSED, views=(("abc123", state),))
+        assert ci_run.wait("68", "abc123", run=run, sleep=slept.append) == 1
+        assert f"PR #68 is {state}: nothing to wait on" in capsys.readouterr().err
     for poll, said in (([("backend (0)", "pending")], "backend (0)"), ([], "no checks reported")):
         ticks = iter(range(0, 10 ** 6, ci_run.WAIT_POLL_S))
         run, _, naps = *_checks(poll), []
@@ -166,6 +167,7 @@ def test_gh_pr_checks_list_is_read_whatever_its_exit_and_anything_else_failing_i
                                      (("pr", "checks"), 8, lst, "", True), (("pr", "checks"), 1, lst, "", True),
                                      (("pr", "checks"), 4, lst, "rate limit", False),
                                      (("pr", "view"), 1, lst, "auth", False),
+                                     (("pr", "checks"), 1, "error: [HTTP 502]", "bad gateway", False),
                                      (("pr", "checks"), 1, "", "no checks reported", False),
                                      (("pr", "checks"), 1, '{"message":"Not Found"}', "HTTP 404", False)):
         monkeypatch.setattr(subprocess, "run", lambda *a, rc=rc, out=out, err=err, **k:
@@ -182,6 +184,10 @@ def test_wait_says_a_gh_failure_and_main_waits_only_after_a_run_exists(slept, ca
         raise ci_run.GhFailed("gh pr view 68: not logged in")
     assert ci_run.wait("68", run=broken, sleep=slept.append) == 2
     assert "can't ask GitHub: gh pr view 68: not logged in" in capsys.readouterr().err
+    # an answer of the wrong shape (a list where an object was asked) is gh failing, 2, never a
+    # traceback's 1 read as red (post-green audit)
+    assert ci_run.wait("68", run=lambda *a: "[]", sleep=slept.append) == 2
+    assert "can't ask GitHub" in capsys.readouterr().err
     seen, ensure = [], ci_run.ensure
     monkeypatch.setattr(ci_run, "wait", lambda pr, sha: seen.append((pr, sha)) or 7)   # wait's own code
     for code in (0, 1):
