@@ -384,21 +384,29 @@ def _served(body: bytes):
         lambda r: httpx.Response(200, stream=httpx.ByteStream(body))))
 
 
-def test_the_rest_api_source_counts_what_it_builds(monkeypatch):
-    import asyncio
+def test_the_rest_api_source_counts_what_it_builds():
+    """U22 (1b-3d-3: parsed in the reader's child, whose limits bound what no hook sees, R8):
+    the objects each page builds, then one budget across the load's pages. The child's two
+    parsers are called in this process (P58-137: mutmut measures them here)."""
+    from connectors import api_connector as ac
 
-    from connectors import api_connector, base
-    monkeypatch.setattr(base, "_MAX_JSON_VALUES", 100)
     def page(body: bytes):
-        return asyncio.run(api_connector._page(_served(body), "https://api.example.com/x", {},
-                                               api_connector.MAX_LOAD_BYTES))
-    assert len(page(b"[" + b",".join([b"{}"] * 49) + b"]")[0]) == 49   # 98 values: at the bound
-    with pytest.raises(ValueError, match="more than 100 values"):
-        page(b"[" + b",".join([b"{}"] * 200) + b"]")
-    with pytest.raises(ValueError, match="more than 100 values"):   # no separator: the objects
-        page(b'{"a":' * 60 + b"{}" + b"}" * 60)
-    with pytest.raises(ValueError, match="more than 100 values"):   # R8: lists, no separator
-        page(b"[" + b",".join([b"[[[]]]"] * 30) + b"]")
+        return ac._page_target(body, ".json", key=None, followed=frozenset(), limit=100)[1]
+
+    def too_many(call, *a, **k) -> bool:
+        with pytest.raises(IngestionError) as e:
+            call(*a, **k)
+        return "more than 100 values" in e.value.user_message
+    objects = b"[" + b",".join([b"{}"] * 60) + b"]"   # 60 objects built: under the bound
+    assert page(objects)["records"] == 60
+    assert too_many(page, b"[" + b",".join([b"{}"] * 200) + b"]")
+    assert too_many(page, b'{"a":' * 60 + b"{}" + b"}" * 60)   # no separator: the objects
+    assert page(b"[" + b",".join([b"[[[]]]"] * 30) + b"]")["records"] == 30   # R8: the child's
+    assert too_many(ac._load_target, ac._framed(objects) + ac._framed(objects), ".json",
+                    limit=100, cap=10**6)   # one budget across the pages
+    frame, _ = ac._load_target(ac._framed(objects) + ac._framed(objects), ".json", limit=200,
+                               cap=60)
+    assert frame.shape == (60, 0)   # cut at the record cap before the frame is built
 
 
 def test_an_event_log_full_of_colons_in_its_text_reads(monkeypatch):

@@ -11,14 +11,14 @@ import ssl
 import httpx
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import create_engine
 
 from tests.conftest import MSSQL_CAN_WRITE
 
 from agents.errors import IngestionError
-from connectors.base import TRUNCATED, get_connector
+from connectors.base import TRUNCATED, get_connector, normalize_frame
 from orchestrator.state import AnalysisSession, CleaningAudit, ConnectorConfig, ConnectorType
 
 
@@ -494,16 +494,90 @@ async def test_common_api_shapes_load(api, body):
 
 
 async def test_a_loads_own_decoder_counts_the_lists_no_hook_sees(api, monkeypatch):
-    """R8 through the decoder an API load builds for its pages (test review: only _page's
-    default decoder was tested; turning this one's separator count off went unseen). In process
-    until 6c-fixes-1b reads it in the reader's child."""
+    """R8 through the decoder an API load builds for its pages, now in the reader's child
+    (1b-3d-3): the objects it builds are counted against the load's budget, read in the parent
+    and passed in (a forkserver child never sees this test's change), and the lists no hook sees
+    are the child's limits' to bound, never a separator count's (R13)."""
     from connectors import base
     monkeypatch.setattr(base, "_MAX_JSON_VALUES", 100)
     from agents.errors import IngestionError
-    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 60 built, 213 counted
+    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 62 built, 213 counted
+    df, _ = await _api_load()
+    assert len(df) == 30
+    api[0]["https://api.example.com/x"] = {"data": [{"a": 1}] * 60}   # 121 built
     with pytest.raises(IngestionError) as e:
         await _api_load()
     assert "more than 100 values" in e.value.user_message
+
+
+async def test_a_rest_page_full_of_colons_in_its_text_loads(api, monkeypatch):
+    """R13 for the REST source (1b-3d-3): the separator count read `:` and `,` inside strings
+    (timestamps, URLs), so an ordinary page was refused; parsed in the child, it reads."""
+    from connectors import base
+    monkeypatch.setattr(base, "_MAX_JSON_VALUES", 600)
+    api[0]["https://api.example.com/x"] = {"data": [
+        {"at": f"2025-01-01T10:{i % 60:02d}:00Z", "url": "https://a.example/p?q=1,2,3:4"}
+        for i in range(150)]}   # 301 values built; ~1,500 separators in the text
+    df, _ = await _api_load()
+    assert df.shape == (150, 2)
+
+
+async def test_records_that_arent_objects_are_the_apis_shape_never_our_bug(api):
+    """1b-3d-3 (pre-existing): `[1, 2]` reached json_normalize's TypeError, said as "the
+    data-loading step stopped unexpectedly"."""
+    from agents.errors import IngestionError
+    api[0]["https://api.example.com/x"] = [1, 2]
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert e.value.detail == "api shape" and "int values, not records" in e.value.user_message
+
+
+async def test_the_apis_deadline_never_counts_the_readers_queue(api, monkeypatch):
+    """1b-3d-3: each page waits its turn in the container's one reader queue, behind uploads and
+    runs (up to 120 s each); FETCH_DEADLINE_S is the network's, so a load behind them is never
+    "the API didn't finish"."""
+    import connectors.api_connector as ac
+    real = ac.read_untrusted
+
+    async def behind_an_upload(*a, **k):
+        await asyncio.sleep(0.4)
+        return await real(*a, **k)
+    monkeypatch.setattr(ac, "read_untrusted", behind_an_upload)
+    monkeypatch.setattr(ac, "FETCH_DEADLINE_S", 0.3)
+    for i in range(2):
+        api[0][f"https://api.example.com/{i}"] = {
+            "data": [{"id": i}], "next": f"https://api.example.com/{i + 1}" if i == 0 else None}
+    df, _ = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0, 1]
+
+
+@settings(max_examples=40, deadline=None,
+          suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(records=st.lists(st.dictionaries(st.sampled_from(["a", "b", "c"]), st.one_of(
+    st.none(), st.booleans(), st.integers(-3, 3),
+    st.floats(allow_nan=False, allow_infinity=False, width=32),
+    st.text(max_size=2), st.dictionaries(st.sampled_from(["x", "y"]), st.integers(0, 2),
+                                         max_size=2)), max_size=3), min_size=1, max_size=8),
+       cuts=st.lists(st.integers(1, 7), max_size=3))
+def test_a_load_split_into_pages_reads_as_one_page(records, cuts, monkeypatch):
+    """1b-3d-3 (the debate's probe: a frame per page, concatenated, made None-then-ints object and
+    True-then-1 int64): the pages' records are normalized once, so any split reads as one page.
+    The children run in this process here (their parsers are the production ones)."""
+    import connectors.api_connector as ac
+    from tests.fake_network import serve
+
+    async def in_process(source, suffix, *, advice, _target):
+        return _target(source, suffix)
+    monkeypatch.setattr(ac, "read_untrusted", in_process)
+    edges = sorted({c for c in cuts if c < len(records)})
+    pages = [records[a:b] for a, b in zip([0, *edges], [*edges, len(records)])]
+    urls = [f"https://api.example.com/{i}" for i in range(len(pages))]
+    served = {u: {"data": p, "next": urls[i + 1] if i + 1 < len(urls) else None}
+              for i, (u, p) in enumerate(zip(urls, pages))}
+    serve(monkeypatch, lambda r: httpx.Response(200, json=served[str(r.url)]))
+    df = asyncio.run(get_connector(ConnectorConfig(type=ConnectorType.API, url=urls[0])).load())
+    whole = normalize_frame(pd.json_normalize(records))
+    pd.testing.assert_frame_equal(df, whole)
 
 
 async def test_api_key_header_name_is_configurable(api):

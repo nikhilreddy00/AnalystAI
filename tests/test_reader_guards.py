@@ -121,11 +121,12 @@ _BOUNDS = {
     ("api/routes/chat.py", "_last_turn_pii", "read_frame"): OUR_FRAME,
     ("api/routes/dashboard.py", "_latest_frame", "pq.ParquetFile"): OUR_FRAME + " (its footer)",
     ("api/routes/dashboard.py", "_latest_frame", "pd.read_parquet"): OUR_FRAME,
-    ("connectors/api_connector.py", "_page", "bounded_json"): "the JSON rule: values built",
-    ("connectors/api_connector.py", "_pages", "bounded_json"):
-        "the JSON rule, one budget across the load's pages",
-    ("connectors/api_connector.py", "_read", "pd.json_normalize"):
-        "records already bounded by the JSON rule and MAX_RECORDS",
+    ("connectors/api_connector.py", "_page_target", "bounded_json"):
+        "the JSON rule, in the reader's child (its RLIMITs bound the memory)",
+    ("connectors/api_connector.py", "_load_target", "bounded_json"):
+        "the JSON rule, one budget across the load's pages, in the reader's child",
+    ("connectors/api_connector.py", "_load_target", "pd.json_normalize"):
+        "records bounded by the JSON rule and MAX_RECORDS, in the reader's child",
     ("connectors/base.py", "bounded_json", "json.JSONDecoder"): "the JSON rule itself",
     ("connectors/imports.py", "get_json", "bounded_json"): "the JSON rule: values built",
     ("connectors/sheets_connector.py", "_client", "json.loads"):

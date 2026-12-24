@@ -80,3 +80,4 @@ Rows up to #47 are backfilled from the merge history (each branch's first and la
 | 5.8c-1b-3d-2-retro | #71 | retro |
 | 5.8c-1b-3d-2-mutants | #72 | fix |
 | 5.8c-1b-3d-2-mutants-retro | #73 | retro |
+| 5.8c-1b-3d-3 | — | feature |

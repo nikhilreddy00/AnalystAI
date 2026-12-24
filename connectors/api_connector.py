@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -14,9 +15,11 @@ import httpx
 import pandas as pd
 
 from agents.errors import IngestionError
+from connectors import base
 from connectors.base import (FETCH_DEADLINE_S, BodyTooLarge, DataConnector, JsonTooLarge,
                              bounded_json, capped_body, cursor_problem, public_client,
                              truncation_note)
+from connectors.csv_connector import read_untrusted
 
 MAX_PAGES = 20          # safety cap to prevent infinite pagination loops
 PAGE_SIZE = 1000
@@ -47,28 +50,98 @@ def _status(response: httpx.Response) -> None:
                          f"({response.reason_phrase}).")
 
 
-async def _page(client: httpx.AsyncClient, url: str, headers: dict, budget: int,
-                decode=None) -> tuple[Any, int]:
-    """One page's JSON and its size, the body read up to what the load has left of
-    MAX_LOAD_BYTES as it arrives (5.8b audit: the whole answer was read before any cap; then each
-    page had its own, 20 of them a gigabyte), and parsed by the load's `decode` (bounded_json:
-    one budget of values built across its pages; 45 MB of `[{},…]` was +957 MB, U22)."""
+async def _body(client: httpx.AsyncClient, url: str, headers: dict, budget: int) -> bytes:
+    """One page's body, read up to what the load has left of MAX_LOAD_BYTES as it arrives (5.8b
+    audit: the whole answer was read before any cap; then each page had its own, 20 of them a
+    gigabyte). Parsed only in the reader's child (1b-3d-3)."""
     async with client.stream("GET", url, headers=headers) as response:
         _status(response)
         try:
-            body = await capped_body(response, budget)
+            return await capped_body(response, budget)
         except BodyTooLarge:
             raise ValueError("The API's answers are larger than "
                              f"{MAX_LOAD_BYTES // 2**20} MB in all.") from None
-    try:   # JSON's own encodings (UTF-8, -16, -32), as json.loads detects them
-        data = (decode or bounded_json(count_separators=True))(
-            body.decode(json.detect_encoding(body), "surrogatepass"))
+
+
+# ── In the reader's child (1b-3d-3): an untrusted server's JSON parsed under its limits ───────
+# In process, 45 MB of `[{},…]` was +957 MB in the worker (U22), and the separator count that
+# bounded it refused ordinary text full of `:` (R13). Each page's child sends back only its record
+# count and next link; one last child parses every page and builds the frame once (per-page frames
+# concatenated change dtypes: None then ints is object, True then 1 is int64).
+
+_ADVICE = ("Ask the API for fewer records per page, or point the source at a narrower query or "
+           "endpoint.")
+
+
+def _decode(body: bytes, decode) -> Any:
+    """One page's JSON, in JSON's own encodings (UTF-8, -16, -32, as json.loads detects them);
+    its refusal in the API's words. Only the decode is caught: anything else stays our bug."""
+    try:
+        return decode(body.decode(json.detect_encoding(body), "surrogatepass"))
     except JsonTooLarge as exc:
-        raise ValueError(f"The API's answers hold more than {exc.limit:,} values in all, past "
-                         "what can be read.") from None
-    except (UnicodeDecodeError, RecursionError):   # not JSON's encodings; nested past the
-        raise json.JSONDecodeError("not JSON", "", 0) from None   # parser's depth
-    return data, len(body)
+        raise IngestionError("api", f"The API's answers hold more than {exc.limit:,} values in "
+                             "all, past what can be read.") from None
+    except (ValueError, RecursionError):   # not JSON (a UnicodeDecodeError is one), or nested
+        raise IngestionError("api", "The API's answer isn't JSON.") from None   # past the depth
+
+
+def _page_target(body: bytes, _suffix: str, *, key: str | None, followed: frozenset,
+                 limit: int) -> tuple[pd.DataFrame, dict]:
+    """A page, parsed in the child: its records counted, its next link judged by the one cursor
+    rule (P58-75: no next is the end; one that isn't text is no link; one back at a page read is a
+    loop). Only (count, next, problem) leave the child, never the page."""
+    data = _decode(body, bounded_json(limit, count_separators=False))
+    if not isinstance(data, dict):   # a bare list (or a scalar) has no next page
+        nxt = None
+    elif key:
+        nxt = data.get(key)
+    else:
+        nxt = data.get("next") or data.get("next_url") or (data.get("links") or {}).get("next")
+    # (an empty or absent next is the REST end of data, by convention; Stripe and Shopify say
+    # "more" apart from the cursor, so there a missing one is refused)
+    problem = cursor_problem(set(followed), nxt) if nxt else None
+    return pd.DataFrame(), {"records": len(_records(data) or []),
+                            "next": nxt if nxt and problem is None else None, "problem": problem}
+
+
+def _load_target(kept: bytes, _suffix: str, *, limit: int, cap: int) -> tuple[pd.DataFrame, dict]:
+    """Every kept page, parsed in the child with one budget of values across them (as the load
+    always counted), its records cut at `cap` and normalized once: today's frame by construction."""
+    decode = bounded_json(limit, count_separators=False)
+    records: list = []
+    for body in _unframed(kept):
+        records.extend(_records(_decode(body, decode)) or [])
+    records = records[:cap]
+    # a list of numbers or lists is the API's shape, never our bug (json_normalize's TypeError,
+    # said as "the data-loading step stopped unexpectedly" before 1b-3d-3)
+    if (odd := next((r for r in records if not isinstance(r, dict | None)), None)) is not None:
+        raise IngestionError("api shape", "The API's answer lists "
+                             f"{type(odd).__name__} values, not records (JSON objects).")
+    return (pd.json_normalize(records) if records else pd.DataFrame()), {}
+
+
+def _framed(body: bytes) -> bytes:
+    return len(body).to_bytes(8, "big") + body
+
+
+def _unframed(kept: bytes):
+    at = 0
+    while at < len(kept):
+        n = int.from_bytes(kept[at:at + 8], "big")
+        yield kept[at + 8:at + 8 + n]
+        at += 8 + n
+
+
+async def _off_the_clock(deadline: asyncio.Timeout, read):
+    """A child read with `deadline` (FETCH_DEADLINE_S, the network's) stopped meanwhile: its wait
+    in the reader's queue behind an upload is never "the API didn't finish"."""
+    loop = asyncio.get_running_loop()
+    left = deadline.when() - loop.time()
+    deadline.reschedule(None)
+    try:
+        return await read
+    finally:
+        deadline.reschedule(loop.time() + left)
 
 
 _RECORD_KEYS = ("data", "results", "items", "records")
@@ -131,82 +204,73 @@ class APIConnector(DataConnector):
         # per read, so a trickling server held a worker without end)
         # the run's errors are typed here, at the source's one boundary, so the user reads them
         # (5.8b audit pass 2: an untyped one became "the data-loading step stopped unexpectedly")
+        limit = base._MAX_JSON_VALUES   # read here: a forkserver child never sees a change of it
         try:
-            records, next_url = await self._pages(url, headers)
+            kept, total, next_url = await self._pages(url, headers, limit)
         except TimeoutError:
             raise IngestionError("api slow", f"The API didn't finish within {FETCH_DEADLINE_S} s."
                                  ) from None
-        except ValueError as exc:   # ours (a status, a refused host, a cap) or a page not JSON
-            said = str(exc) if not isinstance(exc, json.JSONDecodeError) else \
-                "The API's answer isn't JSON."
-            raise IngestionError("api", said) from None
+        except ValueError as exc:   # ours: a status, a refused host, a cap, a next that's no link
+            raise IngestionError("api", str(exc)) from None
         except (httpx.HTTPError, httpx.InvalidURL) as exc:   # the class, never the URL
             raise IngestionError("api unreachable", "The API couldn't be reached "
                                  f"({type(exc).__name__}).") from None
 
-        if not records:
+        if not total:
             return pd.DataFrame()
-
-        if next_url or len(records) > MAX_RECORDS:   # stopped at a cap, not at the last page
-            records = records[:MAX_RECORDS]
+        # the frame built once, in the child, past any deadline of the network's
+        frame, _ = await read_untrusted(bytes(kept), ".json", advice=_ADVICE, _target=partial(
+            _load_target, limit=limit, cap=MAX_RECORDS))
+        if next_url or total > MAX_RECORDS:   # stopped at a cap, not at the last page
             self._note(truncation_note(   # beside any note the paging left (a loop, a host)
-                len(records), None,
+                min(total, MAX_RECORDS), None,
                 f"an API load stops at {MAX_PAGES} pages or {MAX_RECORDS:,} records"))
+        return frame
 
-        return pd.json_normalize(records)
-
-    async def _pages(self, url: str, headers: dict) -> tuple[list, str | None]:
-        """The records of every page up to the caps, and the next page's URL if a cap stopped
-        it."""
-        records: list[dict[str, Any]] = []
+    async def _pages(self, url: str, headers: dict,
+                     limit: int) -> tuple[bytearray, int, str | None]:
+        """Every page's body up to the caps (each framed, for the frame's one read), their records
+        counted, and the next page's URL if a cap stopped it. Each page is parsed in the reader's
+        child, off the network's deadline (`_off_the_clock`)."""
+        kept, total = bytearray(), 0
         origin = urlparse(url)[:2]   # scheme and host: the credential goes nowhere else
-        # in process until 6c-fixes-1b reads it in the bounded child: separators counted
-        budget, decode = MAX_LOAD_BYTES, bounded_json(count_separators=True)
-        async with asyncio.timeout(FETCH_DEADLINE_S), public_client(timeout=30) as client:
+        budget = MAX_LOAD_BYTES
+        async with asyncio.timeout(FETCH_DEADLINE_S) as deadline, \
+                public_client(timeout=30) as client:
             page = 1
             next_url: str | None = url
             followed = {url}
 
-            while next_url and page <= MAX_PAGES and len(records) < MAX_RECORDS:
+            while next_url and page <= MAX_PAGES and total < MAX_RECORDS:
                 _http_url(next_url)
                 if urlparse(next_url)[:2] != origin:
                     # a next page elsewhere, or on plain http, would be sent the API's key (5.8b
                     # audit pass 2): not followed, and said
                     self._note("A next page on another host (or not https) wasn't followed: the "
                                "API's key is only sent to the address you gave.")
-                    return records, None
-                data, used = await _page(client, next_url, headers, budget, decode)
-                budget -= used
-
-                records.extend(_records(data) or [])
-                if not isinstance(data, dict):   # a bare list (or a scalar) has no next page
-                    next_url = None
-                    break
-                # Pagination: follow next_url / next / links.next
-                pagination_key = self.config.pagination_key
-                if pagination_key:
-                    next_url = data.get(pagination_key)
-                else:
-                    next_url = (
-                        data.get("next")
-                        or data.get("next_url")
-                        or (data.get("links") or {}).get("next")
-                    )
-                # the one cursor rule (P58-75): no next is the end; a next that isn't text is no
-                # link (a page number, a link object); a next back to a page already read stops
-                # there, every page read once kept and said (refusing the load lost them all)
-                # (an empty or absent next is the REST end of data, by convention; Stripe and
-                # Shopify say "more" apart from the cursor, so there a missing one is refused)
-                problem = cursor_problem(followed, next_url) if next_url else None
-                if problem == "missing":
+                    return kept, total, None
+                body = await _body(client, next_url, headers, budget)
+                budget -= len(body)
+                _, got = await _off_the_clock(deadline, read_untrusted(
+                    body, ".json", advice=_ADVICE, _target=partial(
+                        _page_target, key=self.config.pagination_key,
+                        followed=frozenset(followed), limit=limit)))
+                kept += _framed(body)
+                total += got["records"]
+                next_url = got["next"]
+                # the one cursor rule, judged in the child: a next that isn't text is no link (a
+                # page number, a link object); one back to a page already read stops there, every
+                # page read once kept and said (refusing the load lost them all)
+                if got["problem"] == "missing":
                     raise ValueError("The API's next page isn't a link (it's a number or an object).")
-                if problem == "repeated":
+                if got["problem"] == "repeated":
                     self._note("The API's next link pointed back at a page already read; "
                                "loading stopped there.")
-                    return records, None
-
+                    return kept, total, None
+                if next_url:
+                    followed.add(next_url)
                 page += 1
-        return records, next_url
+        return kept, total, next_url
 
     async def test_connection(self) -> tuple[bool, str]:
         url = self.config.url

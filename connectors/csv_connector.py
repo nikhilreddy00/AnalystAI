@@ -1300,8 +1300,8 @@ async def read_untrusted(source: bytes | Path, suffix: str, *, shape: bool = Fal
     rows), info) instead of the frame, after the frame passed the result cap (the upload's check).
     One child per reader lock (`_gate`), fair across users; a caller that leaves kills its child. A
     request's read that ended for the server's reason (a stop, a full disk) is ReaderBusy: a 503,
-    try again, never the file's 400. `_target` lets a test run a crash in the child instead of the
-    reader."""
+    try again, never the file's 400. `_target`: a parser run in the child in place of
+    `_read_bytes`, top-level so it pickles (the REST source's pages, 1b-3d-3; a test's crash)."""
     if isinstance(source, Path):   # checked off the loop; the child gets it as given (below)
         await asyncio.to_thread(_stored_upload, source)
     receive = request_receive.get() if _reader()[1] else None   # a background read: no one to leave

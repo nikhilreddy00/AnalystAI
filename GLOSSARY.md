@@ -202,6 +202,15 @@ Domain words (ALOS, readmission, NPL …) live in `domain_packs/<domain>.yaml`, 
   the unit its memory limit is sized for); on a bare host the api and the worker share one (one
   child per host). It is not the queue: the queue orders a process's waiting reads, and the lock is
   taken only at a read's turn.
+- **Reader version** — `READER_VERSION`, the number of the reader's rules, stamped on each dataset
+  version it read. Bytes stamped by an older one (or none: stored before 1b-3d-3) are read again
+  before they are answered "existing" or "unchanged". It is not a dataset version: the bytes, the
+  version number and the hash stay; only the stamp and the reader's output (columns, rows) move.
+- **Restamp** — setting a version's reader version, columns and rows after the current reader read
+  its bytes again: one version per bytes, never a second version of the same bytes.
+- **Hash-first** — an import's table answered "unchanged" from its bytes' hash and its latest
+  version's reader version, before any read; only new bytes or an older reader's take a turn in
+  the reader's queue.
 - **Upload root** — the directory every stored upload lives under (one folder per user inside it).
   A missing root is the server's fault (a volume gone), said as our error. A missing file under it
   is a purged upload, said to the user as "upload it again".

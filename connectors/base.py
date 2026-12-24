@@ -334,9 +334,12 @@ def bounded_json(limit: int | None = None, hook: Callable[[list], Any] = dict, *
     count_separators: json has no hook for lists, strings or numbers, so each text's separators
     are counted first, over and never under: a value that isn't an object follows a `,` or `:`
     or opens a list (a `[` is a list and its first value: R8's `[[[]]]` has no separator). Text
-    inside strings counts too, so an ordinary log can be refused (R13): the upload reader passes
-    False (its child bounds the memory); the REST API source and the vendor pages pass True until
-    they read in that child too (6c-fixes-1b)."""
+    inside strings counts too, so an ordinary log can be refused (R13): the upload reader and the
+    REST API source pass False (they parse in the reader's child, whose limits bound the memory;
+    1b-3d-3 for REST). The vendor pages pass True, in process: their hosts are fixed
+    (`vendor_client`) and a page is ~150 KB, so R13 needs > 6 M separators in one page, while a
+    child per page would be up to 1,000 turns of the reader's queue per Stripe table (the user's
+    call, 2026-12-24)."""
     limit = _MAX_JSON_VALUES if limit is None else limit
     built, seps = 0, 0
 

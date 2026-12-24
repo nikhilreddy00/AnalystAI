@@ -657,7 +657,8 @@ _NOT_PAGING = {   # (file, function): why its loop asks again without a cursor
 }
 
 
-_CURSOR_CHECKS = {"cursor_problem", "_cursor", "_arrive"}   # the rule and its two wrappers
+# the rule and its wrappers (1b-3d-3: REST's `_page_target` asks it in the reader's child)
+_CURSOR_CHECKS = {"cursor_problem", "_cursor", "_arrive", "_page_target"}
 
 
 def _unchecked_paging(src: str, name: str) -> list[str]:
@@ -686,8 +687,10 @@ def _unchecked_paging(src: str, name: str) -> list[str]:
                 return False   # a for over data in hand
         return isinstance(loop, ast.AsyncFor) or any(isinstance(n, ast.Await) for n in own(loop))
 
-    def calls(nodes, names):
-        return any(isinstance(n, ast.Call) and getattr(n.func, "id", None) in names for n in nodes)
+    def calls(nodes, names):   # `partial(f, …)` calls f where the partial runs (a child read)
+        return any(isinstance(n, ast.Call) and (getattr(n.func, "id", None) in names or (
+            getattr(n.func, "id", None) == "partial" and n.args
+            and getattr(n.args[0], "id", None) in names)) for n in nodes)
 
     tree = ast.parse(src)
     defs = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef,
