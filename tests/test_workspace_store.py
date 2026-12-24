@@ -67,10 +67,10 @@ def _writer(uploads, name="f.csv", uid="u1"):
     return write, calls
 
 
-async def _upload(store, uploads, h, name="orders", cols=COLS, uid="u1", dataset_id=None):
+async def _upload(store, uploads, h, name="orders", cols=COLS, uid="u1", dataset_id=None, rv=1):
     write, calls = _writer(uploads, uid=uid)
     got = await store.register_upload(uid, name=name, content_hash=h, columns=cols, rows=10,
-                                      write_file=write, dataset_id=dataset_id)
+                                      write_file=write, dataset_id=dataset_id, reader_version=rv)
     return got, calls
 
 
@@ -200,7 +200,8 @@ async def test_existing_upload_finds_what_register_upload_would_dedup_to_and_not
     (other, _, _), _ = await _upload(store, uploads, "H2", name="other", cols=["a"])
 
     async def ask(h, uid="u1", dataset_id=None):
-        got = await store.existing_upload(uid, content_hash=h, dataset_id=dataset_id)
+        got = await store.existing_upload(uid, content_hash=h, dataset_id=dataset_id,
+                                          reader_version=1)
         return (got[0].id, got[1].id, got[2]) if got else None
     assert await ask("H1") == (ds.id, v.id, "existing")
     assert await ask("H1", dataset_id=ds.id) == (ds.id, v.id, "existing")
@@ -236,7 +237,8 @@ async def test_a_delete_waits_for_an_upload_being_placed(store, uploads):
         release.wait(10)
         return write()
     upload = asyncio.create_task(store.register_upload(
-        "u1", name="orders", content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+        "u1", name="orders", content_hash="H2", columns=COLS, rows=10, write_file=blocked,
+        reader_version=1))
     try:
         for _ in range(500):
             if writing.is_set():
@@ -267,7 +269,8 @@ async def test_a_delete_waits_for_an_import_table_being_filed(store, uploads):
         release.wait(10)
         return write()
     filing = asyncio.create_task(store.add_import_version(
-        "u1", did, content_hash="H2", columns=COLS, rows=10, write_file=blocked))
+        "u1", did, content_hash="H2", columns=COLS, rows=10, write_file=blocked,
+        reader_version=1))
     try:
         for _ in range(500):
             if writing.is_set():
@@ -378,7 +381,7 @@ async def test_purge_never_deletes_a_file_outside_the_users_uploads(store, uploa
     outside = tmp_path.parent / "keep-me.csv"
     outside.write_text("x")
     got = await store.register_upload("u1", name="x", content_hash="H", columns=["a"], rows=1,
-                                      write_file=lambda: str(outside))
+                                      write_file=lambda: str(outside), reader_version=1)
     ds = got[0]
     await store.tombstone_dataset(ds.id, "u1")
     assert await store.purge_dataset(ds.id) is True
@@ -462,6 +465,45 @@ async def test_the_guard_values_are_encrypted_at_rest(store):
         async with store._engine.connect() as conn:
             raw = (await conn.execute(text("SELECT data::text FROM analysis_sessions"))).scalar()
         assert "Jane Doe" not in raw and "jane@x.io" not in raw
+
+
+async def test_bytes_an_older_reader_read_are_read_again_and_restamped(store, uploads):
+    """1b-3d-3: "existing" without a read only for bytes the current reader read (U21's hash
+    hit skipped the reader whatever rule had stored it). The re-read's place restamps the same
+    version: its reader, columns and rows, no new file, no new version (one version per bytes)."""
+    (ds, v, _), _ = await _upload(store, uploads, "H1", rv=1)
+    assert (await store.existing_upload("u1", content_hash="H1", reader_version=1))[1].id == v.id
+    assert await store.existing_upload("u1", content_hash="H1", reader_version=2) is None
+    (_, again, status), calls = await _upload(store, uploads, "H1", cols=["day", "region"], rv=2)
+    assert status == "existing" and again.id == v.id and calls == []
+    stored = (await store.get_dataset(ds.id, "u1")).versions
+    assert [(s.id, s.reader_version, s.columns, s.rows) for s in stored] == [
+        (v.id, 2, ["day", "region"], 10)]
+    assert (await store.existing_upload("u1", content_hash="H1", reader_version=2))[1].id == v.id
+
+
+async def test_an_upload_is_routed_by_the_columns_the_current_reader_read(store, uploads):
+    """1b-3d-3 (red team 7): the stored columns route a same-name upload to its dataset; a
+    restamp keeps them the current reader's, so new bytes with those columns are a new version."""
+    (ds, _, _), _ = await _upload(store, uploads, "H1", cols=["a", "b"], rv=1)
+    await _upload(store, uploads, "H1", cols=["a", "c"], rv=2)   # the reader now reads a, c
+    (ds2, v2, status), _ = await _upload(store, uploads, "H2", cols=["a", "c"], rv=2)
+    assert status == "new_version" and ds2.id == ds.id and v2.reader_version == 2
+
+
+async def test_a_version_stored_before_the_reader_version_existed_is_stale(store, uploads):
+    """1b-3d-3: an existing Postgres table gains the column at start (production's upgrade), its
+    rows NULL: read again once, never assumed read by the current reader."""
+    if isinstance(store, InMemorySessionStore):
+        pytest.skip("the ALTER is Postgres's")
+    (ds, v, _), _ = await _upload(store, uploads, "H1")
+    async with store._engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE dataset_versions DROP COLUMN reader_version"))
+    await store.init()
+    assert (await store.get_dataset(ds.id, "u1")).versions[0].reader_version is None
+    assert await store.existing_upload("u1", content_hash="H1", reader_version=1) is None
+    (_, again, status), _ = await _upload(store, uploads, "H1")
+    assert status == "existing" and again.id == v.id and again.reader_version == 1
 
 
 async def test_the_same_bytes_again_restore_a_lost_file(store, uploads):

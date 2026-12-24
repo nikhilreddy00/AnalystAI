@@ -97,7 +97,7 @@ async def test_versions_move_forward_and_nothing_new_is_the_latest_only(store, u
     imp = await _stripe(store)
     did, write = imp.tables["subscriptions"], _writer(uploads)
     add = lambda h: store.add_import_version("u1", did, content_hash=h, columns=["id"],  # noqa: E731
-                                             rows=1, write_file=write)
+                                             rows=1, write_file=write, reader_version=1)
     v1, s1 = await add("a" * 64)
     same, s2 = await add("a" * 64)
     v2, s3 = await add("b" * 64)
@@ -113,19 +113,53 @@ async def test_an_upload_never_lands_in_an_imports_dataset(store, uploads):
     imp = await _stripe(store)
     did = imp.tables["subscriptions"]
     await store.add_import_version("u1", did, content_hash="c" * 64, columns=["id"], rows=1,
-                                   write_file=_writer(uploads))
+                                   write_file=_writer(uploads), reader_version=1)
     # U21: asked by hash before the read, the same rule (one scope helper): never the import's
-    assert await store.existing_upload("u1", content_hash="c" * 64) is None
-    assert await store.existing_upload("u1", content_hash="c" * 64, dataset_id=did) is None
+    assert await store.existing_upload("u1", content_hash="c" * 64, reader_version=1) is None
+    assert await store.existing_upload("u1", content_hash="c" * 64, dataset_id=did,
+                                       reader_version=1) is None
     ds, v, status = await store.register_upload(
         "u1", name="Stripe · Subscriptions", content_hash="c" * 64, columns=["id"], rows=1,
-        write_file=_writer(uploads))
+        write_file=_writer(uploads), reader_version=1)
     assert status == "new_dataset" and ds.id != did and ds.kind == "upload"
     assert await store.register_upload("u1", name="x", content_hash="d" * 64, columns=["id"],
                                        rows=1, write_file=_writer(uploads),
-                                       dataset_id=did) is None
+                                       dataset_id=did, reader_version=1) is None
     assert await store.add_import_version("u1", ds.id, content_hash="e" * 64, columns=["id"],
-                                          rows=1, write_file=_writer(uploads)) is None
+                                          rows=1, write_file=_writer(uploads),
+                                          reader_version=1) is None
+    # hash-first (1b-3d-3): an upload's dataset is never an import's "unchanged" either
+    assert not await store.import_unchanged("u1", ds.id, content_hash="c" * 64,
+                                            reader_version=1)
+
+
+async def test_an_unchanged_table_is_known_by_its_hash_and_the_reader_that_read_it(
+        store, uploads):
+    """1b-3d-3 hash-first refresh: "unchanged" is asked before the reader runs: the latest's
+    bytes AND the current reader (an older reader's latest is read again, then restamped in
+    place as "unchanged": one version per bytes). Never for an older version, another user's, or
+    a dataset gone."""
+    imp = await _stripe(store)
+    did, write = imp.tables["subscriptions"], _writer(uploads)
+    v1, _ = await store.add_import_version("u1", did, content_hash="a" * 64, columns=["id"],
+                                           rows=1, write_file=write, reader_version=1)
+    await store.add_import_version("u1", did, content_hash="b" * 64, columns=["id"], rows=2,
+                                   write_file=write, reader_version=1)
+
+    async def unchanged(h, rv=1, uid="u1", dataset_id=did):
+        return await store.import_unchanged(uid, dataset_id, content_hash=h, reader_version=rv)
+    assert await unchanged("b" * 64) and not await unchanged("a" * 64)   # the latest only
+    assert not await unchanged("b" * 64, rv=2) and not await unchanged("b" * 64, uid="u2")
+    filed = []
+    again, status = await store.add_import_version(
+        "u1", did, content_hash="b" * 64, columns=["id", "amount"], rows=2,
+        write_file=lambda: filed.append(1) or "", reader_version=2)
+    assert status == "unchanged" and filed == [] and again.reader_version == 2
+    latest = (await store.get_dataset(did, "u1")).latest
+    assert (latest.id, latest.reader_version, latest.columns) == (again.id, 2, ["id", "amount"])
+    assert await unchanged("b" * 64, rv=2) and v1.reader_version == 1
+    await store.delete_import(imp.id, "u1", with_tables=True)
+    assert not await unchanged("b" * 64, rv=2)
 
 
 async def test_one_refresh_holds_the_row(store):

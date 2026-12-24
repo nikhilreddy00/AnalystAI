@@ -198,14 +198,26 @@ async def _existing(live: "list[Dataset]", dataset_id: str | None, content_hash:
     return *hit, "existing"
 
 
-def _existing_unlocked(live: "list[Dataset]", dataset_id: str | None,
-                       content_hash: str) -> "tuple[Dataset, DatasetVersion, str] | None":
-    """existing_upload's answer, outside the lock: a hit whose file is still there. Never a
-    restore here: a delete racing it would have its file written back with no dataset left
-    (1b-1 review); a lost file is restored by register_upload, under the lock, after the read."""
+def _existing_unlocked(live: "list[Dataset]", dataset_id: str | None, content_hash: str,
+                       reader_version: int) -> "tuple[Dataset, DatasetVersion, str] | None":
+    """existing_upload's answer, outside the lock: a hit whose file is still there and that the
+    current reader read (1b-3d-3: an older reader's bytes are read again, then restamped by
+    register_upload). Never a restore here: a delete racing it would have its file written back
+    with no dataset left (1b-1 review); a lost file is restored by register_upload, under the
+    lock, after the read."""
     hit = _hit(live, dataset_id, content_hash)
-    return (*hit, "existing") if hit and hit[1].file_path and Path(hit[1].file_path).is_file() \
-        else None
+    return (*hit, "existing") if hit and hit[1].reader_version == reader_version \
+        and hit[1].file_path and Path(hit[1].file_path).is_file() else None
+
+
+def _restamp(v: "DatasetVersion", reader_version: int, columns: list[str],
+             rows: int | None) -> bool:
+    """A version's bytes read again by this reader: its stamp and what the reader read, set in
+    place (one version per bytes: the unique hash). True when it changed (Postgres writes it)."""
+    if v.reader_version == reader_version:
+        return False
+    v.reader_version, v.columns, v.rows = reader_version, list(columns), rows
+    return True
 
 
 def _delete_upload(path: str | None, user_id: str) -> None:
@@ -229,6 +241,8 @@ class DatasetVersion:
     rows: int | None
     columns: list[str]
     created_at: datetime
+    # the reader that read these bytes (csv_connector.READER_VERSION); None: before 1b-3d-3
+    reader_version: int | None
 
     def public(self) -> dict:
         return {"id": self.id, "version": self.version, "content_hash": self.content_hash,
@@ -399,6 +413,11 @@ def _latest_is(versions: list[DatasetVersion], content_hash: str) -> bool:
     return bool(versions) and versions[-1].content_hash.split("-")[0] == content_hash
 
 
+def _unchanged(versions: list[DatasetVersion], content_hash: str, reader_version: int) -> bool:
+    """import_unchanged's rule, both stores: the latest's bytes, read by the current reader."""
+    return _latest_is(versions, content_hash) and versions[-1].reader_version == reader_version
+
+
 def _version_hash(versions: list[DatasetVersion], content_hash: str) -> str:
     """The hash a new import version is stored under: its own, or, when an older version has
     the same bytes (unique per dataset), the hash with its version number after it.
@@ -493,6 +512,7 @@ class DatasetVersionRow(Base):
     rows = Column(Integer, nullable=True)
     columns = Column(Text, nullable=False)                # JSON list of column names
     created_at = Column(DateTime(timezone=True), nullable=False)
+    reader_version = Column(Integer, nullable=True)       # NULL: read before 1b-3d-3, stale
 
 
 class ImportRow(Base):
@@ -729,25 +749,29 @@ class InMemorySessionStore:
         return did
 
     def _add_version(self, did: str, content_hash: str, file_path: str | None, rows, columns,
-                     user_id: str) -> DatasetVersion:
+                     user_id: str, reader_version: int) -> DatasetVersion:
         n = max((v.version for v in self._versions.values() if v.dataset_id == did), default=0)
         v = DatasetVersion(id=str(uuid.uuid4()), dataset_id=did, version=n + 1,
                            content_hash=content_hash, file_path=file_path, rows=rows,
-                           columns=list(columns), created_at=_now())
+                           columns=list(columns), created_at=_now(),
+                           reader_version=reader_version)
         self._versions[v.id] = v
         return v
 
     async def register_upload(self, user_id: str, *, name: str, content_hash: str,
                               columns: list[str], rows: int | None,
-                              write_file: Callable[[], str], dataset_id: str | None = None,
+                              write_file: Callable[[], str], reader_version: int,
+                              dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
         """Place an upload: (dataset, version, "existing" | "new_version" | "new_dataset").
-        `write_file` is called only when the bytes are new. None: `dataset_id` isn't the user's."""
+        `write_file` is called only when the bytes are new; bytes already stored are restamped
+        as `reader_version` read them. None: `dataset_id` isn't the user's."""
         async with self._upload_lock:
             live = [self._dataset(did) for did in self._live_datasets(user_id)]
             if _dedup_scope(live, dataset_id) is None:
                 return None
             if placed := await _existing(live, dataset_id, content_hash, write_file):
+                _restamp(placed[1], reader_version, columns, rows)   # the stored object itself
                 return placed
             target = dataset_id or next(
                 (d.id for d in sorted(live, key=lambda d: d.created_at, reverse=True)
@@ -756,17 +780,18 @@ class InMemorySessionStore:
             path = await asyncio.to_thread(write_file)   # up to 50 MB: off the event loop
             status = "new_version" if target else "new_dataset"
             did = target or self._new_dataset(user_id, name, "upload")
-            v = self._add_version(did, content_hash, path, rows, columns, user_id)
+            v = self._add_version(did, content_hash, path, rows, columns, user_id,
+                                  reader_version)
             return self._dataset(did), v, status
 
-    async def existing_upload(self, user_id: str, *, content_hash: str,
+    async def existing_upload(self, user_id: str, *, content_hash: str, reader_version: int,
                               dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
         """register_upload's "existing", asked by hash before the file is read (U21); None when
-        the bytes are new to that scope or the dataset isn't the user's (register_upload says
-        which, after the read)."""
+        the bytes are new to that scope, an older reader read them (1b-3d-3), or the dataset
+        isn't the user's (register_upload says which, after the read)."""
         live = [self._dataset(did) for did in self._live_datasets(user_id)]
-        return _existing_unlocked(live, dataset_id, content_hash)
+        return _existing_unlocked(live, dataset_id, content_hash, reader_version)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:
@@ -1003,21 +1028,33 @@ class InMemorySessionStore:
 
     async def add_import_version(self, user_id: str, dataset_id: str, *, content_hash: str,
                                  columns: list[str], rows: int | None,
-                                 write_file: Callable[[], str]
+                                 write_file: Callable[[], str], reader_version: int
                                  ) -> tuple[DatasetVersion, str] | None:
-        """A refreshed table: ('unchanged' when equal to the latest version, else a new one).
-        None: not this user's import dataset."""
+        """A refreshed table: ('unchanged' when equal to the latest version, restamped as
+        `reader_version` read it, else a new one). None: not this user's import dataset."""
         async with self._upload_lock:   # a delete waits for the filing (Postgres: the row lock)
-            if dataset_id not in self._live_datasets(user_id) \
-                    or self._datasets[dataset_id]["kind"] != "import":
+            if not self._import_dataset(user_id, dataset_id):
                 return None
             versions = self._dataset(dataset_id).versions
             if _latest_is(versions, content_hash):
+                _restamp(versions[-1], reader_version, columns, rows)
                 return versions[-1], "unchanged"
             path = await asyncio.to_thread(write_file)
             stored = _version_hash(versions, content_hash)
-            return (self._add_version(dataset_id, stored, path, rows, columns, user_id),
-                    "new_version")
+            return (self._add_version(dataset_id, stored, path, rows, columns, user_id,
+                                      reader_version), "new_version")
+
+    def _import_dataset(self, user_id: str, dataset_id: str) -> bool:
+        return dataset_id in self._live_datasets(user_id) \
+            and self._datasets[dataset_id]["kind"] == "import"
+
+    async def import_unchanged(self, user_id: str, dataset_id: str, *, content_hash: str,
+                               reader_version: int) -> bool:
+        """Hash-first refresh (1b-3d-3), asked before the reader runs: the latest version of
+        this user's import dataset holds these bytes, read by `reader_version`. Outside the lock:
+        only the refresh holding the import's row files into it."""
+        return self._import_dataset(user_id, dataset_id) and _unchanged(
+            self._dataset(dataset_id).versions, content_hash, reader_version)
 
 
 class SessionStore:
@@ -1049,6 +1086,10 @@ class SessionStore:
                     "ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE",
                 ):
                     await conn.execute(text(f"ALTER TABLE analysis_sessions {ddl}"))
+                # 1b-3d-3: the reader that read a version's bytes; NULL (every older row) is
+                # stale, read again once (nullable, no default: no table rewrite)
+                await conn.execute(text("ALTER TABLE dataset_versions "
+                                        "ADD COLUMN IF NOT EXISTS reader_version INTEGER"))
                 await conn.execute(text(
                     "CREATE INDEX IF NOT EXISTS ix_analysis_sessions_file_hash ON analysis_sessions(file_hash)"
                 ))
@@ -1265,7 +1306,8 @@ class SessionStore:
     def _version(r: DatasetVersionRow) -> DatasetVersion:
         return DatasetVersion(id=r.id, dataset_id=r.dataset_id, version=r.version,
                               content_hash=r.content_hash, file_path=r.file_path, rows=r.rows,
-                              columns=json.loads(r.columns), created_at=r.created_at)
+                              columns=json.loads(r.columns), created_at=r.created_at,
+                              reader_version=r.reader_version)
 
     async def _datasets(self, db, where) -> list[Dataset]:
         rows = (await db.execute(select(DatasetRow).where(*where)
@@ -1290,7 +1332,8 @@ class SessionStore:
 
     async def register_upload(self, user_id: str, *, name: str, content_hash: str,
                               columns: list[str], rows: int | None,
-                              write_file: Callable[[], str], dataset_id: str | None = None,
+                              write_file: Callable[[], str], reader_version: int,
+                              dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
         async with self._session_factory() as db:
             # One upload per user at a time: two identical uploads can't make two versions.
@@ -1300,6 +1343,8 @@ class SessionStore:
             if _dedup_scope(live, dataset_id) is None:
                 return None
             if placed := await _existing(live, dataset_id, content_hash, write_file):
+                if _restamp(placed[1], reader_version, columns, rows):   # under the lock
+                    await self._write_stamp(db, placed[1])
                 return placed
             by_id = {d.id: d for d in live}
             target = by_id.get(dataset_id) if dataset_id else next(
@@ -1318,11 +1363,12 @@ class SessionStore:
                 v = DatasetVersion(id=str(uuid.uuid4()), dataset_id=target.id,
                                    version=(target.latest.version if target.latest else 0) + 1,
                                    content_hash=content_hash, file_path=path, rows=rows,
-                                   columns=list(columns), created_at=_now())
+                                   columns=list(columns), created_at=_now(),
+                                   reader_version=reader_version)
                 db.add(DatasetVersionRow(id=v.id, dataset_id=v.dataset_id, user_id=user_id,
                                          version=v.version, content_hash=content_hash,
                                          file_path=path, rows=rows, columns=json.dumps(columns),
-                                         created_at=v.created_at))
+                                         created_at=v.created_at, reader_version=reader_version))
                 await db.commit()
             except Exception:
                 _delete_upload(path, user_id)   # never leave a file no row points at
@@ -1330,16 +1376,23 @@ class SessionStore:
             target.versions.append(v)
             return target, v, status
 
-    async def existing_upload(self, user_id: str, *, content_hash: str,
+    @staticmethod
+    async def _write_stamp(db, v: DatasetVersion) -> None:
+        """_restamp's change, in the caller's transaction (its lock held until this commit)."""
+        await db.execute(update(DatasetVersionRow).where(DatasetVersionRow.id == v.id).values(
+            reader_version=v.reader_version, columns=json.dumps(v.columns), rows=v.rows))
+        await db.commit()
+
+    async def existing_upload(self, user_id: str, *, content_hash: str, reader_version: int,
                               dataset_id: str | None = None,
                               ) -> tuple[Dataset, DatasetVersion, str] | None:
-        """register_upload's "existing", asked by hash before the file is read (U21). Outside
-        the upload lock: a dataset deleted meanwhile can still answer "existing" once (accepted:
-        a re-upload makes it again), but its file is never written back; register_upload
-        re-checks under the lock."""
+        """register_upload's "existing", asked by hash before the file is read (U21), for bytes
+        `reader_version` read (1b-3d-3). Outside the upload lock: a dataset deleted meanwhile
+        can still answer "existing" once (accepted: a re-upload makes it again), but its file is
+        never written back; register_upload re-checks under the lock."""
         async with self._session_factory() as db:
             live = await self._datasets(db, self._live_ds(user_id))
-        return _existing_unlocked(live, dataset_id, content_hash)
+        return _existing_unlocked(live, dataset_id, content_hash, reader_version)
 
     async def ensure_live_dataset(self, user_id: str, name: str,
                                   config: ConnectorConfig) -> Dataset:
@@ -1637,18 +1690,15 @@ class SessionStore:
 
     async def add_import_version(self, user_id: str, dataset_id: str, *, content_hash: str,
                                  columns: list[str], rows: int | None,
-                                 write_file: Callable[[], str]
+                                 write_file: Callable[[], str], reader_version: int
                                  ) -> tuple[DatasetVersion, str] | None:
         async with self._session_factory() as db:
-            ds = (await db.execute(select(DatasetRow).where(
-                DatasetRow.id == dataset_id, DatasetRow.kind == "import",
-                *self._live_ds(user_id)).with_for_update())).scalars().first()
-            if ds is None:
+            versions = await self._import_versions(db, user_id, dataset_id, lock=True)
+            if versions is None:
                 return None
-            versions = [self._version(v) for v in (await db.execute(
-                select(DatasetVersionRow).where(DatasetVersionRow.dataset_id == dataset_id)
-                .order_by(DatasetVersionRow.version))).scalars().all()]
             if _latest_is(versions, content_hash):
+                if _restamp(versions[-1], reader_version, columns, rows):   # the row still locked
+                    await self._write_stamp(db, versions[-1])
                 return versions[-1], "unchanged"
             path = await asyncio.to_thread(write_file)
             try:
@@ -1656,13 +1706,33 @@ class SessionStore:
                                    version=_next_version(versions),
                                    content_hash=_version_hash(versions, content_hash),
                                    file_path=path, rows=rows, columns=list(columns),
-                                   created_at=_now())
+                                   created_at=_now(), reader_version=reader_version)
                 db.add(DatasetVersionRow(id=v.id, dataset_id=dataset_id, user_id=user_id,
                                          version=v.version, content_hash=v.content_hash,
                                          file_path=path, rows=rows, columns=json.dumps(columns),
-                                         created_at=v.created_at))
+                                         created_at=v.created_at,
+                                         reader_version=reader_version))
                 await db.commit()
             except Exception:
                 _delete_upload(path, user_id)   # never a file no row points at
                 raise
             return v, "new_version"
+
+    async def _import_versions(self, db, user_id: str, dataset_id: str, *,
+                               lock: bool) -> list[DatasetVersion] | None:
+        """The versions of this user's live import dataset, oldest first (None: not one);
+        `lock`: its row held for update until the transaction ends (a delete waits)."""
+        query = select(DatasetRow).where(DatasetRow.id == dataset_id, DatasetRow.kind == "import",
+                                         *self._live_ds(user_id))
+        if (await db.execute(query.with_for_update() if lock else query)).scalars().first() \
+                is None:
+            return None
+        return [self._version(v) for v in (await db.execute(
+            select(DatasetVersionRow).where(DatasetVersionRow.dataset_id == dataset_id)
+            .order_by(DatasetVersionRow.version))).scalars().all()]
+
+    async def import_unchanged(self, user_id: str, dataset_id: str, *, content_hash: str,
+                               reader_version: int) -> bool:
+        async with self._session_factory() as db:
+            versions = await self._import_versions(db, user_id, dataset_id, lock=False)
+        return versions is not None and _unchanged(versions, content_hash, reader_version)

@@ -182,7 +182,7 @@ async def test_our_reader_refusing_our_file_or_a_vanished_dataset_is_said_as_our
     if how == "reader":
         async def refuse(*_a):
             raise IngestionError("not a table", "That file isn't a table.")
-        monkeypatch.setattr(route, "readable_file", refuse)
+        monkeypatch.setattr(route, "_shape", refuse)
     else:
         async def gone(*_a, **_k):
             return None

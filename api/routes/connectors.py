@@ -19,6 +19,7 @@ from api.auth import get_current_user, UserProfile
 from api.rate_limit import ip_limit, limiter
 from pydantic import BaseModel, Field
 
+from connectors import csv_connector
 from connectors.base import get_connector, without_secrets
 from connectors.link import TooLarge, download
 from guardrails import mask_pii
@@ -124,13 +125,6 @@ async def _shape(content: bytes, suffix: str) -> tuple[list, int]:
     return shape
 
 
-async def readable_file(content: bytes, suffix: str, uid: str):
-    """(hash, (columns, rows), write_file): `_shape`, and how to store the bytes once a store says
-    they are new (an import's table)."""
-    return hashlib.sha256(content).hexdigest(), await _shape(content, suffix), \
-        _file_writer(content, suffix, uid)
-
-
 def _file_writer(content: bytes, suffix: str, uid: str):
     def write_file() -> str:
         # Use a stable absolute path anchored to the repo (not CWD) so all
@@ -156,10 +150,11 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
     store = request.app.state.session_store
     file_hash = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()   # 95 MB: ~0.2 s
     write_file = _file_writer(content, suffix, current_user.uid)
-    # ponytail: a hit isn't read again, so a reader rule added after its version was stored
-    # (1b-1's name bound) isn't applied to it; a reader version per version: 1b-2
+    # a hit is bytes the current reader read; an older reader's are read again (1b-3d-3: a rule
+    # added after a version was stored, 1b-1's name bound, was never applied to it)
+    version = csv_connector.READER_VERSION   # read at the call: one rule, the reader's
     placed = await store.existing_upload(current_user.uid, content_hash=file_hash,
-                                         dataset_id=dataset_id)
+                                         dataset_id=dataset_id, reader_version=version)
     if placed is None:
         try:   # the reader ingestion uses: a file that isn't a table is refused now, not later
             columns, rows = await _shape(content, suffix)
@@ -170,7 +165,7 @@ async def _register(request: Request, current_user: UserProfile, content: bytes,
         placed = await store.register_upload(
             current_user.uid, name=Path(safe_name).stem or "dataset", content_hash=file_hash,
             columns=[str(c) for c in columns], rows=rows, write_file=write_file,
-            dataset_id=dataset_id)
+            reader_version=version, dataset_id=dataset_id)
     if placed is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     ds, version, status = placed

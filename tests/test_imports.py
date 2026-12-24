@@ -536,6 +536,31 @@ async def test_nothing_new_is_said_as_unchanged(client, monkeypatch):
     assert {t["filed"] for t in after["tables"]} == {"unchanged"}
 
 
+async def test_an_unchanged_table_is_known_by_its_hash_before_any_read(client, monkeypatch):
+    """1b-3d-3 hash-first refresh: every table of every refresh ran the reader child (a gate turn
+    behind uploads and runs) before "equal to latest?". Now the hash is asked first: no read for
+    bytes the current reader read; a new READER_VERSION reads each table once more, still
+    "unchanged" (restamped, never a new version)."""
+    from api.routes import imports as route
+    from connectors import csv_connector
+    reads = []
+    real = route._shape
+
+    async def spy(content, suffix):
+        reads.append(suffix)
+        return await real(content, suffix)
+    monkeypatch.setattr(route, "_shape", spy)
+    after, kept = await _good_then(client, monkeypatch, Stripe([_sub(1)], [_inv(1)]))
+    assert len(reads) == 2, reads   # the connect's first refresh: two new tables, read
+    assert {t["filed"] for t in after["tables"]} == {"unchanged"} and all(kept.values())
+    monkeypatch.setattr(csv_connector, "READER_VERSION", csv_connector.READER_VERSION + 1)
+    r = await client.post(f"/api/imports/{after['id']}/refresh")
+    assert r.status_code == 202, r.text
+    await _settle(client)
+    again = (await client.get(f"/api/imports/{after['id']}")).json()
+    assert len(reads) == 4 and {t["filed"] for t in again["tables"]} == {"unchanged"}
+
+
 async def test_a_second_refresh_is_said_never_started(client, monkeypatch):
     serve(monkeypatch, Stripe([_sub(1)], [_inv(1)]))
     body = (await _connect(client)).json()

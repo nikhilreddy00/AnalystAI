@@ -122,6 +122,30 @@ async def test_the_same_bytes_again_are_answered_from_their_hash_never_read(ws, 
     assert len(reads) == 2   # changed bytes: read
 
 
+async def test_bytes_an_older_reader_read_are_read_once_more_then_answered_existing(
+        ws, monkeypatch):
+    """1b-3d-3: U21's hash hit skipped the reader whatever reader had stored the bytes, so a rule
+    added since (1b-1's name bound) never reached them. A new READER_VERSION reads them once
+    more, the same version restamped ("existing"); after that the hash answers again."""
+    from connectors import csv_connector
+    client, _, _, csv = ws
+    reads = []
+    real = connectors.read_untrusted
+
+    async def spy(content, suffix, **kw):
+        reads.append(len(content))
+        return await real(content, suffix, **kw)
+    monkeypatch.setattr(connectors, "read_untrusted", spy)
+    first = (await _upload(client, csv)).json()
+    monkeypatch.setattr(csv_connector, "READER_VERSION", csv_connector.READER_VERSION + 1)
+    again = (await _upload(client, csv)).json()
+    assert len(reads) == 2, "bytes an older reader read were answered from their hash"
+    assert again["status"] == "existing"
+    assert again["dataset_version_id"] == first["dataset_version_id"]
+    await _upload(client, csv)
+    assert len(reads) == 2   # now read by the current reader: the hash answers
+
+
 async def test_a_file_name_only_ever_names_the_dataset_by_its_base_name(ws):
     """5.8b security review: an upload's or a share link's name (a server's Content-Disposition)
     names the dataset only; a path in it, with either slash, is cut to its base name."""

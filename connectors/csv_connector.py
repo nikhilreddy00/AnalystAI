@@ -673,6 +673,13 @@ def _read_parquet(content: bytes) -> pd.DataFrame:
     return df
 
 
+# THE reader's version, stamped on each dataset version it read (1b-3d-3): bytes an older one read
+# are read again before they are answered "existing" or "unchanged". Bumped when what
+# `_read_bytes` reads changes (its code, its bounds, the parsers' versions):
+# tests/test_reader_version.py fails on any such change until it is bumped and pinned.
+READER_VERSION = 1
+
+
 def _read_bytes(content: bytes, suffix: str) -> tuple[pd.DataFrame, dict]:
     """The one reader behind every upload: (frame, how it was read). Unreadable input raises
     IngestionError with a message for the user; nothing loads silently wrong."""
