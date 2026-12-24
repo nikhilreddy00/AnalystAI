@@ -135,6 +135,7 @@ MERGE_GITHUB = re.compile(r"^Merge pull request #(\d+) from [^/\s]+/(\S+)$")
 MERGE_LOCAL = re.compile(r"^Merge (?!branch ')([^\s:]+): (.*?)(?: \(PR #(\d+)\))?$")
 # an idle gap this long ends a session: plan reviews waited 77 min, the break before 1b-v-2 150
 SESSION_GAP_MIN = 90
+BASE = "origin/main"   # an unmerged part's base, the one copy (local main is never updated here)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -183,11 +184,16 @@ def _span(root: Path, base: str, tip: str, merged) -> dict | None:
     times = _git(root, "log", "--format=%cI", f"{fork}..{tip}").split()
     if not times:
         return None
-    return {"floor": _when(_git(root, "log", "-1", "--format=%cI", fork)), "merge": merged,
+    # `reach`: a merge fork's first parent, for a branch cut from a PR's tip before that merge and
+    # rebased onto it (PR #73: its first 1.4 h fell before the fork); session_start decides
+    parents = _git(root, "log", "-1", "--format=%P", fork).split()
+    at = parents[0] if len(parents) > 1 else fork
+    return {"floor": _when(_git(root, "log", "-1", "--format=%cI", fork)),
+            "reach": _when(_git(root, "log", "-1", "--format=%cI", at)), "merge": merged,
             "times": [_when(t) for t in times], "files": _git(root, "diff", "--name-only", f"{fork}...{tip}").split()}
 
 
-def part_commits(branch: str, base: str = "main", root: Path = ROOT) -> dict | None:
+def part_commits(branch: str, base: str, root: Path = ROOT) -> dict | None:
     """A branch's work in git (`_span`). A merged branch is found by its merge subject on HEAD's
     line (no branch ref needed: CI has none); an unmerged one when checked out, or in CI's checkout
     of its PR (a detached merge of the tip into main, GITHUB_HEAD_REF naming the branch)."""
@@ -241,12 +247,15 @@ def transcript_points(since, root: Path | None = None, home: Path | None = None)
     return sorted(out, key=lambda p: p[0])
 
 
-def session_start(points: list, branch: str, floor):
+def session_start(points: list, branch: str, floor, reach=None):
     """When the work on `branch` began: its first transcript line, back over the lines just before
     it (main's: plan mode and the brief run there) until an idle gap of SESSION_GAP_MIN, another
-    branch's work, or `floor` (the merge before it). None: no line on the branch."""
+    branch's work, or `floor` (the merge before it). `reach` (`_span`) is the floor instead when
+    the branch has a line before `floor`. None: no line on the branch."""
     from datetime import timedelta
     gap = timedelta(minutes=SESSION_GAP_MIN)
+    if reach and any(b == branch and reach <= t < floor for t, b in points):
+        floor = reach
     i = next((n for n, (t, b) in enumerate(points) if b == branch and t >= floor), None)
     if i is None:
         return None
@@ -273,10 +282,10 @@ def clock_line(base: str, branch: str, root: Path = ROOT, home: Path | None = No
     got = part_commits(branch, base, root)
     if not got:
         raise SystemExit(f"no commits of {branch} (merged on HEAD's line, or checked out)")
-    points = transcript_points(got["floor"], checkout(root), home)
+    points = transcript_points(got["reach"], checkout(root), home)
     if points is None:
         raise SystemExit("no Claude Code transcripts for this repo on this machine: run it where the part was worked")
-    start = session_start(points, branch, got["floor"])
+    start = session_start(points, branch, got["floor"], got["reach"])
     if start is None:
         raise SystemExit(f"no transcript line on {branch} after {got['floor']}")
     end, label = (got["merge"], "merge") if got["merge"] else (max(got["times"]), "last commit")
@@ -307,7 +316,7 @@ def main() -> int:
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--wall-clock"]:   # ledger.py --wall-clock [base] [branch]: the part's line
         # base origin/main when not given (retro 1b-3d-2, D1-59: its IndexError got the line typed)
-        base = sys.argv[2] if len(sys.argv) > 2 else "origin/main"
+        base = sys.argv[2] if len(sys.argv) > 2 else BASE
         if base.startswith("-"):   # a commit, never one of git's options (review)
             sys.exit(f"--wall-clock: {base!r} is not a base")
         branch = sys.argv[3] if len(sys.argv) > 3 else _git(ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()

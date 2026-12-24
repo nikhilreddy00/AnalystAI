@@ -237,7 +237,7 @@ def test_the_prs_own_part_is_due_before_it_merges_whatever_its_name():
 def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds():
     import os
     import subprocess
-    from scripts.ledger import merged_branches, note_parts, part_commits, product
+    from scripts.ledger import BASE, merged_branches, note_parts, part_commits, product
     if subprocess.run(["git", "-C", str(BASELINES), "rev-parse", CUTOFF], capture_output=True).returncode:
         import pytest
         pytest.skip("not a git checkout with the cut-off in its history (mutmut's copy)")
@@ -257,6 +257,6 @@ def test_every_branch_merged_since_the_cutoff_has_its_part_and_each_part_holds()
     assert sorted(b for b in due if b not in parts) == []
     ids = _ledger_ids()
     for branch in due:
-        got = part_commits(branch)
+        got = part_commits(branch, BASE)
         assert got, f"no commits of {branch}"
         assert part_problems(parts[branch], ids, any(map(product, got["files"]))) == [], branch

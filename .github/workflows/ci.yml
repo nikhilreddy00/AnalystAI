@@ -107,7 +107,8 @@ jobs:
         with:
           persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0   # tests/test_retro_ledger.py reads the retro commits (37 MB)
-      # Readers: scripts/ledger.py part_commits (base "main": test_wall_clock, test_plan_steps).
+      # Readers: none since PR #73 (ledger.py's BASE is origin/main); its removal, with sync.sh's
+      # and push_checks.py's copies, is in docs/handoff/phase5_8c.md.
       # Producers: checkout makes a local branch only for the ref it runs on, so a dispatch on a
       # branch had none (the nightly fix's dispatch run). Default: on main the step does nothing;
       # elsewhere main is made from origin/main (fetch-depth 0 fetched it).
