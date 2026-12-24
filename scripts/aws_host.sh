@@ -40,8 +40,9 @@ cat > /home/ubuntu/sync.sh <<'EOF'
 set -e   # a failed install fails the sync, never a record in a broken env (review)
 source ~/env.sh
 uv sync --frozen --extra dev
-# a clone of the branch has no local main: test_wall_clock's merge-base needs it (retro 1b-3d-1)
-git rev-parse -q --verify refs/heads/main > /dev/null || git branch -q main origin/main
+# the base: the bundle's origin/main, fetched from GitHub on the Mac (a clone maps only its
+# branches; the Mac's local main went stale: D1-59)
+git fetch -q ~/repo.bundle +refs/remotes/origin/main:refs/remotes/origin/main
 EOF
 cat > /home/ubuntu/run.sh <<'EOF'
 #!/bin/bash

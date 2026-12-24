@@ -87,8 +87,6 @@ CI_STEPS = {
     'config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/ms.deb && sudo dpkg -i'
     ' /tmp/ms.deb && sudo apt-get update -q && sudo ACCEPT_EULA=Y apt-get install -yq msodbcsql18'
     ' unixodbc)': SETUP,
-    # a local checkout always has its main
-    "git rev-parse -q --verify refs/heads/main >/dev/null || git branch main origin/main": SETUP,
     "uv sync --frozen --extra dev": SETUP, "uv sync --frozen": SETUP, "npm ci": SETUP,
     "npx playwright install --with-deps chromium": SETUP,
     "actions/upload-artifact": "CI only: the manual eval's report",

@@ -23,6 +23,10 @@ root=$(git rev-parse --show-toplevel); branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" != HEAD ] || { echo "aws_record: a detached HEAD: check out a branch first" >&2; exit 2; }
 [ -z "$(git status --porcelain)" ] \
   || { echo "aws_record: uncommitted edits would not reach the host: commit first" >&2; exit 2; }
+# the host's base is GitHub's main as fetched now (the pre-push hook's refspec), never the Mac's
+# local main, stale for days (D1-59); before any launch, so a failed fetch costs nothing
+git -C "$root" fetch -q origin +refs/heads/main:refs/remotes/origin/main \
+  || { echo "aws_record: can't fetch origin/main (git's error above): the host's base would be stale" >&2; exit 2; }
 mkdir -p "$out"
 O=(-i "$key" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
 sg=$(aws ec2 describe-security-groups --region $r --filters Name=group-name,Values=analystai-ssh \
@@ -83,7 +87,7 @@ up=""
 for _ in $(seq 60); do ssh "${O[@]}" "ubuntu@$host" true < /dev/null 2>/dev/null && { up=1; break; }; sleep "$wait_s"; done
 [ -n "$up" ] || { echo "aws_record: ssh never came up on $host (bash scripts/aws_ip.sh)" >&2; exit 1; }
 ssh "${O[@]}" "ubuntu@$host" 'cloud-init status --wait > /dev/null' < /dev/null
-git -C "$root" bundle create "$out/repo.bundle" "$branch" main
+git -C "$root" bundle create "$out/repo.bundle" "$branch" refs/remotes/origin/main   # sync.sh fetches it
 scp -q "${O[@]}" "$out/repo.bundle" "ubuntu@$host:repo.bundle"
 ssh "${O[@]}" "ubuntu@$host" "git clone -q -b $(printf %q "$branch") repo.bundle repo && cd repo \
   && git config user.name aws && git config user.email aws@localhost && bash ~/sync.sh > ~/sync.log 2>&1" \

@@ -615,27 +615,18 @@ def test_the_nightly_runs_on_a_branch_and_a_merge_cant_cancel_it():
     assert "timeout-minutes" in ci["jobs"]["backend"]
 
 
-def test_the_backend_job_has_a_local_main_on_a_branch_dispatch_and_on_main(tmp_path):
-    """Nightly fix, its dispatch run: a dispatch on a branch checks out only that branch (no local
-    main), and the tests that read `merge-base main HEAD` (test_wall_clock, test_plan_steps) failed.
-    The job's step runs in a clone of each shape, and main then resolves in both."""
+def test_no_ci_step_or_host_script_makes_a_local_main():
+    """Retro 1b-3d-2-mutants (D1-59, the 14th): CI's "a local main" step and the AWS host's
+    sync.sh made one, so a script reading the bare ref passed there and measured the Mac's stale
+    copy here. Readers take origin/main (`push_checks.base_ref`); with no producer, a new reader
+    of local main fails in CI's branch checkout. fetch-depth 0 is what gives CI its origin/main."""
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    step = next((s for s in ci["jobs"]["backend"]["steps"] if s.get("name") == "a local main"), None)
-    assert step, "the backend job has no 'a local main' step"
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
-    origin = tmp_path / "origin"
-    subprocess.run([*git, "init", "-q", str(origin)], check=True)
-    for msg, branch in (("c0", None), ("c1", "feat")):
-        if branch:
-            subprocess.run([*git, "-C", str(origin), "checkout", "-qb", branch], check=True)
-        subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", msg], check=True)
-    for branch in ("feat", "main"):
-        clone = tmp_path / branch
-        subprocess.run(["git", "clone", "-q", "--branch", branch, str(origin), str(clone)], check=True)
-        run = subprocess.run(["bash", "-ec", step["run"]], cwd=clone, capture_output=True, text=True)
-        assert run.returncode == 0, (branch, run.stderr)
-        assert subprocess.run(["git", "-C", str(clone), "merge-base", "main", "HEAD"],
-                              capture_output=True).returncode == 0, branch
+    runs = [(job, s["run"]) for job, j in ci["jobs"].items() for s in j.get("steps", []) if "run" in s]
+    makes = re.compile(r"refs/heads/main|git branch[^\n]*\bmain\b")
+    assert not [(job, r) for job, r in runs if makes.search(r)]
+    assert not makes.search((ROOT / "scripts/aws_host.sh").read_text())
+    checkout = next(s for s in ci["jobs"]["backend"]["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["fetch-depth"] == 0
 
 
 # Retro 1b-3b-1 (PR2-04 recurrence): `_start` gained a parameter; tests/test_read_gate.py calls it,

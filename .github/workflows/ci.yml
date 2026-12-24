@@ -107,13 +107,6 @@ jobs:
         with:
           persist-credentials: false   # no job pushes: the token isn't left in .git/config
           fetch-depth: 0   # tests/test_retro_ledger.py reads the retro commits (37 MB)
-      # Readers: none since PR #73 (ledger.py's BASE is origin/main); its removal, with sync.sh's
-      # and push_checks.py's copies, is in docs/handoff/phase5_8c.md.
-      # Producers: checkout makes a local branch only for the ref it runs on, so a dispatch on a
-      # branch had none (the nightly fix's dispatch run). Default: on main the step does nothing;
-      # elsewhere main is made from origin/main (fetch-depth 0 fetched it).
-      - name: a local main
-        run: git rev-parse -q --verify refs/heads/main >/dev/null || git branch main origin/main
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e   # v6
         with:
           python-version: "3.11"
