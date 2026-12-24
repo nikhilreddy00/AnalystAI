@@ -288,7 +288,16 @@ def test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope(tmp_path
     rev = _commit(tmp_path)
     assert dm.tracked(tmp_path, rev)[".githooks/pre-push"] == "100755"
     assert dm.in_scope(".githooks/pre-push", tmp_path, rev) is True
-    # the generator's own tests, all three on each of its mutants
+
+
+# this repo's git: mutmut's copy is a folder inside a worktree, where git reads a pathspec from
+# that folder (PR #73: red there only); the copy is no checkout of these files
+_IN_GIT = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
+                          "scripts/diff_mutants.py"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _IN_GIT, reason="reads this checkout's git; this copy isn't one")
+def test_the_generators_own_tests_run_on_each_of_its_mutants():
     assert dm.tests_for("scripts/diff_mutants.py", ROOT, 70, dm.git(ROOT, "rev-parse", "HEAD")
                         .strip())[:3] == list(dm.OWN_TEST["scripts/diff_mutants.py"])
 
@@ -324,7 +333,8 @@ def test_the_hooks_detached_readers_run_exactly_in_their_worktree(monkeypatch, t
         yield wt
     monkeypatch.setattr(mutation, "worktree", fake_wt)
     monkeypatch.setattr(pc, "git_readers", lambda w: ["tests/test_g.py"])
-    seen = []
+    monkeypatch.setattr(mutation, "runnable", lambda f: [])   # the first run alone (the copy's:
+    seen = []                                                  # test_push_checks)
     monkeypatch.setattr(pc.subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw)) or
                         subprocess.CompletedProcess(cmd, 4))
     assert pc.detached() == 4
