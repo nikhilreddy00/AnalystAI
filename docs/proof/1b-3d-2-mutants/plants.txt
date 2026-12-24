@@ -1,8 +1,8 @@
-$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants/plants.py   (2026-12-23, Mac, at 619f0df1, nothing else running)
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants/plants.py   (2026-12-23, Mac, at 02deeeee, nothing else running)
 d1 a worktree with no disk floor (P58-67 rec 4)  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
 d2 the floor counts only the tests' temp, never the checkout  CAUGHT  E           AssertionError: assert 3 > (3 + 0.1)
-d3 diff_mutants' pytest writes to the shared temp root  CAUGHT  E       AssertionError: assert '/var/folders...-y67f1i7z/tmp' == '/private/var...ests_exa0/tmp'
-d4 the detached readers' pytest without basetemp  CAUGHT  E       AssertionError: (8, ['push_checks.py:350 basetemp'])
+d3 diff_mutants' pytest writes to the shared temp root  CAUGHT  E       AssertionError: assert '/var/folders...-sgzt8j_x/tmp' == '/private/var...ests_exa0/tmp'
+d4 the detached readers' pytest without basetemp  CAUGHT  E       AssertionError: (8, ['push_checks.py:353 basetemp'])
 d5 the suite's pytest writes to the shared temp root  CAUGHT  E       AssertionError: (8, ['suite.py:53 env'])
 d6 the temp folder inside the checkout (a test tars its untracked files)  CAUGHT  E       AssertionError: assert '/private/var...exa0/mut/.tmp' == '/private/var...ests_exa0/tmp'
 d7 a full disk read as a kill  CAUGHT  E       AssertionError: assert (2 == 4)
@@ -25,5 +25,9 @@ d23 a reset that keeps ignored files (a mutant's __pycache__)  CAUGHT  E       A
 d24 the check reads the work tree's record (an uncommitted record passes the push)  CAUGHT  E       assert 1 == 2
 d25 a diff parse that misses lines passes (no numstat tripwire)  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
 d26 a shift in $((...)) read as a heredoc (the rest of the file arid)  CAUGHT  E       SystemExit: 2
-26 of 26 caught
+d27 part_commits' base defaults to main again (a second copy of BASE, D1-59)  CAUGHT  E       assert 'main' is <class 'inspect._empty'>
+d28 the floor reaches one merge back for every branch (the previous Part's main lines in)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
+d29 the floor is the fork, never one merge back (a rebased branch loses its first hours)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
+d30 the push runs the git readers in the detached tree only (mutmut's copy never, P58-81)  CAUGHT  E           AssertionError: assert 0 == 1
+30 of 30 caught
 mutation: exit 0

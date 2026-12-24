@@ -9,9 +9,11 @@ P58-136's class fix: no hand-picked line list. Each claim below has its artifact
 | 3 | A mutant changes one span of HEAD's text and keeps its comments, quotes, shebang and line count. A shell mutant parses. | plants d17, d18; `tests/test_diff_mutants_golden.py` |
 | 4 | A kill is a FAILED/ERROR line or a timeout. A signal, a usage error or exit 3 is ERROR, and a full disk is never a kill. | plants d20, d22, d8, d10 |
 | 5 | The diff is HEAD's plumbing `diff-tree` under any user config, with a numstat tripwire. `--check` reads the committed record, and an empty or unknown base exits 2 in both scripts. | plants d24, d25, d26 |
-| 6 | The record: `diff_mutants.py $(git merge-base HEAD origin/main) --check` exits 0 with "880 mutants, each killed or named", re-earned from empty in three batches (469/500, 449/500, 242/244). | `docs/mutation/diff_kills.json`, `diff_equivalents.json` (4 named, each with its reason) |
+| 6 | The record: `diff_mutants.py $(git merge-base HEAD origin/main) --check` exits 0 with "894 mutants, each killed or named", re-earned from empty in five batches (469/500, 449/500, 242/244, 27/28, 1/1). | `docs/mutation/diff_kills.json`, `diff_equivalents.json` (4 named, each with its reason) |
 | 7 | CI's zero-suites and the pre-push hook run `--check`. A red one stops the push. The ruleset "main: CI must pass" makes CI required. | `tests/test_pre_push_runs.py::test_a_red_mutant_check_stops_the_push` |
-| all | 26 of 26 plants caught at 619f0df1 | [plants.txt](plants.txt) |
+| 8 | The wall clock (D1-59): one `BASE`; a branch cut before its fork's merge keeps its first hours. `ledger.py`'s mutmut record is clean (`mutation.py --check origin/main` exit 0). | plants d27–d29 |
+| 9 | P58-81: the push runs the git readers in mutmut's copy too, as a record's preflight does (~50 s). | plant d30; [detached.txt](detached.txt) |
+| all | 30 of 30 plants caught at 02deeeee | [plants.txt](plants.txt) |
 
 ## Tests changed
 

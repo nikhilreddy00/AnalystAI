@@ -2895,7 +2895,7 @@ Retro:
 
 ## Part 1b-3d-2-mutants (2026-12-23, `5.8c-1b-3d-2-mutants`): every changed tooling line mutated, its kills recorded and checked
 
-Wall clock: 8.4 h (session start 2026-12-23 14:07 → last commit 2026-12-23 22:31)
+Wall clock: 9.2 h (session start 2026-12-23 14:07 → last commit 2026-12-23 23:16)
 
 The 1b-3d-2 retro's class fix for P58-136 (hand-picked tests and plants cover only the last
 audit's lines). `scripts/diff_mutants.py` mutates each line a branch adds under `scripts/` and
@@ -2925,10 +2925,14 @@ Built:
 - `tests/test_pre_push_runs.py`: a red `--check` stops the push.
 
 Gates:
-- `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "880 mutants, each
-  killed or named". Re-earned from an empty record in 3 batches: 469/500, 449/500, 242/244.
+- `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "894 mutants, each
+  killed or named". Re-earned from an empty record in 5 batches: 469/500, 449/500, 242/244,
+  then 27/28 and 1/1 for the two fixes below.
   Every survivor got a test or was deleted as code no test can tell; 4 named equivalents.
-- Plants: 26 of 26 at 619f0df1 (d1–d16 for the build, d17–d26 for the audit's fixes)
+- `mutation.py --check origin/main`: exit 0. `ledger.py`'s four changed functions were recorded on
+  the Mac: 2 runs; 5 survivors got tests, and `%ci`/`%p` were named equivalents.
+- Plants: 30 of 30 at 02deeeee (d1–d16 for the build, d17–d26 for the audit's fixes, d27–d30
+  for the wall clock and P58-81)
 - playwright specs: done (pre-push hook)
 - live browser at 1440 px: not done (no UI code)
 - finished domains' filter reads: not done (no analysis code)
