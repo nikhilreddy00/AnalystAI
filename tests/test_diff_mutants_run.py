@@ -290,10 +290,11 @@ def test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope(tmp_path
     assert dm.in_scope(".githooks/pre-push", tmp_path, rev) is True
 
 
-# this repo's git: mutmut's copy is a folder inside a worktree, where git reads a pathspec from
-# that folder (PR #73: red there only); the copy is no checkout of these files
-_IN_GIT = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
-                          "scripts/diff_mutants.py"], capture_output=True).returncode == 0
+# ROOT is a checkout's top: mutmut's copy is a folder inside a worktree, where git reads a
+# pathspec from that folder (PR #73: red there only), or no repo at all (AWS)
+_TOP = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-prefix"], capture_output=True,
+                      text=True)
+_IN_GIT = _TOP.returncode == 0 and _TOP.stdout.strip() == ""
 
 
 @pytest.mark.skipif(not _IN_GIT, reason="reads this checkout's git; this copy isn't one")
