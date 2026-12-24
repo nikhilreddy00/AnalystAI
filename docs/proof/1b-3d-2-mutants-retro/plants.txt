@@ -1,0 +1,26 @@
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants-retro/plants.py   (2026-12-24, Mac, at e0509060, nothing else running)
+d1 CI's 'a local main' step back (it hid every reader of local main)  CAUGHT  E       AssertionError: assert not [('backend', 'git branch main origin/main')]
+d2 a checked-out branch forks from a typed main (post-green audit L3, now the fixture's trunk)  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-C', '/private/var/folders/7l/4ss500gx59g5p50h0syfv
+d3 the AWS bundle carries the Mac's local main  CAUGHT  E       AssertionError: assert ('fee0fb5f1c1a12a9194c67948ba8162a94998cd0 refs/remotes/origin/main' in '4d0e01cc6a450f4fe9807a4946caac99e7883c83 refs/heads/part\n4d
+d4 base_ref lets local main through  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+d5 --wait exits 0 on a failed check  CAUGHT  E       AssertionError: assert 0 == 1
+d6 --wait ends while a check is pending  CAUGHT  E       AssertionError: assert 1 == 0
+d7 the host's sync.sh never fetches the bundle's origin/main  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'rev-parse', 'origin/main']' returned non
+d8 domain_diff imports base_ref at its top (the dump child, on an older base's tree, dies)  CAUGHT  E       AssertionError: raceback (most recent call last):
+d9 aws_record ships the origin/main it already has, never fetched  CAUGHT  E       AssertionError: assert ('872eae3e24c7675e7ded97148844c405fa6f90b5 refs/remotes/origin/main' in 'ebc5a794607fb9975416b63a56bc1aa925bfefb0
+d10 --wait reads a later push as this head  CAUGHT  E       assert "PR #68's head moved abc123 → def456" in 'ci_run: still pending after 60 min: backend (0)\n'
+d11 --wait reads a skipped check (evals) as a failure  CAUGHT  E       AssertionError: assert 1 == 0
+d12 gh's exit 8 while pending read as gh failing  CAUGHT  E               Failed: DID NOT RAISE <class 'scripts.ci_run.GhFailed'>
+r1 base_ref reads Main as a branch (the Mac's refs are case-blind: review)  CAUGHT  E               subprocess.CalledProcessError: Command '['git', 'diff', '--name-only', 'Main', 'HEAD']' returned non-zero exit status 12
+r2 base_ref lets a ref starting with '-' reach git as an option (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r3 base_ref exits 1, read as 'differs' or 'the gate failed' by its callers (review)  CAUGHT  E           assert (1 == 2)
+r4 push_checks' own base subcommands skip base_ref (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r5 ledger.py --wall-clock main accepted (review)  CAUGHT  E               AssertionError: (['scripts/ledger.py', '--wall-clock', 'main'], '')
+r6 evals.snapshot text main accepted (review)  CAUGHT  E           Failed: DID NOT RAISE <class 'SystemExit'>
+r7 --wait follows a push landed after ensure's run (review)  CAUGHT  E       AssertionError: assert [('68', None)] == [('68', 'abc123')]
+r8 --wait reads a merged or closed PR's green as this PR's (review)  CAUGHT  E       AssertionError: assert 0 == 1
+r9 a check failure that isn't 'no checks reported' read as none yet (review)  CAUGHT  E       AssertionError: wait polled 1000 times: it spins
+r10 an unknown bucket said as 'failed' (review)  CAUGHT  E       AssertionError: assert ('ci_run: neutral: zero-suites' in 'ci_run: failed: zero-suites\n')
+r11 the turn clock hook types local main as its base (base_ref caught it live)  CAUGHT  E           AssertionError: 'main' is local main, which nothing here updates: pass origin/main or a merge-base sha
+23 of 23 caught
+mutation: exit 0
