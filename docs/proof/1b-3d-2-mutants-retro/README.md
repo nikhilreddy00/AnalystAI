@@ -12,7 +12,7 @@ nothing updates. CI's end is now read by a tool, not a hand-written loop. Each c
 | 5 | `domain_diff`'s `_dump` child runs on a base whose `push_checks.py` has no `base_ref` (the import is lazy, past `_dump`). | `test_the_dump_child_runs_on_a_base_older_than_base_ref`; plant d8 |
 | 6 | `ci_run.py <pr> --wait` waits on the sha `ensure` found. It reads `gh pr checks --json name,bucket` each minute for at most an hour. It exits 0 only when nothing is pending and every check passed or was skipped. It exits 1 on a failed, cancelled or unknown bucket (each named), a moved head, a closed or merged PR, or the hour running out. It exits 2 when gh fails; gh's exit code is tolerated only for `pr checks` with exit 1 or 8. | `tests/test_ci_run.py`; plants d5, d6, d10–d12, r7–r10 |
 | 7 | The rule's first live catch: the per-turn clock hook typed `ledger.py --wall-clock main`, and `base_ref` refused it in this session. It now passes no base. | `test_every_turn_carries_the_machines_clock_and_the_wall_clock`; plant r11 |
-| all | 23 of 23 plants caught at e0509060 | [plants.txt](plants.txt) |
+| all | 23 of 23 plants caught at ecaf2bfd | [plants.txt](plants.txt) |
 
 ## Tests changed
 

@@ -3015,7 +3015,7 @@ Gates:
 - `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "133 mutants, each killed or named"
 - diff_mutants record: 124 of 134, then 6 of 6. Of the 10 survivors, 5 got tests, 1 was a dead `sys.path` line (deleted), and 4 are named equivalents
 - `mutation.py --check origin/main`: exit 0
-- Plants: 23 of 23 at e0509060 (d1–d12 for the build, r1–r11 for the audit's fixes)
+- Plants: 23 of 23 at ecaf2bfd (d1–d12 for the build, r1–r11 for the audit's fixes)
 - playwright specs: done (pre-push hook)
 - live browser at 1440 px: not done (no UI code)
 - finished domains' filter reads: not done (no analysis code)

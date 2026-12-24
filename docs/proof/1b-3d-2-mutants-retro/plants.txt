@@ -1,4 +1,4 @@
-$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants-retro/plants.py   (2026-12-24, Mac, at e0509060, nothing else running)
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants-retro/plants.py   (2026-12-24, Mac, at ecaf2bfd, nothing else running)
 d1 CI's 'a local main' step back (it hid every reader of local main)  CAUGHT  E       AssertionError: assert not [('backend', 'git branch main origin/main')]
 d2 a checked-out branch forks from a typed main (post-green audit L3, now the fixture's trunk)  CAUGHT  E               subprocess.CalledProcessError: Command '['git', '-C', '/private/var/folders/7l/4ss500gx59g5p50h0syfv
 d3 the AWS bundle carries the Mac's local main  CAUGHT  E       AssertionError: assert ('fee0fb5f1c1a12a9194c67948ba8162a94998cd0 refs/remotes/origin/main' in '4d0e01cc6a450f4fe9807a4946caac99e7883c83 refs/heads/part\n4d
