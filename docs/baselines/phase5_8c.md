@@ -2892,3 +2892,71 @@ Retro:
 - the post-green audit's 11 of 11 blind holdouts survived in the hook and tooling → P58-136 (recurrence: the tests and plants stayed hand-picked, mutmut can't reach the tooling, the generated fix sat in the handoff twice, and no CI check is required)
 - the wall clock was typed by hand (12:02 for 12:41) → D1-59 (recurrence: `--wall-clock` crashed without a base, so the tool went unused)
 - a new CVE needed three edits and a failed push, and a review day was 3 days out unseen → P58-124 (recurrence: the ignore list lived in three copies and nothing enforced its dates)
+
+## Part 1b-3d-2-mutants (2026-12-23, `5.8c-1b-3d-2-mutants`): every changed tooling line mutated, its kills recorded and checked
+
+Wall clock: 4.4 h (session start 2026-12-23 15:32 → last commit 2026-12-23 19:58)
+
+The 1b-3d-2 retro's class fix for P58-136 (hand-picked tests and plants cover only the last
+audit's lines). `scripts/diff_mutants.py` mutates each line a branch adds under `scripts/` and
+`.githooks/` and runs that file's tests per mutant on 8 worktrees of HEAD. The run is local; its
+kills go to `docs/mutation/diff_kills.json`. CI's zero-suites and the pre-push hook run `--check`,
+which fails on any changed-line mutant that is neither recorded nor named in
+`docs/mutation/diff_equivalents.json` with its reason. The ruleset "main: CI must pass" (30359293)
+makes CI required on main; diff-mutants is a step inside zero-suites, so the ruleset needs no
+change. Proof: `docs/proof/1b-3d-2-mutants/`.
+
+Repeat risks (`ledger.py --files` on the branch and by meaning):
+- P58-67: a long run dies on a full disk (diff_mutants' first run, 28 min in)
+- P58-136: every review fix, minors too, a red test and a plant (d17–d26)
+
+Built:
+- **A mutant is HEAD's file with one span replaced.** The kept children are their own source
+  segments, the line count is kept, and a guard compares the AST. A shell mutant must pass
+  `bash -n`; an original that fails it, or a heredoc open at EOF, is exit 2.
+- **A key names the code that ran:** `[file, scope sha, mutated scope sha, "line | op token"]`.
+  The scope is the top-level statement (for shell, the whole file), read from a pinned HEAD with
+  plumbing `diff-tree` and a numstat tripwire. A key whose scope is gone is an orphan.
+- **A kill is the mutation's:** a FAILED/ERROR line or a timeout (process group killed). A
+  usage error, a signal or exit 3 is ERROR. A failing run on a full disk reruns once; still short
+  stops the run, and nothing is recorded.
+- **Base checks:** an empty or unknown base exits 2 in both scripts, and `mutation.py --check`
+  refuses a range.
+- `tests/test_pre_push_runs.py`: a red `--check` stops the push.
+
+Gates:
+- `diff_mutants.py $(git merge-base HEAD origin/main) --check`: exit 0, "880 mutants, each
+  killed or named". Re-earned from an empty record in 3 batches: 469/500, 449/500, 242/244.
+  Every survivor got a test or was deleted as code no test can tell; 4 named equivalents.
+- Plants: 26 of 26 at 619f0df1 (d1–d16 for the build, d17–d26 for the audit's fixes)
+- playwright specs: done (pre-push hook)
+- live browser at 1440 px: not done (no UI code)
+- finished domains' filter reads: not done (no analysis code)
+- all-domain answer probe: not done ($0 model spend)
+
+Audit: code-review, silent-failure-hunter, pr-test-analyzer and security-review, each given the
+diff only, after the first record exited 0 (690 mutants). Its majors: the record held unearned
+kills, and its keys didn't name their code.
+- A Python mutant was the whole file unparsed, so every source-reading test failed on each mutant
+  (67 kills proved nothing).
+- An unparsed shell mutant, a signal and a usage error each counted as a kill.
+- A key was one line's text, so an edit on a statement's second line, a copied line or a
+  duplicate statement passed unrun.
+- Mutants came from the work tree and ran on HEAD, and user git config reached the diff parse.
+- An empty base passed in both scripts. `whole:` dropped bad names.
+- The heredoc regex misread `<<<`, `$((a << 2))` and `<<END-X`.
+
+Plan v10 after two debate rounds (red team against advocate). Each fix is red first, with plants
+d17–d26. The record was re-earned from empty. Ceilings, marked `ponytail:`:
+- a timeout under load reads as a kill;
+- the Mac's bash 3.2 decides shell generation;
+- the disk rerun can race another worker;
+- any edit in a top-level def reruns its mutants;
+- a helper's change or a weakened test keeps its kills.
+
+Split out to the handoff: the AWS scripts' `whole:` run (handoff (a)), new operators, `.py`
+files tested only by subprocess, CI's continue-on-error guard.
+
+Retro:
+- the first record's 690 kills held unearned ones: whole-file rewrites, first-line keys, the work tree mutated, any red read as a kill → P58-136 (recurrence: the generated check named text near the code, not the code that ran; now keys hash the scope, a kill needs a failed test)
+- diff_mutants' run stopped "disk short" at 46 GB free, on tests printing the words as data → P58-67 (recurrence: the stop read the words alone; now a failing run reruns once and stops only on a disk still short)
