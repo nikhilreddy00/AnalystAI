@@ -170,7 +170,7 @@ the next starts.
   and `test_every_ci_check_runs_in_the_hook_or_says_why` then makes it run here too.
 - Its rows of `tests/test_oracle.py` and `tests/test_connect_matrix.py` green; its own tests green.
 - Its paid E2E cases pass at k=1 (any failure: fix, then k=3 on that case); spend within the cap.
-- Mutation `--check main` passes on what the fix touched.
+- Mutation `--check origin/main` passes on what the fix touched.
 - A live browser check of the source at 1440 px (the user watches, doesn't click).
 
 **Time budget (retro 6b: 6a and 6b each took about a day, first commit to merge; 6b had seven

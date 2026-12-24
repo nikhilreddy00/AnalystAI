@@ -28,8 +28,10 @@ class GhFailed(Exception):
 
 def _gh(*args: str) -> str:
     got = subprocess.run(["gh", *args], capture_output=True, text=True)
-    # `pr checks` exits 8 while pending and 1 on a failure, its JSON list still on stdout
-    if got.returncode and not got.stdout.lstrip().startswith("["):
+    # `pr checks` exits 8 while pending and 1 on a failure, its JSON list still on stdout; any
+    # other call or exit is gh failing (review: a cut list from a rate limit read as the answer)
+    if got.returncode and not (args[:2] == ("pr", "checks") and got.returncode in (1, 8)
+                               and got.stdout.lstrip().startswith("[")):
         raise GhFailed(f"gh {' '.join(args)}: {got.stderr.strip() or f'exit {got.returncode}'}")
     return got.stdout
 
@@ -48,13 +50,17 @@ def _wait(sha: str, run: Callable[..., str], sleep: Callable[[float], None]) -> 
     return False
 
 
-def ensure(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], None] = time.sleep) -> int:
+def ensure(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], None] = time.sleep,
+           found: dict | None = None) -> int:
+    """`found` gets the head sha whose run was found: --wait waits on that one, never a later push."""
     try:
         view = json.loads(run("pr", "view", pr, "--json", "headRefOid,state"))
         if view["state"] != "OPEN":
             print(f"ci_run: PR #{pr} is {view['state']}: nothing to check or reopen", file=sys.stderr)
             return 2
         sha = view["headRefOid"]
+        if found is not None:
+            found["sha"] = sha
         if _wait(sha, run, sleep):
             print(f"ci_run: a CI run exists for {sha[:12]} (PR #{pr})")
             return 0
@@ -78,15 +84,19 @@ def ensure(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], N
     return 1
 
 
-def wait(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], None] = time.sleep,
-         clock: Callable[[], float] = time.monotonic) -> int:
-    end, sha = clock() + WAIT_MAX_S, None
+def wait(pr: str, sha: str | None = None, *, run: Callable[..., str] = _gh,
+         sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> int:
+    end = clock() + WAIT_MAX_S
     try:
         while True:
-            head = json.loads(run("pr", "view", pr, "--json", "headRefOid,state"))["headRefOid"]
+            view = json.loads(run("pr", "view", pr, "--json", "headRefOid,state"))
+            head = view["headRefOid"]
             if (sha := sha or head) != head:
                 print(f"ci_run: PR #{pr}'s head moved {sha[:12]} → {head[:12]}: wait on the new one",
                       file=sys.stderr)
+                return 1
+            if view["state"] != "OPEN":   # closed or merged mid-wait: its checks decide nothing
+                print(f"ci_run: PR #{pr} is {view['state']}: nothing to wait on", file=sys.stderr)
                 return 1
             try:
                 checks = json.loads(run("pr", "checks", pr, "--json", "name,bucket"))
@@ -100,7 +110,8 @@ def wait(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], Non
                     print(f"  {c['name']}: {c['bucket']}")
                 bad = [c for c in checks if c["bucket"] not in ("pass", "skipping")]
                 for c in bad:
-                    print(f"ci_run: {'cancelled' if c['bucket'] == 'cancel' else 'failed'}: {c['name']}",
+                    said = {"cancel": "cancelled", "fail": "failed"}.get(c["bucket"], c["bucket"])
+                    print(f"ci_run: {said}: {c['name']}",
                           file=sys.stderr)
                 if not bad:
                     print(f"ci_run: CI green for {sha[:12]} (PR #{pr})")
@@ -118,8 +129,9 @@ def wait(pr: str, *, run: Callable[..., str] = _gh, sleep: Callable[[float], Non
 def main(argv: list[str]) -> int:
     if not (len(argv) in (1, 2) and argv[0].isdigit() and argv[1:] in ([], ["--wait"])):
         sys.exit("usage: ci_run.py <pr number> [--wait]")
-    code = ensure(argv[0])
-    return wait(argv[0]) if code == 0 and argv[1:] == ["--wait"] else code
+    found: dict = {}
+    code = ensure(argv[0], found=found)
+    return wait(argv[0], found["sha"]) if code == 0 and argv[1:] == ["--wait"] else code
 
 
 if __name__ == "__main__":

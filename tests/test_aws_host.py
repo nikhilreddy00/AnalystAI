@@ -72,8 +72,9 @@ def test_sync_gives_a_branch_clone_githubs_main_never_the_macs(tmp_path):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
                               check=True, capture_output=True, text=True).stdout.strip()
     git("init", "-q", "--bare", "-b", "main", "gh")
-    git("clone", "-q", str(tmp_path / "gh"), "src")
-    src = tmp_path / "src"
+    git("init", "-q", "-b", "main", "src")   # init + remote, never a clone: the source-guard test
+    src = tmp_path / "src"                     # reads a clone as one of the repo
+    git("remote", "add", "origin", str(tmp_path / "gh"), cwd=src)
     git("commit", "-q", "--allow-empty", "-m", "a", cwd=src)
     git("push", "-q", "origin", "main", cwd=src)
     git("checkout", "-q", "-b", "part", cwd=src)
@@ -87,7 +88,10 @@ def test_sync_gives_a_branch_clone_githubs_main_never_the_macs(tmp_path):
     assert gh_main != git("rev-parse", "main", cwd=src)
     git("bundle", "create", "-q", str(tmp_path / "repo.bundle"), "part", "refs/remotes/origin/main",
         cwd=src)   # aws_record.sh's bundle (its refs: tests below)
-    git("clone", "-q", "-b", "part", "repo.bundle", "repo")
+    (tmp_path / "repo").mkdir()   # the host's `git clone -b part repo.bundle repo`, by its steps
+    for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "repo.bundle")),
+                 ("fetch", "-q", "origin"), ("checkout", "-q", "-b", "part", "origin/part")):
+        git(*step, cwd=tmp_path / "repo")
     (tmp_path / "env.sh").write_text("")
     sync = tmp_path / "sync.sh"
     sync.write_text(_written("sync.sh"))
@@ -122,6 +126,14 @@ def _record(tmp_path, *, authorize="exit 0", host="", rc="0", terminate="exit 0"
         git("init", "-q", "--bare", "-b", "main", str(tmp_path / "gh"))   # GitHub
         git("remote", "add", "origin", str(tmp_path / "gh"))
         git("push", "-q", "origin", "main")
+        # GitHub's main moves on after the Mac's last fetch: only aws_record's fetch sees it (review)
+        other = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path / "gh2")]
+        (tmp_path / "gh2").mkdir()
+        for step in (("init", "-q"), ("remote", "add", "origin", str(tmp_path / "gh")),
+                     ("fetch", "-q", "origin"), ("checkout", "-q", "-b", "main", "origin/main"),
+                     ("commit", "-q", "--allow-empty", "-m", "merged elsewhere"),
+                     ("push", "-q", "origin", "main")):
+            subprocess.run([*other, *step], check=True, capture_output=True)
     git("commit", "-q", "--allow-empty", "-m", "local only")   # the Mac's main, not GitHub's
     git("checkout", "-q", "-b", "part")
     if detach:

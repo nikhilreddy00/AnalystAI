@@ -711,8 +711,10 @@ def test_the_readers_command_reads_gits_paths_and_prints_test_files(monkeypatch,
     assert words == pc.doc_readers(["CLAUDE.md", "docs/a b.md", "docs/proof/nightly/nightly.txt"], {
         k: v for k, v in tests.items() if pc.TEST_FILE.fullmatch(k)}), words
     assert len(words) < len(tests) // 2, len(words)
-    assert pc.main(["readers", "--output=x"]) == 2   # a base that is an option, refused
-    assert pc.main(["readers", "-p"]) == 2 and "'-p' is not a base" in capsys.readouterr().out
+    for opt in ("--output=x", "-p"):   # a base that is an option, refused (by base_ref)
+        with pytest.raises(SystemExit) as e:
+            pc.main(["readers", opt])
+        assert e.value.code == 2 and f"{opt!r} is one of git's options" in capsys.readouterr().err
     monkeypatch.setattr(pc, "linux_tests", lambda: ["tests/test_l.py"])
     assert pc.main(["linux-tests"]) == 0   # the command after readers is still its own
     assert capsys.readouterr().out == "tests/test_l.py\n" and len(seen) == 1
@@ -982,23 +984,34 @@ def test_the_guards_run_first_and_the_long_call_still_names_its_gates():
     assert hook.index("conftest changed") < hook.index("uv run pytest -q -n 8 -rf $touched")
 
 
-@pytest.mark.parametrize("ref", ["main", "heads/main", "refs/heads/main", "main~1", "main^"])
-def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, monkeypatch):
+@pytest.mark.parametrize("ref, said", [*((r, "is local main") for r in (
+    "main", "heads/main", "refs/heads/main", "main~1", "main^", "Main", "refs/heads/MAIN")),
+    ("--output=x", "is one of git's options")])
+def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, said, monkeypatch, capsys):
     """Retro 1b-3d-2-mutants (D1-59, the 14th): local main is never updated here, and each base
-    read from it measured an old main. One rule refuses it before any work, in every CLI."""
+    read from it measured an old main. One rule refuses it before any work, in every CLI, exit 2
+    (a usage error: 1 is "differs" or "the gate failed" there); any case (the Mac's refs are
+    case-blind); a ref starting with `-` too (git would read it as an option: review)."""
     import sys
 
-    from scripts import diff_mutants, mutation
+    from evals import snapshot
+    from scripts import diff_mutants, mutation, push_checks
     from scripts.push_checks import base_ref
     for ok in ("origin/main", "HEAD", "41c85b2d", "mainline", "whole:scripts/a.py"):
         assert base_ref(ok) == ok
-    with pytest.raises(SystemExit, match="local main.*origin/main"):
-        diff_mutants.main([ref, "--check"])
-    for argv in (["--check", ref], ["f", "--lines", ref], ["--changed-since", ref]):
-        monkeypatch.setattr(sys, "argv", ["mutation.py", *argv])
-        with pytest.raises(SystemExit, match="is local main"):
-            mutation.main()
-    if (ROOT / ".venv/bin/python").exists():   # mutmut's copy holds no .venv
-        run = subprocess.run([str(ROOT / ".venv/bin/python"), "scripts/domain_diff.py", ref], cwd=ROOT,
-                             capture_output=True, text=True, timeout=60)
-        assert run.returncode and "is local main" in run.stderr and "worktree" not in run.stderr
+    calls = [*(lambda c=c: push_checks.main([c, ref]) for c in ("e2e", "linux", "importers", "readers"))]
+    if not ref.startswith("-"):   # argparse and diff_mutants' usage refuse an option-like word first
+        calls += [lambda: diff_mutants.main([ref, "--check"]), lambda: snapshot.main(["text", ref])]
+        for argv in (["--check", ref], ["f", "--lines", ref], ["--changed-since", ref]):
+            calls.append(lambda argv=argv: (monkeypatch.setattr(sys, "argv", ["mutation.py", *argv]),
+                                            mutation.main()))
+    for call in calls:
+        with pytest.raises(SystemExit) as e:
+            call()
+        assert e.value.code == 2 and said in capsys.readouterr().err
+    if (ROOT / ".venv/bin/python").exists() and not ref.startswith("-"):   # mutmut's copy: no .venv
+        for script in (["scripts/domain_diff.py", ref], ["scripts/ledger.py", "--wall-clock", ref]):
+            run = subprocess.run([str(ROOT / ".venv/bin/python"), *script], cwd=ROOT,
+                                 capture_output=True, text=True, timeout=60)
+            assert run.returncode and ("is local main" in run.stderr or "is not a base" in run.stderr) \
+                and "worktree" not in run.stderr and "Traceback" not in run.stderr, (script, run.stderr)

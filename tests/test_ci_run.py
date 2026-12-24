@@ -83,16 +83,20 @@ def test_gh_failing_or_answering_garbage_is_said_never_read_as_no_run(slept, cap
 # Retro 1b-3d-2-mutants: CI's end was read by a loop written by hand, three times in PR #73 (one
 # died on a bad ref). `--wait` reads GitHub's own rollup (the latest check per name, so a run a
 # reopen cancelled isn't counted) until nothing is pending; 0 only when every check passed.
-def _checks(*polls: list, heads: tuple = ("abc123",)):
+def _checks(*polls, views: tuple = (("abc123", "OPEN"),)):
     """A fake gh: each `pr checks` answers the next poll (the last repeats), `[]` meaning gh's "no
-    checks reported" (exit 1, nothing on stdout); each `pr view` the next head."""
-    polls, heads, calls = list(polls), list(heads), []
+    checks reported" (exit 1, nothing on stdout), an Exception raised; each `pr view` the next
+    (head, state)."""
+    polls, views, calls = list(polls), list(views), []
 
     def run(*args: str) -> str:
         calls.append(args)
         if args[:2] == ("pr", "view"):
-            return json.dumps({"headRefOid": heads.pop(0) if len(heads) > 1 else heads[0], "state": "OPEN"})
+            head, state = views.pop(0) if len(views) > 1 else views[0]
+            return json.dumps({"headRefOid": head, "state": state})
         got = polls.pop(0) if len(polls) > 1 else polls[0]
+        if isinstance(got, Exception):
+            raise got
         if not got:
             raise ci_run.GhFailed("gh pr checks 68: no checks reported on the 'part' branch")
         return json.dumps([{"name": n, "bucket": b} for n, b in got])
@@ -112,7 +116,8 @@ def test_wait_returns_green_only_when_nothing_is_pending_and_every_check_passed(
 
 
 @pytest.mark.parametrize("bucket, said", [("fail", "failed: zero-suites"),
-                                          ("cancel", "cancelled: zero-suites")])
+                                          ("cancel", "cancelled: zero-suites"),
+                                          ("neutral", "neutral: zero-suites")])   # one gh adds later
 def test_wait_is_red_on_a_failed_or_cancelled_check_and_names_it(slept, capsys, bucket, said):
     run, _ = _checks([("backend (0)", "pass"), ("zero-suites", bucket)])
     assert ci_run.wait("68", run=run, sleep=slept.append) == 1
@@ -120,27 +125,46 @@ def test_wait_is_red_on_a_failed_or_cancelled_check_and_names_it(slept, capsys, 
 
 
 def test_wait_is_red_when_the_head_moves_or_the_hour_runs_out(slept, capsys):
-    run, _ = _checks([("backend (0)", "pending")], heads=("abc123", "abc123", "def456"))
+    run, _ = _checks([("backend (0)", "pending")],
+                     views=(("abc123", "OPEN"), ("abc123", "OPEN"), ("def456", "OPEN")))
     assert ci_run.wait("68", run=run, sleep=slept.append) == 1
     assert "PR #68's head moved abc123 → def456" in capsys.readouterr().err
-    ticks = iter(range(0, 10 ** 6, ci_run.WAIT_POLL_S))
-    run, _ = _checks([("backend (0)", "pending")])
-    assert ci_run.wait("68", run=run, sleep=lambda s: None, clock=lambda: next(ticks)) == 1
-    assert "still pending after 60 min: backend (0)" in capsys.readouterr().err
+    # the sha ensure found, never a push landed between: red at once (review)
+    run, _ = _checks(PASSED, views=(("def456", "OPEN"),))
+    assert ci_run.wait("68", "abc123", run=run, sleep=slept.append) == 1
+    assert "head moved abc123 → def456" in capsys.readouterr().err
+    # closed or merged mid-wait: its green decides nothing (review)
+    run, _ = _checks(PASSED, views=(("abc123", "MERGED"),))
+    assert ci_run.wait("68", "abc123", run=run, sleep=slept.append) == 1
+    assert "PR #68 is MERGED: nothing to wait on" in capsys.readouterr().err
+    for poll, said in (([("backend (0)", "pending")], "backend (0)"), ([], "no checks reported")):
+        ticks = iter(range(0, 10 ** 6, ci_run.WAIT_POLL_S))
+        run, _ = _checks(poll)
+        assert ci_run.wait("68", run=run, sleep=lambda s: None, clock=lambda: next(ticks)) == 1
+        assert f"still pending after 60 min: {said}" in capsys.readouterr().err
+    # a pr checks failure that isn't "no checks reported" is gh failing, never a wait (review)
+    run, _ = _checks(ci_run.GhFailed("gh pr checks 68: HTTP 404"))
+    assert ci_run.wait("68", run=run, sleep=slept.append) == 2
+    assert "can't ask GitHub: gh pr checks 68: HTTP 404" in capsys.readouterr().err
 
 
 def test_gh_pr_checks_list_is_read_whatever_its_exit_and_anything_else_failing_is_said(monkeypatch):
-    """gh exits 8 while a check is pending and 1 on a failure, the JSON still on stdout."""
+    """gh exits 8 while a check is pending and 1 on a failure, the JSON still on stdout. Only
+    there: another call or exit with a list on stdout is gh failing (review: a cut list)."""
     import subprocess
-    for rc, out, err in ((8, '[{"name":"a","bucket":"pending"}]', ""), (1, "", "no checks reported"),
-                         (1, '{"message":"Not Found"}', "HTTP 404")):
+    lst = '[{"name":"a","bucket":"pending"}]'
+    for verb, rc, out, err, read in ((("pr", "checks"), 8, lst, "", True), (("pr", "checks"), 1, lst, "", True),
+                                     (("pr", "checks"), 4, lst, "rate limit", False),
+                                     (("pr", "view"), 1, lst, "auth", False),
+                                     (("pr", "checks"), 1, "", "no checks reported", False),
+                                     (("pr", "checks"), 1, '{"message":"Not Found"}', "HTTP 404", False)):
         monkeypatch.setattr(subprocess, "run", lambda *a, rc=rc, out=out, err=err, **k:
                             subprocess.CompletedProcess(a, rc, out, err))
-        if out.startswith("["):
-            assert ci_run._gh("pr", "checks", "68") == out
+        if read:
+            assert ci_run._gh(*verb, "68") == out
         else:
             with pytest.raises(ci_run.GhFailed, match=err):
-                ci_run._gh("pr", "checks", "68")
+                ci_run._gh(*verb, "68")
 
 
 def test_wait_says_a_gh_failure_and_main_waits_only_after_a_run_exists(slept, capsys, monkeypatch):
@@ -148,12 +172,15 @@ def test_wait_says_a_gh_failure_and_main_waits_only_after_a_run_exists(slept, ca
         raise ci_run.GhFailed("gh pr view 68: not logged in")
     assert ci_run.wait("68", run=broken, sleep=slept.append) == 2
     assert "can't ask GitHub: gh pr view 68: not logged in" in capsys.readouterr().err
-    seen = []
-    monkeypatch.setattr(ci_run, "wait", lambda pr: seen.append(pr) or 0)
+    seen, ensure = [], ci_run.ensure
+    monkeypatch.setattr(ci_run, "wait", lambda pr, sha: seen.append((pr, sha)) or 0)
     for code in (0, 1):
-        monkeypatch.setattr(ci_run, "ensure", lambda pr, code=code: code)
+        monkeypatch.setattr(ci_run, "ensure", lambda pr, found, code=code: found.update(sha="abc123") or code)
         assert ci_run.main(["68", "--wait"]) == code and ci_run.main(["68"]) == code
-    assert seen == ["68"]   # once: after ensure's 0, and only with --wait
+    assert seen == [("68", "abc123")]   # once, on ensure's sha: after its 0, and only with --wait
+    run, _ = _gh([1])
+    found: dict = {}
+    assert ensure("68", run=run, sleep=slept.append, found=found) == 0 and found == {"sha": "abc123"}
     for bad in ([], ["x"], ["68", "--wat"], ["68", "--wait", "1"]):
         with pytest.raises(SystemExit, match="usage"):
             ci_run.main(bad)

@@ -6,7 +6,8 @@
 # it to ci.yml: m2's MySQL collation and 1b-v-2's missing `--extra dev` were each a host that wasn't CI's.
 #
 #   aws ec2 run-instances ... --instance-initiated-shutdown-behavior stop --user-data file://scripts/aws_host.sh
-#   # then: repo as a git bundle, `cd repo && bash ~/sync.sh && source ~/env.sh`
+#   # then: `git fetch origin main && git bundle create repo.bundle <branch> refs/remotes/origin/main`,
+#   # scp it to ~/repo.bundle, `git clone -b <branch> repo.bundle repo && cd repo && bash ~/sync.sh && source ~/env.sh`
 #   ssh host 'cd repo && ~/run.sh ~/suite.log 120 uv run pytest ...'   # returns at once; wait on ~/suite.log.rc
 #   ssh host '~/hours.sh'   # before terminating: the host's running hours, from its boots
 #   bash scripts/aws_ip.sh  # (on the Mac) an ssh that times out: is this IP the one allowed?
