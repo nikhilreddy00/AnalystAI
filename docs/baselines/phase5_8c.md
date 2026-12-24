@@ -2978,7 +2978,7 @@ Retro:
 
 ## Part 1b-3d-2-mutants-retro (2026-12-24, `5.8c-1b-3d-2-mutants-retro`): no local main as a base anywhere; CI's end read by `ci_run.py --wait`
 
-Wall clock: 3.1 h (session start 2026-12-24 10:39 → last commit 2026-12-24 13:48)
+Wall clock: 4.5 h (session start 2026-12-24 10:39 → last commit 2026-12-24 15:11)
 
 The retro of PR #73. Two items, approved 2026-12-24: D1-59's 14th recurrence fixed at its cause,
 and a tool for CI's end. D1-59's cause: a local `main` ref existed everywhere and nothing updated
