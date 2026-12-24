@@ -3068,3 +3068,90 @@ Ceilings, marked `ponytail:` where they live:
 Retro:
 - #73's push stopped on this note's wall clock, then its post-green audit's L3 (`"main"` typed in `part_commits`) passed every test → D1-59 (recurrence: a local main existed everywhere and nothing updated it, and the fixtures named their trunk main; now `base_ref` refuses it in every base-taking CLI, CI and the host make none, the test trunk is `trunk`, and the turn clock hook, its first live catch, passes no base)
 - #73's CI was read by three hand-written loops, one died mid-wait → P58-139 (new)
+
+## Part 1b-3d-3 (2026-12-24, `5.8c-1b-3d-3`): a reader version per dataset version; imports hash-first; REST in the child
+
+Wall clock: 0.6 h (session start 2026-12-24 16:52 → last commit 2026-12-24 17:28)
+
+Slice 3 of 1b-3d. Estimate 9 h; stop and ask at 10.8 h (the 50 % breaker at 4.5 h, before the
+live proof: not reached). Plan:
+`~/.claude/plans/phase-5-8c-slice-3-starry-russell-of-4c5b5fdd-83e1-4bb4-b02b-cb90254466fe.md`
+(research, grilling and red-team answered by a two-round advocate vs 30-year-expert debate; the
+sizing above; the software factory table). Scope, the user's call (2026-12-24, "REST only"):
+vendor `get_json` keeps its in-process separator count (`bounded_json`'s docstring says why).
+Proof: `docs/proof/1b-3d-3/`.
+
+Step 0: `ledger.py --files` over the plan's files and `--min-recurrences 2`; nightly 12-23 and
+12-24 green. Measured before building: a child read of a 42 KB JSON page, 0.22 s median; an equal
+frame's parquet bytes are identical (hash-first is safe); per-page `json_normalize` + concat ≠ one
+`json_normalize` (441 of 3,000 random splits), so the frame is normalized once.
+
+Repeat risks (`ledger.py --files memory/session_store.py api/routes/imports.py api/routes/connectors.py connectors/api_connector.py connectors/csv_connector.py connectors/base.py` and by meaning):
+- D1-38: a widened field lists its readers (`references.py readers reader_version` in ac99e6cf)
+- P58-137: child-only code never mutated: every child target is also called in-process by a test
+- P58-14: the API source's errors typed at its boundary (it recurred: the Retro below)
+- P58-136: every review fix, minors too, a red test and a plant (r1–r10, s1–s2)
+
+Built:
+- **A reader version per dataset version** (`DatasetVersion.reader_version`, nullable; NULL is
+  stale, a lazy re-read, never a backfill). `READER_VERSION = 1` in `csv_connector.py`, pinned to a
+  fingerprint of everything `_read_bytes` reaches plus the parser libraries' locked versions
+  (`tests/test_reader_version.py`: an edit without a bump fails, its message naming the bump).
+  The callers pass the version (a required keyword); the store never imports the reader.
+- **Uploads**: a hash hit is "existing" only for bytes the current reader read; an older reader's
+  are read again and restamped in place (stamp, columns, rows), one version per bytes, on both
+  stores (Postgres: an UPDATE inside the upload's advisory-lock transaction; `init` adds the
+  column with `ADD COLUMN IF NOT EXISTS`). `test_imports_store.py` joins CI's asyncpg step.
+- **Imports, hash-first**: `_file_table` hashes the parquet first and asks `import_unchanged`
+  (the latest's bytes and reader); only new bytes or an older reader's are read. `readable_file`
+  is deleted.
+- **REST in the child**: each page parsed by `_page_target` (its record count and next link only
+  leave the child), the frame built once by `_load_target` over every page's bytes (one value
+  budget, the record cap, one `json_normalize`); no separator count (R13); the API's deadline
+  stopped around each read (`_off_the_clock`); records that aren't objects refused in words.
+- GLOSSARY: "Reader version", "Restamp", "Hash-first".
+
+Deviations: `_target` kept its name (32 test sites); the Linux at-cap R8 memory test was dropped
+(50 MB of `[]` builds ~1.4 GB, under the child's 2.5 GiB: the value budget refuses first); no
+forkserver preload (a REST page's child read, 0.185 s, ≤ a plain read's 0.21 s).
+
+Full suite (`scripts/suite.py` at 7f655cdd, test DBs up): 6,271 passed, 13 failed in three
+causes, all fixed after: `docs/channels.md` lacked rows for the REST source's two
+`read_untrusted` callers (11 of `test_channels.py`); the hook's copy of CI's asyncpg step lacked
+`test_imports_store.py`; `test_reader_refusals.py` called the deleted `_page`. Those files then
+passed: 165.
+Measured: plants 33 of 33 caught (`docs/proof/1b-3d-3/plants.txt`, Postgres halves included);
+`mutation.py --check origin/main` exit 0 (no gated function changed: docstrings and a constant in
+base.py and csv_connector.py; api_connector.py and session_store.py are ungated, the plants their
+bar). Live ($0, production mode, asyncpg): a NULL-stamped re-upload read once (5.95 s) then a hash
+hit (0.12 s); an unchanged import table 0.27 → 0.09 s; a colon-heavy REST page loads (main refused
+it); a page under the bound peaked the parent at +665 MB on main, +141 MB here; a REST load behind
+a 6 s CSV read with a 2 s deadline loaded.
+
+Gates:
+- playwright specs: done (pre-push hook, with the Linux-only tests in colima)
+- live browser at 1440 px: not done (no UI code; the live proof drove the API and the store: `docs/proof/1b-3d-3/live.txt`)
+- finished domains' filter reads: not done (no analysis code; the goldens on every domain passed, 509 tests)
+- all-domain answer probe: not done ($0 model spend; no prompt or analysis code)
+
+Audit: code-review (with the plan's doubt pass on the restamp transaction and the deadline
+pause), silent-failure-hunter, pr-test-analyzer and security-review, each given the diff only, in
+parallel. 0 security findings. Fixed, each red first with a plant: a `links` that isn't an object
+raised AttributeError in the child, our "stopped unexpectedly" (two reviewers; pre-existing, r1);
+a reader's TimeoutError said as "the API didn't finish" (r2); eight test gaps (every next-link
+form, an empty answer, the truncation count, the depth and encoding refusals, a restamp's rows on
+both stores, an import back to earlier bytes, stored bytes the new reader refuses: r3–r10).
+Kept, with reasons:
+- "This file needs more memory…" in an API's refusal: the advice that follows names the API, and
+  the wording is pinned by 10 tests of every source;
+- `_decode` maps every ValueError to "isn't JSON": a 5,000-digit integer is the API's data, never
+  our bug;
+- the parent's `except ValueError` around the paging also wraps the reads: `read_untrusted` raises
+  no ValueError in the parent for bytes;
+- each page's child has the whole value budget, the load's one budget applied in the final child:
+  at most 21 bounded reads before the refusal;
+- a rollback to an older reader re-reads what a newer one stamped (one read each, harmless);
+- our parquet refused by the reader logs at WARNING, as on main.
+
+Retro:
+- records that aren't objects and a `links` list reached a Python TypeError/AttributeError in the parser, said as our bug → P58-14 (recurrence: 5.8b typed the source's errors at its boundary, never the parser's shape assumptions; now a property feeds any JSON to both child parsers)

@@ -439,7 +439,13 @@ Order:
           - New at its plan: an unmounted uploads volume is recreated empty (compose and an
             upload's `mkdir(parents=True)`), so the root check sees only a root removed while
             running; a marker file at the root would see the rest.
-        - [ ] slice 3: hash-first refresh with a reader version; REST/`get_json` in the child.
+        - [x] slice 3: hash-first refresh with a reader version; REST/`get_json` in the child
+          (branch `5.8c-1b-3d-3`, `docs/proof/1b-3d-3/`). A `reader_version` per dataset version,
+          restamped in place; an import's unchanged table is known before any read (0.27 → 0.09 s
+          a table, live); REST pages parsed in the reader's child, the frame built once. Cut (the
+          user, 2026-12-24, "REST only"): vendor `get_json` keeps its in-process separator count:
+          fixed hosts, ~150 KB pages, and a child per page would be up to 1,000 queue turns a
+          Stripe table (`bounded_json`'s docstring).
         - [ ] slice 4: the briefing as one map; the langgraph bump.
         Already done, still listed below: delete takes the upload lock (94c0d794); the executor's
         `except` narrowed to e2b's errors (19447122). Dropped (user, 2026-12-21, on slice 1's doubt

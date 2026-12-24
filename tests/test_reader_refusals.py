@@ -380,9 +380,9 @@ def test_json_nested_past_the_parsers_depth_is_said_as_not_json():
     from connectors import api_connector, imports
     from tests.test_parser_bounds import _served
     deep = b"[" * 100_000 + b"]" * 100_000
-    with pytest.raises(json.JSONDecodeError):
-        asyncio.run(api_connector._page(_served(deep), "https://api.example.com/x", {},
-                                        api_connector.MAX_LOAD_BYTES))
+    with pytest.raises(IngestionError) as said:   # the REST page, parsed in the child (1b-3d-3)
+        api_connector._page_target(deep, ".json", key=None, followed=frozenset(), limit=10**6)
+    assert said.value.user_message == "The API's answer isn't JSON."
     with pytest.raises(imports.ImportFailure) as e:
         asyncio.run(imports.get_json(_served(deep), "https://api.stripe.com/v1/x", what="x"))
     assert e.value.code == "vendor_down"

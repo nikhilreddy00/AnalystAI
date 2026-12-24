@@ -106,6 +106,7 @@ CI_STEPS = {
     # touched + gates; PREPUSH_FULL=1 all (CI's --durations only prints the calls: bounds.json's)
     "uv run pytest -q -n auto --durations=0 --durations-min=1.0": "uv run pytest -q -n 8",
     "uv run pytest -q -n auto tests/test_deletion.py tests/test_workspace_store.py "
+    "tests/test_imports_store.py "
     "tests/test_run_store.py tests/test_durable_runs.py tests/test_workspace_perf.py":
         "CI only: the stores on asyncpg need CI's Postgres service",
     'uv run python scripts/push_checks.py evidence "$HEAD_SHA"':   # 1b-v-1

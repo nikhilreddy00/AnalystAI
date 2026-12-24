@@ -1,0 +1,49 @@
+# 1b-3d-3 live proof, 2026-12-24. Branch: the main checkout at 7f655cdd, scripts/live_check/up.sh
+# (APP_ENV=production, asyncpg, the worker its own process, Postgres :54329), no .env (dummy model
+# keys: $0). Main: a detached worktree of origin/main 18fffc1f, against the same Postgres (its ORM
+# ignores the nullable column). Harness: live_proof.py.txt, copied out as proof.py. macOS enforces
+# no RLIMITs: the child's memory bound is CI's (Linux); this is the parent's side.
+
+## Uploads: a hash hit is answered with no read; an older reader's stamp is read once
+$ uv run python proof.py upload
+[upload] new bytes: 200 new_version version 20e654c2 in 6.02 s
+[upload] the same bytes: 200 existing version 20e654c2 in 0.10 s
+[upload] stamp 1 → set NULL (a row stored before 1b-3d-3) NULL
+[upload] the same bytes, an older reader's stamp: 200 existing version 20e654c2 in 5.95 s
+[upload] stamp after: 1
+[upload] the same bytes again: 200 existing version 20e654c2 in 0.12 s
+# 95 MiB CSV. The NULL row was read again (5.95 s) and restamped in place: the same version id,
+# no second version of the same bytes; the next upload is a hash hit again.
+
+## Imports: an unchanged table, hash-first (_file_table on the live Postgres store, 2 M rows)
+$ uv run python proof.py refresh                       # branch
+[refresh] first filing: new_version in 0.57 s
+[refresh] nothing new: unchanged in 0.09 s
+[refresh] nothing new: unchanged in 0.09 s
+$ (cd <main-wt> && uv run python proof.py refresh)     # main
+[refresh] first filing: new_version in 0.58 s
+[refresh] nothing new: unchanged in 0.27 s
+[refresh] nothing new: unchanged in 0.28 s
+# Per unchanged table: 0.27 s → 0.09 s (each side's two readings within 0.01 s), and no turn in
+# the reader's queue, so a refresh no longer waits behind uploads and runs for tables it won't file.
+
+## REST pages, each in its own process (ru_maxrss is a peak), each twice, the same both times
+$ uv run python proof.py rest colons                   # 100,000 records with ~45 ':' each, 35 MB
+branch: loaded (100000, 2) in 1.4 s; this process's peak RSS 319 → 496 MB
+main:   refused: The API's answers hold more than 6,000,000 values in all, past what can be read. in 0.5 s; 319 → 459 MB
+$ uv run python proof.py rest 'empty objects'          # 9 M `{}`, 25 MB
+branch: refused: The API's answers hold more than 6,000,000 values in all, past what can be read. in 1.3 s; 319 → 452 MB
+main:   refused: (the same words) in 0.3 s; 319 → 451 MB
+$ uv run python proof.py rest 'at the bound'           # 2.9 M `{"a":0}`, 22 MB: under both counts
+branch: loaded (100000, 1) in 2.1 s; this process's peak RSS 341 → 482 MB
+main:   loaded (100000, 1) in 1.0 s; this process's peak RSS 341 → 1006 MB
+# R13: an ordinary colon-heavy page loads (main refused it on separators inside strings).
+# U22: a page under the bound is built in the parent on main (+665 MB) and in the child on the
+# branch (the parent +141 MB: the bytes and the 100,000-row frame). The cost: ~1 s, two child
+# reads. 25 MB of `{}` is refused by both; main refuses it sooner (it counts before building).
+
+## A REST load queued behind a 95 MiB CSV read in the same reader queue, the API deadline 2 s
+$ uv run python proof.py queued                        # branch (main never queues a REST page)
+[queued] REST behind the CSV read: loaded ids [0, 1] at 6.7 s (deadline 2 s); the CSV read (2449519, 5)
+
+$ scripts/live_check/down.sh --pg

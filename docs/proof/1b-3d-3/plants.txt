@@ -1,0 +1,36 @@
+# uv run python scripts/mutation.py --plants docs/proof/1b-3d-3/plants.py, at 122e3671, TEST_PG_URL
+# set (each store test's Postgres half ran, psycopg), 2026-12-24. Lines cut at 170 characters.
+a1 an older reader's bytes answered "existing"  CAUGHT  E       AssertionError: assert (Dataset(id='3bae2222-8eff-4bd9-ab79-d78126ecacc6', user_id='u1', name='orders', ki
+a2 a re-read never restamps  CAUGHT  E       AssertionError: assert [('b129839d-4...evenue'], 10)] == [('b129839d-4...region'], 11)]
+a3 Postgres keeps an upload's restamp in memory only  CAUGHT  E       AssertionError: assert [('3a73a851-3...evenue'], 10)] == [('3a73a851-3...region'], 11)]
+a4 Postgres keeps an import's restamp in memory only  CAUGHT  E       AssertionError: assert ('b601828a-07...e', 1, ['id']) == ('b601828a-07...d', 'amount'])
+a5 an existing table never gains the column  CAUGHT  E           psycopg.errors.UndefinedColumn: column dataset_versions.reader_version does not exist
+a6 "unchanged" whatever reader read the latest  CAUGHT  E       assert (not True)
+a7 the memory store's import never restamped  CAUGHT  E       AssertionError: assert ('unchanged' == 'unchanged'
+a8 the refresh reads before it asks the hash  CAUGHT  E       AssertionError: ['.parquet', '.parquet', '.parquet', '.parquet']
+a9 an import's new version stamped with no reader  CAUGHT  E       AssertionError: ['.parquet', '.parquet', '.parquet', '.parquet']
+a10 an upload's new version stamped with no reader  CAUGHT  E       AssertionError: an identical re-upload ran the reader
+a11 a memory-store version unstamped  CAUGHT  E       TypeError: 'NoneType' object is not subscriptable
+a12 the fingerprint misses the shared frame rule  CAUGHT  E       AssertionError: ['csv_connector:XLS_REFUSAL', 'csv_connector:_BoundedReader', 'csv_connector:_CODE_HEADE
+b1 the reader's queue counted on the API's deadline  CAUGHT  E           agents.errors.IngestionError: ingestion: api slow
+b2 a page's separators counted again (R13)  CAUGHT  E               agents.errors.IngestionError: ingestion: api
+b3 the frame built from the first page only  CAUGHT  E       AssertionError: DataFrame are different
+b4 records that aren't objects reach json_normalize  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+b5 the child's own budget, never the load's  CAUGHT  E       Failed: DID NOT RAISE <class 'agents.errors.IngestionError'>
+b6 a repeated next link followed  CAUGHT  E       KeyError: 'notes'
+b7 the links followed never grow  CAUGHT  E       assert [0, 1, 1, 1, 1, 1, ...] == [0, 1]
+b8 the record cap never cuts  CAUGHT  E       assert (120, 0) == (60, 0)
+b9 a next that is no link is followed as the end  CAUGHT  E       Failed: DID NOT RAISE <class 'agents.errors.IngestionError'>
+r1 `links` that isn't an object read as one (review F1)  CAUGHT  E           RuntimeError: file reader: Traceback (most recent call last):
+r2 a reader's TimeoutError said as the API's slowness (review F2)  CAUGHT  E           agents.errors.IngestionError: ingestion: api slow
+r3 a restamp keeps the old row count (memory)  CAUGHT  E       AssertionError: assert [('65f3d888-d...region'], 10)] == [('65f3d888-d...region'], 11)]
+r4 Postgres's restamp keeps the old row count  CAUGHT  E       AssertionError: assert [('c2bd5793-3...region'], 10)] == [('c2bd5793-3...region'], 11)]
+s1 the shape property alone sees r1 (a `links` list)  CAUGHT  E           AttributeError: 'bool' object has no attribute 'get'
+s2 the shape property alone sees b4 (records that aren't objects)  CAUGHT  E                   TypeError: All items in data must be of type dict or NA-like, found bool
+r5 a configured pagination key ignored  CAUGHT  E       assert [0] == [0, 1]
+r6 the truncation note counts every record seen  CAUGHT  E       assert (2 == 2 and False)
+r7 JSON nested past the depth said as our bug  CAUGHT  E           RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string
+r8 an empty answer sent to the final read  CAUGHT  E       AssertionError: assert (True and not None and 2 == 1)
+r9 an import's latest known by its stored hash only (the suffix)  CAUGHT  E       assert (False)
+r10 stored bytes the new reader refuses answered "existing"  CAUGHT  E       assert (200 == 400)
+33 of 33 caught
