@@ -148,4 +148,9 @@ PLANTS = [
   'old': '    if reach and any(b == branch and reach <= t < floor for t, b in points):',
   'new': '    if False:',
   'tests': ['tests/test_wall_clock.py::test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines']},
+ {'name': "d30 the push runs the git readers in the detached tree only (mutmut's copy never, P58-81)",
+  'file': 'scripts/push_checks.py',
+  'old': '        if not (tests := runnable(files)):',
+  'new': '        if not (tests := runnable(files)) or True:',
+  'tests': ['tests/test_push_checks.py::test_the_git_readers_run_again_as_a_records_preflight_runs_them']},
 ]

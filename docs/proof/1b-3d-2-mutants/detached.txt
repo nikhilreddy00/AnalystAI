@@ -1,0 +1,20 @@
+P58-81 (PR #73): a git reader green at the push, red in a mutation record's preflight.
+
+1. The ledger.py record (`mutation.py _span part_commits session_start clock_line --lines 41c85b2d --record`), at 22afd50e:
+   FAILED tests/test_diff_mutants_run.py::test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope
+   the selected tests are red on 22afd50e: fix them first          (mutation: exit 2)
+
+2. The record's own steps on every git reader, at 22afd50e, before any edit
+   (worktree_config with copy=copied(wt), mutmut_tree, preflight on runnable(git_readers(wt))):
+   49 s in mutmut's tree; red:
+   FAILED tests/test_diff_mutants_run.py::test_a_script_test_alone_is_the_own_test_and_the_hooks_are_in_scope
+
+3. After the fix (`push_checks.py detached` runs both trees), at f8cd61c1:
+   $ uv run python scripts/push_checks.py detached        (22:44:48 → 22:47:45)
+   961 passed, 2 skipped, 18 warnings in 121.18s (0:02:01)   [the detached worktree]
+   [mutmut's tree: green, no "red in mutmut's tree" line]
+   exit 0
+
+   At 1c596dd4 (between 2 and 3) the new check was red in the detached run on the split test's
+   first probe, which named `ls-files` (test_every_test_that_lists_greps_or_clones_the_repo_is_a_source_guard);
+   the probe now asks `git rev-parse --show-prefix`.
