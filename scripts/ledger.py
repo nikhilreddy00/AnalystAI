@@ -6,7 +6,7 @@
     uv run python scripts/ledger.py --unenforced --wide          # whole cells, not cut
 
 Filters combine (AND); --files keeps a row naming any file's path or basename (the branch's own:
---files $(git diff --name-only main...))."""
+--files $(git diff --name-only origin/main...))."""
 import argparse
 import re
 import sys
@@ -260,7 +260,8 @@ def session_start(points: list, branch: str, floor, reach=None):
     if i is None:
         return None
     while i and points[i][0] - points[i - 1][0] < gap and points[i - 1][0] >= floor \
-            and points[i - 1][1] in (branch, "main", None):
+            and points[i - 1][1] in (branch, "main", None):   # ponytail: a transcript's label of
+        # the user's trunk checkout, no git ref; a trunk renamed from main needs its name here
         i -= 1
     return points[i][0]
 

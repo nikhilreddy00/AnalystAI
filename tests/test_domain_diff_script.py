@@ -1,4 +1,4 @@
-"""scripts/domain_diff.py runs the way CLAUDE.md says: `uv run python scripts/domain_diff.py main --show`."""
+"""scripts/domain_diff.py runs the way CLAUDE.md says: `uv run python scripts/domain_diff.py origin/main --show`."""
 import os
 import subprocess
 import sys

@@ -163,14 +163,14 @@ def _repo(tmp_path):
         (root / name).write_text(name)
         git("add", name)
         git("commit", "-qm", name, at=at)
-    git("init", "-q", "-b", "main")
+    git("init", "-q", "-b", "trunk")   # never `main`: a ledger.py that types it fails (D1-59)
     git("config", "user.email", "t@t")
     git("config", "user.name", "t")
     commit("c0", "2026-12-12T01:00:00-05:00")
     git("switch", "-qc", "5.8c-a")
     commit("a1", "2026-12-12T02:00:00-05:00")
     commit("a2", "2026-12-12T03:00:00-05:00")
-    git("switch", "-q", "main")
+    git("switch", "-q", "trunk")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from me/5.8c-a", "5.8c-a", at="2026-12-12T04:00:00-05:00")
     commit("Merge 5.8c-fake: a plain commit with a merge's subject", "2026-12-12T05:00:00-05:00")
     git("switch", "-qc", "5.8c-b")
@@ -180,10 +180,11 @@ def _repo(tmp_path):
     git("switch", "-q", "5.8c-b")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #5 from me/5.8c-inner", "5.8c-inner",
         at="2026-12-12T06:20:00-05:00")
-    git("switch", "-q", "main")
+    git("switch", "-q", "trunk")
     git("merge", "-q", "--no-ff", "-m", "Merge 5.8c-b: a local merge (PR #8)", "5.8c-b", at="2026-12-12T07:00:00-05:00")
     git("switch", "-qc", "5.8c-c")
     commit("c1", "2026-12-12T08:00:00-05:00")
+    git("update-ref", "refs/remotes/origin/main", "trunk")   # GitHub's main, as BASE names it
     return root, git
 
 
@@ -191,24 +192,24 @@ def test_a_branchs_work_is_read_from_git_merged_or_checked_out(tmp_path):
     root, git = _repo(tmp_path)
     c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
     assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]
-    a = part_commits("5.8c-a", "main", root=root)
+    a = part_commits("5.8c-a", BASE, root=root)
     assert a and (a["floor"], a["merge"]) == (_at("2026-12-12T01:00:00-05:00"), _at("2026-12-12T04:00:00-05:00"))
     assert sorted(a["times"]) == [_at("2026-12-12T02:00:00-05:00"), _at("2026-12-12T03:00:00-05:00")]
     assert sorted(a["files"]) == ["a1", "a2"]
-    b = part_commits("5.8c-b", "main", root=root)
+    b = part_commits("5.8c-b", BASE, root=root)
     assert b and (b["floor"], b["merge"], sorted(b["files"])) == (_at("2026-12-12T05:00:00-05:00"),
                                                                   _at("2026-12-12T07:00:00-05:00"), ["b1", "i1"])
-    assert part_commits("5.8c-inner", "main", root=root) is None and part_commits("5.8c-fake", "main", root=root) is None
+    assert part_commits("5.8c-inner", BASE, root=root) is None and part_commits("5.8c-fake", BASE, root=root) is None
     from scripts.ledger import _merged_name
     assert _merged_name("Merge branch 'main' into 5.8c-b") is None and _merged_name("fix: x") is None
     with pytest.raises(subprocess.CalledProcessError):   # git's failure stops it, never reads as none
         merged_branches("no-such-rev", root)
-    c = part_commits("5.8c-c", "main", root=root)   # checked out, not merged: its fork from main
+    c = part_commits("5.8c-c", BASE, root=root)   # checked out, not merged: its fork from main
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
-    assert part_commits("5.8c-z", "main", root=root) is None
-    git("switch", "-q", "main")
-    assert part_commits("5.8c-c", "main", root=root) is None   # neither merged nor checked out
+    assert part_commits("5.8c-z", BASE, root=root) is None
+    git("switch", "-q", "trunk")
+    assert part_commits("5.8c-c", BASE, root=root) is None   # neither merged nor checked out
 
 
 def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_path):
@@ -217,19 +218,19 @@ def test_an_unmerged_branch_is_found_from_a_detached_checkout_of_its_tip(tmp_pat
     root, git = _repo(tmp_path)
     tip = tmp_path / "tip"
     git("worktree", "add", "-q", "--detach", str(tip), "5.8c-c")
-    c = part_commits("5.8c-c", "main", root=tip)
+    c = part_commits("5.8c-c", BASE, root=tip)
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
     # detached at another unmerged branch's tip (work past main, so a plant can't pass by an empty
     # span): not 5.8c-c's
-    git("switch", "-qc", "5.8c-d", "main")
+    git("switch", "-qc", "5.8c-d", "trunk")
     (root / "d1").write_text("d1")
     git("add", "d1")
     git("commit", "-qm", "d1")
     other = tmp_path / "other"
     git("worktree", "add", "-q", "--detach", str(other), "5.8c-d")
-    assert part_commits("5.8c-c", "main", root=other) is None
-    assert part_commits("5.8c-d", "main", root=other)["files"] == ["d1"]
+    assert part_commits("5.8c-c", BASE, root=other) is None
+    assert part_commits("5.8c-d", BASE, root=other)["files"] == ["d1"]
 
 
 def test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on(tmp_path):
@@ -241,35 +242,35 @@ def test_a_detached_checkout_stays_its_branchs_after_the_branch_moves_on(tmp_pat
     (root / "c2").write_text("c2")
     git("add", "c2")
     git("commit", "-qm", "c2")   # the branch moves on; the worktree doesn't
-    c = part_commits("5.8c-c", "main", root=tip)
+    c = part_commits("5.8c-c", BASE, root=tip)
     assert c and (c["times"], c["files"]) == ([_at("2026-12-12T08:00:00-05:00")], ["c1"])
-    git("worktree", "add", "-q", "--detach", str(tmp_path / "main"), "main")   # an ancestor with
-    assert part_commits("5.8c-c", "main", root=tmp_path / "main") is None               # no work of its own
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "main"), "trunk")   # an ancestor with
+    assert part_commits("5.8c-c", BASE, root=tmp_path / "main") is None               # no work of its own
 
 
 def test_ci_finds_its_prs_branch_in_the_detached_merge_it_checks_out(tmp_path, monkeypatch):
     """actions/checkout on a PR: HEAD detached on `Merge <tip> into <main>`, no branch ref."""
     root, git = _repo(tmp_path)
-    tip, main = git("rev-parse", "5.8c-c").strip(), git("rev-parse", "main").strip()
-    git("switch", "-q", "--detach", "main")
+    tip, main = git("rev-parse", "5.8c-c").strip(), git("rev-parse", "trunk").strip()
+    git("switch", "-q", "--detach", "trunk")
     git("merge", "-q", "--no-ff", "-m", f"Merge {tip} into {main}", tip, at="2026-12-12T09:00:00-05:00")
     monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
-    assert part_commits("5.8c-c", "main", root=root) is None
+    assert part_commits("5.8c-c", BASE, root=root) is None
     monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-c")
-    c = part_commits("5.8c-c", "main", root=root)
+    c = part_commits("5.8c-c", BASE, root=root)
     assert c and (c["floor"], c["merge"], c["times"], c["files"]) == (
         _at("2026-12-12T07:00:00-05:00"), None, [_at("2026-12-12T08:00:00-05:00")], ["c1"])
     c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
     assert merged_branches(c0, root) == ["5.8c-a", "5.8c-b"]   # CI's own merge is no branch
     monkeypatch.setenv("GITHUB_HEAD_REF", "5.8c-a")   # a merged one is still read from its merge
-    a = part_commits("5.8c-a", "main", root=root)
+    a = part_commits("5.8c-a", BASE, root=root)
     assert a and a["merge"] == _at("2026-12-12T04:00:00-05:00")
 
 
 def test_a_merge_no_pattern_reads_stops_the_count(tmp_path):
     root, git = _repo(tmp_path)
     c0 = git("rev-list", "--max-parents=0", "HEAD").strip()
-    git("switch", "-q", "main")
+    git("switch", "-q", "trunk")
     git("merge", "-q", "--no-ff", "-m", "Merge branch '5.8c-c'", "5.8c-c", at="2026-12-12T09:00:00-05:00")
     with pytest.raises(ValueError, match="Merge branch '5.8c-c'"):
         merged_branches(c0, root)
@@ -327,19 +328,19 @@ def test_the_tool_prints_the_parts_line_or_refuses(tmp_path):
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',     # 07:40 local, after b's merge
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
-    assert clock_line("main", "5.8c-c", root, home) == (
+    assert clock_line(BASE,"5.8c-c", root, home) == (
         "Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit 2026-12-12 08:00)")
     with pytest.raises(SystemExit, match="^no transcript line on 5.8c-a"):
-        clock_line("main", "5.8c-a", root, home)
+        clock_line(BASE,"5.8c-a", root, home)
     with pytest.raises(SystemExit, match="^no Claude Code transcripts for this repo on this machine: run it where the part was worked$"):
-        clock_line("main", "5.8c-c", root, tmp_path / "none")
+        clock_line(BASE,"5.8c-c", root, tmp_path / "none")
     with pytest.raises(SystemExit, match=r"^no commits of 5.8c-z \(merged on HEAD's line, or checked out\)$"):
-        clock_line("main", "5.8c-z", root, home)
+        clock_line(BASE,"5.8c-z", root, home)
     # a merged part ends at its merge (5.8c-b: forked at 05:00, merged at 07:00)
     with (home / re.sub(r"[^A-Za-z0-9]", "-", str(root.resolve())) / "s.jsonl").open("a") as f:
         f.write('{"timestamp":"2026-12-12T10:30:00Z","gitBranch":"main"}\n'
                 '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"5.8c-b"}\n')
-    assert clock_line("main", "5.8c-b", root, home) == (
+    assert clock_line(BASE,"5.8c-b", root, home) == (
         "Wall clock: 1.5 h (session start 2026-12-12 05:30 → merge 2026-12-12 07:00)")
 
 
@@ -353,16 +354,16 @@ def test_a_branch_cut_before_its_forks_merge_keeps_its_first_lines(tmp_path):
         '{"timestamp":"2026-12-12T11:00:00Z","gitBranch":"main"}',      # 06:00, before the fork
         '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"5.8c-c"}',    # 06:30: cut before 07:00
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
-    assert clock_line("main", "5.8c-c", root, home) == (
+    assert clock_line(BASE,"5.8c-c", root, home) == (
         "Wall clock: 2.0 h (session start 2026-12-12 06:00 → last commit 2026-12-12 08:00)")
     # no line of its own before the fork: the main line there is the previous Part's
     home2 = _transcripts(tmp_path / "p2", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T11:30:00Z","gitBranch":"main"}',      # 06:30
         '{"timestamp":"2026-12-12T12:10:00Z","gitBranch":"5.8c-c"}']})  # 07:10
-    assert clock_line("main", "5.8c-c", root, home2) == (
+    assert clock_line(BASE,"5.8c-c", root, home2) == (
         "Wall clock: 0.8 h (session start 2026-12-12 07:10 → last commit 2026-12-12 08:00)")
     # reach is the merge fork's first parent; a plain commit's fork keeps its own time
-    c, b = part_commits("5.8c-c", "main", root=root), part_commits("5.8c-b", "main", root=root)
+    c, b = part_commits("5.8c-c", BASE, root=root), part_commits("5.8c-b", BASE, root=root)
     assert c["reach"] == _at("2026-12-12T05:00:00-05:00") and b["reach"] == b["floor"]
     # the window's edges: a line at reach's second is in, one at the floor's is the fork's own
     reach, floor = c["reach"], c["floor"]
@@ -412,10 +413,10 @@ def test_the_tool_needs_no_base_and_a_wrong_line_is_told_the_right_one(tmp_path)
     home = _transcripts(tmp_path / "projects", root, {"SLUG/s.jsonl": [
         '{"timestamp":"2026-12-12T12:40:00Z","gitBranch":"main"}',
         '{"timestamp":"2026-12-12T12:50:00Z","gitBranch":"5.8c-c"}']})
-    assert _tool_line("5.8c-c", "main", root, home) == (
+    assert _tool_line("5.8c-c", BASE, root, home) == (
         "the tool's line: Wall clock: 0.3 h (session start 2026-12-12 07:40 → last commit "
         "2026-12-12 08:00)")
-    assert _tool_line("5.8c-z", "main", root, home).startswith("the tool says: no commits of")
+    assert _tool_line("5.8c-z", BASE, root, home).startswith("the tool says: no commits of")
 
 
 def test_a_line_with_words_after_it_is_not_the_tools():
