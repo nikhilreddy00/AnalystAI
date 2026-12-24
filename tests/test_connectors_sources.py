@@ -603,6 +603,31 @@ async def test_the_truncation_note_counts_the_records_kept(api, monkeypatch):
                                 for n in conn.read_info["notes"])
 
 
+_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=4),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(
+        st.sampled_from(["data", "items", "results", "records", "next", "next_url", "links",
+                         "cursor", "id", "a"]), inner, max_size=4),
+    max_leaves=12)
+
+
+@settings(max_examples=300, deadline=None)
+@given(answer=_JSON, key=st.sampled_from([None, "cursor", "next"]))
+def test_any_json_answer_is_a_result_or_the_apis_refusal_never_our_bug(answer, key):
+    """P58-14 recurrence (1b-3d-3: non-object records reached json_normalize's TypeError, a
+    `links` list an AttributeError, each said as "the data-loading step stopped unexpectedly"):
+    whatever JSON the API answers, the child's two parsers return or refuse in the API's words.
+    The class, not the two sites: any assumption about the answer's shape is checked here."""
+    from connectors import api_connector as ac
+    body = json.dumps(answer).encode()
+    try:
+        _, got = ac._page_target(body, ".json", key=key, followed=frozenset(), limit=10_000)
+        ac._load_target(ac._framed(body), ".json", limit=10_000, cap=100)
+    except IngestionError:
+        return
+    assert got["next"] is None or isinstance(got["next"], str)
+
+
 @pytest.mark.parametrize("body", [b"[" * 100_000, b"\xff\xfe\xff\x00\xd8", b"<html>"])
 def test_an_answer_that_isnt_json_is_said_so_in_the_child(body):
     """1b-3d-3 test review: the depth (RecursionError) and the encoding (UnicodeDecodeError)
