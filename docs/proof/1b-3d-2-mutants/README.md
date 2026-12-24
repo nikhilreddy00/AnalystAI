@@ -13,7 +13,8 @@ P58-136's class fix: no hand-picked line list. Each claim below has its artifact
 | 7 | CI's zero-suites and the pre-push hook run `--check`. A red one stops the push. The ruleset "main: CI must pass" makes CI required. | `tests/test_pre_push_runs.py::test_a_red_mutant_check_stops_the_push` |
 | 8 | The wall clock (D1-59): one `BASE`; a branch cut before its fork's merge keeps its first hours. `ledger.py`'s mutmut record is clean (`mutation.py --check origin/main` exit 0). | plants d27–d29 |
 | 9 | P58-81: the push runs the git readers in mutmut's copy too, as a record's preflight does (~50 s). | plant d30; [detached.txt](detached.txt) |
-| all | 30 of 30 plants caught at 02deeeee | [plants.txt](plants.txt) |
+| 10 | The post-green audit (one fresh agent, CI green at 41abb912). It re-ran every quoted command, and all were backed. 7 of its 8 blind holdouts were caught. The survivor (L3: a checked-out branch read local `main`, not its given base) now has a test. | plant d31 |
+| all | 31 of 31 plants caught at ce8ee8f9 | [plants.txt](plants.txt) |
 
 ## Tests changed
 

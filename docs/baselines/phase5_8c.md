@@ -2895,7 +2895,7 @@ Retro:
 
 ## Part 1b-3d-2-mutants (2026-12-23, `5.8c-1b-3d-2-mutants`): every changed tooling line mutated, its kills recorded and checked
 
-Wall clock: 9.2 h (session start 2026-12-23 14:07 → last commit 2026-12-23 23:16)
+Wall clock: 10.1 h (session start 2026-12-23 14:07 → last commit 2026-12-24 00:14)
 
 The 1b-3d-2 retro's class fix for P58-136 (hand-picked tests and plants cover only the last
 audit's lines). `scripts/diff_mutants.py` mutates each line a branch adds under `scripts/` and
@@ -2931,8 +2931,8 @@ Gates:
   Every survivor got a test or was deleted as code no test can tell; 4 named equivalents.
 - `mutation.py --check origin/main`: exit 0. `ledger.py`'s four changed functions were recorded on
   the Mac: 2 runs; 5 survivors got tests, and `%ci`/`%p` were named equivalents.
-- Plants: 30 of 30 at 02deeeee (d1–d16 for the build, d17–d26 for the audit's fixes, d27–d30
-  for the wall clock and P58-81)
+- Plants: 31 of 31 at ce8ee8f9 (d1–d16 for the build, d17–d26 for the audit's fixes, d27–d30
+  for the wall clock and P58-81, d31 for the post-green audit)
 - playwright specs: done (pre-push hook)
 - live browser at 1440 px: not done (no UI code)
 - finished domains' filter reads: not done (no analysis code)
@@ -2957,6 +2957,15 @@ d17–d26. The record was re-earned from empty. Ceilings, marked `ponytail:`:
 - the disk rerun can race another worker;
 - any edit in a top-level def reruns its mutants;
 - a helper's change or a weakened test keeps its kills.
+
+Post-green audit (one fresh agent after CI's green at 41abb912):
+- **Claims:** it re-ran every quoted command at HEAD: both `--check`s exit 0, the wall clock,
+  the evidence gate, and 270 touched tests passed. All claims were backed; one nit, the note's
+  stale end minute, is fixed.
+- **Holdouts:** 7 of its 8 blind holdouts were caught. The survivor, L3 (`part_commits` for a
+  checked-out branch reading `main`, not the base it was given), is D1-59's own path untested:
+  every temp-repo test passed `"main"`. It now has a case with another base (plant d31), and
+  plants stand at 31 of 31 at ce8ee8f9.
 
 Split out to the handoff: the AWS scripts' `whole:` run (handoff (a)), new operators, `.py`
 files tested only by subprocess, CI's continue-on-error guard.

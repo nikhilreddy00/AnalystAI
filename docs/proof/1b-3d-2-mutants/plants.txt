@@ -1,4 +1,4 @@
-$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants/plants.py   (2026-12-23, Mac, at 02deeeee, nothing else running)
+$ uv run python scripts/mutation.py --plants docs/proof/1b-3d-2-mutants/plants.py   (2026-12-24, Mac, at ce8ee8f9, nothing else running)
 d1 a worktree with no disk floor (P58-67 rec 4)  CAUGHT  E       Failed: DID NOT RAISE <class 'SystemExit'>
 d2 the floor counts only the tests' temp, never the checkout  CAUGHT  E           AssertionError: assert 3 > (3 + 0.1)
 d3 diff_mutants' pytest writes to the shared temp root  CAUGHT  E       AssertionError: assert '/var/folders...-sgzt8j_x/tmp' == '/private/var...ests_exa0/tmp'
@@ -29,5 +29,6 @@ d27 part_commits' base defaults to main again (a second copy of BASE, D1-59)  CA
 d28 the floor reaches one merge back for every branch (the previous Part's main lines in)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
 d29 the floor is the fork, never one merge back (a rebased branch loses its first hours)  CAUGHT  E       AssertionError: assert 'Wall clock: ...-12-12 08:00)' == 'Wall clock: ...-12-12 08:00)'
 d30 the push runs the git readers in the detached tree only (mutmut's copy never, P58-81)  CAUGHT  E           AssertionError: assert 0 == 1
-30 of 30 caught
+d31 a checked-out branch forks from local main, not its given base (post-green audit L3)  CAUGHT  E       AssertionError: assert ({'files': ['c1'], 'floor': datetime.datetime(2026, 12, 12, 7, 0, tzinf
+31 of 31 caught
 mutation: exit 0
