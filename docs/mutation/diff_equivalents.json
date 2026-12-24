@@ -1,10 +1,1 @@
-{
-  "[\".githooks/pre-push\", \"uv run --no-project python scripts/push_checks.py pip-audit .live/req.txt\", \"swap\", \"command -v gitleaks > /dev/null || { ech\"]": "two independent checks: which one runs first changes only which failure prints first, and the hook stops on either",
-  "[\"scripts/live_check/up.sh\", \"git_dir=$(cd \\\"$gd\\\" && pwd -P)\", \"swap\", \"common=$(cd \\\"$gc\\\" && pwd -P)\"]": "two assignments from inputs set before both; neither reads the other",
-  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4403'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict",
-  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4405'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict",
-  "[\"scripts/push_checks.py\", \"AUDIT_IGNORES = {\", \"drop-elt\", \"'PYSEC-2026-4406'\"]": "only a real pip-audit against the live advisory database reads an ignore: CI's security job goes red on a dropped one; offline, a test pinning the ids would only restate the dict",
-  "[\"scripts/diff_mutants.py\", \"if str(ROOT) not in sys.path:   # run as a script\", \"cond\", \"str(ROOT) not in sys.path=True\"]": "inserting the repo root when it is already on sys.path only repeats an entry: every import resolves the same",
-  "[\"scripts/diff_mutants.py\", \"names = _bound(top) if top else None   # None: every importer (importers' own rule)\", \"cond\", \"top=True\"]": "_bound(None) matches none of its statement kinds and returns None: the same names either way",
-  "[\"scripts/diff_mutants.py\", \"words = [w for w in WORD.finditer(body)\", \"cmp\", \"Lt\"]": "s.start() is the $ of a $(: no WORD pattern matches there ($ then a word character, or a quote first), so no word starts at it"
-}
+{}

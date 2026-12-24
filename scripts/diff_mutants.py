@@ -14,20 +14,30 @@ so the lines stayed the author's pick, and mutmut reads only GATED Python and ca
 files' tests (SOURCE_GUARDS). Here the diff picks the lines (Petrović & Ivanković, "State of
 Mutation Testing at Google", ICSE-SEIP 2018: mutants on changed lines, arid lines skipped).
 
-Scope: lines added in `<base>...HEAD` in scripts/ and .githooks/ files that are Python or have a
-shebang; never tests; in a GATED file only the lines outside the functions mutmut mutates. Arid,
+Scope: lines added between `<base>`'s merge-base and HEAD in scripts/ and .githooks/ files that
+are Python or have a shebang; never tests; in a GATED file only the lines outside the functions
+mutmut mutates. Everything is read from HEAD (pinned at the start), never the work tree. Arid,
 never mutated: blanks, comments, docstrings, heredoc bodies, block closers, message text. A
 survivor that no test could tell apart is named in EQUIV with its reason. ponytail: a pure
 deletion adds no line, so nothing here sees a removed guard (the hook's run test and review do).
+
+A key is content-addressed: [file, its scope's sha, the mutated scope's sha, a label]; the scope
+is the top-level statement (a shell file: the whole file). PR #73's audit: a key of one line's
+text let a new identical line, or a second line's edit, pass unrun. Ceilings (ponytail): any edit
+in a top-level def reruns its diff mutants; a kill in f stands when a helper f calls changes, or
+when its test is weakened; a timeout under the pool's load reads as a kill (PIT's, mutmut's rule).
 """
 from __future__ import annotations
 
 import ast
 import concurrent.futures
+import copy
 import functools
+import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -40,18 +50,47 @@ if str(ROOT) not in sys.path:   # run as a script
     sys.path.insert(0, str(ROOT))
 from scripts.mutation import (GATED, _defs as _defs_of, basetemp, child_env,  # noqa: E402
                               free_gb, functions_touching, in_worktree, worktree,
-                              worktree_need_gb)
+                              worktree_need_gb, wt_tmp)
 from scripts.push_checks import _bound, doc_readers, importers  # noqa: E402
 
 SCOPE = ("scripts/", ".githooks/")
 EQUIV = "docs/mutation/diff_equivalents.json"
-# the killed keys, as gate.json is mutmut's: a run writes them, --check (CI, the hook) reads them.
-# A key holds its line's text, so a changed line is a new key, unrecorded until a run kills it.
+# the killed keys, as gate.json is mutmut's: a run writes them, --check (CI, the hook) reads HEAD's
 RECORD = "docs/mutation/diff_kills.json"
 CAP = 500   # mutants per run (~78 s each on 8 Mac workers); the rest the next run, from the record
 # a file whose test isn't tests/test_<stem>.py
 OWN_TEST = {".githooks/pre-push": "tests/test_pre_push_runs.py",
             "scripts/live_check/up.sh": "tests/test_live_check_up.py"}
+
+
+def refuse(msg: str):
+    print(f"diff_mutants: {msg}")
+    raise SystemExit(2)
+
+
+def git(root: Path, *a: str, check: bool = True) -> str:
+    return subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", *a],
+                          capture_output=True, text=True, check=check).stdout
+
+
+@functools.cache
+def tracked(root: Path, rev: str) -> dict[str, str]:
+    """Every file at rev: its mode (100644, 100755; 120000 a symlink, never in scope)."""
+    out = {}
+    for rec in git(root, "ls-tree", "-rz", rev).split("\0"):
+        if rec:
+            meta, path = rec.split("\t", 1)
+            out[path] = meta.split()[0]
+    return out
+
+
+@functools.cache
+def show(root: Path, rev: str, f: str) -> str:
+    return git(root, "show", f"{rev}:{f}")
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -60,40 +99,61 @@ class Mutant:
     line: int
     op: str
     token: str
-    source: str   # the whole file, mutated
+    source: str               # the whole file, mutated
+    scope: tuple[int, int]    # its top-level statement's lines in the original (shell: the file)
 
-    def key(self, text: str) -> str:
-        """The mutant by what it is, not where: file, line text, operator, token, each a JSON
-        string (a line may hold any separator), so a move down the file keeps its equivalent."""
-        return json.dumps([self.file, text.splitlines()[self.line - 1].strip(), self.op,
-                           self.token])
+    def key(self, text: str, whole: bool = False) -> str:
+        """[file, scope sha, mutated scope sha (the whole mutated file's when another scope has
+        the same text), label] as JSON: one text, one key, wherever it moves."""
+        orig, new = text.splitlines(keepends=True), self.source.splitlines(keepends=True)
+        a, b = self.scope
+        mutated = self.source if whole else "".join(new[a - 1:len(new) - (len(orig) - b)])
+        label = f"{orig[self.line - 1].strip()} | {self.op} {self.token}"
+        return json.dumps([self.file, _sha("".join(orig[a - 1:b])), _sha(mutated), label])
 
 
-def added_lines(base: str, root: Path = ROOT) -> dict[str, set[int]]:
-    """Per file in scope, the HEAD lines `<base>...HEAD` adds (a deletion adds none); a base
-    `whole:A,B` is every line of A and B (a file the diff never brought in whole)."""
+def in_scope(f: str, root: Path, rev: str) -> bool:
+    """A tooling file at rev: under SCOPE, a regular file (git refuses /abs and ..), Python or a
+    shebang."""
+    return f.startswith(SCOPE) and tracked(root, rev).get(f) in ("100644", "100755") and (
+        f.endswith(".py") or show(root, rev, f).startswith("#!"))
+
+
+def added_lines(base: str, root: Path, rev: str) -> dict[str, set[int]]:
+    """Per file in scope, the lines of rev that `base..rev` adds (base: a merge-base sha); a base
+    `whole:A,B` is every line of A and B. Plumbing, so no user diff config reaches the parse; the
+    count must match --numstat's or the run refuses (PR #73's audit: noprefix, colour, external
+    diffs each parsed to no lines and a pass)."""
     if base.startswith("whole:"):
-        return {f: set(range(1, len((root / f).read_text().splitlines()) + 1))
-                for f in base[6:].split(",") if in_scope(f, root)}
-    diff = subprocess.run(["git", "-C", str(root), "diff", "-U0", f"{base}...HEAD", "--", *SCOPE],
-                          capture_output=True, text=True, check=True).stdout
+        names = base[6:].split(",")
+        if bad := [f for f in names if not in_scope(f, root, rev)]:
+            refuse(f"not a tooling file at {rev[:12]}: {', '.join(bad)}")
+        return {f: set(range(1, len(show(root, rev, f).splitlines()) + 1)) for f in names}
+    diff = git(root, "diff-tree", "-p", "-U0", "--no-renames", "--no-color", base, rev, "--",
+               *SCOPE)
     out: dict[str, set[int]] = {}
-    f = ""
+    f, hunk = "", False
     for line in diff.splitlines():
-        if line.startswith("+++ "):   # "+++ b/<path>"; a deleted file's "+++ /dev/null" adds none
-            f = line[6:]
-        elif line.startswith("@@"):
+        if line.startswith("diff --git "):
+            f, hunk = "", False
+        elif not hunk and line.startswith("+++ "):   # "+++ b/<path>"; a deletion's /dev/null
+            f = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("@@"):   # an added line starts "+", so never this
+            hunk = True
             start, _, n = line.split("+", 1)[1].split(" ", 1)[0].partition(",")
-            if (n := int(n or 1)) > 0:
+            if f and (n := int(n or 1)) > 0:
                 out.setdefault(f, set()).update(range(int(start), int(start) + n))
-    return {f: ls for f, ls in out.items() if in_scope(f, root)}
-
-
-def in_scope(f: str, root: Path = ROOT) -> bool:
-    p = root / f   # SCOPE holds no test; a file the work tree no longer has is none
-    if not p.is_file():
-        return False
-    return f.endswith(".py") or p.read_text(errors="replace").startswith("#!")
+    out = {f: ls for f, ls in out.items() if in_scope(f, root, rev)}
+    num = git(root, "diff-tree", "--numstat", "-z", "--no-renames", base, rev, "--", *SCOPE)
+    want = 0
+    for rec in num.split("\0"):
+        if rec.count("\t") == 2:
+            added, _, path = rec.split("\t")
+            if added != "-" and in_scope(path, root, rev):   # "-": a binary file
+                want += int(added)
+    if want != sum(map(len, out.values())):
+        refuse(f"the diff parsed to {sum(map(len, out.values()))} added lines, git counts {want}")
+    return out
 
 
 # ---------------------------------------------------------------- shell
@@ -104,10 +164,17 @@ WORD = re.compile(r'"\$[\w{}#%*@:-]+"|\$\{[^}]+\}|\$\w+|(?<=\s)--?[A-Za-z][\w-]*
 SUBST = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)")
 OPENERS = re.compile(r"^(if|for|while|until|case)\b")
 ENDS = {"if": "fi", "for": "done", "while": "done", "until": "done", "case": "esac"}
+# a heredoc's start and end word: never `<<<` (a here-string) nor `<<` in $((…)) (a shift)
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([^\s'\"<>;|&()]+)\1")
+
+
+def _heredoc(line: str) -> str | None:
+    return None if "$((" in line else (m.group(2) if (m := HEREDOC.search(line)) else None)
 
 
 def arid_shell(lines: list[str]) -> set[int]:
-    """1-based lines never mutated: blanks, comments, heredoc bodies, block closers."""
+    """1-based lines never mutated: blanks, comments, heredoc bodies, block closers. A heredoc
+    open at the file's end is a refusal: its rule read the rest as text (PR #73's audit)."""
     arid, end = set(), None
     for n, raw in enumerate(lines, 1):
         s = raw.strip()
@@ -119,8 +186,9 @@ def arid_shell(lines: list[str]) -> set[int]:
         # a closer alone, or a line opening with one (`done | sort`, `else …`); `{ echo …; }` is code
         if not s or s.startswith("#") or s in CLOSERS or s.split()[0] in CLOSERS - {"}", ")"}:
             arid.add(n)
-        if m := re.search(r"<<-?\s*['\"]?(\w+)['\"]?", raw):
-            end = m.group(1)
+        end = _heredoc(raw)
+    if end is not None:
+        refuse(f"a heredoc ending {end!r} never ends: its end word or the rule is wrong")
     return arid
 
 
@@ -141,23 +209,32 @@ def _statements(lines: list[str]) -> list[tuple[int, int]]:
         else:
             while n < len(lines) - 1 and lines[n].rstrip("\n").endswith("\\"):
                 n += 1
-            if h := re.search(r"<<-?\s*['\"]?(\w+)['\"]?", lines[n]):   # its body is its own
-                while n < len(lines) - 1:   # to its end word, or the file's end
+            if word := _heredoc(lines[n]):   # its body is its own
+                while n < len(lines) - 1:   # to its end word (arid_shell refuses one never ended)
                     n += 1
-                    if lines[n].strip() == h.group(1):
+                    if lines[n].strip() == word:
                         break
         out.append((first + 1, n + 1))
         n += 1
     return out
 
 
+def _parses(src: str) -> bool:
+    return subprocess.run(["bash", "-n"], input=src, capture_output=True, text=True).returncode == 0
+
+
 def shell_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
+    """Each mutant must parse (`bash -n`): one that doesn't fails every test that runs it, a kill
+    no test earned. Decided here, so CI's bash 5 can only find more (UNRECORDED: fails closed)."""
+    if not _parses(text):
+        refuse(f"{f} fails bash -n at HEAD")
     lines = text.splitlines(keepends=True)
-    arid, out = arid_shell(lines), []
+    arid, out, whole = arid_shell(lines), [], (1, len(lines))
 
     def put(n: int, op: str, token: str, new_line: str):
         if new_line != lines[n - 1]:   # `:` deleted is `:`: a mutant that changes nothing
-            out.append(Mutant(f, n, op, token, "".join(lines[:n - 1] + [new_line] + lines[n:])))
+            out.append(Mutant(f, n, op, token, "".join(lines[:n - 1] + [new_line] + lines[n:]),
+                              whole))
     for n in sorted(changed - arid):
         raw = lines[n - 1]
         body, nl = raw.rstrip("\n"), raw[len(raw.rstrip("\n")):]
@@ -182,14 +259,16 @@ def shell_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
     for (a, b), (c, d) in zip(stmts, stmts[1:]):
         if changed & set(range(a, b + 1)):
             moved = lines[:a - 1] + lines[c - 1:d] + lines[b:c - 1] + lines[a - 1:b] + lines[d:]
-            out.append(Mutant(f, a, "swap", lines[c - 1].strip()[:40], "".join(moved)))
-    return out
+            out.append(Mutant(f, a, "swap", lines[c - 1].strip()[:40], "".join(moved), whole))
+    return [m for m in out if _parses(m.source)]
 
 
 # ---------------------------------------------------------------- python
 
 CMP = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE,
        ast.GtE: ast.Gt, ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
+SYM = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=",
+       ast.In: "in", ast.NotIn: "not in", ast.Is: "is", ast.IsNot: "is not"}
 
 
 def _header(s: ast.stmt) -> list[ast.AST]:
@@ -215,8 +294,7 @@ def _lines(s: ast.stmt) -> set[int]:
 
 
 def _edits(s: ast.stmt):
-    """(op, token, path-free edit) per mutant of a statement: edit(node_copy) mutates in place
-    the node at the same walk index in a copy of the tree."""
+    """(target node, op, token, edit) per mutant of a statement; _apply makes the edit's text."""
     owned = [n for h in _header(s) for n in ast.walk(h)]   # a header holds no statement
     for n in [s, *owned]:   # s: an if/while's own test; any other statement matches no rule
         if isinstance(n, (ast.If, ast.While, ast.IfExp)):
@@ -256,93 +334,122 @@ def _str_edits(n, c, where):
         yield n, "str", f"{c.value!r}->{c.value * 2!r}", (*where, c.value * 2)
 
 
-def _apply(n: ast.AST, edit: tuple) -> ast.AST | None:
-    """The edit on node n (a copy); the node to put in its place, if it is replaced."""
+def _seg(text: str, n: ast.AST) -> str:
+    s = ast.get_source_segment(text, n)
+    if s is None:
+        raise ValueError("no source")
+    return s if isinstance(n, ast.Starred) else f"({s})"
+
+
+def _apply(n, edit: tuple, text: str) -> tuple[ast.AST, str]:
+    """(the node of the file whose text the edit replaces, its new text). The new text is built
+    from the original segments, so every other character stays: comments, quotes, a shebang (a
+    test reading the source failed on every whole-file unparse: PR #73's audit). Raises
+    ValueError when the text isn't the edit (a wrong position, as f-strings on 3.11 give)."""
     kind = edit[0]
-    if kind == "test":
-        n.test = ast.Constant(edit[1])
-    elif kind == "ifs":
-        n.ifs[edit[1]] = ast.Constant(edit[2])
-    elif kind == "values":
-        rest = [v for i, v in enumerate(n.values) if i != edit[1]]
-        return ast.BoolOp(n.op, rest)   # one value left unparses as that value
+    simple = {"test": lambda: (n.test, repr(edit[1])),
+              "ifs": lambda: (n.ifs[edit[1]], repr(edit[2])),
+              "cmpstr": lambda: ([n.left, *n.comparators][edit[1]], repr(edit[2])),
+              "arg0": lambda: (n.args[0], repr(edit[1]))}
+    if kind in simple:
+        node, new = simple[kind]()
+        _seg(text, node)
+        return node, new
+    if kind == "pass":
+        return n, "pass"
+    c = copy.deepcopy(n)
+    if kind == "values":
+        c.values = [v for i, v in enumerate(n.values) if i != edit[1]]
+        new = (" and " if isinstance(n.op, ast.And) else " or ").join(_seg(text, v)
+                                                                       for v in c.values)
     elif kind == "ops":
-        n.ops[edit[1]] = CMP[type(n.ops[edit[1]])]()
-    elif kind == "elts":
-        del n.elts[edit[1]]
-    elif kind == "cmpstr":
-        parts = [n.left, *n.comparators]
-        parts[edit[1]] = ast.Constant(edit[2])
-        n.left, n.comparators = parts[0], parts[1:]
-    elif kind == "arg0":
-        n.args[0] = ast.Constant(edit[1])
-    else:   # "pass"
-        return ast.Pass()
+        c.ops[edit[1]] = CMP[type(n.ops[edit[1]])]()
+        new = " ".join([_seg(text, c.left)] + [f"{SYM[type(o)]} {_seg(text, x)}"
+                                                 for o, x in zip(c.ops, c.comparators)])
+    else:   # "elts"
+        del c.elts[edit[1]]
+        inner = ", ".join(_seg(text, e) for e in c.elts)
+        new = (f"[{inner}]" if isinstance(n, ast.List) else f"{{{inner}}}" if isinstance(
+            n, ast.Set) else f"({inner}{',' if len(c.elts) == 1 else ''})")
+    want = c.values[0] if kind == "values" and len(c.values) == 1 else c   # `a or b` less a: b
+    if ast.dump(ast.parse(new, mode="eval").body) != ast.dump(want):   # the text is the edit
+        raise ValueError("text differs from the edit")
+    return n, new
+
+
+def _splice(text: str, n: ast.AST, new: str) -> str:
+    """text with node n's span (UTF-8 byte columns, as ast gives them) replaced by new, its line
+    count kept (an expression padded inside parentheses, a statement after it), so a test reading
+    a later line number reads the same line."""
+    raw = text.encode()
+    starts = [0]
+    for line in raw.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    a = starts[n.lineno - 1] + n.col_offset
+    b = starts[n.end_lineno - 1] + n.end_col_offset
+    if (pad := "\n" * (n.end_lineno - n.lineno)):
+        new = new + pad if isinstance(n, ast.stmt) else f"({new}{pad})"
+    return (raw[:a] + new.encode() + raw[b:]).decode()
+
+
+def _top(tree: ast.Module, line: int) -> tuple[int, int]:
+    """The top-level statement holding line, decorators included: a key's scope."""
+    for s in tree.body:
+        first = min([s.lineno] + [d.lineno for d in getattr(s, "decorator_list", [])])
+        if first <= line <= (end := s.end_lineno or s.lineno):
+            return first, end
+    raise ValueError(f"line {line} is in no top-level statement")
 
 
 def python_mutants(f: str, text: str, changed: set[int]) -> list[Mutant]:
     tree = ast.parse(text)
-    nodes = list(ast.walk(tree))
-    index = {id(n): i for i, n in enumerate(nodes)}
+    same = ast.dump(tree)
     # a GATED file's functions mutmut mutates are its; the rest (module level, __main__) is ours
     theirs = {n for name in (functions_touching(text, changed) if f in GATED else [])
               for d_name, d in _defs_of(text) if d_name == name
               for n in range(d.lineno, d.end_lineno + 1)}
-    out, same = [], ast.unparse(tree) + "\n"   # a mutant that unparses to this changes nothing
-    for s in (x for x in nodes if isinstance(x, ast.stmt)):
+    out = []
+    for s in (x for x in ast.walk(tree) if isinstance(x, ast.stmt)):
         if not (changed & _lines(s)) or s.lineno in theirs:   # a docstring has no edit
             continue
         for target, op, token, edit in _edits(s):
-            twin = ast.parse(text)   # the same walk order as `tree`, cheaper than a deepcopy
-            node = list(ast.walk(twin))[index[id(target)]]
-            new = _apply(node, edit)
-            if new is not None:
-                _replace(twin, node, new)
-            src = ast.unparse(ast.fix_missing_locations(twin)) + "\n"
             try:
-                compile(src, f, "exec")
-            except SyntaxError:
+                src = _splice(text, *_apply(target, edit, text))
+                mutated = ast.parse(src)
+            except (ValueError, SyntaxError):
                 continue
-            if src != same:
-                out.append(Mutant(f, s.lineno, op, token, src))
+            if ast.dump(mutated) != same:   # `while True` made True changes nothing
+                out.append(Mutant(f, s.lineno, op, token, src, _top(tree, s.lineno)))
     return out
-
-
-def _replace(tree: ast.AST, old: ast.AST, new: ast.AST) -> None:
-    for parent in ast.walk(tree):
-        for field, value in ast.iter_fields(parent):
-            if value is old:
-                setattr(parent, field, new)
-            elif isinstance(value, list):
-                setattr(parent, field, [new if v is old else v for v in value])
 
 
 # ---------------------------------------------------------------- the run
 
-def mutants(base: str, root: Path = ROOT) -> list[Mutant]:
+def mutants(base: str, root: Path, rev: str) -> list[Mutant]:
     out = []
-    for f, changed in sorted(added_lines(base, root).items()):
-        text = (root / f).read_text()
+    for f, changed in sorted(added_lines(base, root, rev).items()):
+        text = show(root, rev, f)
         out += python_mutants(f, text, changed) if f.endswith(".py") else shell_mutants(
             f, text, changed)
     return out
 
 
 @functools.cache
-def _tests(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): p.read_text() for p in sorted(root.glob("tests/test_*.py"))}
+def _tests(root: Path, rev: str) -> dict[str, str]:
+    return {f: show(root, rev, f) for f in sorted(tracked(root, rev))
+            if re.fullmatch(r"tests/test_[^/]*\.py", f)}
 
 
 @functools.cache
-def tests_for(f: str, root: Path = ROOT, line: int | None = None) -> list[str]:
+def tests_for(f: str, root: Path, line: int | None, rev: str) -> list[str]:
     """The file's own test first, then its importers (Python) or the tests naming it. A function
     no test names (reached through its callers) gets every importer: never untested for that."""
-    tests = _tests(root)
+    tests = _tests(root, rev)
     stem = Path(f).stem.replace('-', '_')
     picked = [t for t in (OWN_TEST.get(f), f"tests/test_{stem}.py", f"tests/test_{stem}_script.py")
               if t in tests][:1]
     if f.endswith(".py"):
-        top = next((s for s in ast.parse((root / f).read_text()).body
+        top = next((s for s in ast.parse(show(root, rev, f)).body
                     if s.lineno <= line <= s.end_lineno), None) if line else None
         names = _bound(top) if top else None   # None: every importer (importers' own rule)
         picked += importers([f], tests, {f: set(names) if names else None}) or importers(
@@ -352,25 +459,37 @@ def tests_for(f: str, root: Path = ROOT, line: int | None = None) -> list[str]:
     return list(dict.fromkeys(picked))
 
 
-def keyed(ms: list[Mutant], root: Path = ROOT) -> dict[str, Mutant]:
-    out, texts = {}, {}
+def keyed(ms: list[Mutant], root: Path, rev: str) -> dict[str, Mutant]:
+    """Each mutant by its key; two scopes of one file with the same text key on the whole
+    mutated file instead (else a copy's mutants would match the original's kills)."""
+    dup: dict[str, set[str]] = {}
+    for f in {m.file for m in ms}:
+        shas = _scope_shas(root, rev, f)
+        dup[f] = {s for s in shas if shas.count(s) > 1}
+    out = {}
     for m in ms:
-        text = texts.setdefault(m.file, (root / m.file).read_text())
-        k, i = m.key(text), 2
-        while k in out:   # the same token twice on a line: the second is "<token>#2"
-            k = json.dumps([*json.loads(m.key(text))[:3], f"{m.token}#{i}"])
-            i += 1
-        out[k] = m
+        text = show(root, rev, m.file)
+        lines = text.splitlines(keepends=True)
+        whole = _sha("".join(lines[m.scope[0] - 1:m.scope[1]])) in dup[m.file]
+        out.setdefault(m.key(text, whole), m)   # one text, one mutant
     return out
 
 
-def orphans(equiv, root: Path = ROOT) -> list[str]:
-    """Keys (equivalents' or the record's) whose line is no longer in its file."""
+@functools.cache
+def _scope_shas(root: Path, rev: str, f: str) -> tuple[str, ...]:
+    text = show(root, rev, f)
+    if not f.endswith(".py"):
+        return (_sha(text),)
+    lines, tree = text.splitlines(keepends=True), ast.parse(text)
+    return tuple(_sha("".join(lines[a - 1:b])) for a, b in (_top(tree, s.lineno) for s in tree.body))
+
+
+def orphans(keys, root: Path, rev: str) -> list[str]:
+    """Keys (equivalents' or the record's) whose scope's text is no longer one of its file's."""
     bad = []
-    for k in equiv:
-        f, line = json.loads(k)[:2]
-        p = root / f
-        if not p.is_file() or line not in {x.strip() for x in p.read_text().splitlines()}:
+    for k in keys:
+        f, scope_sha = json.loads(k)[:2]
+        if not in_scope(f, root, rev) or scope_sha not in _scope_shas(root, rev, f):
             bad.append(k)
     return bad
 
@@ -379,17 +498,42 @@ DISK_FULL = "No space left on device"
 
 
 def _pytest(wt: Path, tests: list[str], timeout: float | None) -> tuple[int, float, str]:
-    """(exit, seconds, output) of the tests in a worktree; a timeout is exit -1."""
-    t = time.monotonic()
-    try:
-        got = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
+    """(exit, seconds, output) of the tests in a worktree; a timeout is exit -1, its whole
+    process group killed (a hook test's bash would go on writing in the worktree). The output
+    goes to a file beside the worktree: a grandchild holding a pipe would hang the read."""
+    t, log = time.monotonic(), wt_tmp(wt) / "pytest.out"
+    with open(log, "w") as out:
+        p = subprocess.Popen([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:warnings",
                               "-p", "no:cacheprovider", basetemp(wt), *tests], cwd=wt,
-                             env=in_worktree(child_env(), wt), capture_output=True, text=True,
-                             timeout=timeout)
-        code, out = got.returncode, got.stdout + got.stderr
-    except subprocess.TimeoutExpired:
-        code, out = -1, ""
-    return code, time.monotonic() - t, out
+                             env=in_worktree(child_env(), wt), stdout=out,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            code = -1
+    return code, time.monotonic() - t, log.read_text(errors="replace")
+
+
+def verdict(code: int, out: str) -> str:
+    """KILLED only when the mutation made a test fail (or hang); any other red is ERROR, never a
+    kill (PR #73's audit: a signal, a usage error, an internal error read KILLED)."""
+    if code == -1:
+        return "KILLED"
+    if code == 0:
+        return "SURVIVED"
+    if code in (1, 2) and any(ln.startswith(("FAILED", "ERROR")) for ln in out.splitlines()):
+        return "KILLED"
+    return "ERROR"
+
+
+def reset(wt: Path, rev: str):
+    """The worktree back to rev: the mutated file, anything a test wrote or committed, its
+    __pycache__ (a same-size mutant restored within a second would reuse its .pyc). Its temp
+    folder is beside it, so -x can't reach it."""
+    subprocess.run(["git", "-C", str(wt), "reset", "-q", "--hard", rev], check=True)
+    subprocess.run(["git", "-C", str(wt), "clean", "-fdxq"], check=True)
 
 
 def workers_for(free_gb: float, cpus: int) -> int:
@@ -402,15 +546,27 @@ def _load(root: Path, name: str, empty):
     return json.loads((root / name).read_text()) if (root / name).is_file() else empty
 
 
-def check(base: str, root: Path = ROOT) -> int:
-    """CI's and the hook's step: every mutant of the diff killed in the record or named an
+def _at_head(root: Path, rev: str, name: str, empty):
+    """A record as committed: the hook checks what it pushes, never an uncommitted record."""
+    return json.loads(show(root, rev, name)) if name in tracked(root, rev) else empty
+
+
+def _dirty(root: Path):
+    if git(root, "status", "--porcelain", "--", *SCOPE, "tests").strip():
+        print("diff_mutants: uncommitted edits in scripts/, .githooks/ or tests/ are not "
+              "mutated: HEAD is")
+
+
+def check(base: str, root: Path, rev: str) -> int:
+    """CI's and the hook's step: every mutant of the diff killed in HEAD's record or named an
     equivalent (generation only, ~1 min; the runs are the author's, on their machine)."""
-    keys = keyed(mutants(base, root), root)
-    equiv, kills = _load(root, EQUIV, {}), set(_load(root, RECORD, []))
+    _dirty(root)
+    keys = keyed(mutants(base, root, rev), root, rev)
+    equiv, kills = _at_head(root, rev, EQUIV, {}), set(_at_head(root, rev, RECORD, []))
     left = [k for k in keys if k not in kills and k not in equiv]
-    bad = orphans(equiv, root)
+    bad = orphans(equiv, root, rev)
     for k in bad:
-        print(f"ORPHAN  {k}: its line is gone; delete it from {EQUIV}")
+        print(f"ORPHAN  {k}: its scope changed; delete it from {EQUIV} or re-key it")
     for k in left[:20]:
         print(f"UNRECORDED  {k}")
     if left:
@@ -421,19 +577,20 @@ def check(base: str, root: Path = ROOT) -> int:
     return 1 if left or bad else 0
 
 
-def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
-    ms = mutants(base, root)
+def run(base: str, root: Path, rev: str, workers: int | None = None) -> int:
+    _dirty(root)
+    ms = mutants(base, root, rev)
     if not ms:
         print("diff_mutants: no changed tooling lines")
         return 0
     equiv, kills = _load(root, EQUIV, {}), set(_load(root, RECORD, []))
-    every = keyed(ms, root)
+    every = keyed(ms, root, rev)
     todo = [k for k in every if k not in kills and k not in equiv]
     by_key = {k: every[k] for k in todo[:CAP]}   # never sampled: the rest the next run
     later = len(todo) - len(by_key)
     if not by_key:
-        return check(base, root)
-    sets = {k: tests_for(m.file, root, m.line) for k, m in by_key.items()}
+        return check(base, root, rev)
+    sets = {k: tests_for(m.file, root, m.line, rev) for k, m in by_key.items()}
     workers = workers or workers_for(free_gb(), os.cpu_count() or 2)
     if workers < 1:
         print(f"diff_mutants: {free_gb():.1f} GB free, one worktree needs "
@@ -445,7 +602,7 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
     import threading
     stop = threading.Event()   # the disk ran short: no verdict after it is trusted
     with ExitStack() as stack:
-        pool = [stack.enter_context(worktree()) for _ in range(workers)]
+        pool = [stack.enter_context(worktree(rev)) for _ in range(workers)]
         free: list[Path] = list(pool)
         lock = threading.Lock()
 
@@ -463,6 +620,7 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
             try:
                 return (ts, *_pytest(wt, list(ts), None))
             finally:
+                reset(wt, rev)
                 give(wt)
 
         with concurrent.futures.ThreadPoolExecutor(workers) as ex:
@@ -484,42 +642,46 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
                 stop.set()
                 return k, "DISK"
             wt = take()
-            path = wt / m.file
-            was = path.read_text()
             try:
-                path.write_text(m.source)
-                code, _, out = _pytest(wt, list(ts), max(30.0, 3 * clean[ts]))
+                for attempt in (0, 1):
+                    (wt / m.file).write_text(m.source)
+                    try:
+                        code, _, out = _pytest(wt, list(ts), max(30.0, 3 * clean[ts]))
+                    finally:
+                        reset(wt, rev)
+                    # a full disk fails the tests: never a kill (P58-67). Still short: stop. Free
+                    # again: once more, then the words are a test's data (this file's own tests)
+                    if code != 0 and (DISK_FULL in out or free_gb() < worktree_need_gb()):
+                        if free_gb() < worktree_need_gb():
+                            stop.set()
+                            return k, "DISK"
+                        if attempt == 0:
+                            continue
+                    return k, verdict(code, out)
+                raise AssertionError("unreachable")
             finally:
-                path.write_text(was)
                 give(wt)
-            # a full disk fails the tests: never a kill (P58-67). The words alone aren't one:
-            # this file's own tests print them as data; a real one leaves pytest's basetemp
-            # (kept past its session) and the disk still short
-            if DISK_FULL in out and free_gb() < 2 * worktree_need_gb():
-                stop.set()
-                return k, "DISK"
-            if code == 0:
-                return k, "SURVIVED"   # a named equivalent never runs (todo)
-            return k, "ERROR" if code in (4, 5) else "KILLED"
 
         with concurrent.futures.ThreadPoolExecutor(workers) as ex:
-            for k, verdict in ex.map(one, by_key):
-                codes[k] = verdict
-                if verdict not in ("KILLED", "NOT RUN"):
-                    print(f"{verdict}  {k}", flush=True)
+            for k, v in ex.map(one, by_key):
+                codes[k] = v
+                if v not in ("KILLED", "NOT RUN"):
+                    print(f"{v}  {k}", flush=True)
     if stop.is_set():
         print(f"diff_mutants: the disk ran short ({free_gb():.1f} GB free): the run stopped, "
               "no verdict stands; free space and run it again")
         return 2
     kills |= {k for k, v in codes.items() if v == "KILLED"}
-    kills -= set(orphans(kills, root))   # a line that left its file: its kills with it
+    kills -= set(orphans(kills, root, rev))   # a scope that changed: its kills with it
     (root / RECORD).parent.mkdir(parents=True, exist_ok=True)
-    (root / RECORD).write_text(json.dumps(sorted(kills), indent=0) + "\n")
+    tmp = root / (RECORD + ".tmp")
+    tmp.write_text(json.dumps(sorted(kills), indent=0) + "\n")
+    os.replace(tmp, root / RECORD)
     if later:
         print(f"diff_mutants: {later} mutants left past this run's {CAP}: run it again")
-    bad_equiv = orphans(equiv, root)
+    bad_equiv = orphans(equiv, root, rev)
     for k in bad_equiv:
-        print(f"ORPHAN  {k}: its line is gone; delete it from {EQUIV}")
+        print(f"ORPHAN  {k}: its scope changed; delete it from {EQUIV} or re-key it")
     count = {v: list(codes.values()).count(v) for v in ("KILLED", "SURVIVED", "UNTESTED", "ERROR")}
     named = sum(k in equiv for k in every)   # the diff's equivalents: never run, a share to watch
     print("diff_mutants: " + ", ".join(f"{v.lower()} {n}" for v, n in count.items())
@@ -530,17 +692,30 @@ def run(base: str, root: Path = ROOT, workers: int | None = None) -> int:
                                           or later) else 0
 
 
+def resolve(base: str, root: Path = ROOT) -> tuple[str, str]:
+    """(base, rev): HEAD pinned once (a record run outlives commits), the base a merge-base sha:
+    an empty or unknown one is a refusal, never an empty diff and a pass (PR #73's audit)."""
+    rev = git(root, "rev-parse", "HEAD").strip()
+    if base.startswith("whole:"):
+        return base, rev
+    got = git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).strip()
+    if not base or not got:
+        refuse(f"{base!r} names no commit")
+    return git(root, "merge-base", got, rev).strip(), rev
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0].startswith("-"):
         print(__doc__.split("\n\n")[1])
         return 2
+    base, rev = resolve(argv[0])
     if "--check" in argv[1:]:
-        return check(argv[0])
+        return check(base, ROOT, rev)
     if "--list" in argv[1:]:
-        for k, m in keyed(mutants(argv[0])).items():
-            print(f"{k}  [{' '.join(tests_for(m.file, ROOT, m.line)) or 'UNTESTED'}]")
+        for k, m in keyed(mutants(base, ROOT, rev), ROOT, rev).items():
+            print(f"{k}  [{' '.join(tests_for(m.file, ROOT, m.line, rev)) or 'UNTESTED'}]")
         return 0
-    return run(argv[0])
+    return run(base, ROOT, rev)
 
 
 if __name__ == "__main__":

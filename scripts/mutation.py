@@ -815,8 +815,8 @@ def sweep(root: Path) -> list[Path]:
 
 
 @contextmanager
-def worktree():
-    """A detached worktree of HEAD under the system temp dir, removed on exit; the folders a
+def worktree(ref: str = "HEAD"):
+    """A detached worktree of ref under the system temp dir, removed on exit; the folders a
     killed run left are swept first."""
     import fcntl
     sweep(Path(tempfile.gettempdir()))
@@ -826,7 +826,7 @@ def worktree():
     with tempfile.TemporaryDirectory(prefix=PREFIX) as tmp, open(Path(tmp) / LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         wt = Path(tmp) / "mut"
-        subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), "HEAD"],
+        subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(wt), ref],
                        check=True, capture_output=True)
         try:
             yield wt
@@ -1010,7 +1010,13 @@ def main() -> int:
         print(f"{name} ignored: a mutation run reads every selected test", file=sys.stderr)
     if args.status:
         return status()
-    if args.check:
+    if args.check is not None:
+        # an empty or unknown ref read the index (`git show :f`) and passed (PR #73's audit)
+        if not args.check or subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify",
+                                             "--quiet", f"{args.check}^{{commit}}"],
+                                            capture_output=True).returncode:
+            print(f"pre-push: --check {args.check!r} names no commit", file=sys.stderr)
+            return 2
         for p in (problems := check(args.check)):
             print(f"pre-push: {p}", file=sys.stderr)
         if hint := rerun(problems, args.check):

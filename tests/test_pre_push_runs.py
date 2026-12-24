@@ -128,3 +128,11 @@ def test_a_failed_check_stops_the_push_and_nothing_says_passed(tmp_path):
     got, calls = _push(tmp_path, STUB_FAIL="ruff")
     assert got.returncode == 3 and "all checks passed" not in got.stdout, got.stdout
     assert not [c for c in calls if c.startswith("uv run lint-imports")]
+
+
+@pytest.mark.skipif(shutil.which("shasum") is None, reason="the hook's tree() needs shasum")
+def test_a_red_mutant_check_stops_the_push(tmp_path):
+    """PR #73's audit: nothing pinned the hook's stop on diff_mutants' --check."""
+    got, calls = _push(tmp_path, STUB_FAIL="scripts/diff_mutants.py")
+    assert got.returncode == 3 and "all checks passed" not in got.stdout, got.stdout
+    assert not [c for c in calls if c.startswith("uv run python scripts/push_checks.py detached")]
