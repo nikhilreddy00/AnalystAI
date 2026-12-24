@@ -1009,9 +1009,9 @@ def test_local_main_is_refused_as_a_base_by_every_script_that_takes_one(ref, sai
         with pytest.raises(SystemExit) as e:
             call()
         assert e.value.code == 2 and said in capsys.readouterr().err
-    if (ROOT / ".venv/bin/python").exists() and not ref.startswith("-"):   # mutmut's copy: no .venv
+    if not ref.startswith("-"):   # this interpreter: a plant's worktree has no .venv (plant r5 missed)
         for script in (["scripts/domain_diff.py", ref], ["scripts/ledger.py", "--wall-clock", ref]):
-            run = subprocess.run([str(ROOT / ".venv/bin/python"), *script], cwd=ROOT,
+            run = subprocess.run([sys.executable, *script], cwd=ROOT,
                                  capture_output=True, text=True, timeout=60)
             assert run.returncode and ("is local main" in run.stderr or "is not a base" in run.stderr) \
                 and "worktree" not in run.stderr and "Traceback" not in run.stderr, (script, run.stderr)

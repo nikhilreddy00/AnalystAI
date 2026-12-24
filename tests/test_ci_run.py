@@ -91,6 +91,10 @@ def _checks(*polls, views: tuple = (("abc123", "OPEN"),)):
 
     def run(*args: str) -> str:
         calls.append(args)
+        # wait's clock is the real one unless a test passes its own: a wrong wait spins it for
+        # an hour (plants d10, r9 did); past 1000 calls it's a spin, failed at once (the
+        # fake-clock hour is ~120)
+        assert len(calls) < 1000, f"wait polled {len(calls)} times: it spins"
         if args[:2] == ("pr", "view"):
             head, state = views.pop(0) if len(views) > 1 else views[0]
             return json.dumps({"headRefOid": head, "state": state})
