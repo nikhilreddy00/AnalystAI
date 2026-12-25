@@ -150,6 +150,7 @@ async def test_an_unchanged_table_is_known_by_its_hash_and_the_reader_that_read_
         return await store.import_unchanged(uid, dataset_id, content_hash=h, reader_version=rv)
     assert await unchanged("b" * 64) and not await unchanged("a" * 64)   # the latest only
     assert not await unchanged("b" * 64, rv=2) and not await unchanged("b" * 64, uid="u2")
+    assert not await unchanged("b" * 64, rv=0)   # a rollback's older reader reads it too (h4)
     filed = []
     again, status = await store.add_import_version(
         "u1", did, content_hash="b" * 64, columns=["id", "amount"], rows=2,

@@ -139,13 +139,22 @@ async def _off_the_clock(deadline: asyncio.Timeout, read):
     in the reader's queue behind an upload is never "the API didn't finish"."""
     loop = asyncio.get_running_loop()
     left = deadline.when() - loop.time()
+    if left <= 0:   # spent before the read began (no await saw it): the API's, said now, never
+        raise TimeoutError   # lost in a reschedule into the past as the block exits
     deadline.reschedule(None)
     try:
-        return await read
-    except TimeoutError as exc:   # the deadline can't fire while stopped: never the API's
-        raise RuntimeError(f"the reader timed out reading an API page: {exc!r}") from exc
+        return await _ours(read)
     finally:
         deadline.reschedule(loop.time() + left)
+
+
+async def _ours(read):
+    """A child read of the API's bytes: a TimeoutError from it (an ETIMEDOUT OSError is one) is
+    our bug, never "the API didn't finish": no deadline of the network's runs while it reads."""
+    try:
+        return await read
+    except TimeoutError as exc:
+        raise RuntimeError(f"the reader timed out reading the API's answer: {exc!r}") from exc
 
 
 _RECORD_KEYS = ("data", "results", "items", "records")
@@ -223,8 +232,9 @@ class APIConnector(DataConnector):
         if not total:
             return pd.DataFrame()
         # the frame built once, in the child, past any deadline of the network's
-        frame, _ = await read_untrusted(bytes(kept), ".json", advice=_ADVICE, _target=partial(
-            _load_target, limit=limit, cap=MAX_RECORDS))
+        frame, _ = await _ours(read_untrusted(bytes(kept), ".json", advice=_ADVICE,
+                                              _target=partial(_load_target, limit=limit,
+                                                              cap=MAX_RECORDS)))
         if next_url or total > MAX_RECORDS:   # stopped at a cap, not at the last page
             self._note(truncation_note(   # beside any note the paging left (a loop, a host)
                 min(total, MAX_RECORDS), None,

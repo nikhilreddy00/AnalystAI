@@ -484,6 +484,16 @@ async def test_bytes_an_older_reader_read_are_read_again_and_restamped(store, up
     assert (await store.existing_upload("u1", content_hash="H1", reader_version=2))[1].id == v.id
 
 
+async def test_bytes_a_newer_reader_read_are_read_again_after_a_rollback(store, uploads):
+    """Post-green audit (h3): a stamp is the reader that read the bytes, not a level: after a
+    deploy rolls the reader back (2 → 1), bytes stamped 2 are read again too (one read each),
+    never trusted as "newer is fine"."""
+    (_, v, _), _ = await _upload(store, uploads, "H1", rv=2)
+    assert await store.existing_upload("u1", content_hash="H1", reader_version=1) is None
+    (_, again, status), _ = await _upload(store, uploads, "H1", rv=1)
+    assert status == "existing" and again.id == v.id and again.reader_version == 1
+
+
 async def test_an_upload_is_routed_by_the_columns_the_current_reader_read(store, uploads):
     """1b-3d-3 (red team 7): the stored columns route a same-name upload to its dataset; a
     restamp keeps them the current reader's, so new bytes with those columns are a new version."""

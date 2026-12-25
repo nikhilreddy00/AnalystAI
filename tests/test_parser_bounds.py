@@ -397,7 +397,11 @@ def test_the_rest_api_source_counts_what_it_builds():
         with pytest.raises(IngestionError) as e:
             call(*a, **k)
         return "more than 100 values" in e.value.user_message
-    objects = b"[" + b",".join([b"{}"] * 60) + b"]"   # 60 objects built: under the bound
+    def empties(n: int) -> bytes:
+        return b"[" + b",".join([b"{}"] * n) + b"]"
+    assert page(empties(100))["records"] == 100   # at the bound (post-green audit: the old
+    assert too_many(page, empties(101))           # 49-at-98 pinned it; 60 didn't)
+    objects = empties(60)   # 60 objects built: under the bound
     assert page(objects)["records"] == 60
     assert too_many(page, b"[" + b",".join([b"{}"] * 200) + b"]")
     assert too_many(page, b'{"a":' * 60 + b"{}" + b"}" * 60)   # no separator: the objects

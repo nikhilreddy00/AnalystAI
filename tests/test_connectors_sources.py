@@ -569,12 +569,74 @@ async def test_a_reader_timeout_is_ours_never_the_apis_slowness(api, monkeypatch
     with pytest.raises(RuntimeError, match="reader timed out"):
         await _api_load()
 
+    from connectors.csv_connector import read_untrusted as reader
+
+    async def frame_timed_out(source, suffix, *, advice, _target):   # post-green audit: the
+        if _target.func is ac._load_target:                         # frame's read too
+            raise TimeoutError("ETIMEDOUT")
+        return await reader(source, suffix, advice=advice, _target=_target)
+    monkeypatch.setattr(ac, "read_untrusted", frame_timed_out)
+    with pytest.raises(RuntimeError, match="reader timed out"):
+        await _api_load()
+
     async def refused(*a, **k):
         raise IngestionError("api", "refused in the child")
     monkeypatch.setattr(ac, "read_untrusted", refused)
     with pytest.raises(IngestionError) as e:
         await _api_load()
     assert e.value.user_message == "refused in the child"
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_the_networks_time_before_a_read_still_counts_after_it(monkeypatch, blocking):
+    """Post-green audit (h12): the reader's turn is off the clock, the network's time is not:
+    two pages each taking most of the deadline are "the API didn't finish", whatever reads
+    came between (a deadline restarted per page would let 20 pages run 20 times it). Blocking:
+    the deadline spent where no await saw it, so it's found only as the read begins (its
+    reschedule into the past was lost as the block exited: the load finished)."""
+    import time
+
+    import connectors.api_connector as ac
+    import tests.fake_network as fake
+    monkeypatch.setattr(ac, "FETCH_DEADLINE_S", 0.5)
+    served = {"/0": {"data": [{"id": 0}], "next": "https://api.example.com/1"},
+              "/1": {"data": [{"id": 1}], "next": None}}
+    asked, waited = [], []
+
+    def answer(request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json=served[request.url.path])
+    fake.serve(monkeypatch, answer)
+    real = fake._Stream.read
+
+    async def slow(self, n, timeout=None):   # each page's answer: 0.35 s of the network's (one
+        if len(waited) < len(asked):          # stream serves every page: keyed by request)
+            waited.append(asked[-1])
+            time.sleep(0.35) if blocking else await asyncio.sleep(0.35)
+        return await real(self, n, timeout)
+    monkeypatch.setattr(fake._Stream, "read", slow)
+    with pytest.raises(IngestionError) as e:
+        await _api_load(url="https://api.example.com/0")
+    assert e.value.detail == "api slow"
+
+
+async def test_a_page_in_utf16_reads_as_its_text(api, monkeypatch):
+    """Post-green audit (h13, pre-existing gap): JSON's own encodings (RFC 8259 allows UTF-16
+    and -32 to old servers) are detected in the child, never read as UTF-8 only."""
+    from tests.fake_network import serve
+    body = json.dumps({"data": [{"name": "Zoë"}]}).encode("utf-16")
+    serve(monkeypatch, lambda r: httpx.Response(200, content=body))
+    df, _ = await _api_load()
+    assert df["name"].tolist() == ["Zoë"]
+
+
+def test_a_record_past_the_cap_is_cut_never_judged():
+    """Post-green audit (h10): only the records kept are the frame's, so one past MAX_RECORDS
+    that isn't an object is cut with the rest, never a refusal of the whole load."""
+    from connectors import api_connector as ac
+    body = json.dumps([{"id": 1}, {"id": 2}, 3]).encode()
+    frame, _ = ac._load_target(ac._framed(body), ".json", limit=100, cap=2)
+    assert frame["id"].tolist() == [1, 2]
 
 
 async def test_an_empty_answer_loads_no_rows_and_reads_nothing(api, monkeypatch):
