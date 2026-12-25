@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import io
 import logging
 from collections import Counter
@@ -16,7 +17,8 @@ from pydantic import BaseModel, Field
 from agents.errors import IngestionError
 from api.auth import UserProfile, get_current_user
 from api.rate_limit import limiter
-from api.routes.connectors import readable_file
+from api.routes.connectors import _file_writer, _shape
+from connectors import csv_connector
 from connectors import imports as imp
 from connectors.base import _SCOPE, credential_scope, register_secrets
 from connectors.csv_connector import reading_for
@@ -133,20 +135,28 @@ def _public(rec, request: Request) -> dict:
 
 def _file_table(store):
     async def file_table(uid: str, dataset_id: str, frame) -> str:
-        """A table's frame to a version of its dataset: written as parquet, read back by the one
-        reader (as an upload's bytes), 'unchanged' when equal to the latest."""
+        """A table's frame to a version of its dataset: written as parquet; 'unchanged', with no
+        read, when the latest holds these bytes as the current reader read them (1b-3d-3:
+        hash-first, a gate turn and a child per table saved); else read back by the one reader
+        (as an upload's bytes), then filed."""
         buf = io.BytesIO()
         frame.to_parquet(buf, index=False)
+        content = buf.getvalue()
+        digest = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
+        version = csv_connector.READER_VERSION   # read at the call: one rule, the reader's
+        if await store.import_unchanged(uid, dataset_id, content_hash=digest,
+                                        reader_version=version):
+            return "unchanged"
         try:
-            digest, (columns, rows), write_file = await readable_file(buf.getvalue(), ".parquet",
-                                                                      uid)
+            columns, rows = await _shape(content, ".parquet")
         except IngestionError as exc:   # our reader refused our own file: logged, never silent
             log.warning("import table refused by the reader: dataset %s: %s", dataset_id,
                         exc.detail)   # the reader's reason, no data (r2a review; never the frame)
             raise imp.ImportFailure("store") from None   # ours, never the vendor's (6b R1)
         placed = await store.add_import_version(uid, dataset_id, content_hash=digest,
-                                                columns=[str(c) for c in columns],
-                                                rows=rows, write_file=write_file)
+                                                columns=[str(c) for c in columns], rows=rows,
+                                                write_file=_file_writer(content, ".parquet", uid),
+                                                reader_version=version)
         if placed is None:   # the dataset was deleted meanwhile
             log.warning("import table not filed: dataset %s is gone", dataset_id)
             raise imp.ImportFailure("store")

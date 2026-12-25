@@ -113,7 +113,7 @@ connectors/
                              ONLY txn (always rolled back) → statement timeout → 10k-row cap;
                              QueryResult.frame() = the one result-to-frame rule
   sheets_connector.py      — gspread + OAuth2
-  api_connector.py         — httpx + pagination + auth
+  api_connector.py         — httpx + pagination + auth; each page parsed in the reader's child
 
 memory/
   session_store.py         — threads (create/save fence, title, pin, archive, tombstone), pinned

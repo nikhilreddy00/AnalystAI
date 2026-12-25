@@ -11,14 +11,14 @@ import ssl
 import httpx
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import create_engine
 
 from tests.conftest import MSSQL_CAN_WRITE
 
 from agents.errors import IngestionError
-from connectors.base import TRUNCATED, get_connector
+from connectors.base import TRUNCATED, get_connector, normalize_frame
 from orchestrator.state import AnalysisSession, CleaningAudit, ConnectorConfig, ConnectorType
 
 
@@ -494,16 +494,258 @@ async def test_common_api_shapes_load(api, body):
 
 
 async def test_a_loads_own_decoder_counts_the_lists_no_hook_sees(api, monkeypatch):
-    """R8 through the decoder an API load builds for its pages (test review: only _page's
-    default decoder was tested; turning this one's separator count off went unseen). In process
-    until 6c-fixes-1b reads it in the reader's child."""
+    """R8 through the decoder an API load builds for its pages, now in the reader's child
+    (1b-3d-3): the objects it builds are counted against the load's budget, read in the parent
+    and passed in (a forkserver child never sees this test's change), and the lists no hook sees
+    are the child's limits' to bound, never a separator count's (R13)."""
     from connectors import base
     monkeypatch.setattr(base, "_MAX_JSON_VALUES", 100)
     from agents.errors import IngestionError
-    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 60 built, 213 counted
+    api[0]["https://api.example.com/x"] = {"data": [{"a": [[[]]]}] * 30}   # 62 built, 213 counted
+    df, _ = await _api_load()
+    assert len(df) == 30
+    api[0]["https://api.example.com/x"] = {"data": [{"a": 1}] * 60}   # 121 built
     with pytest.raises(IngestionError) as e:
         await _api_load()
     assert "more than 100 values" in e.value.user_message
+
+
+async def test_a_rest_page_full_of_colons_in_its_text_loads(api, monkeypatch):
+    """R13 for the REST source (1b-3d-3): the separator count read `:` and `,` inside strings
+    (timestamps, URLs), so an ordinary page was refused; parsed in the child, it reads."""
+    from connectors import base
+    monkeypatch.setattr(base, "_MAX_JSON_VALUES", 600)
+    api[0]["https://api.example.com/x"] = {"data": [
+        {"at": f"2025-01-01T10:{i % 60:02d}:00Z", "url": "https://a.example/p?q=1,2,3:4"}
+        for i in range(150)]}   # 301 values built; ~1,500 separators in the text
+    df, _ = await _api_load()
+    assert df.shape == (150, 2)
+
+
+async def test_records_that_arent_objects_are_the_apis_shape_never_our_bug(api):
+    """1b-3d-3 (pre-existing): `[1, 2]` reached json_normalize's TypeError, said as "the
+    data-loading step stopped unexpectedly"."""
+    from agents.errors import IngestionError
+    api[0]["https://api.example.com/x"] = [1, 2]
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert e.value.detail == "api shape" and "int values, not records" in e.value.user_message
+
+
+@pytest.mark.parametrize("cursor", [
+    {"next": "https://api.example.com/1"}, {"next_url": "https://api.example.com/1"},
+    {"links": {"next": "https://api.example.com/1"}}, {"cursor_url": "https://api.example.com/1"}])
+async def test_every_next_link_form_is_followed_through_the_child(api, cursor):
+    """1b-3d-3 test review: only `next` was served, so a child that dropped `next_url`,
+    `links.next` or a configured `pagination_key` stopped after page one without a word."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], **cursor}
+    api[0]["https://api.example.com/1"] = {"data": [{"id": 1}]}
+    key = "cursor_url" if "cursor_url" in cursor else None
+    df, _ = await _api_load(url="https://api.example.com/0", pagination_key=key)
+    assert df["id"].tolist() == [0, 1]
+
+
+@pytest.mark.parametrize("links", [["https://api.example.com/1"], "https://api.example.com/1", 3])
+async def test_links_that_arent_an_object_are_no_next_link_never_our_bug(api, links):
+    """1b-3d-3 review (pre-existing): `links` as a list or text raised AttributeError, said as
+    "the data-loading step stopped unexpectedly". Only `links.next` is a link: the page is the
+    last, as with no next at all."""
+    api[0]["https://api.example.com/0"] = {"data": [{"id": 0}], "links": links}
+    df, _ = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0]
+
+
+async def test_a_reader_timeout_is_ours_never_the_apis_slowness(api, monkeypatch):
+    """1b-3d-3 review: the deadline is paused while a page is read, so a TimeoutError from the
+    read (an ETIMEDOUT OSError is one) can't be the API's; said as "the API didn't finish", the
+    operator never heard of it. It is our bug. The deadline is restored after a read that
+    raises (the next page is still timed)."""
+    import connectors.api_connector as ac
+
+    async def timed_out(*a, **k):
+        raise TimeoutError("ETIMEDOUT")
+    monkeypatch.setattr(ac, "read_untrusted", timed_out)
+    api[0]["https://api.example.com/x"] = {"data": [{"id": 0}]}
+    with pytest.raises(RuntimeError, match="reader timed out"):
+        await _api_load()
+
+    from connectors.csv_connector import read_untrusted as reader
+
+    async def frame_timed_out(source, suffix, *, advice, _target):   # post-green audit: the
+        if _target.func is ac._load_target:                         # frame's read too
+            raise TimeoutError("ETIMEDOUT")
+        return await reader(source, suffix, advice=advice, _target=_target)
+    monkeypatch.setattr(ac, "read_untrusted", frame_timed_out)
+    with pytest.raises(RuntimeError, match="reader timed out"):
+        await _api_load()
+
+    async def refused(*a, **k):
+        raise IngestionError("api", "refused in the child")
+    monkeypatch.setattr(ac, "read_untrusted", refused)
+    with pytest.raises(IngestionError) as e:
+        await _api_load()
+    assert e.value.user_message == "refused in the child"
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_the_networks_time_before_a_read_still_counts_after_it(monkeypatch, blocking):
+    """Post-green audit (h12): the reader's turn is off the clock, the network's time is not:
+    two pages each taking most of the deadline are "the API didn't finish", whatever reads
+    came between (a deadline restarted per page would let 20 pages run 20 times it). Blocking:
+    the deadline spent where no await saw it, so it's found only as the read begins (its
+    reschedule into the past was lost as the block exited: the load finished)."""
+    import time
+
+    import connectors.api_connector as ac
+    import tests.fake_network as fake
+    monkeypatch.setattr(ac, "FETCH_DEADLINE_S", 0.5)
+    served = {"/0": {"data": [{"id": 0}], "next": "https://api.example.com/1"},
+              "/1": {"data": [{"id": 1}], "next": None}}
+    asked, waited = [], []
+
+    def answer(request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json=served[request.url.path])
+    fake.serve(monkeypatch, answer)
+    real = fake._Stream.read
+
+    async def slow(self, n, timeout=None):   # each page's answer: 0.35 s of the network's (one
+        if len(waited) < len(asked):          # stream serves every page: keyed by request)
+            waited.append(asked[-1])
+            time.sleep(0.35) if blocking else await asyncio.sleep(0.35)
+        return await real(self, n, timeout)
+    monkeypatch.setattr(fake._Stream, "read", slow)
+    with pytest.raises(IngestionError) as e:
+        await _api_load(url="https://api.example.com/0")
+    assert e.value.detail == "api slow"
+
+
+async def test_a_page_in_utf16_reads_as_its_text(api, monkeypatch):
+    """Post-green audit (h13, pre-existing gap): JSON's own encodings (RFC 8259 allows UTF-16
+    and -32 to old servers) are detected in the child, never read as UTF-8 only."""
+    from tests.fake_network import serve
+    body = json.dumps({"data": [{"name": "Zoë"}]}).encode("utf-16")
+    serve(monkeypatch, lambda r: httpx.Response(200, content=body))
+    df, _ = await _api_load()
+    assert df["name"].tolist() == ["Zoë"]
+
+
+def test_a_record_past_the_cap_is_cut_never_judged():
+    """Post-green audit (h10): only the records kept are the frame's, so one past MAX_RECORDS
+    that isn't an object is cut with the rest, never a refusal of the whole load."""
+    from connectors import api_connector as ac
+    body = json.dumps([{"id": 1}, {"id": 2}, 3]).encode()
+    frame, _ = ac._load_target(ac._framed(body), ".json", limit=100, cap=2)
+    assert frame["id"].tolist() == [1, 2]
+
+
+async def test_an_empty_answer_loads_no_rows_and_reads_nothing(api, monkeypatch):
+    """1b-3d-3 test review: a page with no records is an empty frame, no note, no final read."""
+    import connectors.api_connector as ac
+    reads = []
+    real = ac.read_untrusted
+
+    async def counted(source, *a, **k):
+        reads.append(len(source))
+        return await real(source, *a, **k)
+    monkeypatch.setattr(ac, "read_untrusted", counted)
+    api[0]["https://api.example.com/x"] = {"data": []}
+    df, conn = await _api_load()
+    assert df.empty and not conn.read_info.get("notes") and len(reads) == 1   # the page only
+
+
+async def test_the_truncation_note_counts_the_records_kept(api, monkeypatch):
+    """1b-3d-3 test review: only the note's start was checked, so `total` in place of the kept
+    count told the user the wrong number."""
+    import connectors.api_connector as ac
+    monkeypatch.setattr(ac, "MAX_RECORDS", 2)
+    api[0]["https://api.example.com/x"] = {"data": [{"id": i} for i in range(5)]}
+    df, conn = await _api_load()
+    assert len(df) == 2 and any(n.startswith(f"{TRUNCATED}2 rows")
+                                for n in conn.read_info["notes"])
+
+
+_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=4),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(
+        st.sampled_from(["data", "items", "results", "records", "next", "next_url", "links",
+                         "cursor", "id", "a"]), inner, max_size=4),
+    max_leaves=12)
+
+
+@settings(max_examples=300, deadline=None)
+@given(answer=_JSON, key=st.sampled_from([None, "cursor", "next"]))
+def test_any_json_answer_is_a_result_or_the_apis_refusal_never_our_bug(answer, key):
+    """P58-14 recurrence (1b-3d-3: non-object records reached json_normalize's TypeError, a
+    `links` list an AttributeError, each said as "the data-loading step stopped unexpectedly"):
+    whatever JSON the API answers, the child's two parsers return or refuse in the API's words.
+    The class, not the two sites: any assumption about the answer's shape is checked here."""
+    from connectors import api_connector as ac
+    body = json.dumps(answer).encode()
+    try:
+        _, got = ac._page_target(body, ".json", key=key, followed=frozenset(), limit=10_000)
+        ac._load_target(ac._framed(body), ".json", limit=10_000, cap=100)
+    except IngestionError:
+        return
+    assert got["next"] is None or isinstance(got["next"], str)
+
+
+@pytest.mark.parametrize("body", [b"[" * 100_000, b"\xff\xfe\xff\x00\xd8", b"<html>"])
+def test_an_answer_that_isnt_json_is_said_so_in_the_child(body):
+    """1b-3d-3 test review: the depth (RecursionError) and the encoding (UnicodeDecodeError)
+    refusals were untested; without them the child says our bug."""
+    from connectors import api_connector as ac
+    with pytest.raises(IngestionError) as e:
+        ac._page_target(body, ".json", key=None, followed=frozenset(), limit=100)
+    assert e.value.user_message == "The API's answer isn't JSON."
+
+
+async def test_the_apis_deadline_never_counts_the_readers_queue(api, monkeypatch):
+    """1b-3d-3: each page waits its turn in the container's one reader queue, behind uploads and
+    runs (up to 120 s each); FETCH_DEADLINE_S is the network's, so a load behind them is never
+    "the API didn't finish"."""
+    import connectors.api_connector as ac
+    real = ac.read_untrusted
+
+    async def behind_an_upload(*a, **k):
+        await asyncio.sleep(0.4)
+        return await real(*a, **k)
+    monkeypatch.setattr(ac, "read_untrusted", behind_an_upload)
+    monkeypatch.setattr(ac, "FETCH_DEADLINE_S", 0.3)
+    for i in range(2):
+        api[0][f"https://api.example.com/{i}"] = {
+            "data": [{"id": i}], "next": f"https://api.example.com/{i + 1}" if i == 0 else None}
+    df, _ = await _api_load(url="https://api.example.com/0")
+    assert df["id"].tolist() == [0, 1]
+
+
+@settings(max_examples=40, deadline=None,
+          suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(records=st.lists(st.dictionaries(st.sampled_from(["a", "b", "c"]), st.one_of(
+    st.none(), st.booleans(), st.integers(-3, 3),
+    st.floats(allow_nan=False, allow_infinity=False, width=32),
+    st.text(max_size=2), st.dictionaries(st.sampled_from(["x", "y"]), st.integers(0, 2),
+                                         max_size=2)), max_size=3), min_size=1, max_size=8),
+       cuts=st.lists(st.integers(1, 7), max_size=3))
+def test_a_load_split_into_pages_reads_as_one_page(records, cuts, monkeypatch):
+    """1b-3d-3 (the debate's probe: a frame per page, concatenated, made None-then-ints object and
+    True-then-1 int64): the pages' records are normalized once, so any split reads as one page.
+    The children run in this process here (their parsers are the production ones)."""
+    import connectors.api_connector as ac
+    from tests.fake_network import serve
+
+    async def in_process(source, suffix, *, advice, _target):
+        return _target(source, suffix)
+    monkeypatch.setattr(ac, "read_untrusted", in_process)
+    edges = sorted({c for c in cuts if c < len(records)})
+    pages = [records[a:b] for a, b in zip([0, *edges], [*edges, len(records)])]
+    urls = [f"https://api.example.com/{i}" for i in range(len(pages))]
+    served = {u: {"data": p, "next": urls[i + 1] if i + 1 < len(urls) else None}
+              for i, (u, p) in enumerate(zip(urls, pages))}
+    serve(monkeypatch, lambda r: httpx.Response(200, json=served[str(r.url)]))
+    df = asyncio.run(get_connector(ConnectorConfig(type=ConnectorType.API, url=urls[0])).load())
+    whole = normalize_frame(pd.json_normalize(records))
+    pd.testing.assert_frame_equal(df, whole)
 
 
 async def test_api_key_header_name_is_configurable(api):

@@ -1,0 +1,169 @@
+"""1b-3d-3 live proof (kept as text: the reader guards scan every `.py`). Copy it out and run it
+from the checkout under test; `upload` and `refresh` need a stack scripts/live_check/up.sh started
+there (production mode, asyncpg, the worker its own process); `rest` runs in its own process.
+
+    uv run python proof.py upload    # an upload's hash hit, an older reader's stamp, a re-read
+    uv run python proof.py refresh   # an import's unchanged table, timed through _file_table
+    uv run python proof.py rest ['colons' | 'empty objects']   # REST pages, one a process
+
+upload: a 95 MiB CSV (fresh bytes) uploaded; again (the hash answers); its version's stamp set
+NULL in the live Postgres, as every row stored before 1b-3d-3 reads; again (read once more, then
+restamped); again. refresh: `api.routes.imports._file_table` on the live stack's Postgres store,
+one 2 M-row table filed twice; the child read is what the second one saves. rest: an API load
+through the production connector (its guarded client, a public address faked as the tests do),
+its pages parsed where the branch parses them; this process's peak RSS says what it held. The
+checkout has no .env: dummy model keys, $0."""
+import asyncio
+import json
+import resource
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT))
+SCRATCH = Path(__file__).parent
+PG = "postgresql+asyncpg://postgres@localhost:54329/analystai_live"
+
+
+def peak_mb() -> int:
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 2**20   # bytes on macOS
+
+
+def upload() -> None:
+    import httpx
+    from scripts.live_check.session_token import token
+    api, h = "http://127.0.0.1:8000", {"Authorization": f"Bearer {token()}"}
+    path = SCRATCH / "big.csv"
+    with path.open("w") as f:
+        f.write("id,region,product,amount,note\n")
+        i = 0
+        while f.tell() < 95 * 2**20:
+            f.write(f"{i},r{i % 50},p{i % 977},{i * 7 % 100000 / 100},note number {i % 31337}\n")
+            i += 1
+        f.write(f"{time.time_ns()},r0,p0,0,nonce\n")
+
+    def up(c, label):
+        t = time.monotonic()
+        with path.open("rb") as f:
+            r = c.post(f"{api}/connectors/upload", headers=h,
+                       files={"file": (path.name, f, "text/csv")})
+        body = r.raise_for_status().json()
+        print(f"[upload] {label}: {r.status_code} {body['status']} version "
+              f"{body['dataset_version_id'][:8]} in {time.monotonic() - t:.2f} s", flush=True)
+        return body["dataset_version_id"]
+
+    def psql(sql):
+        return subprocess.run(["psql", "-h", "localhost", "-p", "54329", "-U", "postgres", "-At",
+                               "analystai_live", "-c", sql], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def stamp(vid, set_null=False):
+        if set_null:   # its own statement: -c with two prints only the last result
+            psql(f"UPDATE dataset_versions SET reader_version = NULL WHERE id = '{vid}'")
+        got = psql(f"SELECT coalesce(reader_version::text, 'NULL') FROM dataset_versions "
+                   f"WHERE id = '{vid}'")
+        return got
+
+    with httpx.Client(timeout=300) as c:
+        vid = up(c, "new bytes")
+        up(c, "the same bytes")
+        print(f"[upload] stamp {stamp(vid)} → set NULL (a row stored before 1b-3d-3) {stamp(vid, True)}")
+        up(c, "the same bytes, an older reader's stamp")
+        print(f"[upload] stamp after: {stamp(vid)}")
+        up(c, "the same bytes again")
+
+
+def refresh() -> None:
+    import pandas as pd
+    from api.routes import imports as route
+    from connectors.csv_connector import reading_for
+    from memory.session_store import SessionStore
+
+    async def main():
+        store = SessionStore(PG)
+        await store.init()
+        uid = f"proof-{time.time_ns()}"
+        rec = await store.create_import(uid, vendor="stripe", account="proof", test_mode=True,
+                                        secrets={"key": "x"}, tables={"t": "Proof · table"})
+        did = rec.tables["t"]
+        frame = pd.DataFrame({"id": range(2_000_000), "amount": [i * 0.5 for i in range(2_000_000)],
+                              "status": ["active", "past_due"] * 1_000_000})
+        reading_for.set((uid, False))   # a refresh's read: the background's
+        file = route._file_table(store)
+        for label in ("first filing", "nothing new", "nothing new"):
+            t = time.monotonic()
+            got = await file(uid, did, frame)
+            print(f"[refresh] {label}: {got} in {time.monotonic() - t:.2f} s", flush=True)
+        await store._engine.dispose()
+    asyncio.run(main())
+
+
+def rest() -> None:
+    import httpx
+    import pytest
+    from connectors.base import get_connector
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.fake_network import serve
+
+    pages = {
+        "colons": json.dumps({"data": [{"at": f"2025-01-01T10:{i % 60:02d}:00Z",
+                                        "note": ":" * 40 + ",a:b,c:d"} for i in range(400_000)]}),
+        "empty objects": "[" + ",".join(["{}"] * 9_000_000) + "]",   # ~27 MB
+        # U22's worst case: under both counts (5.8 M separators, 5.8 M values), so it's built
+        "at the bound": "[" + ",".join(['{"a":0}'] * 2_900_000) + "]",   # ~23 MB
+    }
+    mp = pytest.MonkeyPatch()
+    serve(mp, lambda r: httpx.Response(200, text=pages[r.url.path.strip("/").replace("_", " ")],
+                                       headers={"content-type": "application/json"}))
+    for name, body in pages.items():
+        if len(sys.argv) > 2 and name != sys.argv[2]:   # one page a process: ru_maxrss is a peak
+            continue
+        before = peak_mb()
+        t = time.monotonic()
+        try:
+            df = asyncio.run(get_connector(ConnectorConfig(
+                type=ConnectorType.API, url=f"https://api.example.com/{name.replace(' ', '_')}")).load())
+            said = f"loaded {df.shape}"
+        except Exception as exc:   # noqa: BLE001 — the proof prints what the user would read
+            said = f"refused: {getattr(exc, 'user_message', exc)}"
+        print(f"[rest] {name} ({len(body) // 2**20} MB): {said} in {time.monotonic() - t:.1f} s; "
+              f"this process's peak RSS {before} → {peak_mb()} MB", flush=True)
+
+
+def queued() -> None:
+    """A REST load behind a 95 MiB CSV's read in this process's one reader queue, the API's
+    deadline set to 2 s: the read takes ~6 s, so a deadline that counted the queue would say
+    "the API didn't finish"."""
+    import httpx
+    import pytest
+    import connectors.api_connector as ac
+    from connectors.base import get_connector
+    from connectors.csv_connector import read_untrusted
+    from orchestrator.state import ConnectorConfig, ConnectorType
+    from tests.fake_network import serve
+    mp = pytest.MonkeyPatch()
+    mp.setattr(ac, "FETCH_DEADLINE_S", 2)
+    served = {"/0": {"data": [{"id": 0}], "next": "https://api.example.com/1"},
+              "/1": {"data": [{"id": 1}], "next": None}}
+    serve(mp, lambda r: httpx.Response(200, json=served[r.url.path]))
+    big = (SCRATCH / "big.csv").read_bytes()
+
+    async def main():
+        t = time.monotonic()
+        csv = asyncio.create_task(read_untrusted(big, ".csv"))
+        await asyncio.sleep(0.3)   # the CSV holds the reader
+        try:
+            df = await get_connector(ConnectorConfig(type=ConnectorType.API,
+                                                     url="https://api.example.com/0")).load()
+            said = f"loaded ids {df['id'].tolist()}"
+        except Exception as exc:   # noqa: BLE001
+            said = f"refused: {getattr(exc, 'user_message', exc)}"
+        print(f"[queued] REST behind the CSV read: {said} at {time.monotonic() - t:.1f} s "
+              f"(deadline 2 s); the CSV read {(await csv)[0].shape}", flush=True)
+    asyncio.run(main())
+
+
+if __name__ == "__main__":
+    {"upload": upload, "refresh": refresh, "rest": rest, "queued": queued}[sys.argv[1]]()
