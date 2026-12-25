@@ -3071,7 +3071,7 @@ Retro:
 
 ## Part 1b-3d-3 (2026-12-24, `5.8c-1b-3d-3`): a reader version per dataset version; imports hash-first; REST in the child
 
-Wall clock: 2.1 h (session start 2026-12-24 16:52 → last commit 2026-12-24 19:02)
+Wall clock: 2.2 h (session start 2026-12-24 16:52 → last commit 2026-12-24 19:03)
 
 Slice 3 of 1b-3d. Estimate 9 h; stop and ask at 10.8 h (the 50 % breaker at 4.5 h, before the
 live proof: not reached). Plan:
