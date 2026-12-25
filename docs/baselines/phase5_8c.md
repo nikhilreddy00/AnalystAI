@@ -3071,7 +3071,7 @@ Retro:
 
 ## Part 1b-3d-3 (2026-12-24, `5.8c-1b-3d-3`): a reader version per dataset version; imports hash-first; REST in the child
 
-Wall clock: 0.6 h (session start 2026-12-24 16:52 → last commit 2026-12-24 17:28)
+Wall clock: 2.1 h (session start 2026-12-24 16:52 → last commit 2026-12-24 19:02)
 
 Slice 3 of 1b-3d. Estimate 9 h; stop and ask at 10.8 h (the 50 % breaker at 4.5 h, before the
 live proof: not reached). Plan:
@@ -3120,7 +3120,7 @@ causes, all fixed after: `docs/channels.md` lacked rows for the REST source's tw
 `read_untrusted` callers (11 of `test_channels.py`); the hook's copy of CI's asyncpg step lacked
 `test_imports_store.py`; `test_reader_refusals.py` called the deleted `_page`. Those files then
 passed: 165.
-Measured: plants 33 of 33 caught (`docs/proof/1b-3d-3/plants.txt`, Postgres halves included);
+Measured: plants 40 of 40 caught (`docs/proof/1b-3d-3/plants.txt`, Postgres halves included);
 `mutation.py --check origin/main` exit 0 (no gated function changed: docstrings and a constant in
 base.py and csv_connector.py; api_connector.py and session_store.py are ungated, the plants their
 bar). Live ($0, production mode, asyncpg): a NULL-stamped re-upload read once (5.95 s) then a hash
@@ -3152,6 +3152,19 @@ Kept, with reasons:
   at most 21 bounded reads before the refusal;
 - a rollback to an older reader re-reads what a newer one stamped (one read each, harmless);
 - our parquet refused by the reader logs at WARNING, as on main.
+Post-green audit (one fresh agent after CI's green at e728cd85: claims against artifacts,
+`--check origin/main` exit 0, 14 blind holdouts in a scratch worktree): 9 caught. The 5 survivors
+are now tested (plants p1-p7):
+- the network's time carried across a read (h12, major): unproven. Its blocking form found a real
+  gap: a deadline spent where no await saw it was lost in a reschedule into the past, so the load
+  finished. It is now said before the read;
+- a newer reader's stamp read again after a rollback (h3, h4);
+- a non-object record past the cap is cut (h10);
+- a UTF-16 page (h13, pre-existing).
+
+Also fixed: the frame's final read under the same timeout rule (`_ours`), and the exact value
+bound pinned again. One audit pass, against the plan's target of one.
 
 Retro:
+- the deadline pause's "network time still counts" had a test only for the queue's side; the audit's holdout restarted it per page unseen, and its blocking form found the spent-deadline loss → P58-136 (recurrence: plants named the lines I changed, never the property's other half; a holdout written blind did)
 - records that aren't objects and a `links` list reached a Python TypeError/AttributeError in the parser, said as our bug → P58-14 (recurrence: 5.8b typed the source's errors at its boundary, never the parser's shape assumptions; now a property feeds any JSON to both child parsers)

@@ -3,6 +3,9 @@
 # keys: $0). Main: a detached worktree of origin/main 18fffc1f, against the same Postgres (its ORM
 # ignores the nullable column). Harness: live_proof.py.txt, copied out as proof.py. macOS enforces
 # no RLIMITs: the child's memory bound is CI's (Linux); this is the parent's side.
+# Run at 7f655cdd. The later fixes (bb982b99: `links` checked as an object, a reader's
+# TimeoutError ours; 5a6b76b9: a deadline spent before a read is said, the frame's read under the
+# same timeout rule) change only those edge paths, none of the paths measured here.
 
 ## Uploads: a hash hit is answered with no read; an older reader's stamp is read once
 $ uv run python proof.py upload
